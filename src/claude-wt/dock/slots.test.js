@@ -132,6 +132,26 @@ describe('createDock', () => {
     expect(logged).toContain('error');
   });
 
+  it('при openOnly (умолчание) состояние агента просится только у открытых сессий', () => {
+    // Полный список читает state.json и meta.json на каждый слот с сетевого
+    // диска: на nb это ~21 секунда занятой службы на каждый запрос картинки.
+    const winMan = fakeWinMan([session()]);
+    const calls = [];
+    const claudeWtSessions = winMan.claudeWtSessions;
+    winMan.claudeWtSessions = (opts) => { calls.push(opts); return claudeWtSessions(); };
+    createDock({ winMan, config: CONFIG, log: () => {} }).slots();
+    expect(calls).toEqual([{ openOnly: true }]);
+  });
+
+  it('openOnly: false — состояние читается у всех сессий', () => {
+    const winMan = fakeWinMan([session()]);
+    const calls = [];
+    const claudeWtSessions = winMan.claudeWtSessions;
+    winMan.claudeWtSessions = (opts) => { calls.push(opts); return claudeWtSessions(); };
+    createDock({ winMan, config: { streamdock: { enabled: true, openOnly: false } }, log: () => {} }).slots();
+    expect(calls).toEqual([{ openOnly: false }]);
+  });
+
   it('закрытые сессии в слоты не идут, пока openOnly не снят', () => {
     const winMan = fakeWinMan([session({ id: 'dead', open: false }), session({ id: 'live' })]);
     const dock = createDock({ winMan, config: CONFIG, log: () => {} });

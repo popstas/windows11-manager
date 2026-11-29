@@ -66,7 +66,7 @@ function createDock({ winMan, config, log, now = Date.now }) {
     if (at - takenAt < cfg.intervalMs) return snapshot;
     let sessions;
     try {
-      const res = winMan.claudeWtSessions();
+      const res = winMan.claudeWtSessions({ openOnly: cfg.openOnly });
       if (!res.ok) throw new Error(res.reason);
       sessions = labelSessions(res.sessions);
     } catch (e) {
