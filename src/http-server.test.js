@@ -197,6 +197,59 @@ describe('startHttpServer', () => {
     server.close();
   });
 
+  it('версия из ?v= доезжает до команды, а 409 — до клиента', async () => {
+    const seen = [];
+    const router = {
+      dispatch: async (command, body) => {
+        seen.push([command, body]);
+        return { ok: true, result: { httpStatus: 409, error: 'unknown version' } };
+      },
+    };
+    const { server, port } = await listen({ router, dock: fakeDock });
+    const press = (q) => fetch(`http://127.0.0.1:${port}/claude-wt/slot/2/press${q}`, { method: 'POST' });
+
+    expect((await press('?v=abc')).status).toBe(409);
+    // Пустая версия — всё равно версия: по последнему снимку её резолвить нельзя.
+    await press('?v=');
+    expect(seen).toEqual([
+      ['claude-dock-press', { slot: 2, v: 'abc' }],
+      ['claude-dock-press', { slot: 2, v: '' }],
+    ]);
+    server.close();
+  });
+
+  it('/claude-wt/slots: выдача с ETag, та же версия — 304 без тела', async () => {
+    const slots = [{ slot: 1, svg: '<svg/>' }];
+    let version = 'v1';
+    const dock = { count: 1, svg: () => '<svg/>', frame: () => ({ version, slots }) };
+    const { server, port } = await listen({ router: { dispatch: async () => ({ ok: true }) }, dock });
+    const get = (tag) => fetch(`http://127.0.0.1:${port}/claude-wt/slots`, { headers: tag ? { 'If-None-Match': tag } : {} });
+
+    const first = await get();
+    expect(first.status).toBe(200);
+    expect(first.headers.get('etag')).toBe('"v1"');
+    expect(first.headers.get('cache-control')).toBe('no-store');
+    expect(await first.json()).toEqual({ version: 'v1', count: 1, slots });
+
+    for (const tag of ['"v1"', 'W/"v1"', '"old", "v1"']) {
+      const same = await get(tag);
+      expect(same.status).toBe(304);
+      expect(same.headers.get('etag')).toBe('"v1"');
+      expect(same.headers.get('cache-control')).toBe('no-store');
+      expect(await same.text()).toBe('');
+    }
+
+    version = 'v2';
+    expect((await get('"v1"')).status).toBe(200);
+    server.close();
+  });
+
+  it('/claude-wt/slots без доски — 404', async () => {
+    const { server, port } = await listen({ router: { dispatch: async () => ({ ok: true }) } });
+    expect((await fetch(`http://127.0.0.1:${port}/claude-wt/slots`)).status).toBe(404);
+    server.close();
+  });
+
   it('без доски обоих путей нет вовсе', async () => {
     const { server, port } = await listen({ router: { dispatch: async () => ({ ok: true }) } });
     expect((await fetch(`http://127.0.0.1:${port}/claude-wt/slot/1.svg`)).status).toBe(404);

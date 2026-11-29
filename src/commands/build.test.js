@@ -259,6 +259,26 @@ describe('claude-dock-press', () => {
     expect(log.mock.calls.some(([msg]) => String(msg).includes('3'))).toBe(true);
   });
 
+  it('нажатие с версией поднимает сессию снимка этой версии', async () => {
+    const winMan = focusable();
+    const dock = { ...dockWith({ id: 'other' }), resolveAt: vi.fn().mockReturnValue({ id: 'sess-1' }) };
+    const map = makeMap({ winMan, dock });
+
+    expect(await map['claude-dock-press']({ slot: 2, v: 'abc' })).toEqual({ pressed: true });
+    expect(dock.resolveAt).toHaveBeenCalledWith(2, 'abc');
+    expect(dock.resolve).not.toHaveBeenCalled();
+    expect(winMan.focusTerminalWindow).toHaveBeenCalledWith(7, expect.anything());
+  });
+
+  it('неизвестная версия — 409 без подъёма окна', async () => {
+    const winMan = focusable();
+    const dock = { ...dockWith({ id: 'sess-1' }), resolveAt: vi.fn().mockReturnValue({ stale: true }) };
+    const map = makeMap({ winMan, dock });
+
+    expect(await map['claude-dock-press']({ slot: 2, v: 'old' })).toMatchObject({ httpStatus: 409 });
+    expect(winMan.focusTerminalWindow).not.toHaveBeenCalled();
+  });
+
   it('второе нажатие на ту же кнопку подряд отбрасывается ограничителем', async () => {
     // Палец, снятый неровно, даёт две-три посылки подряд — та же беда, ради
     // которой ограничитель стоит на claude-focus-slot.

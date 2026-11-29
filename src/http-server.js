@@ -56,11 +56,27 @@ function routeToCommand(url) {
  * картинка вообще не команда — у неё тело ответа, а не результат роутера.
  */
 const SLOT_IMAGE = /^\/claude-wt\/slot\/(\d+)\.svg$/;
+const SLOTS = /^\/claude-wt\/slots$/;
 const SLOT_PRESS = /^\/claude-wt\/slot\/(\d+)\/press$/;
 
+function cleanPath(url) {
+  return String(url ?? '').split('?')[0].replace(/\/+$/, '') || '/';
+}
+
+/** Версия из `?v=`; `undefined` — её нет. Пустая строка — версия, а не её отсутствие. */
+function pressVersion(url) {
+  const query = String(url ?? '').split('?').slice(1).join('?');
+  return new URLSearchParams(query).get('v') ?? undefined;
+}
+
+/** Совпал ли `If-None-Match` (список, возможно со слабыми `W/`) с версией. */
+function etagMatches(header, version) {
+  return String(header ?? '').split(',')
+    .some((tag) => tag.trim().replace(/^W\//, '') === `"${version}"`);
+}
+
 function slotNumber(url, re) {
-  const clean = String(url ?? '').split('?')[0].replace(/\/+$/, '') || '/';
-  const match = re.exec(clean);
+  const match = re.exec(cleanPath(url));
   return match ? Number(match[1]) : null;
 }
 
@@ -121,10 +137,26 @@ function startHttpServer({ router, port = 9722, log, dock = null }) {
       res.end(JSON.stringify({ error: 'Not found' }));
     };
 
-    // Картинка кнопки. Единственный GET на всём сервере: роутер команд по нему
-    // не открывается — путь, не совпавший с SLOT_IMAGE, падает ниже на прежнюю
-    // проверку метода и получает 405, как и раньше.
+    // Картинки кнопок — единственные GET на всём сервере: роутер команд по ним
+    // не открывается — путь, не совпавший со SLOTS и SLOT_IMAGE, падает ниже на
+    // прежнюю проверку метода и получает 405, как и раньше.
     if (req.method === 'GET') {
+      if (SLOTS.test(cleanPath(req.url))) {
+        if (!dock) {
+          notFound();
+          return;
+        }
+        const { version, slots } = dock.frame();
+        const headers = { ETag: `"${version}"`, 'Cache-Control': 'no-store' };
+        if (etagMatches(req.headers['if-none-match'], version)) {
+          res.writeHead(304, headers);
+          res.end();
+          return;
+        }
+        res.writeHead(200, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ version, count: dock.count, slots }));
+        return;
+      }
       const slot = slotNumber(req.url, SLOT_IMAGE);
       if (slot !== null) {
         const svg = inDockRange(slot) ? dock.svg(slot) : null;
@@ -158,7 +190,8 @@ function startHttpServer({ router, port = 9722, log, dock = null }) {
         notFound();
         return;
       }
-      const result = await router.dispatch('claude-dock-press', { slot: pressSlot });
+      const v = pressVersion(req.url);
+      const result = await router.dispatch('claude-dock-press', v === undefined ? { slot: pressSlot } : { slot: pressSlot, v });
       replyResult(res, log, req.url, result);
       return;
     }

@@ -78,7 +78,11 @@ function buildCommandMap({
       withRefresh(async (payload) => {
         const raw = slotFromPayload(payload);
         const slot = Number(raw);
-        const found = dock?.resolve(slot) ?? null;
+        // Версию шлёт только плагин claude-wt (`?v=`): слот резолвится по
+        // снимку, который у него нарисован. Старый профиль и MQTT версии не
+        // знают и ходят по последнему снимку.
+        const version = payload?.v;
+        const found = (version === undefined ? dock?.resolve(slot) : dock?.resolveAt(slot, version)) ?? null;
         // Два разных события, оба отвечают наружу одним и тем же
         // `{ empty: true }` (форма ответа — интерфейс задачи 4, менять её в
         // обход плана нельзя), но в логе им расходиться нужно: `null` — номер
@@ -90,6 +94,10 @@ function buildCommandMap({
         if (!found) {
           log(`streamdock: слот ${JSON.stringify(raw)} вне диапазона доски`, 'warn');
           return { empty: true };
+        }
+        if (found.stale) {
+          log(`streamdock: слот ${slot} — неизвестная версия ${JSON.stringify(version)}, окно не поднято`, 'warn');
+          return { httpStatus: 409, error: 'unknown version' };
         }
         if (found.empty) {
           log(`streamdock: слот ${slot} пуст`, 'warn');
