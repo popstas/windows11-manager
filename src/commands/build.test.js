@@ -1,5 +1,8 @@
+import { createDock } from '../claude-wt/dock/slots.js';
+import { startHttpServer } from '../http-server.js';
 import { describe, it, expect, vi } from 'vitest';
 import { buildCommandMap } from './build.js';
+import { createRouter } from './router.js';
 import { DROPPED } from './press-throttle.js';
 
 function winManStub() {
@@ -215,6 +218,51 @@ describe('buildCommandMap', () => {
       expect(slotOff).toHaveBeenCalledWith('3');
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('доска целиком: настоящие снимок, карта команд и http', () => {
+  it('нажатие по версии поднимает нарисованное окно, вытесненная — 409', async () => {
+    const winMan = winManStub();
+    const make = (id, windowId, lastActivity) => ({
+      id, windowId, lastActivity, title: id, cwd: '/tmp/p', open: true, agentState: 'active',
+    });
+    let sessions = [make('sess-a', 7, 200), make('sess-b', 8, 100)];
+    winMan.claudeWtSessions.mockImplementation(() => ({ ok: true, sessions }));
+    winMan.getWindowById.mockImplementation((id) => ({ id }));
+    winMan.focusTerminalWindow = vi.fn().mockResolvedValue(true);
+    // interval: 0 — новый снимок на каждый запрос, без подмены часов.
+    const dock = createDock({
+      winMan, config: { streamdock: { enabled: true, slots: 2, interval: 0 } }, log: () => {},
+    });
+    const router = createRouter(makeMap({ winMan, dock }));
+    const server = startHttpServer({ router, port: 0, log: () => {}, dock });
+    await new Promise((resolve) => server.once('listening', resolve));
+    const base = `http://127.0.0.1:${server.address().port}/claude-wt`;
+    const getSlots = async () => (await fetch(`${base}/slots`)).json();
+    const press = (slot, v) => fetch(`${base}/slot/${slot}/press?v=${v}`, { method: 'POST' });
+
+    try {
+      const drawn = await getSlots();
+      expect(drawn.slots[0].svg).toContain('sess-a');
+      expect((await fetch(`${base}/slots`, { headers: { 'If-None-Match': `"${drawn.version}"` } })).status).toBe(304);
+
+      sessions = [make('sess-a', 7, 200), make('sess-b', 8, 300)];
+      expect((await getSlots()).slots[0].svg).toContain('sess-b');
+
+      expect((await press(1, drawn.version)).status).toBe(200);
+      expect(winMan.focusTerminalWindow.mock.calls.map(([id]) => id)).toEqual([7]);
+
+      for (const title of ['x', 'y']) {
+        sessions = [{ ...sessions[0], title }, sessions[1]];
+        await getSlots();
+      }
+      // Другой слот, чтобы ответил снимок, а не ограничитель частоты.
+      expect((await press(2, drawn.version)).status).toBe(409);
+      expect(winMan.focusTerminalWindow).toHaveBeenCalledTimes(1);
+    } finally {
+      server.close();
     }
   });
 });
