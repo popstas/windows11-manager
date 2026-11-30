@@ -19,6 +19,8 @@
  * - запрос не несёт текста: он собирается здесь из проверенных `n` и буквы;
  * - решения принимаются по снимку, сделанному при приёме нажатия. Общее
  *   состояние во время ожиданий меняет опрос (`frame`);
+ * - Enter сразу после ответов ждёт, пока все они появятся в поле ввода, и без
+ *   них не уходит;
  * - последняя проверка срока и активного окна и `send` идут подряд, без `await`;
  * - неясная отправка не повторяется.
  *
@@ -44,6 +46,13 @@ const PAUSE_MS = { option: 100, enter: 500, rollback: 1000 };
 // Срок от приёма нажатия до отправки: wezterm может зависнуть на секунды, и
 // нажатия из очереди сработали бы, когда человек о них уже забыл.
 const MAX_AGE_MS = 3000;
+
+// `send-text` завершается раньше, чем терминал обработает текст. Поэтому Enter,
+// принятый до `SERIES_MS` после последнего ответа, ждёт ответы в поле: не дольше
+// `WAIT_MS`, перечитывая экран через `WAIT_STEP_MS`.
+const SERIES_MS = 500;
+const WAIT_MS = 500;
+const WAIT_STEP_MS = 50;
 
 const MAX_SESSIONS = 100;
 
@@ -84,19 +93,24 @@ const sameAnswer = (a, b) => a.hwnd === b.hwnd && a.sessionId === b.sessionId &&
 
 const isSame = (a, b) => Boolean(a && b) && a.kind === b.kind && a.text === b.text;
 
+/** Поле заканчивается этим текстом? Пробелы не считаются: длинный ввод переносится на новую строку. */
+const endsWithText = (box, text) => squash(box).endsWith(squash(text));
+
 /** Дошёл ли текст, судя по полю ввода после неясной отправки. */
 function arrived(box, action) {
   if (box === null) return false;
-  return action.kind === 'enter' ? box === '' : squash(box).endsWith(squash(action.text));
+  return action.kind === 'enter' ? box === '' : endsWithText(box, action.text);
 }
 
 function createAnswers({
   winMan, wezterm, log, now = Date.now, randomId = randomUUID, watchLoop = startLoopWatch,
-  defer = setImmediate,
+  defer = setImmediate, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   // sessionId → { choicesId, step }; дольше всех не активная — первая.
   const memory = new Map();
   const queue = createPressQueue({ run, onFail: rollback, defer });
+  // Ответы, напечатанные подряд, пока очередь не опустела: { sessionId, choicesId, text, at }.
+  let series = null;
   let current = null;
   let pausedUntil = -Infinity;
   let lastError = '';
@@ -189,21 +203,49 @@ function createAnswers({
     return { pid, title: found.title, marks: found.choices.marks };
   }
 
-  function checkScreen(raw, marks, action) {
+  /**
+   * Проверить экран. Возвращает `false`, если в поле ещё нет всех ответов
+   * (`awaited`) и их надо подождать. Тогда и пустое поле — не отказ.
+   */
+  function checkScreen(raw, marks, action, awaited) {
     const box = inputBox(raw);
     refuseIf(box === null, 'на экране нет поля ввода');
-    refuseIf(action.kind === 'enter' && box === '', 'поле ввода пустое');
+    refuseIf(action.kind === 'enter' && awaited === null && box === '', 'поле ввода пустое');
     refuseIf(!hasMark(raw, marks), 'на экране не видно этого ответа');
+    return awaited === null || endsWithText(box, awaited);
+  }
+
+  const inSeries = ({ sessionId, choicesId }) => (
+    series?.sessionId === sessionId && series.choicesId === choicesId);
+
+  /**
+   * Ответы, без которых это нажатие отправлять нельзя, или `null`. Они есть
+   * только у Enter, нажатого вместе с ответами или сразу после них. Позже
+   * человек мог поправить поле, и сверять его уже не с чем.
+   */
+  function awaitedText(target) {
+    if (target.action.kind !== 'enter' || !inSeries(target)) return null;
+    // Одного времени мало: если часы перевели назад, Enter из очереди выглядит
+    // принятым намного позже ответов.
+    return !target.first || target.acceptedAt - series.at < SERIES_MS ? series.text : null;
   }
 
   /**
-   * Текст ушёл. Сдвигается только ответ, на который нажимали: опрос во время
-   * печати мог уже увидеть новый, и он начинается с первого вопроса.
+   * Текст ушёл. Шаг сдвигается только у ответа, на который нажимали: опрос во
+   * время печати мог уже увидеть новый, и он начинается с первого вопроса.
+   *
+   * Серия запоминает, когда отправка подтвердилась, а не когда началась: до
+   * этого момента текста в поле могло не быть.
    */
-  function advance({ sessionId, choicesId, step }) {
+  function advance(target) {
+    const { sessionId, choicesId, step, action, first } = target;
     const known = memory.get(sessionId);
     if (!known || (known.choicesId === choicesId && known.step === step)) {
       memory.set(sessionId, { choicesId, step: step + 1 });
+    }
+    if (action.kind === 'option') {
+      const before = !first && inSeries(target) ? series.text : '';
+      series = { sessionId, choicesId, text: before + action.text, at: now() };
     }
   }
 
@@ -247,12 +289,30 @@ function createAnswers({
       const picked = pickPane(list.out, [checked.title]);
       refuseIf(picked.error, 'в окне не та панель или их несколько', picked.error);
       pane = picked.pane;
-      const screen = await timed('get-text', () => wezterm.getText(pid, pane));
-      refuseIf(!screen.ok, 'экран не прочитан', screen.reason);
-      checkScreen(screen.out, checked.marks, action);
+      const readScreen = () => wezterm.getText(pid, pane);
+      const awaited = awaitedText(target);
+      const isReady = (screen) => {
+        refuseIf(!screen.ok, 'экран не прочитан', screen.reason);
+        return checkScreen(screen.out, checked.marks, action, awaited);
+      };
+      const screen = await timed('get-text', readScreen);
+      const readAt = now();
+      if (!isReady(screen)) {
+        try {
+          do {
+            refuseIf(now() - readAt >= WAIT_MS, 'в поле ввода не все ответы');
+            await sleep(WAIT_STEP_MS);
+          } while (!isReady(await readScreen()));
+        } finally {
+          took('wait', readAt);
+        }
+        // За время ожидания мог прийти новый ответ, а агент — начать работу.
+        check();
+      }
       note('отправляю');
       // Пока читался экран, мог выйти срок, а активным стать другое окно. Между
-      // этими проверками и отправкой не должно быть ни одного `await`.
+      // этими проверками и отправкой не должно быть ни одного `await`. После
+      // ожидания это же верно, начиная с повторного `check`.
       refuseIf(now() - acceptedAt > MAX_AGE_MS, 'нажатие ждало слишком долго');
       refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
       sending = timed('send', () => wezterm.send(pid, pane, action.text, { paste: action.paste }));
