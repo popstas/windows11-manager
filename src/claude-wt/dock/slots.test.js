@@ -1,6 +1,9 @@
 // src/claude-wt/dock/slots.test.js
 import { describe, it, expect, vi } from 'vitest';
 import { createDock } from './slots.js';
+import { buildSessionList } from '../view-helpers.js';
+import { normalizeProgress } from '../progress-helpers.js';
+import { slotStatus } from '../ha/session-slots.js';
 
 const session = (over = {}) => ({
   id: 'aaa',
@@ -166,6 +169,41 @@ describe('createDock', () => {
     expect(dimmedIds).not.toHaveBeenCalled();
     expect(ids(true)).toEqual(['bright', '', '']);
     expect(ids(undefined)).toEqual(['bright', '', '']);
+  });
+
+  describe('тихий конец хода — как на панели задач', () => {
+    // Через настоящий список сессий, а не через готовые поля: доска и панель
+    // задач разошлись как раз из-за того, что полей тихого хода в нём не было.
+    const FOCUSED = 1000;
+    const listed = (agent, slot = {}) => buildSessionList({
+      slots: { aaa: { titles: ['alpha'], cwd: '/x/alpha', focusedAt: FOCUSED, ...slot } },
+      openMap: new Map([['aaa', 1]]),
+      mons: [],
+      progress: { aaa: normalizeProgress({ state: 'review', event: 'stop', ...agent }) },
+    });
+    const boardStatus = (sessions) => createDock({ winMan: fakeWinMan(sessions), config: CONFIG, log: () => {} })
+      .slots()[0].status;
+    // Ход от человека окончен и просмотрен, после него закончился тихий ход.
+    const quiet = { updated: FOCUSED + 88, quiet: true, loudAt: FOCUSED - 7 };
+
+    it('итог для человека просмотрен — сессия прочитана', () => {
+      expect(boardStatus(listed(quiet))).toBe('idle');
+      expect(boardStatus(listed({ ...quiet, state: 'idle', event: 'attention' }))).toBe('idle');
+    });
+
+    it('обычный ход, непросмотренный итог и «непросмотрено» тихим ходом не гасятся', () => {
+      expect(boardStatus(listed({ ...quiet, quiet: false }))).toBe('review');
+      expect(boardStatus(listed({ ...quiet, loudAt: FOCUSED + 5 }))).toBe('review');
+      expect(boardStatus(listed(quiet, { unreadAt: FOCUSED + 10 }))).toBe('review');
+      expect(boardStatus(listed({ ...quiet, state: 'question', event: 'attention' }))).toBe('question');
+    });
+
+    it('панель openHASP и Home Assistant показывают сессию как раньше', () => {
+      const sessions = listed(quiet);
+      boardStatus(sessions);
+      expect(sessions[0].agentSeen).toBe(false);
+      expect(slotStatus(sessions[0])).toBe('review');
+    });
   });
 
   it('номер вне диапазона — null у обеих дорог', () => {

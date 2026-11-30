@@ -124,6 +124,25 @@ describe('buildSessionList', () => {
   });
 });
 
+describe('признаки тихого хода в списке сессий', () => {
+  const flags = (slot, progress) => {
+    const [r] = buildSessionList({
+      slots: { a: { titles: ['x'], ...slot } }, openMap: new Map(), mons: [], progress: { a: progress },
+    });
+    return [r.agentQuiet, r.agentUnread, r.agentLoudUnseen];
+  };
+
+  it('те же, что у кнопки на панели задач: quiet, «непросмотрено» и непросмотренный итог', () => {
+    expect(flags({ focusedAt: 100 }, { state: 'review', updated: 200, quiet: true, loudAt: 90 })).toEqual([true, false, false]);
+    expect(flags({ focusedAt: 100, unreadAt: 150 }, { state: 'review', updated: 200, quiet: true, loudAt: 110 }))
+      .toEqual([true, true, true]);
+  });
+
+  it('без записи агента и без отметок — всё false', () => {
+    expect(flags({}, undefined)).toEqual([false, false, false]);
+  });
+});
+
 describe('background agents in the session list', () => {
   const slots = { parent: { titles: ['shared'], cwd: '/p', bounds: null, lastSeen: 10 } };
   const agents = { parent: [{ id: 'child', title: 'shared', live: true }] };

@@ -1,5 +1,5 @@
 /** Pure helpers for the session picker view. No external I/O. */
-import { lastActivityAt, seenSinceUpdate, sessionDescription } from './progress-helpers.js';
+import { lastActivityAt, quietFlags, seenSinceUpdate, sessionDescription } from './progress-helpers.js';
 
 /**
  * Monitor number for a window, taken from its centre point.
@@ -124,6 +124,9 @@ function buildSessionList({ slots, openMap, mons, progress = {}, meta = {}, agen
       // состояние, — то есть человек это состояние видел. Сравнение считается
       // здесь: обе метки известны только тут, а пикеру нужен готовый ответ.
       agentSeen: seenSinceUpdate(slot, agent),
+      // Тихий ход отдельно от agentSeen: тот читает и панель openHASP, а
+      // учитывает тихий ход пока только доска (dock/slots.js).
+      ...quietFlags(slot, agent),
     };
   });
 }
