@@ -13,8 +13,17 @@ vi.mock('./fancyzones.js', () => ({ fancyZonesToPos: vi.fn() }));
 vi.mock('./config.js', () => ({ getConfig: () => ({}) }));
 
 const { arrangeClaudeWindows } = await import('./claude-layout.js');
+const { claudeWtSessions } = await import('./claude-wt/view.js');
+const { getPrimaryMonitor } = await import('./monitors.js');
 
 describe('arrangeClaudeWindows', () => {
+  it('список сессий запрашивается разово: полный не должен завести опрос сотен файлов', async () => {
+    getPrimaryMonitor.mockReturnValue({ getWorkArea: () => ({ x: 0, y: 0, width: 800, height: 600 }) });
+    claudeWtSessions.mockReturnValue({ ok: false, reason: 'хватит' });
+    await arrangeClaudeWindows({ mode: 'tile', ids: [], log: vi.fn() });
+    expect(claudeWtSessions).toHaveBeenCalledWith(expect.objectContaining({ brief: false, oneOff: true }));
+  });
+
   // Группа идёт своей дорогой, мимо tileZones и рабочей области.
   it('mode group отдаёт группы и selected в arrangeGroup', async () => {
     const log = vi.fn();

@@ -33,7 +33,10 @@ function setup() {
     panes: undefined,
     send: () => ({ ok: true }),
     on: {}, // list | getText | send: что случится, пока команда работает
+    loop: 0, // самая долгая задержка цикла событий
   };
+  const watchLoop = vi.fn(() => ({ maxMs: () => world.loop, stop: stopLoop }));
+  const stopLoop = vi.fn();
   const calls = [];
   const logs = [];
   let id = 0;
@@ -64,7 +67,7 @@ function setup() {
   };
   const answers = createAnswers({
     winMan, wezterm, log: (msg, level = 'info') => logs.push(`${level}: ${msg}`),
-    now: () => world.time, randomId: () => `v${++id}`,
+    now: () => world.time, randomId: () => `v${++id}`, watchLoop,
   });
   const sends = () => calls.filter(([name]) => name === 'send');
   /** Нажать по текущей версии, выждав паузу после прошлого шага. */
@@ -72,7 +75,7 @@ function setup() {
     world.time += 500;
     return answers.press(key, answers.frame().version);
   };
-  return { world, winMan, wezterm, calls, logs, answers, sends, pressNow };
+  return { world, winMan, wezterm, calls, logs, answers, sends, pressNow, watchLoop, stopLoop };
 }
 
 /** Надписи клавиш; у пустой — ''. */
@@ -678,6 +681,39 @@ describe('press: журнал', () => {
       expect(logs[1]).toContain(part);
     }
     expect(JSON.stringify(body)).not.toContain('sess-');
+  });
+
+  it('время проверки сессии и задержка цикла — в каждой строке, остальные поля прежние', async () => {
+    const { answers, world, logs, winMan } = setup();
+    const choicesOf = winMan.claudeWtWindowChoices.getMockImplementation();
+    winMan.claudeWtWindowChoices.mockImplementation((win, opts) => {
+      if (opts?.fresh) world.time += 15;
+      return choicesOf(win, opts);
+    });
+    world.on.list = () => { world.time += 40; world.loop = 25; };
+    world.on.send = () => { world.loop = 120; };
+    await answers.press(1, answers.frame().version);
+    expect(logs[0]).toMatch(/: отправляю \(check 15 мс, list 40 мс, get-text 0 мс, loop 25 мс\)$/);
+    expect(logs[1]).toMatch(/: отправлено \(check 15 мс, list 40 мс, get-text 0 мс, send 0 мс, loop 120 мс\)$/);
+  });
+
+  it('при отказе проверки её время тоже видно', async () => {
+    const { answers, world, logs } = setup();
+    const { version } = answers.frame();
+    world.active = 20;
+    await answers.press(1, version);
+    expect(logs[0]).toMatch(/отказ — активно другое окно \(check 0 мс, loop 0 мс\)$/);
+  });
+
+  it('за циклом следят только во время принятого нажатия', async () => {
+    const { answers, world, watchLoop, stopLoop } = setup();
+    const { version } = answers.frame();
+    await answers.press(1, 'старая');
+    expect(watchLoop).not.toHaveBeenCalled();
+    world.on.list = () => expect(stopLoop).not.toHaveBeenCalled();
+    await answers.press(1, version);
+    expect(watchLoop).toHaveBeenCalledOnce();
+    expect(stopLoop).toHaveBeenCalledOnce();
   });
 
   it('Enter в журнале — словом', async () => {

@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import { getWindows } from '../windows.js';
 import { getMons } from '../monitors.js';
 import { readState } from './state.js';
@@ -12,6 +11,7 @@ import { quietFlags, seenSinceUpdate } from './progress-helpers.js';
 import { loadMeta } from './meta.js';
 import { listSnapshots } from './snapshotter.js';
 import { noTiming } from './timing.js';
+import { listDir } from './net-reads.js';
 
 /**
  * Session id -> hwnd for every claude terminal on screen right now.
@@ -53,8 +53,11 @@ function openSessionMap(sessionIndex, state) {
  * участвует вовсе, а `progress` — только тай-брейком при равном `focusedAt`,
  * где `lastActivityAt()` и так падает на `slot.lastSeen`. Пикеру список нужен
  * целиком — ему полтора лишних поля и есть весь смысл списка.
+ *
+ * `oneOff` — вызов по команде, а не по таймеру: полный список не должен
+ * завести в службе опрос сотен закрытых сессий (`loadProgress`).
  */
-function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false } = {}) {
+function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, oneOff = false } = {}) {
   const cfg = getClaudeWtConfig();
   if (!cfg.enabled) return { ok: false, reason: 'claudeWt.enabled is false in config' };
   if (!cfg.statePath) return { ok: false, reason: 'claudeWt.statePath is not set in config' };
@@ -78,10 +81,10 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false } =
   const openIds = openOnly ? new Set(openMap.keys()) : null;
   const ids = agentIds({ slotIds, agents, openIds });
   mark('sessions:agents');
-  const progress = brief ? {} : loadProgress(cfg.progressDir, ids);
+  const progress = brief ? {} : loadProgress(cfg.progressDir, ids, Date.now(), { oneOff });
   mark('sessions:progress');
   const metaIds = openIds ? slotIds.filter(id => openIds.has(id)) : slotIds;
-  const meta = brief ? {} : loadMeta(cfg.progressDir, metaIds);
+  const meta = brief ? {} : loadMeta(cfg.progressDir, metaIds, Date.now(), { oneOff });
   mark('sessions:meta');
   const list = buildSessionList({
     slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells,
@@ -190,7 +193,7 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
 function claudeWtHeadIds(dir) {
   if (!dir) return new Set();
   try {
-    return new Set(fs.readdirSync(dir)
+    return new Set(listDir(dir)
       .filter(name => name.endsWith('.json') && !name.startsWith('.'))
       .map(name => name.slice(0, -'.json'.length)));
   } catch {

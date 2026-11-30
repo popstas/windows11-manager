@@ -191,7 +191,7 @@ function layoutWorkArea(rects, log) {
 function pickWindows(ids, log, mark = () => 0) {
   let res;
   try {
-    res = claudeWtSessions({ mark, brief: ids.length > 0 });
+    res = claudeWtSessions({ mark, brief: ids.length > 0, oneOff: true });
   } catch (e) {
     return { error: e.message };
   }

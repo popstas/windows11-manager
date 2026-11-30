@@ -1,4 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { startNetReads } from '../claude-wt/net-reads.js';
 import {
   startDaemonWatchdog, daemonStatusFromFile, createRemedy, SILENCE_MS, GRACE_MS, PID_TRUST_MS,
 } from './daemon-watchdog.js';
@@ -339,5 +341,86 @@ describe('startDaemonWatchdog', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('сторож при фоновых чтениях', () => {
+  // По этому файлу сторож снимает процесс, поэтому каждая проверка читает его
+  // заново: по прежнему содержимому из памяти живой демон выглядел бы молчащим.
+  let net;
+  let readFile;
+  let readSync;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    net = startNetReads({ log: () => {} });
+    readSync = vi.spyOn(fs, 'readFileSync');
+    readFile = vi.spyOn(fs.promises, 'readFile');
+  });
+  afterEach(() => {
+    net.stop();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+  const step = async (s, ms = CHECK_INTERVAL_MS) => {
+    s.advance(ms);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+
+  it('читает фоном и заново на каждую проверку, молчащего демона снимает', async () => {
+    const s = setup({ file: 'не должно читаться' });
+    const file = fileOf({ pid: 4242, generatedMs: s.nowMs() });
+    readFile.mockImplementation(async () => file);
+    await step(s);
+    expect(readFile).toHaveBeenCalledWith(expect.stringMatching(/windows\.json$/), 'utf8');
+    expect(s.logs).toEqual([]);
+    for (let i = 0; i < 3; i += 1) await step(s);
+    expect(readFile).toHaveBeenCalledTimes(4);
+    expect(s.kill).toHaveBeenCalledWith(4242);
+    expect(readSync).not.toHaveBeenCalled();
+    s.watchdog.stop();
+  });
+
+  it('чтение висит — нет ни второго чтения, ни решения, а запоздалый ответ отброшен', async () => {
+    const s = setup();
+    const old = fileOf({ pid: 4242, generatedMs: s.nowMs() });
+    let finish;
+    readFile.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(old); }));
+    for (let i = 0; i < 5; i += 1) await step(s);
+    expect(readFile).toHaveBeenCalledTimes(1);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.kill).not.toHaveBeenCalled();
+    expect(s.notes).toEqual([]);
+
+    readFile.mockImplementation(async () => fileOf({ pid: 4242, generatedMs: s.nowMs() }));
+    await step(s);
+    expect(readFile).toHaveBeenCalledTimes(2);
+    expect(s.logs).toEqual([]);
+    s.watchdog.stop();
+  });
+
+  it('файла нет — молчание, другая ошибка — строка в лог, как и без фона', async () => {
+    const s = setup();
+    readFile.mockRejectedValue(Object.assign(new Error('сеть отвалилась'), { code: 'EIO' }));
+    await step(s);
+    expect(s.logs).toEqual(['error: claude-wt: сторож не смог проверить демона: сеть отвалилась']);
+    readFile.mockRejectedValue(Object.assign(new Error('нет'), { code: 'ENOENT' }));
+    await step(s, SILENCE_MS + GRACE_MS);
+    expect(s.logs.some((l) => l.includes('нездоров'))).toBe(true);
+    expect(s.kill).not.toHaveBeenCalled();
+    s.watchdog.stop();
+  });
+
+  it('после stop() законченное чтение ничего не решает', async () => {
+    const s = setup();
+    const old = fileOf({ pid: 4242, generatedMs: s.nowMs() - SILENCE_MS * 3 });
+    let finish;
+    readFile.mockImplementation(() => new Promise((resolve) => { finish = () => resolve(old); }));
+    await step(s, SILENCE_MS + GRACE_MS);
+    s.watchdog.stop();
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.logs).toEqual([]);
+    expect(s.kill).not.toHaveBeenCalled();
   });
 });

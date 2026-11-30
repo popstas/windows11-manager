@@ -8,8 +8,10 @@
  * Жив ли head, не проверяется: запись о ребёнке остаётся и после него.
  *
  * Каталог сетевой, в нём сотни файлов, а снимок слотов строится раз в 3 с,
- * поэтому список файлов читается не чаще раза в CHILD_IDS_REFRESH_MS. Реестр
- * местный и маленький, он читается каждый раз.
+ * поэтому список берётся не чаще раза в CHILD_IDS_REFRESH_MS. В службе это
+ * запрос к памяти, а сам каталог фон читает раз в 5 с (`net-reads.js`), так что
+ * запись может дойти до доски ещё на столько позже. Реестр местный и маленький,
+ * он читается каждый раз.
  *
  * Сбой чтения не мешает строить слоты: вместо каталога остаётся последний
  * прочитанный список, вместо реестра — пусто. Каждая ошибка — в лог один раз.
@@ -18,14 +20,14 @@
  * отдаёт пустой список, и дети вышли бы на доску. ENOENT — тоже сбой: так может
  * выглядеть отвалившийся сетевой диск.
  */
-import fs from 'fs';
 import { childSessionIds, childrenDirFor } from './bell-children-helpers.js';
 import { readChildren } from './child-registry.js';
+import { listDir } from './net-reads.js';
 
 const CHILD_IDS_REFRESH_MS = 15_000;
 
 function createChildIds({
-  winMan, log, readDir = fs.readdirSync, readRegistry = readChildren, now = Date.now,
+  winMan, log, readDir = listDir, readRegistry = readChildren, now = Date.now,
 }) {
   let dirIds = new Set();
   let readAt = -Infinity;
