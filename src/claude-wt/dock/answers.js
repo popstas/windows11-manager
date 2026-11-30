@@ -326,6 +326,29 @@ function createAnswers({
   }
 
   /**
+   * Кадр для ответа на нажатие по `version`, принятое или нет. Версия в ответе
+   * другая — человек увидит новый кадр, и начинается пауза. Иначе двойное
+   * нажатие по отставшему кадру нажало бы Enter, который показал сам отказ.
+   * Версия прежняя — пауза не меняется: раннее нажатие её не продлевает.
+   *
+   * Отсчёт — от готового кадра: он читает `V:`, тот может подвиснуть, и пауза
+   * кончилась бы раньше, чем человек увидит новый шаг. Кадра нет — неизвестно,
+   * что покажет следующий, возможно Enter, поэтому пауза самая долгая.
+   * Уже идущую паузу новая не укорачивает.
+   */
+  function pressFrame(version) {
+    let pause = PAUSE_MS.rollback;
+    try {
+      const shown = frame();
+      if (shown.version === version) pause = 0;
+      else if (!current.view.failed) pause = PAUSE_MS[current.view.actions[0]?.kind ?? 'enter'];
+      return shown;
+    } finally {
+      if (pause > 0) pausedUntil = Math.max(pausedUntil, now() + pause);
+    }
+  }
+
+  /**
    * Нажатие. Приём, смена версии и новый кадр — синхронно; печать начнётся,
    * когда ответ уже уйдёт.
    *
@@ -337,24 +360,13 @@ function createAnswers({
     const action = KEYS.includes(key) ? current?.view.actions[key - 1] : undefined;
     const last = queue.last();
     if (!action || version !== current.version || now() < pausedUntil || !isStepCurrent(current.view, last)) {
-      return { status: 409, body: frame() };
+      return { status: 409, body: pressFrame(version) };
     }
     const { hwnd, sessionId, choicesId, step } = current.view;
     const target = { hwnd, sessionId, choicesId, step, key, action, acceptedAt: now(), first: !last };
     current = { ...current, version: randomId() };
     queue.add(version, target);
-
-    // Отсчёт — от готового кадра: он читает `V:`, тот может подвиснуть, и пауза
-    // кончилась бы раньше, чем человек увидит новый шаг. Кадра нет — неизвестно,
-    // что покажет следующий, возможно Enter, поэтому пауза самая долгая.
-    let pause = PAUSE_MS.rollback;
-    try {
-      const shown = frame();
-      if (!current.view.failed) pause = PAUSE_MS[current.view.actions[0]?.kind ?? 'enter'];
-      return { status: 200, body: { ...shown, queued: true } };
-    } finally {
-      pausedUntil = now() + pause;
-    }
+    return { status: 200, body: { ...pressFrame(version), queued: true } };
   }
 
   /** Результат нажатия по версии, с которой оно пришло. Ждёт конца печати. */

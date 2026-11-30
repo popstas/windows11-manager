@@ -625,8 +625,29 @@ describe('press: кадр отстал от подтверждённого ша�
     const ctx = setup();
     const { version } = await staleFrame(ctx);
     const { body } = await ctx.answers.press(1, version);
+    ctx.world.time += 100;
     expect((await ctx.pressDone(1, body.version)).outcome).toEqual(SENT);
     expect(ctx.sends().at(-1)).toEqual(['send', 43, 0, '2a ', { paste: true }]);
+  });
+
+  it('отказ показал Enter — двойное нажатие его не нажмёт: 499 мс — 409, 500 мс — 200', async () => {
+    const ctx = setup();
+    const { answers, world, sends, settle, pressDone } = ctx;
+    world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
+    const stale = await staleFrame(ctx);
+    world.box = '1a';
+    const { status, body } = await answers.press(1, stale.version);
+    expect(status).toBe(409);
+    expect(labels(body)[0]).toBe('Enter');
+    world.time += 499;
+    expect((await answers.press(1, body.version)).status).toBe(409);
+    await settle();
+    expect(sends()).toEqual([['send', 42, 0, '1a ', { paste: true }]]);
+    world.time += 1;
+    const { accepted, outcome } = await pressDone(1, body.version);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(SENT);
+    expect(sends().at(-1)).toEqual(['send', 43, 0, '\r', { paste: false }]);
   });
 
   it('очередь не пуста, кадр остался на шаге принятого нажатия — 409', async () => {
@@ -1164,6 +1185,104 @@ describe('press: паузы', () => {
     await expectPause(ctx, shown, ms);
   });
 
+  it('409 по устаревшей версии после смены окна показал Enter — 500 мс', async () => {
+    const ctx = setup();
+    const { answers, world, pressNow } = ctx;
+    world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    world.box = '1a';
+    world.time += 1000;
+    world.active = 20;
+    const old = answers.frame();
+    world.active = 10;
+    answers.frame();
+    const { status, body } = await answers.press(1, old.version);
+    expect(status).toBe(409);
+    expect(labels(body)[0]).toBe('Enter');
+    await expectPause(ctx, body.version, 500);
+  });
+
+  it.each([
+    ['вопрос', 100, () => {}, ['1a', '1b', '', '']],
+    ['пустые клавиши', 500, ({ winMan }) => {
+      winMan.claudeWtWindowChoices.mockImplementationOnce(() => null);
+    }, BLANK],
+    ['чтение сорвалось', 1000, ({ winMan }) => {
+      winMan.claudeWtWindowChoices.mockImplementationOnce(() => { throw new Error('сбой чтения'); });
+    }, BLANK],
+  ])('409 с новой версией, %s: %i мс', async (_name, ms, change, shown) => {
+    const ctx = setup();
+    change(ctx);
+    const { status, body } = await ctx.answers.press(1, 'старая');
+    expect(status).toBe(409);
+    expect(labels(body)).toEqual(shown);
+    await expectPause(ctx, ctx.answers.frame().version, ms);
+  });
+
+  it('frame бросил исключение при 409 — самая долгая пауза', async () => {
+    const ctx = setup();
+    ctx.randomId.mockImplementationOnce(() => { throw new Error('сбой кадра'); });
+    await expect(ctx.answers.press(1, 'старая')).rejects.toThrow('сбой кадра');
+    await expectPause(ctx, ctx.answers.frame().version, 1000);
+  });
+
+  it('пауза после 409 считается от готового кадра', async () => {
+    const ctx = setup();
+    const restore = slowFrame(ctx);
+    const { status, body } = await ctx.answers.press(1, 'старая');
+    restore();
+    expect(status).toBe(409);
+    await expectPause(ctx, body.version, 100);
+  });
+
+  it('раннее нажатие по текущей версии паузу не продлевает', async () => {
+    const { answers, world, pressDone } = setup();
+    world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
+    const { frame } = await pressDone(1);
+    world.box = '1a';
+    for (const ms of [200, 200, 99]) {
+      world.time += ms;
+      const { status, body } = await answers.press(1, frame.version);
+      expect(status).toBe(409);
+      expect(body.version).toBe(frame.version);
+    }
+    world.time += 1;
+    expect((await pressDone(1, frame.version)).outcome).toEqual(SENT);
+  });
+
+  it('409 во время паузы отката её не укорачивает', async () => {
+    const ctx = setup();
+    const { answers, world, pressDone } = ctx;
+    const { version } = answers.frame();
+    world.raw = NO_MARK;
+    const { outcome, frame } = await pressDone(1, version);
+    expect(outcome).toEqual(REFUSED);
+    world.raw = undefined;
+    // Версия старая, показан вопрос: сам по себе такой 409 даёт лишь 100 мс.
+    world.time += 100;
+    expect((await answers.press(1, version)).status).toBe(409);
+    await expectPause(ctx, frame.version, 900);
+  });
+
+  it('обычный опрос и 409 с прежней версией паузу не начинают', async () => {
+    const { answers, world, finish } = setup();
+    const { version } = answers.frame();
+    expect((await answers.press(1, version)).status).toBe(200);
+    world.time += 1000;
+    world.active = 20;
+    const other = answers.frame();
+    // Очередь занята другим окном, кадр в ответе прежний.
+    const busy = await answers.press(1, other.version);
+    expect(busy.status).toBe(409);
+    expect(busy.body.version).toBe(other.version);
+    // Вернулись: опрос показал новый кадр, и его можно нажать сразу.
+    world.active = 10;
+    const back = answers.frame();
+    expect(back.version).not.toBe(other.version);
+    expect((await answers.press(1, back.version)).status).toBe(200);
+    expect(await finish([version, back.version])).toEqual([SENT, SENT]);
+  });
+
   it('клавиши пустые, потому что чтение ничего не вернуло, — пауза как перед Enter', async () => {
     const ctx = setup();
     const { answers, world, winMan, flush, outcomeOf } = ctx;
@@ -1318,6 +1437,7 @@ describe('press: журнал', () => {
     await answers.press(1, 'старая');
     await settle();
     expect(watchLoop).not.toHaveBeenCalled();
+    world.time += 100; // отказ показал вопрос
     let stopsAtList;
     world.on.list = () => { stopsAtList = stopLoop.mock.calls.length; };
     await answers.press(1, version);
