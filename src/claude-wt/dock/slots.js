@@ -11,12 +11,21 @@
  * — слушатель поднимается без mqtt, `focus` локальный, — и, взяв чужой снимок,
  * мы гасили бы кнопки ровно тогда, когда всё нужное для их работы живо.
  */
+import { createHash } from 'node:crypto';
 import { buildSlots, sessionIdForSlot } from '../ha/session-slots.js';
 import { labelSessions, normalizeSort } from '../ha/session-groups.js';
 import { slotSvg } from './render.js';
 
 const DEFAULT_SLOTS = 5;
-const DEFAULT_INTERVAL_SEC = 10;
+const DEFAULT_INTERVAL_SEC = 3;
+
+// Сколько отданных снимков помнить для нажатий по версии. Плагин рисует
+// последний полученный, запас — на нажатие, разминувшееся с опросом.
+const KEEP_FRAMES = 3;
+
+// Обычная сборка на nb — 132–240 мс (замер 2026-11-30), порог стоит выше неё:
+// иначе лог забивала бы норма, а не повтор бага «GET слота 21 с».
+const SLOW_BUILD_MS = 500;
 
 /**
  * Число из конфига, где ноль — осмысленное значение, а не «не задано».
@@ -50,37 +59,64 @@ function dockConfig(config) {
   };
 }
 
-function createDock({ winMan, config, log, now = Date.now }) {
+/**
+ * Снимок вместе с картинками и отпечатком.
+ *
+ * Отпечаток считается по id сессий и SVG. Id наружу не уходят (ответ идёт без
+ * авторизации), но в хэш входят: две разные сессии могут нарисоваться
+ * одинаково, и без id нажатие после подмены ушло бы не в ту.
+ */
+function makeFrame(snapshot) {
+  const slots = snapshot.map((s) => ({ slot: s.slot, svg: slotSvg(s) }));
+  const version = createHash('sha256')
+    .update(JSON.stringify(slots.map(({ svg }, i) => [snapshot[i].id, svg])))
+    .digest('hex')
+    .slice(0, 16);
+  return { version, slots, snapshot };
+}
+
+/** `clock` — часы для замера сборки, отдельно от `now`, по которому снимок стареет. */
+function createDock({ winMan, config, log, now = Date.now, clock = () => performance.now() }) {
   const cfg = dockConfig(config);
   if (!cfg) return null;
 
-  let snapshot = [];
+  let current = makeFrame(buildSlots([], cfg.slots, cfg.sort));
+  // Отданные через `frame()` снимки: версия → снимок, последний отданный — в
+  // конце. Именно отданные, а не построенные: сборки ради старых `slot/N.svg`
+  // вытеснили бы версию, которая сейчас нарисована у плагина.
+  const served = new Map();
   let takenAt = -Infinity;
   // Был ли снимок построен хоть раз. Отдельно от `takenAt`, потому что вопросы
   // разные: `takenAt` — «не пора ли перечитать», `taken` — «есть ли вообще что
   // показывать». Нажатию нужен второй (см. `resolve`).
   let taken = false;
 
-  function slots() {
+  function refresh() {
     const at = now();
-    if (at - takenAt < cfg.intervalMs) return snapshot;
-    let sessions;
+    if (at - takenAt < cfg.intervalMs) return current;
+    // Отметка ставится и за неудачу: чтение синхронное, и долгий отказ на
+    // каждый опрос держал бы службу так же, как долгая сборка.
+    takenAt = at;
+    const startedAt = clock();
     try {
       const res = winMan.claudeWtSessions({ openOnly: cfg.openOnly });
       if (!res.ok) throw new Error(res.reason);
-      sessions = labelSessions(res.sessions);
+      const sessions = labelSessions(res.sessions);
+      const forSlots = cfg.openOnly ? sessions.filter((s) => s.open) : sessions;
+      current = makeFrame(buildSlots(forSlots, cfg.slots, cfg.sort));
+      taken = true;
     } catch (e) {
       // Прежний снимок лучше пустых кнопок: дамп на сетевом диске не читается
       // разово чаще, чем ломается насовсем.
       log(`streamdock: сессии не прочитаны — ${e.message}`, 'error');
-      return snapshot;
+    } finally {
+      const tookMs = Math.round(clock() - startedAt);
+      if (tookMs > SLOW_BUILD_MS) log(`streamdock: снимок слотов строился ${tookMs} мс`, 'warn');
     }
-    const forSlots = cfg.openOnly ? sessions.filter((s) => s.open) : sessions;
-    snapshot = buildSlots(forSlots, cfg.slots, cfg.sort);
-    takenAt = at;
-    taken = true;
-    return snapshot;
+    return current;
   }
+
+  const slots = () => refresh().snapshot;
 
   const inRange = (n) => Number.isInteger(n) && n >= 1 && n <= cfg.slots;
 
@@ -89,8 +125,28 @@ function createDock({ winMan, config, log, now = Date.now }) {
     slots,
     svg(n) {
       if (!inRange(n)) return null;
-      const slot = slots().find((s) => s.slot === n);
-      return slotSvg(slot ?? { slot: n, status: 'empty' });
+      return refresh().slots.find((s) => s.slot === n).svg;
+    },
+    /** Картинки всех слотов разом и их версия; версия запоминается для нажатий. */
+    frame() {
+      const frame = refresh();
+      // Удалить и вставить — чтобы повторно отданная версия стала самой свежей.
+      served.delete(frame.version);
+      served.set(frame.version, frame);
+      if (served.size > KEEP_FRAMES) served.delete(served.keys().next().value);
+      return { version: frame.version, slots: frame.slots };
+    },
+    /**
+     * Сессия под кнопкой в снимке названной версии. Снимок не перестраивается
+     * никогда; версии нет среди отданных — `stale`: пропущенное нажатие лучше
+     * поднятого чужого окна.
+     */
+    resolveAt(n, version) {
+      if (!inRange(n)) return null;
+      const frame = served.get(version);
+      if (!frame) return { stale: true };
+      const id = sessionIdForSlot(frame.snapshot, n);
+      return id ? { id } : { empty: true };
     },
     /**
      * Сессия под кнопкой. Снимок по сроку годности **не** перечитывается —
@@ -115,7 +171,7 @@ function createDock({ winMan, config, log, now = Date.now }) {
      */
     resolve(n) {
       if (!inRange(n)) return null;
-      const id = sessionIdForSlot(taken ? snapshot : slots(), n);
+      const id = sessionIdForSlot(taken ? current.snapshot : slots(), n);
       return id ? { id } : { empty: true };
     },
   };

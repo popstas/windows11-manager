@@ -152,7 +152,8 @@ streamdock:
   slots: 5
   # Срок годности снимка слотов, в секундах. Картинка и нажатие приходят из
   # одного снимка, поэтому это же и есть возможное отставание кнопки.
-  interval: 10
+  # Умолчание — 3.
+  interval: 3
   # cost | oldest | newest | recent | name — тот же список, что у
   # `homeassistant.sessionsSort`.
   sort: recent

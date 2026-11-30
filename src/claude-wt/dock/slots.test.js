@@ -159,7 +159,7 @@ describe('createDock', () => {
     expect(dock.resolve(2)).toEqual({ empty: true });
   });
 
-  it('без явных ключей в блоке — умолчания 5 слотов, 10 секунд и порядок recent', () => {
+  it('без явных ключей в блоке — умолчания 5 слотов, 3 секунды и порядок recent', () => {
     let now = 1000;
     const sessions = [
       session({ id: 'old', title: 'old', lastActivity: 100 }),
@@ -174,9 +174,9 @@ describe('createDock', () => {
     expect(winMan.calls.count).toBe(1);
 
     // Срок годности спрашивают у рисующей дороги: resolve() снимок не двигает.
-    now += 9999;
+    now += 2999;
     dock.slots();
-    expect(winMan.calls.count).toBe(1); // снимок ещё не протух — умолчание 10 секунд, а не 0
+    expect(winMan.calls.count).toBe(1); // снимок ещё не протух — умолчание 3 секунды, а не 0
 
     now += 2;
     dock.slots();
@@ -218,7 +218,7 @@ describe('createDock', () => {
 
   it('interval: 0 — снимок перечитывается на каждом обращении, а не единожды', () => {
     // Явный ноль — это «каждый раз заново», а не «интервал не задан»: `||`
-    // спутал бы его с умолчанием в 10 секунд.
+    // спутал бы его с умолчанием в 3 секунды.
     const winMan = fakeWinMan([session()]);
     const dock = createDock({ winMan, config: { streamdock: { enabled: true, slots: 3, interval: 0 } }, log: () => {} });
     dock.slots();
@@ -240,5 +240,132 @@ describe('createDock', () => {
 
   it('дробное значение slots усекается до целого, а не проходит наружу как есть', () => {
     expect(createDock({ winMan: fakeWinMan([]), config: { streamdock: { enabled: true, slots: 3.7 } }, log: () => {} }).count).toBe(3);
+  });
+
+  describe('выдача всех слотов и версия', () => {
+    // Снимок с управляемым составом сессий и часами: каждый reorder() — новый
+    // снимок к следующему обращению.
+    function setup(initial) {
+      let now = 1000;
+      let sessions = initial;
+      const winMan = { claudeWtSessions: () => ({ ok: true, sessions }) };
+      const dock = createDock({ winMan, config: CONFIG, log: () => {}, now: () => now });
+      return { dock, show: (next) => { sessions = next; now += 20000; } };
+    }
+    const one = (id, title = id) => [session({ id, title })];
+
+    it('frame отдаёт картинки всех слотов, и они те же, что у slot/N.svg', () => {
+      const { dock } = setup(one('first'));
+      const frame = dock.frame();
+      expect(frame.slots.map((s) => s.slot)).toEqual([1, 2, 3]);
+      for (const s of frame.slots) {
+        expect(Object.keys(s)).toEqual(['slot', 'svg']);
+        expect(s.svg).toBe(dock.svg(s.slot));
+      }
+      expect(JSON.stringify(frame)).not.toContain('"first"');
+    });
+
+    it('версия не меняется, пока не изменилось содержимое, и меняется вместе с ним', () => {
+      const { dock, show } = setup(one('first'));
+      const before = dock.frame().version;
+      show(one('first'));
+      expect(dock.frame().version).toBe(before);
+      show([session({ id: 'first', title: 'first', agentState: 'question' })]);
+      expect(dock.frame().version).not.toBe(before);
+    });
+
+    it('одинаковые картинки разных сессий — разные версии', () => {
+      // Иначе нажатие после подмены ушло бы в другую сессию.
+      const { dock, show } = setup(one('first', 'same'));
+      const a = dock.frame();
+      show(one('second', 'same'));
+      const b = dock.frame();
+      expect(b.slots).toEqual(a.slots);
+      expect(b.version).not.toBe(a.version);
+    });
+
+    it('нажатие по прошлой версии после смены порядка — нарисованная сессия', () => {
+      const { dock, show } = setup(one('first'));
+      const { version } = dock.frame();
+      show(one('second'));
+      dock.frame();
+      expect(dock.resolveAt(1, version)).toEqual({ id: 'first' });
+      expect(dock.resolveAt(2, version)).toEqual({ empty: true });
+      expect(dock.resolveAt(9, version)).toBe(null);
+      // Без версии — как прежде, по последнему снимку.
+      expect(dock.resolve(1)).toEqual({ id: 'second' });
+    });
+
+    it('хранятся три отданные версии, вытесненная и чужая — stale', () => {
+      const { dock, show } = setup(one('s1'));
+      const versions = [dock.frame().version];
+      for (const id of ['s2', 's3', 's4']) {
+        show(one(id));
+        versions.push(dock.frame().version);
+      }
+      expect(dock.resolveAt(1, versions[0])).toEqual({ stale: true });
+      expect(dock.resolveAt(1, versions[1])).toEqual({ id: 's2' });
+      expect(dock.resolveAt(1, versions[3])).toEqual({ id: 's4' });
+      expect(dock.resolveAt(1, 'нет такой')).toEqual({ stale: true });
+      expect(dock.resolveAt(1, '')).toEqual({ stale: true });
+    });
+
+    it('повторно отданная версия снова самая свежая', () => {
+      // A, B, A, C, D: на экране была A позже B — вытесняется B.
+      const { dock, show } = setup(one('A'));
+      const a = dock.frame().version;
+      show(one('B'));
+      const b = dock.frame().version;
+      for (const id of ['A', 'C', 'D']) { show(one(id)); dock.frame(); }
+      expect(dock.resolveAt(1, a)).toEqual({ id: 'A' });
+      expect(dock.resolveAt(1, b)).toEqual({ stale: true });
+    });
+
+    it('снимки, отданные только старым slot/N.svg, версию плагина не вытесняют', () => {
+      const { dock, show } = setup(one('first'));
+      const { version } = dock.frame();
+      for (const id of ['x1', 'x2', 'x3', 'x4']) { show(one(id)); dock.svg(1); }
+      expect(dock.resolveAt(1, version)).toEqual({ id: 'first' });
+    });
+
+    it('нажатие по версии снимок не перестраивает', () => {
+      const winMan = fakeWinMan([session()]);
+      const dock = createDock({ winMan, config: CONFIG, log: () => {} });
+      expect(dock.resolveAt(1, 'неизвестная')).toEqual({ stale: true });
+      expect(winMan.calls.count).toBe(0);
+    });
+  });
+
+  it('долгая сборка снимка попадает в лог, обычная — нет', () => {
+    // Баг «GET слота 21 с» был виден только по рвущемуся MQTT. Норма на nb —
+    // до 240 мс, и порог обязан стоять выше неё.
+    const build = (ms, res = { ok: true, sessions: [session()] }) => {
+      let t = 0;
+      const lines = [];
+      createDock({
+        winMan: { claudeWtSessions: () => { t += ms; return res; } },
+        config: CONFIG,
+        log: (m) => lines.push(m),
+        clock: () => t,
+      }).slots();
+      return lines.filter((m) => m.includes('мс'));
+    };
+    expect(build(240)).toEqual([]);
+    expect(build(21000)[0]).toContain('21000 мс');
+    // Долгий отказ блокирует службу так же, как долгая удача.
+    expect(build(21000, { ok: false, reason: 'нет файла' })).toHaveLength(1);
+  });
+
+  it('неудачное чтение не повторяется на каждый опрос, а ждёт срок снимка', () => {
+    let now = 1000;
+    let calls = 0;
+    const winMan = { claudeWtSessions: () => { calls += 1; return { ok: false, reason: 'нет файла' }; } };
+    const dock = createDock({ winMan, config: CONFIG, log: () => {}, now: () => now });
+    dock.frame();
+    dock.frame();
+    expect(calls).toBe(1);
+    now += 10000;
+    dock.frame();
+    expect(calls).toBe(2);
   });
 });
