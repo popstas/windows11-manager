@@ -28,8 +28,8 @@ describe('slotSvg', () => {
   it('фон красится состоянием — по цвету на каждое', () => {
     const bg = (status) => slotSvg(slot({ status })).match(/<rect[^>]*fill="(#[0-9a-f]{6})"/)[1];
     expect(bg('active')).toBe('#2e7d32');
-    expect(bg('question')).toBe('#b26a00');
-    expect(bg('review')).toBe('#c62828');
+    expect(bg('question')).toBe('#7e6d1c');
+    expect(bg('review')).toBe('#b06a35');
     expect(bg('idle')).toBe('#3a3a3e');
     expect(bg('closed')).toBe('#26262a');
     expect(bg('empty')).toBe('#141416');
@@ -39,7 +39,7 @@ describe('slotSvg', () => {
     const svg = slotSvg(slot());
     expect(svg).toContain('ccfzf-picker');
     expect(titleLines(svg).map((l) => l.text).join(' ')).toBe('ccfzf picker');
-    expect(svg).toContain('<path d="M 104 90 A 14 14');
+    expect(svg).toContain('<path d="M 109 7 A 9 9');
   });
 
   it('знака состояния на кнопке нет: состояние несёт цвет фона', () => {
@@ -77,34 +77,140 @@ describe('slotSvg', () => {
     // Ради этого правила всё и затевалось: при вшитом кегле `smi-parser`
     // занимал две трети ширины кнопки, а её читают с расстояния руки.
     const size = (title) => titleLines(slotSvg(slot({ title })))[0].size;
-    expect(size('smi')).toBeGreaterThan(size('smi-parser'));
-    expect(size('smi-parser')).toBeGreaterThan(size('smi-parser-and-more'));
-    expect(size('smi-parser')).toBeGreaterThan(15); // прежний вшитый кегль
+    expect(size('smi')).toBeGreaterThan(size('smi-dashboards'));
+    expect(size('smi-dashboards')).toBeGreaterThan(size('smi-dashboards-and-more'));
+    expect(size('smi-dashboards')).toBeGreaterThan(15); // прежний вшитый кегль
   });
 
   it('кегль берётся наибольший из влезающих, а не первый попавшийся', () => {
     // Иначе правило выродилось бы в «чуть крупнее прежнего»: подбор обязан
     // упираться либо в ширину кнопки, либо в потолок кегля.
-    for (const title of ['smi-parser', 'picker-latency', 'bundle-sell', 'мышь']) {
+    for (const title of ['fs-agent', 'dashboards', 'Monitoring', 'мышь']) {
       const line = titleLines(slotSvg(slot({ title })))[0];
       expect(line.text).toBe(title);
       expect(textW(title, line.size + 1) > 112 || line.size === 26).toBe(true);
     }
   });
 
-  it('имя влезает целиком, пока хватает кегля, и только потом обрезается', () => {
-    // Многоточие — плата за место, а не умолчание: пока имя помещается хоть
-    // каким-то читаемым кеглем, оно показывается полностью.
-    expect(titleLines(slotSvg(slot({ title: 'picker-latency' })))[0].text).toBe('picker-latency');
+  it('имя через дефис уходит на вторую строку ради крупного кегля', () => {
+    // Имена сессий пишутся через дефис, пробелов в них нет. Одной строкой
+    // `picker-latency` получает 17px, двумя — 26. Разделитель остаётся в конце
+    // строки: по нему видно, что имя продолжается.
+    expect(titleLines(slotSvg(slot({ title: 'picker-latency' })))).toEqual([
+      { size: 26, text: 'picker-' },
+      { size: 26, text: 'latency' },
+    ]);
   });
 
-  it('длинное имя переносится на две строки и обрезается, а не вылезает за кнопку', () => {
+  it('имя, которое и одной строкой крупное, не переносится', () => {
+    expect(titleLines(slotSvg(slot({ title: 'fs-agent' })))).toEqual([{ size: 26, text: 'fs-agent' }]);
+  });
+
+  it('длинные имена сессий видны целиком, без многоточия и потерянных знаков', () => {
+    // Раньше имя через дефис было одним словом: переносить его было негде, и
+    // каждое из этих имён обрезалось кеглем 13.
+    for (const title of [
+      'billing-reports-handover',
+      'analytics-half-year',
+      'some_user-tg-2026-11-30',
+      'verify-api-upload-limits',
+      'feat/dock-hide-options',
+    ]) {
+      const lines = titleLines(slotSvg(slot({ title })));
+      expect(lines.map((l) => l.text).join('')).toBe(title);
+      for (const line of lines.slice(0, -1)) expect(line.text).toMatch(/[-_/]$/);
+      expect(lines[0].size).toBeGreaterThanOrEqual(20);
+      for (const line of lines) expect(textW(line.text, line.size)).toBeLessThanOrEqual(112);
+    }
+  });
+
+  it('третья строка появляется, только когда с ней кегль крупнее', () => {
+    // Двумя строками это имя получает 15px, тремя — 25.
+    expect(titleLines(slotSvg(slot({ title: 'billing-reports-handover' })))).toEqual([
+      { size: 25, text: 'billing-' },
+      { size: 25, text: 'reports-' },
+      { size: 25, text: 'handover' },
+    ]);
+    // Здесь кегль держит самое длинное слово, третья строка его не увеличит.
+    expect(titleLines(slotSvg(slot({ title: 'analytics-half-year' }))).map((l) => l.text))
+      .toEqual(['analytics-', 'half-year']);
+  });
+
+  it('имя начинается сразу под проектом, сколько бы строк в нём ни было', () => {
+    // По центру полосы над коротким именем оставалась пустая строка.
+    for (const [title, count] of [['home', 1], ['picker-latency', 2], ['billing-reports-handover', 3]]) {
+      const svg = slotSvg(slot({ title }));
+      const rows = [...svg.matchAll(/<text x="8" y="(?!20")(\d+)"[^>]*font-size="(\d+)"/g)]
+        .map((m) => ({ y: Number(m[1]), size: Number(m[2]) }));
+      expect(rows.length).toBe(count);
+      // Заглавная у Segoe UI — 0.7 кегля, хвосты букв — до четверти.
+      const top = rows[0].y - rows[0].size * 0.7;
+      expect(top).toBeGreaterThanOrEqual(28);
+      expect(top).toBeLessThanOrEqual(32);
+      expect(rows.at(-1).y + rows.at(-1).size * 0.25).toBeLessThanOrEqual(120);
+    }
+  });
+
+  it('разделитель в начале имени от самого имени не отрывается', () => {
+    // Иначе первой строкой стоял бы один дефис, а имя всё равно осталось бы
+    // прежней длины.
+    const lines = titleLines(slotSvg(slot({ title: '--dangerously' })));
+    expect(lines.map((l) => l.text).join('')).toBe('--dangerously');
+    expect(lines[0].text).not.toBe('--');
+  });
+
+  it('имя, которое не делится по разделителям, рвётся внутри слова, а не обрезается', () => {
+    for (const title of ['суперпупердлинноеимясессии', 'internationalization-configuration']) {
+      const lines = titleLines(slotSvg(slot({ title })));
+      expect(lines.length).toBeGreaterThan(1);
+      expect(lines.map((l) => l.text).join('')).toBe(title);
+      for (const line of lines) expect(textW(line.text, line.size)).toBeLessThanOrEqual(112);
+    }
+  });
+
+  it('разрыв внутри слова не делит эмодзи пополам', () => {
+    const title = '🚀'.repeat(20);
+    const lines = titleLines(slotSvg(slot({ title })));
+    for (const line of lines) expect(line.text.isWellFormed()).toBe(true);
+  });
+
+  it('хвост -head на кнопке не показывается: место дороже', () => {
+    const text = (title) => titleLines(slotSvg(slot({ title }))).map((l) => l.text).join('');
+    expect(text('fs-agent-head')).toBe('fs-agent');
+    expect(text('streamdock-port-head')).toBe('streamdock-port');
+    // Только хвост: в середине имени это часть названия, а имя из одного
+    // `-head` стало бы пустой кнопкой.
+    expect(text('fix-head-badge')).toBe('fix-head-badge');
+    expect(text('ahead')).toBe('ahead');
+    expect(text('head')).toBe('head');
+    expect(text('-head')).toBe('-head');
+  });
+
+  it('имя, которому мало и трёх строк, обрезается, а не вылезает за кнопку', () => {
     const lines = titleLines(slotSvg(slot({ title: 'очень длинное имя сессии которое никуда не влезает целиком' })));
-    expect(lines.length).toBe(2);
+    expect(lines.length).toBe(3);
     // 128 минус поля по 8 с каждой стороны: то самое место, за которое строке
     // выходить нельзя.
     for (const line of lines) expect(textW(line.text, line.size)).toBeLessThanOrEqual(112);
-    expect(lines[1].text).toContain('...'); // три точки, а не «…»: только ASCII
+    expect(lines[2].text).toContain('...'); // три точки, а не «…»: только ASCII
+  });
+
+  it('кольцо стоит в правом верхнем углу и не задевает ни проект, ни имя', () => {
+    const svg = slotSvg(slot({ cwd: '/srv/очень-длинное-имя-проекта', title: 'billing-reports-handover' }));
+    const [cx, cy, r, w] = svg.match(/<circle cx="(\d+)" cy="(\d+)" r="(\d+)" fill="none" stroke-width="(\d+)"/)
+      .slice(1).map(Number);
+    const outer = r + w / 2;
+    expect(cx + outer).toBe(120); // то же поле в 8, что у текста
+    expect(cy - outer).toBeGreaterThanOrEqual(4);
+    expect(outer).toBeLessThan(17); // прежний размер
+
+    const [, size, project] = svg.match(/y="20"[^>]*font-size="(\d+)"[^>]*>([^<]*)</);
+    expect(project).toMatch(/\.\.\.$/);
+    expect(8 + textW(project, Number(size))).toBeLessThanOrEqual(cx - outer - 4);
+
+    // Верх первой строки имени: заглавная у Segoe UI — 0.7 кегля.
+    const [, y, titleSize] = svg.match(/<text x="8" y="(?!20")(\d+)"[^>]*font-size="(\d+)"/);
+    expect(Number(y) - Number(titleSize) * 0.7).toBeGreaterThanOrEqual(cy + outer);
   });
 
   it('пустой слот несёт свой номер: видно, что кнопка настроена, а сессии нет', () => {
@@ -116,14 +222,14 @@ describe('slotSvg', () => {
   it('контекст — доля кольца: ноль, половина, полный круг', () => {
     // Дорожка рисуется всегда: пустое место на её месте читалось бы как
     // сломанная кнопка. Перехват статуслайна стоит не у всех.
-    const track = '<circle cx="104" cy="104" r="14" fill="none" stroke-width="6" stroke="#18181a"/>';
+    const track = '<circle cx="109" cy="16" r="9" fill="none" stroke-width="4" stroke="#18181a"/>';
     const zero = slotSvg(slot({ contextPct: 0 }));
     expect(zero).toContain(track);
     expect(zero).not.toContain('<path');
 
     // Флаг большой дуги переключается ровно на половине.
-    expect(slotSvg(slot({ contextPct: 50 }))).toContain('A 14 14 0 0 1 104 118');
-    expect(slotSvg(slot({ contextPct: 60 }))).toMatch(/A 14 14 0 1 1/);
+    expect(slotSvg(slot({ contextPct: 50 }))).toContain('A 9 9 0 0 1 109 25');
+    expect(slotSvg(slot({ contextPct: 60 }))).toMatch(/A 9 9 0 1 1/);
 
     // Полный круг дугой вырождается в точку, поэтому рисуется кругом.
     const full = slotSvg(slot({ contextPct: 100 }));
