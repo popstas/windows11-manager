@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
+  normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate, settleStale,
 } from './progress-helpers.js';
 
 describe('normalizeProgress', () => {
@@ -106,6 +106,27 @@ describe('normalizeProgress', () => {
 
   it('ignores a non-string message', () => {
     expect(normalizeProgress({ state: 'question', updated: 5, message: { a: 1 } }).message).toBe('');
+  });
+});
+
+describe('settleStale', () => {
+  // Порог тот же, что у агрегатора ccfzf (STALE_ACTIVE_AGE), иначе панель и
+  // пикер разойдутся.
+  it('active, молчащая дольше 1800 с, — idle; ровно 1800 с ещё active', () => {
+    const p = { state: 'active', updated: 1000, event: 'tool-start' };
+    expect(settleStale(p, 2800)).toBe(p);
+    expect(settleStale(p, 2801)).toEqual({ ...p, state: 'idle' });
+    expect(p.state).toBe('active');
+  });
+
+  it('question, review, idle и запись без времени не меняются', () => {
+    for (const state of ['question', 'review', 'idle', null]) {
+      const p = { state, updated: 1000 };
+      expect(settleStale(p, 1e9)).toBe(p);
+    }
+    const noTime = { state: 'active', updated: 0 };
+    expect(settleStale(noTime, 1e9)).toBe(noTime);
+    expect(settleStale(null, 1e9)).toBe(null);
   });
 });
 
