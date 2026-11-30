@@ -956,15 +956,18 @@ describe('press: внешний текст в http не уходит', () => {
 describe('press: паузы', () => {
   const ok = () => ({ ok: true });
   /** За 1 мс до конца паузы нажатие отбрасывается насовсем, в конце — принимается. */
-  const expectPause = async ({ answers, world, sends, settle, pressDone }, version, ms) => {
+  const expectPause = async ({ answers, world, calls, sends, settle, pressDone }, version, ms) => {
     const before = sends().length;
+    const callsBefore = calls.length;
     world.time += ms - 1;
     const early = await answers.press(1, version);
     expect(early.status).toBe(409);
     expect(early.body).not.toHaveProperty('reason');
+    expect(early.body.keys).toHaveLength(4);
     world.time += 1;
     await settle();
-    expect(sends()).toHaveLength(before);
+    // Не только `send`: отброшенное нажатие не вызывает wezterm вовсе.
+    expect(calls).toHaveLength(callsBefore);
     const { accepted, outcome } = await pressDone(1, version);
     expect(accepted.status).toBe(200);
     expect(outcome).toEqual(SENT);
@@ -972,19 +975,20 @@ describe('press: паузы', () => {
   };
 
   it.each([
-    ['вопрос', 100, 'sent', () => {}],
-    ['Enter', 500, 'sent', (world) => { world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]); }],
-    ['шаг после refused', 1000, 'refused', (world) => { world.raw = NO_MARK; }],
-    ['шаг после unclear', 1000, 'unclear', (world) => {
+    ['вопрос', 100, 'sent', '2a ', () => {}],
+    ['Enter', 500, 'sent', '\r', (world) => { world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]); }],
+    ['шаг после refused', 1000, 'refused', '1a ', (world) => { world.raw = NO_MARK; }],
+    ['шаг после unclear', 1000, 'unclear', '1a ', (world) => {
       world.send = () => ({ ok: false, unknown: true, reason: 'таймаут' });
     }],
-  ])('на границе, показан %s: %i мс', async (_name, ms, result, prepare) => {
+  ])('на границе, показан %s: %i мс', async (_name, ms, result, text, prepare) => {
     const ctx = setup();
     prepare(ctx.world);
     const { outcome, frame } = await ctx.pressDone(1);
     expect(outcome.result).toBe(result);
     Object.assign(ctx.world, { raw: undefined, send: ok, box: 'набрано' });
     await expectPause(ctx, frame.version, ms);
+    expect(ctx.sends().at(-1)).toEqual(['send', 42, 0, text, { paste: text !== '\r' }]);
   });
 
   it('с печатью не связаны: 99 мс и 100 мс, пока первое ещё в очереди', async () => {
