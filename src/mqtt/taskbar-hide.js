@@ -88,6 +88,7 @@ function startTaskbarHide({
   const off = {
     tick() {},
     setSet: () => 0,
+    dimmedSessions: () => new Set(),
     statusOf: () => ({ applied: false, reason: 'no taskbar tab support' }),
     showAll: () => 0,
     release: () => 0,
@@ -376,6 +377,17 @@ function startTaskbarHide({
     return set.size;
   }
 
+  /**
+   * Погашенные сессии для доски StreamDock: есть в наборе пикера и кнопка
+   * спрятана. Одного набора мало — он отстаёт до минут; спрятанные кнопки уже
+   * учли сигналы, минуту после сворачивания и разворот окна. Одних кнопок тоже
+   * мало: их прячет и явная `hide`, а это не погашенность. Только память.
+   */
+  function dimmedSessions() {
+    const current = liveSet();
+    return new Set([...hidden.values()].filter(id => current.has(id)));
+  }
+
   // Встала ли явная отметка сессии на её окне — по последнему проходу.
   function statusOf(sessionId) {
     if (released) return { applied: false, reason: 'released (restart the service)' };
@@ -460,6 +472,7 @@ function startTaskbarHide({
   return {
     tick,
     setSet,
+    dimmedSessions,
     statusOf,
     showAll,
     release,

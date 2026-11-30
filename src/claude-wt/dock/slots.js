@@ -4,9 +4,10 @@
  *
  * Снимок свой, но строитель — тот же, что у экспорта в Home Assistant
  * (`buildSlots`), и умолчания те же: общие сессии на доске и на панели обязаны
- * стоять в одном порядке, а разойтись ему негде — функция одна. Различие одно:
- * дочерних сессий head на доске нет (решение Стаса 30.11). Панель их показывает,
- * как и раньше: решение было только о доске.
+ * стоять в одном порядке, а разойтись ему негде — функция одна. Различия два:
+ * дочерних сессий head на доске нет (решение Стаса 30.11), пока включён
+ * `hideChildren`, и погашенных сессий, пока включён `hideDimmed`. Панель
+ * показывает и тех и других, как и раньше: решение было только о доске.
  *
  * Почему не `haExport.slots()` напрямую: тот наполняется тиком экспорта, а тик
  * заводится только по подключению к брокеру. Доска от брокера не зависит вовсе
@@ -58,6 +59,8 @@ function dockConfig(config) {
     intervalMs: nonNegativeInt(raw.interval, DEFAULT_INTERVAL_SEC) * 1000,
     sort: normalizeSort(raw.sort ?? raw.sessionsSort),
     openOnly: raw.openOnly !== false,
+    hideChildren: raw.hideChildren !== false,
+    hideDimmed: raw.hideDimmed !== false,
   };
 }
 
@@ -79,10 +82,12 @@ function makeFrame(snapshot) {
 
 /**
  * `clock` — часы для замера сборки, отдельно от `now`, по которому снимок
- * стареет. `childIds` — id дочерних сессий, которых на доске быть не должно.
+ * стареет. `childIds` и `dimmedIds` — id дочерних и погашенных сессий,
+ * которых на доске быть не должно.
  */
 function createDock({
-  winMan, config, log, now = Date.now, clock = () => performance.now(), childIds = () => new Set(),
+  winMan, config, log, now = Date.now, clock = () => performance.now(),
+  childIds = () => new Set(), dimmedIds = () => new Set(),
 }) {
   const cfg = dockConfig(config);
   if (!cfg) return null;
@@ -109,9 +114,11 @@ function createDock({
       const res = winMan.claudeWtSessions({ openOnly: cfg.openOnly });
       if (!res.ok) throw new Error(res.reason);
       const sessions = labelSessions(res.sessions);
-      const children = childIds();
+      const children = cfg.hideChildren ? childIds() : new Set();
+      const dimmed = cfg.hideDimmed ? dimmedIds() : new Set();
       // Подписи считаются до отбора, по всем сессиям, — как на панели.
-      const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly) && !children.has(s.id));
+      const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly)
+        && !children.has(s.id) && !dimmed.has(s.id));
       current = makeFrame(buildSlots(forSlots, cfg.slots, cfg.sort));
       taken = true;
     } catch (e) {
