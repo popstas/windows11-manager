@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeProgress, settleStale } from './progress-helpers.js';
+import { fileOps, netReads, runSync } from './net-reads.js';
 
 // Кэш на файл: { mtimeMs, readAt, value }. Пикер опрашивает список раз в
 // секунду, а каталог состояний лежит на сетевом диске — перечитывать
@@ -49,26 +50,42 @@ function readBypassingCache(file) {
   }
 }
 
+const bypassCache = (file) => ({
+  sync: () => readBypassingCache(file),
+  async: async () => {
+    const handle = await fs.promises.open(file, 'r+');
+    try {
+      return await handle.readFile('utf8');
+    } finally {
+      await handle.close();
+    }
+  },
+});
+
+const stateFile = (dir, id) => path.join(dir, `${id}.state.json`);
+
 /**
- * Запись одного файла: прежняя `hit`, если она ещё годна, иначе прочитанная
- * заново. `null` — файла нет. Правила срока и устаревшего содержимого — выше.
+ * Правила чтения одного файла (`net-reads.js`): прежняя запись `hit`, если она
+ * ещё годна, иначе прочитанная заново. `null` — файла нет. Правила срока и
+ * устаревшего содержимого — выше. `aheadMs` — на сколько раньше срока
+ * перечитывать.
  */
-function readEntry(hit, dir, id, nowMs) {
-  const file = path.join(dir, `${id}.state.json`);
+function* entryRules(hit, dir, id, nowMs, aheadMs = 0) {
+  const file = stateFile(dir, id);
   let stat;
   try {
-    stat = fs.statSync(file);
+    stat = yield fileOps.stat(file);
   } catch {
     // Файла нет — у сессии просто не установлен хук, это не ошибка.
     return null;
   }
-  if (hit && hit.mtimeMs === stat.mtimeMs && nowMs - hit.readAt < MAX_AGE_MS) return hit;
+  if (hit && hit.mtimeMs === stat.mtimeMs && nowMs - hit.readAt < MAX_AGE_MS - aheadMs) return hit;
   let value = null;
   try {
-    value = normalizeProgress(JSON.parse(fs.readFileSync(file, 'utf8')));
+    value = normalizeProgress(JSON.parse(yield fileOps.read(file)));
     if (value && stat.mtimeMs / 1000 - value.updated > STALE_CONTENT_S) {
       try {
-        const fresh = normalizeProgress(JSON.parse(readBypassingCache(file)));
+        const fresh = normalizeProgress(JSON.parse(yield bypassCache(file)));
         if (fresh && fresh.updated > value.updated) {
           // Редкое событие и единственное живое доказательство, что кэш
           // клиента SMB снова соврал, — в журнал.
@@ -87,6 +104,8 @@ function readEntry(hit, dir, id, nowMs) {
   return { mtimeMs: stat.mtimeMs, readAt: nowMs, value };
 }
 
+const netRules = (dir, id) => (hit, nowMs, aheadMs) => entryRules(hit, dir, id, nowMs, aheadMs);
+
 /**
  * Состояния агента для перечисленных сессий. Залипшая `active` отдаётся как
  * `idle` (`settleStale`): правило стоит на выходе, а не в кеше, поэтому запись
@@ -100,9 +119,22 @@ function readEntry(hit, dir, id, nowMs) {
  * демона: тик ходит раз в секунду, каталог лежит на V:, и периодические
  * обращения к сети — ровно тот источник паразитной нагрузки, за который в
  * этом проекте уже заплачено (см. claude-wt polling budget в AGENTS.md).
+ *
+ * В службе записи берутся из хранилища (`net-reads.js`), там они исходные:
+ * по ним же решают кнопки ответов. `oneOff` — разовый вызов по сотням сессий:
+ * он читает мимо хранилища, чтобы не завести их ежесекундный опрос.
  */
-function loadProgress(dir, sessionIds, nowMs = Date.now()) {
+function loadProgress(dir, sessionIds, nowMs = Date.now(), { oneOff = false } = {}) {
   if (!dir || !sessionIds?.length) return {};
+  const net = oneOff ? null : netReads();
+  if (net) {
+    const found = {};
+    for (const id of sessionIds) {
+      const entry = net.get(stateFile(dir, id), netRules(dir, id));
+      if (entry?.value) found[id] = settleStale(entry.value, nowMs / 1000);
+    }
+    return found;
+  }
   // Смена каталога в конфиге обесценивает всё, что накоплено по старому пути.
   if (cachedDir !== dir) {
     cache = new Map();
@@ -112,7 +144,7 @@ function loadProgress(dir, sessionIds, nowMs = Date.now()) {
   const alive = new Set();
   for (const id of sessionIds) {
     alive.add(id);
-    const entry = readEntry(cache.get(id), dir, id, nowMs);
+    const entry = runSync(entryRules(cache.get(id), dir, id, nowMs));
     if (!entry) {
       cache.delete(id);
       continue;
@@ -138,19 +170,27 @@ function loadProgress(dir, sessionIds, nowMs = Date.now()) {
  * открылось или не разобралось — `null` без обычного чтения: по старым данным
  * печатать нельзя. Прочитанное остаётся и в кеше — следующий опрос доски
  * покажет то же, по чему принято решение.
+ *
+ * В службе вместо своего кеша — общее хранилище (`net-reads.js`): чужие id из
+ * него никого не вытесняют. `fresh` и там синхронный. Его результат новее
+ * любого начатого раньше фонового чтения (`put`), а после неудачи им нельзя
+ * верить (`distrust`).
  */
 function createProgressReader() {
   let key = '';
   let entry = null;
 
   function readFresh(dir, id) {
-    const file = path.join(dir, `${id}.state.json`);
+    const file = stateFile(dir, id);
+    const net = netReads();
     entry = null;
     try {
       const value = normalizeProgress(JSON.parse(readBypassingCache(file)));
       entry = { mtimeMs: fs.statSync(file).mtimeMs, readAt: Date.now(), value };
+      net?.put(file, netRules(dir, id), entry);
       return value;
     } catch {
+      net?.distrust(file);
       return null;
     }
   }
@@ -164,7 +204,10 @@ function createProgressReader() {
         entry = null;
       }
       if (fresh) return readFresh(dir, sessionId);
-      entry = readEntry(entry, dir, sessionId, Date.now());
+      const net = netReads();
+      entry = net
+        ? net.get(stateFile(dir, sessionId), netRules(dir, sessionId))
+        : runSync(entryRules(entry, dir, sessionId, Date.now()));
       return entry?.value ?? null;
     },
   };
@@ -197,11 +240,21 @@ function progressStamp(dir) {
 function activityAt(dir, id) {
   if (!dir || !id) return 0;
   try {
-    return Math.floor(fs.statSync(path.join(dir, `${id}.state.json`)).mtimeMs / 1000);
+    return Math.floor(fs.statSync(stateFile(dir, id)).mtimeMs / 1000);
+  } catch {
+    return 0;
+  }
+}
+
+/** То же без блокировки — для фоновой сборки индекса. */
+async function activityProbe(dir, id) {
+  if (!dir || !id) return 0;
+  try {
+    return Math.floor((await fs.promises.stat(stateFile(dir, id))).mtimeMs / 1000);
   } catch {
     return 0;
   }
 }
 
 export * from './progress-helpers.js';
-export { loadProgress, createProgressReader, progressStamp, activityAt };
+export { loadProgress, createProgressReader, progressStamp, activityAt, activityProbe };

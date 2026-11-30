@@ -34,6 +34,7 @@ import { createDock } from '../claude-wt/dock/slots.js';
 import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
+import { startNetReads, keepMsFor } from '../claude-wt/net-reads.js';
 
 /**
  * Команды чужого модуля power из windows-mqtt.
@@ -57,6 +58,8 @@ function startService({
   // её по началу строки (`mqtt_link::parse_line`).
   writeLink = (line) => process.stdout.write(`${line}\n`),
 }) {
+  // Первым делом: часть служб ниже делает первый тик прямо при создании.
+  const netReads = startNetReads({ log, keepMs: keepMsFor(config) });
   const link = createLinkReporter(writeLink);
   const settings = readMqttSettings(env, log);
   // Единственный объект конфига на всю службу: команда reload перезаписывает
@@ -213,6 +216,7 @@ function startService({
       bellChildren.stop();
       client?.end(true);
       httpServer.close();
+      netReads.stop();
     },
     httpPort: () => httpServer.address()?.port ?? 0,
     mqttConnected: () => Boolean(client?.connected),

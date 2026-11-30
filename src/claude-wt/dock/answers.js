@@ -19,6 +19,7 @@
  * Своего таймера нет: окно читается, только когда плагин просит кнопки.
  */
 import { randomUUID } from 'node:crypto';
+import { startLoopWatch } from '../../loop-watch.js';
 import { canAnswer } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
 import { pickPane, inputBox, hasMark } from '../wezterm-screen.js';
@@ -72,7 +73,9 @@ function arrived(box, action) {
   return action.kind === 'enter' ? box === '' : squash(box).endsWith(squash(action.text));
 }
 
-function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = randomUUID }) {
+function createAnswers({
+  winMan, wezterm, log, now = Date.now, randomId = randomUUID, watchLoop = startLoopWatch,
+}) {
   // sessionId → { choicesId, step }; дольше всех не активная — первая.
   const memory = new Map();
   let current = null;
@@ -181,20 +184,31 @@ function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = random
     }
   }
 
-  async function run(target) {
+  async function run(target, loop) {
     const { hwnd, action } = target;
     const shown = action.kind === 'enter' ? 'Enter' : JSON.stringify(action.text);
     const times = [];
     const note = (text, level) => {
-      const took = times.length ? ` (${times.join(', ')})` : '';
-      log(`streamdock: ответ, сессия ${target.sessionId}, клавиша ${target.key}, ${shown}: ${text}${took}`, level);
+      // `loop` — задержка цикла событий: по ней видно, медленный `wezterm cli`
+      // или сама служба была занята.
+      const spent = [...times, `loop ${loop.maxMs()} мс`].join(', ');
+      log(`streamdock: ответ, сессия ${target.sessionId}, клавиша ${target.key}, ${shown}: ${text} (${spent})`, level);
     };
+    const took = (name, startedAt) => times.push(`${name} ${now() - startedAt} мс`);
     const timed = async (name, start) => {
       const startedAt = now();
       try {
         return await start();
       } finally {
-        times.push(`${name} ${now() - startedAt} мс`);
+        took(name, startedAt);
+      }
+    };
+    const check = () => {
+      const startedAt = now();
+      try {
+        return checkSession(target);
+      } finally {
+        took('check', startedAt);
       }
     };
 
@@ -202,7 +216,7 @@ function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = random
     let pane;
     let sending;
     try {
-      const checked = checkSession(target);
+      const checked = check();
       pid = checked.pid;
       const list = await timed('list', () => wezterm.list(pid));
       refuseIf(!list.ok, 'список панелей WezTerm не прочитан', list.reason);
@@ -269,10 +283,12 @@ function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = random
     if (busy || !action || version !== current.version || now() - pausedAt < PAUSE_MS) return reply(409);
     const { hwnd, sessionId, choicesId, step } = current.view;
     busy = true;
+    const loop = watchLoop();
     try {
       current = { ...current, version: randomId() };
-      return await run({ hwnd, sessionId, choicesId, step, key, action });
+      return await run({ hwnd, sessionId, choicesId, step, key, action }, loop);
     } finally {
+      loop.stop();
       busy = false;
     }
   }

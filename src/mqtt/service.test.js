@@ -9,6 +9,7 @@ vi.mock('./client.js', async (importOriginal) => {
 });
 
 const { startService } = await import('./service.js');
+const { netReads } = await import('../claude-wt/net-reads.js');
 
 const ENV = { W11M_MQTT_HOST: 'mqtt.lan', W11M_MQTT_BASE: 'home/room/pc/windows' };
 
@@ -67,6 +68,23 @@ afterEach(() => {
 });
 
 describe('startService', () => {
+  it('фоновые чтения включены до первых тиков и выключаются вместе со службой', () => {
+    const seen = [];
+    expect(netReads()).toBe(null);
+    const { service } = setup({
+      winMan: {
+        hasTaskbarControl: () => {
+          seen.push(netReads() !== null);
+          return false;
+        },
+      },
+    });
+    expect(seen).toEqual([true]);
+    expect(netReads()).not.toBe(null);
+    service.stop();
+    expect(netReads()).toBe(null);
+  });
+
   it('без хоста или базы поднимается только http, mqtt-клиент — нет', () => {
     const { logged } = setup({ env: {} });
     expect(connectMqtt).not.toHaveBeenCalled();

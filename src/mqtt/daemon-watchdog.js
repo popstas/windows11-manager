@@ -37,6 +37,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createClaudeWtWatchdog, CHECK_INTERVAL_MS } from '../claude-wt/watchdog.js';
 import { WINDOWS_FILE_HEARTBEAT_MS } from '../claude-wt/windows-file-helpers.js';
+import { netReads } from '../claude-wt/net-reads.js';
 
 // Молчание считается в сердцебиениях файла, а не в тиках демона: TICK_SILENCE_MS
 // (минута) — про счётчик тиков в памяти демона, а сюда доезжает только запись
@@ -58,6 +59,9 @@ const GRACE_MS = 120000;
 // другому процессу. Второе лечение (кулдаун 5 минут) в этот срок не попадает
 // намеренно: если первое не помогло, снимать по тому же номеру нечего.
 const PID_TRUST_MS = 6 * WINDOWS_FILE_HEARTBEAT_MS;
+// Сколько может идти фоновое чтение файла. Вместе с сердцебиением это 45 с,
+// вдвое меньше SILENCE_MS: медленный диск не сделает живого демона молчащим.
+const MAX_READ_MS = WINDOWS_FILE_HEARTBEAT_MS / 2;
 
 /**
  * Статус демона по опубликованному файлу окон.
@@ -113,6 +117,16 @@ function defaultReadFile(filePath) {
   } catch (e) {
     // Нет файла — демон ещё не писал; всё прочее (сеть отвалилась, права)
     // сторож различить не может и одинаково считает молчанием.
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+/** То же без блокировки службы. */
+async function readFileInBackground(filePath) {
+  try {
+    return await fs.promises.readFile(filePath, 'utf8');
+  } catch (e) {
     if (e.code === 'ENOENT') return null;
     throw e;
   }
@@ -224,9 +238,11 @@ function startDaemonWatchdog({
     notify(message);
   };
 
+  // Что прочитал фон: функция, которая вернёт текст или бросит ошибку чтения.
+  let readInBackground = null;
   const check = createClaudeWtWatchdog({
     status: () => {
-      const payload = readWindowsFile(cfg.windowsFile, readFile);
+      const payload = readWindowsFile(cfg.windowsFile, readInBackground ?? readFile);
       const status = daemonStatusFromFile(payload, { hostname, startedAt, nowMs: now() });
       if (status.foreign && !foreignReported) {
         foreignReported = true;
@@ -246,9 +262,40 @@ function startDaemonWatchdog({
     graceMs: GRACE_MS,
   });
 
-  const timerId = setInterval(check, CHECK_INTERVAL_MS);
+  let reading = false;
+  let stopped = false;
+
+  /**
+   * Файл лежит на сетевом диске, и в службе его читает фон (`net-reads.js`).
+   * Но не из памяти: по этому файлу снимают процесс, и по прежнему содержимому
+   * живой демон выглядел бы молчащим. Поэтому файл читается заново на каждую
+   * проверку, а сама проверка идёт после чтения. Чтение висит — решения нет.
+   * Ответ медленнее MAX_READ_MS успел устареть и отбрасывается.
+   */
+  async function checkInBackground(net) {
+    if (reading) return;
+    reading = true;
+    const askedAt = now();
+    try {
+      const text = await net.once(cfg.windowsFile, () => readFileInBackground(cfg.windowsFile));
+      readInBackground = () => text;
+    } catch (e) {
+      readInBackground = () => { throw e; };
+    } finally {
+      reading = false;
+    }
+    if (!stopped && now() - askedAt <= MAX_READ_MS) check();
+    readInBackground = null;
+  }
+
+  const timerId = setInterval(() => {
+    const net = netReads();
+    if (net) checkInBackground(net);
+    else check();
+  }, CHECK_INTERVAL_MS);
   return {
     stop() {
+      stopped = true;
       clearInterval(timerId);
     },
   };

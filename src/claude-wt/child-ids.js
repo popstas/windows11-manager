@@ -18,14 +18,14 @@
  * отдаёт пустой список, и дети вышли бы на доску. ENOENT — тоже сбой: так может
  * выглядеть отвалившийся сетевой диск.
  */
-import fs from 'fs';
 import { childSessionIds, childrenDirFor } from './bell-children-helpers.js';
 import { readChildren } from './child-registry.js';
+import { listDir } from './net-reads.js';
 
 const CHILD_IDS_REFRESH_MS = 15_000;
 
 function createChildIds({
-  winMan, log, readDir = fs.readdirSync, readRegistry = readChildren, now = Date.now,
+  winMan, log, readDir = listDir, readRegistry = readChildren, now = Date.now,
 }) {
   let dirIds = new Set();
   let readAt = -Infinity;

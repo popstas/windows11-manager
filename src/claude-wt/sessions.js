@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, hasHookStamp, mergeIndexes } from './sessions-helpers.js';
-import { progressStamp, activityAt } from './progress.js';
+import { progressStamp, activityAt, activityProbe } from './progress.js';
+import { fileOps, netReads, runSync } from './net-reads.js';
 
 // Кэш — по пути: дампов теперь бывает два (удалённый на V: и местный при
 // `features.localSource`), и общий слот на двоих вытеснял бы один другим —
@@ -55,14 +56,47 @@ const MAX_AGE_MS = 15000;
  * Не открылось (шара только на чтение, файл переписывают прямо сейчас) —
  * читаем как есть: устаревший индекс лучше пустого.
  */
-function readDump(filePath) {
+function* readDump(filePath) {
   try {
-    fs.closeSync(fs.openSync(filePath, 'r+'));
+    yield {
+      sync: () => fs.closeSync(fs.openSync(filePath, 'r+')),
+      async: async () => (await fs.promises.open(filePath, 'r+')).close(),
+    };
   } catch (e) {
     warnThrottled(`session dump cache not bustable (${filePath}): ${e.message}`);
   }
-  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  return JSON.parse(yield fileOps.read(filePath));
 }
+
+/** Отметка каталога состояний; при ошибке 0, как у `progressStamp`. */
+const stampOp = (dir) => ({
+  sync: () => progressStamp(dir),
+  async: () => (dir ? fs.promises.stat(dir).then((s) => s.mtimeMs, () => 0) : 0),
+});
+
+/**
+ * Проба отметок хуков для `indexSessions`. Сама индексация синхронная, поэтому
+ * фон собирает отметки заранее: индекс строится вхолостую и называет нужные
+ * id, пока не перестанет просить новые. Дампу с `activityAt` у каждой сессии
+ * проба не нужна.
+ */
+const probeOp = (dir, dump) => ({
+  sync: () => (id) => activityAt(dir, id),
+  async: async () => {
+    const stamps = new Map();
+    const known = (id) => stamps.get(id) ?? 0;
+    if (!dumpNeedsHookStamps(dump)) return known;
+    for (;;) {
+      const missing = new Set();
+      indexSessions(dump, (id) => {
+        if (!stamps.has(id)) missing.add(id);
+        return known(id);
+      });
+      if (!missing.size) return known;
+      for (const id of missing) stamps.set(id, await activityProbe(dir, id));
+    }
+  },
+});
 
 /** The daemon ticks once a second; an unthrottled warning would be its own problem. */
 function warnThrottled(message) {
@@ -106,13 +140,30 @@ function dumpNeedsHookStamps(dump) {
  *   an empty index for that mtime, so we neither re-parse it every tick nor
  *   keep serving data the file no longer contains.
  * Either way the tracker degrades to its own title history rather than throwing.
+ *
+ * В службе дамп берётся из хранилища (`net-reads.js`). `wanted` просит свежее
+ * прямо сейчас, а ставит его только демон, у которого хранилища нет.
  */
 function loadDump(filePath, progressDir = '', nowMs = Date.now(), wanted = false, { quietMissing = false } = {}) {
   if (!filePath) return EMPTY;
+  const net = wanted ? null : netReads();
+  if (net) {
+    return net.get(`${filePath}|${progressDir}`, (cache, at, aheadMs) => (
+      dumpRules(cache, { filePath, progressDir, nowMs: at, quietMissing, aheadMs })));
+  }
   const cache = caches.get(filePath) ?? null;
+  const next = runSync(dumpRules(cache, { filePath, progressDir, nowMs, wanted, quietMissing }));
+  if (next !== EMPTY) caches.set(filePath, next);
+  return next;
+}
+
+/** Правила чтения дампа (`net-reads.js`); что при какой ошибке — у `loadDump`. */
+function* dumpRules(cache, {
+  filePath, progressDir, nowMs, wanted = false, quietMissing = false, aheadMs = 0,
+}) {
   let stat;
   try {
-    stat = fs.statSync(filePath);
+    stat = yield fileOps.stat(filePath);
   } catch (e) {
     // Местного дампа нет — пикер на этой машине не запускали: норма, а не
     // поломка, и жалоба шла бы в журнал каждые пять минут.
@@ -128,23 +179,19 @@ function loadDump(filePath, progressDir = '', nowMs = Date.now(), wanted = false
   // Пока не известно, какой дамп придёт, — спрашиваем. Первое чтение после
   // старта процесса платит один stat, дальше ноль.
   const needStamp = !cache || cache.usesHookStamps !== false;
-  const stamp = needStamp ? progressStamp(progressDir) : 0;
+  const stamp = needStamp ? yield stampOp(progressDir) : 0;
   // `wanted` — тику попалось окно, чьего заголовка в индексе нет. Ждать срока
   // годности тогда незачем: сессию за этим окном завели секунды назад, и
   // пятнадцать секунд здесь — это пятнадцать секунд, которые окно простоит
   // непривязанным. Вхолостую спрос не возникает вовсе: окна не меняются часами.
   if (!wanted && cache && cache.mtimeMs === stat.mtimeMs
-      && cache.stamp === stamp && nowMs - cache.readAt < MAX_AGE_MS) {
+      && cache.stamp === stamp && nowMs - cache.readAt < MAX_AGE_MS - aheadMs) {
     return cache;
   }
-  let next;
   try {
-    const dump = readDump(filePath);
-    const index = indexSessions(
-      dump,
-      progressDir ? id => activityAt(progressDir, id) : undefined,
-    );
-    next = {
+    const dump = yield* readDump(filePath);
+    const index = indexSessions(dump, progressDir ? yield probeOp(progressDir, dump) : undefined);
+    return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump),
       owners: indexProjectOwners(dump),
@@ -152,13 +199,11 @@ function loadDump(filePath, progressDir = '', nowMs = Date.now(), wanted = false
     };
   } catch (e) {
     warnThrottled(`session dump unreadable (${filePath}): ${e.message}`);
-    next = {
+    return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, index: {}, agents: {},
       shells: new Set(), owners: {}, usesHookStamps: true,
     };
   }
-  caches.set(filePath, next);
-  return next;
 }
 
 /** Title -> session, for binding a window to the session running in it. */
@@ -186,6 +231,7 @@ function loadShellSessions(filePath, progressDir = '', nowMs = Date.now()) {
 /** Drop the cached dumps so the next loadSessionIndex re-reads from disk. */
 function invalidateSessionIndex() {
   caches.clear();
+  netReads()?.clear();
 }
 
 /**
