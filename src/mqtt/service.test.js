@@ -247,4 +247,26 @@ describe('startService', () => {
 
     service.stop();
   });
+
+  it('кнопки ответов есть вместе с доской; без блока streamdock их нет', async () => {
+    const start = (config) => {
+      const service = startService({
+        winMan: { claudeWtSessions: () => ({ ok: true, sessions: [] }), getActiveWindowId: () => 0 },
+        config: { httpPort: 0, ...config }, log: () => {}, env: {},
+      });
+      startedServices.push(service);
+      return `http://127.0.0.1:${service.httpPort()}/claude-wt/answers`;
+    };
+
+    const url = start({ streamdock: { enabled: true } });
+    const res = await fetch(url);
+    expect(res.status).toBe(200);
+    const { version, keys } = await res.json();
+    expect(keys.map(({ key }) => key)).toEqual([1, 2, 3, 4]);
+    // Окна нет — клавиши пустые, нажимать нечего.
+    const press = await fetch(`${url}/1/press?v=${version}`, { method: 'POST' });
+    expect(press.status).toBe(409);
+
+    expect((await fetch(start({}))).status).toBe(405);
+  });
 });

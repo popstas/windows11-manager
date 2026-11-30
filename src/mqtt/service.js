@@ -31,6 +31,8 @@ import { startDaemonWatchdog } from './daemon-watchdog.js';
 import { startInboxes } from './telegram-inbox.js';
 import { startHttpServer } from '../http-server.js';
 import { createDock } from '../claude-wt/dock/slots.js';
+import { createAnswers } from '../claude-wt/dock/answers.js';
+import { createWezterm } from '../claude-wt/wezterm-cli.js';
 
 /**
  * Команды чужого модуля power из windows-mqtt.
@@ -83,6 +85,9 @@ function startService({
   // нужен — ровно как http-транспорту, автопостановщику и сторожу демона.
   // Блока `streamdock` в конфиге нет — доски нет, и роутов у сервера тоже.
   const dock = createDock({ winMan, config: withBase, log });
+  // Кнопки ответов на вопросы агента — на той же доске и под тем же блоком
+  // конфига. Печатают в терминал, поэтому их пути открыты только этой машине.
+  const answers = dock ? createAnswers({ winMan, wezterm: createWezterm(), log }) : null;
 
   // Кнопки окон WezTerm на панели задач (прогресс и подсветка по состоянию
   // агента) — wt рисует их сам, WezTerm не умеет. Брокер не нужен. Заводится
@@ -124,7 +129,7 @@ function startService({
   // окон при открытии работает и с лежащим брокером, сторож демона тем более —
   // он про поломку, которая случается сама по себе, — а http-транспорт и есть
   // причина, по которой служба теперь поднимается без брокера вовсе.
-  const httpServer = startHttpServer({ router, port: config?.httpPort ?? 9722, log, dock });
+  const httpServer = startHttpServer({ router, port: config?.httpPort ?? 9722, log, dock, answers });
   const autoplacer = startAutoplacer({ winMan, config: withBase, log });
   const daemonWatchdog = startDaemonWatchdog({ winMan, log, notify });
   // Входящие (Telegram, почта): брокер не нужен и им. Заводится всегда, а включается

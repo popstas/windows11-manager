@@ -59,6 +59,28 @@ const SLOT_IMAGE = /^\/claude-wt\/slot\/(\d+)\.svg$/;
 const SLOTS = /^\/claude-wt\/slots$/;
 const SLOT_PRESS = /^\/claude-wt\/slot\/(\d+)\/press$/;
 
+/**
+ * Кнопки ответов доски: печатают в терминал и нажимают Enter, поэтому
+ * открыты только этой машине (`isLocalRequest`). Доступ проверяется по
+ * префиксу, раньше разбора пути: новый путь под ним закрыт сразу.
+ */
+const ANSWERS = '/claude-wt/answers';
+const ANSWER_PRESS = /^\/claude-wt\/answers\/(\d+)\/press$/;
+
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
+
+/**
+ * Запрос с этой машины: адрес loopback и местный `Host`.
+ *
+ * Порт открыт в сеть без авторизации. Одного адреса мало: страница в браузере
+ * на этой же машине через подмену DNS обращается к 127.0.0.1, но `Host` у неё
+ * остаётся своим.
+ */
+function isLocalRequest({ remoteAddress, host }) {
+  return LOOPBACK.has(remoteAddress) && LOCAL_HOST.test(host ?? '');
+}
+
 function cleanPath(url) {
   return String(url ?? '').split('?')[0].replace(/\/+$/, '') || '/';
 }
@@ -73,6 +95,54 @@ function pressVersion(url) {
 function etagMatches(header, version) {
   return String(header ?? '').split(',')
     .some((tag) => tag.trim().replace(/^W\//, '') === `"${version}"`);
+}
+
+/** Кадр доски с версией в ETag; та же версия у клиента — 304 без тела. */
+function replyFrame(req, res, version, body) {
+  const headers = { ETag: `"${version}"`, 'Cache-Control': 'no-store' };
+  if (etagMatches(req.headers['if-none-match'], version)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  res.writeHead(200, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+}
+
+/**
+ * Запросы кнопок ответов. `false` — путь или метод не наш, дальше он
+ * разбирается как любой неизвестный.
+ *
+ * Исключения ловятся здесь: обработчик асинхронный, и необработанный отказ
+ * уронил бы службу. Текст исключения — только в лог: в нём бывает путь с id
+ * сессии.
+ */
+async function handleAnswers(req, res, answers, log) {
+  const url = cleanPath(req.url);
+  const json = (status, body) => {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+  if (!isLocalRequest({ remoteAddress: req.socket.remoteAddress, host: req.headers.host })) {
+    json(403, { error: 'Forbidden' });
+    return true;
+  }
+  try {
+    if (req.method === 'GET' && url === ANSWERS) {
+      const frame = answers.frame();
+      replyFrame(req, res, frame.version, frame);
+      return true;
+    }
+    const key = req.method === 'POST' ? slotNumber(req.url, ANSWER_PRESS) : null;
+    if (key === null || key < 1 || key > answers.count) return false;
+    // Тело не читается: текст для терминала в запросе не приходит никогда.
+    const { status, body } = await answers.press(key, pressVersion(req.url));
+    json(status, body);
+  } catch (e) {
+    log(`${req.method} ${url}: ${e.message}`, 'error');
+    json(500, { error: 'Internal error' });
+  }
+  return true;
 }
 
 function slotNumber(url, re) {
@@ -129,16 +199,20 @@ function replyResult(res, log, url, result) {
   res.end(JSON.stringify({ ok: true, ...(result.result ?? {}) }));
 }
 
-function startHttpServer({ router, port = 9722, log, dock = null }) {
+function startHttpServer({ router, port = 9722, log, dock = null, answers = null }) {
   const inDockRange = (n) => Boolean(dock) && Number.isInteger(n) && n >= 1 && n <= dock.count;
+  const isAnswers = (url) => url === ANSWERS || url.startsWith(`${ANSWERS}/`);
   const server = http.createServer(async (req, res) => {
+    // Первым делом, до любого другого разбора: здесь же проверка доступа.
+    if (answers && isAnswers(cleanPath(req.url)) && await handleAnswers(req, res, answers, log)) return;
+
     const notFound = () => {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Not found' }));
     };
 
-    // Картинки кнопок — единственные GET на всём сервере: роутер команд по ним
-    // не открывается — путь, не совпавший со SLOTS и SLOT_IMAGE, падает ниже на
+    // Кроме кнопок ответов (выше), GET здесь — только картинки слотов: роутер
+    // команд по ним не открывается — путь, не совпавший со SLOTS и SLOT_IMAGE, падает ниже на
     // прежнюю проверку метода и получает 405, как и раньше.
     if (req.method === 'GET') {
       if (SLOTS.test(cleanPath(req.url))) {
@@ -147,14 +221,7 @@ function startHttpServer({ router, port = 9722, log, dock = null }) {
           return;
         }
         const { version, slots } = dock.frame();
-        const headers = { ETag: `"${version}"`, 'Cache-Control': 'no-store' };
-        if (etagMatches(req.headers['if-none-match'], version)) {
-          res.writeHead(304, headers);
-          res.end();
-          return;
-        }
-        res.writeHead(200, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ version, count: dock.count, slots }));
+        replyFrame(req, res, version, { version, count: dock.count, slots });
         return;
       }
       const slot = slotNumber(req.url, SLOT_IMAGE);
@@ -229,4 +296,4 @@ function startHttpServer({ router, port = 9722, log, dock = null }) {
   return server;
 }
 
-export { startHttpServer, routeToCommand, ROUTES };
+export { startHttpServer, routeToCommand, isLocalRequest, ROUTES };
