@@ -236,4 +236,46 @@ describe('slotSvg', () => {
     expect(full).not.toContain('<path');
     expect(full).toContain('stroke="#ffffff"/>');
   });
+
+  describe('метка в кольце', () => {
+    const mark = (over) => slotSvg(slot(over)).match(/<text x="109" y="([\d.]+)" ([^>]*)>([^<]*)<\/text>/);
+
+    it('вопросы — «?», фоновая команда — «>», вместе — только «?»', () => {
+      expect(mark({})).toBe(null);
+      expect(mark({ asks: true })[3]).toBe('?');
+      expect(mark({ shell: true })[3]).toBe('&gt;'); // сырой `>` в картинку не попадает
+      expect(slotSvg(slot({ asks: true, shell: true }))).toBe(slotSvg(slot({ asks: true })));
+    });
+
+    it('белая, тем же шрифтом, по центру кольца и не касается его', () => {
+      // Габариты знаков в долях кегля — из segoeui.ttf: низ, верх и половина ширины.
+      const GLYPHS = [[{ asks: true }, -0.0088, 0.7119, 0.1675], [{ shell: true }, 0.062, 0.5371, 0.21]];
+      for (const [over, bottom, top, halfW] of GLYPHS) {
+        const [, y, attrs] = mark(over);
+        expect(attrs).toContain('text-anchor="middle"');
+        expect(attrs).toContain('fill="#ffffff"');
+        expect(attrs).toContain(`font-family="'Segoe UI', Roboto, sans-serif"`);
+        const size = Number(attrs.match(/font-size="(\d+)"/)[1]);
+        expect(Math.abs(Number(y) - ((top + bottom) / 2) * size - 16)).toBeLessThan(0.1);
+        // Внутренний радиус кольца — 7; берётся угол габарита, он дальше самого знака.
+        expect(Math.hypot(halfW * size, ((top - bottom) / 2) * size)).toBeLessThan(6);
+      }
+    });
+
+    it('на любом фоне и при любом кольце добавляет только себя', () => {
+      for (const status of ['active', 'question', 'review', 'idle', 'closed']) {
+        for (const contextPct of [0, 50, 100]) {
+          for (const over of [{ asks: true }, { shell: true }]) {
+            const base = { status, contextPct };
+            expect(slotSvg(slot({ ...base, ...over })).replace(mark({ ...base, ...over })[0], ''))
+              .toBe(slotSvg(slot(base)));
+          }
+        }
+      }
+    });
+
+    it('у пустого слота метки нет', () => {
+      expect(mark({ status: 'empty', asks: true, shell: true })).toBe(null);
+    });
+  });
 });

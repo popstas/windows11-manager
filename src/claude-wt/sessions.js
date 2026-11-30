@@ -244,17 +244,27 @@ function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir
   return { index: mergeField(all, 'index'), owners: mergeField(all, 'owners') };
 }
 
+/**
+ * Всё, что нужно списку сессий (`claudeWtSessions`): индекс заголовков, фоновые
+ * агенты и сессии с фоновой командой. Тоже за один проход.
+ */
+function loadSessionSourcesFor(cfg, nowMs = Date.now(), home = os.homedir()) {
+  const all = loadAll(cfg, nowMs, false, home);
+  return { index: mergeField(all, 'index'), agents: mergeField(all, 'agents'), shells: mergeShells(all) };
+}
+
 /** Фоновые агенты из всех источников; удалённый перебивает на том же родителе. */
 function loadBackgroundAgentsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
-  const all = loadAll(cfg, nowMs, false, home);
-  return mergeIndexes(all.filter(a => a.local).map(a => a.dump.agents), all.filter(a => !a.local).map(a => a.dump.agents));
+  return mergeField(loadAll(cfg, nowMs, false, home), 'agents');
+}
+
+function mergeShells(all) {
+  return new Set(all.flatMap(a => [...a.dump.shells]));
 }
 
 /** Сессии с фоновой командой из всех источников. */
 function loadShellSessionsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
-  const out = new Set();
-  for (const a of loadAll(cfg, nowMs, false, home)) for (const id of a.dump.shells) out.add(id);
-  return out;
+  return mergeShells(loadAll(cfg, nowMs, false, home));
 }
 
 /**
@@ -271,5 +281,5 @@ export { mergeIndexes } from './sessions-helpers.js';
 export {
   loadSessionIndex, loadBackgroundAgents, loadShellSessions, invalidateSessionIndex,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
-  loadProjectOwnersFor, loadSessionIndexAndOwnersFor,
+  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor,
 };

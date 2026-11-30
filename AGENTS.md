@@ -176,6 +176,11 @@ openHASP они есть); выключает это `streamdock.hideChildren: f
 сессии из набора пикера, чьи кнопки сейчас спрятаны с панели задач
 (`dimmedSessions()` в `src/mqtt/taskbar-hide.js`). Набор приходит, только когда в
 пикере включена галка `hide dimmed windows`.
+Внутри кольца контекста бывает метка: `?` — на вопросы можно ответить кнопками
+доски (`canAnswer` в `progress-helpers.js`, общее с ними условие), `>` — идёт
+фоновая команда; `?` важнее. Признаки добавляет `dock/slots.js` после
+`buildSlots`, у openHASP и Home Assistant их нет. Всё из дампов для
+`claudeWtSessions` берётся одним проходом (`loadSessionSourcesFor`).
 Плагину claude-wt всё отдаёт один `GET /claude-wt/slots` (`version`, `count`,
 `slots`; `ETag`, на ту же версию в `If-None-Match` — 304). Версия — хэш id
 сессий и SVG. Нажатие с `?v=<version>` резолвится по снимку этой версии

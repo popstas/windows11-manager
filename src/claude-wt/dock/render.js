@@ -10,7 +10,8 @@ import { basenameOfCwd } from '../project-helpers.js';
 // Цвет несёт состояние целиком: кнопку видно с двух метров, а текст на ней —
 // нет. Оттенки приглушены нарочно — пять горящих кнопок рядом не должны
 // сливаться в одно пятно. Отдельного знака состояния на кнопке нет: цвет уже
-// сказал всё, а угол дороже — он ушёл под кольцо контекста.
+// сказал всё, а угол дороже — он ушёл под кольцо контекста. Метка внутри
+// кольца (`ringMark`) — не состояние, цвет о ней не говорит.
 //
 // Строчными: тесты обоих рендеров узнают фон по `#[0-9a-f]{6}`.
 const BG = {
@@ -96,6 +97,14 @@ const RING_CX = 128 - PAD - RING_OUTER;
 const RING_CY = 16;
 const RING_TRACK = '#18181a';
 const RING_FILL = '#ffffff';
+
+// Метка внутри кольца: свободен круг радиусом 7. `mid` — середина знака по
+// высоте над базовой линией, в долях кегля, из той же segoeui.ttf. У `?` и `>`
+// она разная, поэтому общая базовая линия сместила бы один из них. При кегле 14
+// самая дальняя точка `?` — в 5.2 от центра кольца, у `>` — в 4.4.
+const MARK_SIZE = 14;
+const MARK_ASKS = { text: '?', mid: 0.352 };
+const MARK_SHELL = { text: '>', mid: 0.3 };
 
 // Подпись проекта кончается, не доходя до кольца. Отдельно от TEXT_W: тот общий
 // с клавишами ответов, и у них кольца нет.
@@ -220,6 +229,14 @@ function ring(pct) {
   return `${track}<path d="${d}" fill="none" stroke="${RING_FILL}" stroke-width="${RING_W}"/>`;
 }
 
+/** Метка одна: вопросы важнее фоновой команды. */
+function ringMark({ asks, shell }) {
+  const mark = (asks && MARK_ASKS) || (shell && MARK_SHELL);
+  if (!mark) return '';
+  const y = round2(RING_CY + mark.mid * MARK_SIZE);
+  return `<text x="${RING_CX}" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${MARK_SIZE}" fill="#ffffff">${esc(mark.text)}</text>`;
+}
+
 function open(size) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 128 128">`;
 }
@@ -255,6 +272,7 @@ function slotSvg(slot, { size = 128 } = {}) {
       `<text x="${PAD}" y="${y0 + i * lh}" font-family="${FONT}" font-size="${title.size}" fill="#ffffff">${esc(line)}</text>`
     )),
     ring(pct),
+    ringMark(slot),
     '</svg>',
   ].join('');
 }

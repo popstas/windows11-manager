@@ -1,0 +1,79 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
+
+// claudeWtSessions с настоящими sessions.js, progress.js и meta.js: проверяется,
+// сколько раз она ходит за файлами. На машине они лежат на сетевом диске, и
+// каждое обращение держит службу. Окна, мониторы и слоты — заглушки.
+const cfg = vi.hoisted(() => ({ enabled: true, statePath: 's' }));
+vi.mock('../windows.js', () => ({
+  getWindows: () => ['asking', 'building', 'forked'].map((title, i) => ({ id: i + 1, getTitle: () => `✳ ${title}` })),
+}));
+vi.mock('../monitors.js', () => ({ getMons: () => [] }));
+vi.mock('./index.js', () => ({ getClaudeWtConfig: () => cfg, isTerminalWindow: () => true }));
+vi.mock('./state.js', () => ({ readState: () => ({ slots: { ask: {}, build: {}, fork: {} } }) }));
+
+const { claudeWtSessions } = await import('./view.js');
+
+const CHOICES = { id: 'c1', questions: [{ n: 1, options: ['a', 'b'] }], marks: ['придуманнаястрокаответа'] };
+
+let dir;
+let dumpPath;
+
+beforeAll(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-wt-view-'));
+  dumpPath = path.join(dir, 'dump.json');
+  cfg.sessionsFile = dumpPath;
+  cfg.progressDir = dir;
+  const updated = Math.floor(Date.now() / 1000);
+  const session = (id, title, over = {}) => ({ id, title, cwd: `/x/${id}`, live: true, mtime: 1, activityAt: updated, ...over });
+  fs.writeFileSync(dumpPath, JSON.stringify({
+    sessions: [
+      session('ask', 'asking'),
+      session('build', 'building', { shell: true }),
+      session('fork', 'forked'),
+      session('bg', 'forked', { kind: 'background', parent: 'fork' }),
+    ],
+  }));
+  const record = (id, over) => fs.writeFileSync(
+    path.join(dir, `${id}.state.json`), JSON.stringify({ state: 'review', event: 'stop', updated, ...over }),
+  );
+  record('ask', { choices: CHOICES });
+  record('build');
+  record('fork', { updated: updated - 10 });
+  record('bg', { choices: CHOICES });
+});
+
+afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+afterEach(() => vi.restoreAllMocks());
+
+describe('claudeWtSessions — признаки для меток доски', () => {
+  it('вопросы — из записи самой сессии, фоновая команда — из дампа', () => {
+    const rows = claudeWtSessions({ openOnly: true }).sessions;
+    expect(rows.map((s) => [s.id, s.agentSessionId, s.agentAsks, s.agentShell])).toEqual([
+      ['ask', 'ask', true, false],
+      ['build', 'build', false, true],
+      // Вопросы задал фоновый агент, а кнопки ответов читают запись самой сессии.
+      ['fork', 'bg', false, false],
+    ]);
+  });
+
+  it('обращений к файлам не больше прежнего: дамп проверяется один раз за вызов', () => {
+    claudeWtSessions({ openOnly: true });
+    // Второй вызов: отметка каталога из первого чтения дампа уходит из ключа кеша.
+    claudeWtSessions({ openOnly: true });
+    const stat = vi.spyOn(fs, 'statSync');
+    const read = vi.spyOn(fs, 'readFileSync');
+    const open = vi.spyOn(fs, 'openSync');
+    claudeWtSessions({ openOnly: true });
+    const files = stat.mock.calls.map(([file]) => path.basename(String(file)));
+
+    // До меток дамп проверялся дважды: ради индекса и ради фоновых агентов.
+    expect(files.filter((f) => f === 'dump.json')).toHaveLength(1);
+    expect(files.filter((f) => f.endsWith('.state.json')).sort())
+      .toEqual(['ask.state.json', 'bg.state.json', 'build.state.json', 'fork.state.json']);
+    expect(read).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+});

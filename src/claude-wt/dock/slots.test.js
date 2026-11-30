@@ -206,6 +206,71 @@ describe('createDock', () => {
     });
   });
 
+  describe('метки в кольце', () => {
+    // Тоже через настоящий список сессий: признаки собираются в нём.
+    const CHOICES = { id: 'c1', questions: [{ n: 1, options: ['a', 'b'] }], marks: ['придуманнаястрокаответа'] };
+    const asking = { state: 'review', event: 'stop', updated: 100, choices: CHOICES };
+    const listed = (own, { shell = false, open = true, child = null } = {}) => buildSessionList({
+      slots: { aaa: { titles: ['alpha'], cwd: '/x/alpha' } },
+      openMap: new Map(open ? [['aaa', 1]] : []),
+      mons: [],
+      progress: { aaa: normalizeProgress(own), ...(child && { kid: normalizeProgress(child) }) },
+      agents: child ? { aaa: [{ id: 'kid' }] } : {},
+      shells: new Set(shell ? ['aaa'] : []),
+    });
+    const frameOf = (sessions, over = {}) => createDock({
+      winMan: fakeWinMan(sessions), config: { streamdock: { ...CONFIG.streamdock, ...over } }, log: () => {},
+    }).frame();
+    const mark = (...args) => frameOf(...args).slots[0].svg.match(/<text x="109"[^>]*>([^<]*)</)?.[1] ?? '';
+
+    it('«?» — в review и idle с вопросами, и просмотренная сессия его не теряет', () => {
+      expect(mark(listed(asking))).toBe('?');
+      expect(mark(listed({ ...asking, state: 'idle', event: 'attention' }))).toBe('?');
+      expect(mark(listed(asking).map((s) => ({ ...s, agentSeen: true })))).toBe('?');
+      expect(mark(listed({ ...asking, choices: null }))).toBe('');
+    });
+
+    it('агент работает или стоит на своём вопросе — знака нет', () => {
+      expect(mark(listed({ ...asking, state: 'active' }))).toBe('');
+      expect(mark(listed({ ...asking, state: 'question' }))).toBe('');
+    });
+
+    it('«>» — фоновая команда, но вопрос важнее', () => {
+      expect(mark(listed({ ...asking, choices: null }, { shell: true }))).toBe('&gt;');
+      expect(mark(listed(asking, { shell: true }))).toBe('?');
+    });
+
+    it('вопросы берутся у самой сессии, а не у фонового агента', () => {
+      // Кнопки ответов читают запись самой сессии: вопросы агента им не видны,
+      // а её собственные видны и при более свежем агенте.
+      const plain = { ...asking, choices: null };
+      expect(mark(listed(plain, { child: { ...asking, updated: 200 } }))).toBe('');
+      const rows = listed(asking, { child: { ...plain, state: 'active', updated: 200 } });
+      expect(rows[0]).toMatchObject({ agentSessionId: 'kid', agentState: 'active' });
+      expect(mark(rows)).toBe('?');
+    });
+
+    it('у закрытой сессии «?» нет: отвечать негде', () => {
+      expect(mark(listed(asking, { open: false }), { openOnly: false })).toBe('');
+    });
+
+    it('метка меняет версию снимка, но не цвет фона', () => {
+      const plain = { ...asking, choices: null };
+      const frames = [listed(plain), listed(asking), listed(plain, { shell: true })].map((s) => frameOf(s));
+      expect(new Set(frames.map((f) => f.version)).size).toBe(3);
+      expect(new Set(frames.map((f) => f.slots[0].svg.match(/<rect[^>]*fill="([^"]*)"/)[1])).size).toBe(1);
+      expect(frameOf(listed(asking, { shell: true })).version).toBe(frames[1].version);
+    });
+
+    it('текст вопросов и признаки наружу не уходят: только номер и картинка', () => {
+      const rows = listed(asking, { shell: true });
+      expect(JSON.stringify(rows)).not.toContain(CHOICES.marks[0]);
+      const frame = frameOf(rows);
+      expect(Object.keys(frame)).toEqual(['version', 'slots']);
+      for (const s of frame.slots) expect(Object.keys(s)).toEqual(['slot', 'svg']);
+    });
+  });
+
   it('номер вне диапазона — null у обеих дорог', () => {
     // Это опечатка в настройке кнопки, и молчать о ней нельзя: сервер отвечает
     // на null четырёхсотчетвёркой.
