@@ -36,7 +36,8 @@ const KEYS = [1, 2, 3, 4];
 
 // Пауза, пока новый шаг только показан; нажатие в это время отбрасывается, а не
 // откладывается. `option` и `enter` — что показано: дребезг не должен нажать
-// Enter, а ошибку в ответе до него ещё видно. `rollback` — после отката: иначе
+// Enter, а ошибку в ответе до него ещё видно. У пустых клавиш пауза как у
+// Enter: следующий опрос может показать его. `rollback` — после отката: иначе
 // следующее нажатие серии ответило бы на прежний вопрос.
 const PAUSE_MS = { option: 100, enter: 500, rollback: 1000 };
 
@@ -312,16 +313,30 @@ function createAnswers({
   }
 
   /**
+   * Шаг кадра всё ещё тот, что должен быть показан? После `sent` кадр не
+   * перестраивается. Если ту же сессию показали в другом окне, пока ответ
+   * отправлялся, её кадр остался на уже отвеченном вопросе.
+   *
+   * Память только читается. Нет записи об этом ответе — шаг неизвестен.
+   */
+  function isStepCurrent(view, last) {
+    if (last) return sameAnswer(last, view) && view.step === last.step + 1;
+    const known = memory.get(view.sessionId);
+    return known?.choicesId === view.choicesId && known?.step === view.step;
+  }
+
+  /**
    * Нажатие. Приём, смена версии и новый кадр — синхронно; печать начнётся,
    * когда ответ уже уйдёт.
    *
    * Версия сверяется с отданной, а вид перед этим не пересчитывается: человек
-   * нажал то, что видел, и смену окна ловит проверка перед печатью.
+   * нажал то, что видел, и смену окна ловит проверка перед печатью. Шаг она не
+   * сверяет с подтверждённым, поэтому он сверяется здесь, без чтения с диска.
    */
   async function press(key, version) {
     const action = KEYS.includes(key) ? current?.view.actions[key - 1] : undefined;
     const last = queue.last();
-    if (!action || version !== current.version || now() < pausedUntil || (last && !sameAnswer(last, current.view))) {
+    if (!action || version !== current.version || now() < pausedUntil || !isStepCurrent(current.view, last)) {
       return { status: 409, body: frame() };
     }
     const { hwnd, sessionId, choicesId, step } = current.view;
@@ -335,7 +350,7 @@ function createAnswers({
     let pause = PAUSE_MS.rollback;
     try {
       const shown = frame();
-      if (!current.view.failed) pause = PAUSE_MS[current.view.actions[0]?.kind ?? 'option'];
+      if (!current.view.failed) pause = PAUSE_MS[current.view.actions[0]?.kind ?? 'enter'];
       return { status: 200, body: { ...shown, queued: true } };
     } finally {
       pausedUntil = now() + pause;

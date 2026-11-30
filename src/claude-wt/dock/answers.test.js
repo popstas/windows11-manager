@@ -574,6 +574,131 @@ describe('press: очередь', () => {
   });
 });
 
+describe('press: кадр отстал от подтверждённого шага', () => {
+  // Окна 10 и 20 показывают одну сессию. Кадр окна 20 построен, пока нажатие из
+  // окна 10 ещё отправлялось, а после `sent` кадр никто не перестраивал. Поэтому
+  // здесь не `pressDone`: он в конце зовёт `frame` и обновил бы отставший кадр.
+  const staleFrame = async ({ answers, world, flush, outcomeOf }) => {
+    world.time += 1000;
+    const { version } = answers.frame();
+    world.windows[20].title = 'demo';
+    let stale;
+    world.on.send = () => {
+      world.active = 20;
+      stale = answers.frame();
+    };
+    expect((await answers.press(1, version)).status).toBe(200);
+    flush();
+    expect(await outcomeOf(version)).toEqual(SENT);
+    world.on = {};
+    world.time += 1000;
+    return stale;
+  };
+
+  it.each([
+    ['ответ', () => {}, '1a', '1a ', '2a'],
+    ['Enter', async ({ world, pressNow }) => {
+      world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
+      expect((await pressNow(1)).outcome).toEqual(SENT);
+      world.box = '1a';
+    }, 'Enter', '\r', ''],
+  ])('%s из одного окна не уходит второй раз в другое', async (_name, prepare, shown, text, next) => {
+    const ctx = setup();
+    const { answers, sends, settle } = ctx;
+    await prepare(ctx);
+    const before = sends().length;
+    const stale = await staleFrame(ctx);
+    expect(labels(stale)[0]).toBe(shown);
+
+    const { status, body } = await answers.press(1, stale.version);
+    expect(status).toBe(409);
+    expect(body).not.toHaveProperty('reason');
+    expect(body).not.toHaveProperty('queued');
+    expect(labels(body)[0]).toBe(next);
+    expect(body.version).not.toBe(stale.version);
+    expect(body).toEqual(answers.frame());
+    await settle();
+    expect(sends().slice(before)).toEqual([['send', 42, 0, text, { paste: text !== '\r' }]]);
+  });
+
+  it('по новому кадру другого окна отвечать можно', async () => {
+    const ctx = setup();
+    const { version } = await staleFrame(ctx);
+    const { body } = await ctx.answers.press(1, version);
+    expect((await ctx.pressDone(1, body.version)).outcome).toEqual(SENT);
+    expect(ctx.sends().at(-1)).toEqual(['send', 43, 0, '2a ', { paste: true }]);
+  });
+
+  it('очередь не пуста, кадр остался на шаге принятого нажатия — 409', async () => {
+    const { answers, world, randomId, sends, settle, outcomeOf } = setup();
+    const { version } = answers.frame();
+    // Новый кадр не построился, в памяти остался прежний, уже с новой версией.
+    randomId.mockImplementationOnce(() => 'v-accepted').mockImplementationOnce(() => { throw new Error('сбой кадра'); });
+    await expect(answers.press(1, version)).rejects.toThrow('сбой кадра');
+    world.time += 1000;
+    const { status, body } = await answers.press(2, 'v-accepted');
+    expect(status).toBe(409);
+    expect(labels(body)).toEqual(['2a', '2b', '2c', '']);
+    await settle();
+    expect(await outcomeOf(version)).toEqual(SENT);
+    expect(sends()).toEqual([['send', 42, 0, '1a ', { paste: true }]]);
+  });
+
+  it('очередь не пуста, у другой сессии подходящий по номеру шаг — всё равно 409', async () => {
+    const { answers, world, sends, pressNow, settle, outcomeOf } = setup();
+    world.active = 20;
+    world.panes = [{ pane_id: 0, title: 'other' }];
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    world.active = 10;
+    world.panes = undefined;
+    world.time += 1000;
+    const { version } = answers.frame();
+    expect((await answers.press(1, version)).status).toBe(200);
+    world.active = 20;
+    world.time += 1000;
+    const other = answers.frame();
+    // Второй вопрос — тот же номер шага, что ждёт очередь окна 10.
+    expect(labels(other)).toEqual(['2a', '2b', '2c', '']);
+    const { status, body } = await answers.press(1, other.version);
+    expect(status).toBe(409);
+    expect(body).toEqual(other);
+    await settle();
+    expect(await outcomeOf(version)).toEqual(REFUSED);
+    expect(sends()).toEqual([['send', 43, 0, '1a ', { paste: true }]]);
+  });
+
+  it.each([
+    ['сессия забыта', ({ answers, world }) => {
+      for (let i = 0; i < 100; i += 1) {
+        world.sessions[`s${i}`] = session(`sess-s${i}`, `s${i}`);
+        world.windows[10].title = `s${i}`;
+        expect(() => answers.frame()).toThrow('сбой кадра');
+      }
+      world.windows[10].title = 'demo';
+    }],
+    ['помнится другой ответ', ({ answers, world }) => {
+      world.sessions.demo.choices = choices('c2');
+      expect(() => answers.frame()).toThrow('сбой кадра');
+      world.sessions.demo.choices = choices('c1');
+    }],
+  ])('%s — 409, ничего не напечатано', async (_name, change) => {
+    const ctx = setup();
+    const { answers, randomId, calls, settle } = ctx;
+    const { version } = answers.frame();
+    // Кадр не построился: память уже другая, а отданный кадр прежний.
+    const good = randomId.getMockImplementation();
+    randomId.mockImplementation(() => { throw new Error('сбой кадра'); });
+    change(ctx);
+    randomId.mockImplementation(good);
+    const { status, body } = await answers.press(1, version);
+    expect(status).toBe(409);
+    expect(body).not.toHaveProperty('reason');
+    expect(body).toEqual(answers.frame());
+    await settle();
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('result', () => {
   it('неизвестная версия, undefined и отброшенное нажатие — 404', async () => {
     const { answers, pressDone } = setup();
@@ -1037,6 +1162,23 @@ describe('press: паузы', () => {
     await settle();
     expect(sends()).toHaveLength(1);
     await expectPause(ctx, shown, ms);
+  });
+
+  it('клавиши пустые, потому что чтение ничего не вернуло, — пауза как перед Enter', async () => {
+    const ctx = setup();
+    const { answers, world, winMan, flush, outcomeOf } = ctx;
+    world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
+    const { version } = answers.frame();
+    winMan.claudeWtWindowChoices.mockImplementationOnce(() => null);
+    const { status, body } = await answers.press(1, version);
+    expect(status).toBe(200);
+    expect(labels(body)).toEqual(BLANK);
+    flush();
+    expect(await outcomeOf(version)).toEqual(SENT);
+    world.box = '1a';
+    const frame = answers.frame();
+    expect(labels(frame)[0]).toBe('Enter');
+    await expectPause(ctx, frame.version, 500);
   });
 
   it('кадр не построен (чтение сорвалось) — самая долгая пауза', async () => {
