@@ -132,6 +132,27 @@ function normalizeProgress(raw) {
   };
 }
 
+// Сколько секунд `active` может молчать. Число то же, что STALE_ACTIVE_AGE в
+// ccfzf, там же замер: хук пишет на каждый вызов инструмента, и 99,99%
+// промежутков не длиннее 600 с. Менять вместе с ccfzf, иначе панель, доска и
+// пикер разойдутся.
+const STALE_ACTIVE_S = 1800;
+
+/**
+ * `active`, молчащая дольше STALE_ACTIVE_S, — `idle` (`settle_stale` в ccfzf).
+ *
+ * Конец хода приходит не всегда: Esc посреди хода и убитый процесс `stop` не
+ * шлют, и сессия «работала» бы сутками. `updated` и `event` прежние: когда
+ * агент последний раз что-то сделал, от этого не меняется. `question` ждёт
+ * человека часами и не трогается, запись без времени — тоже.
+ *
+ * Возвращает копию: исходная запись лежит в кеше и должна стареть сама.
+ */
+function settleStale(progress, nowSec) {
+  if (progress?.state !== 'active' || !progress.updated) return progress;
+  return nowSec - progress.updated > STALE_ACTIVE_S ? { ...progress, state: 'idle' } : progress;
+}
+
 /**
  * Что сессия говорит о себе одной строкой.
  *
@@ -212,5 +233,5 @@ function quietFlags(slot, progress) {
 
 export {
   AGENT_STATES, TURN_FROM, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
-  quietFlags,
+  quietFlags, settleStale,
 };

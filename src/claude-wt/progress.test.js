@@ -79,6 +79,47 @@ describe('loadProgress', () => {
   });
 });
 
+describe('залипшая active', () => {
+  const UPDATED = 100_000;
+  const put = (over = {}) => {
+    const file = path.join(dir, `${ID}.state.json`);
+    fs.writeFileSync(file, JSON.stringify({ state: 'active', updated: UPDATED, event: 'tool-start', ...over }));
+    fs.utimesSync(file, UPDATED, UPDATED);
+  };
+  const at = (age) => (UPDATED + age) * 1000;
+
+  it('loadProgress отдаёт её как idle, updated и event прежние', () => {
+    put();
+    expect(loadProgress(dir, [ID], at(1800))[ID].state).toBe('active');
+    expect(loadProgress(dir, [ID], at(1801))[ID])
+      .toMatchObject({ state: 'idle', updated: UPDATED, event: 'tool-start' });
+  });
+
+  it('запись стареет прямо в кеше, без нового чтения, а кеш не портится', () => {
+    put();
+    const read = vi.spyOn(fs, 'readFileSync');
+    expect(loadProgress(dir, [ID], at(1800))[ID].state).toBe('active');
+    expect(loadProgress(dir, [ID], at(1801))[ID].state).toBe('idle');
+    expect(loadProgress(dir, [ID], at(1799))[ID].state).toBe('active');
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('новая запись хука возвращает active', () => {
+    put();
+    expect(loadProgress(dir, [ID], at(4000))[ID].state).toBe('idle');
+    put({ updated: UPDATED + 4000 });
+    expect(loadProgress(dir, [ID], at(4005))[ID].state).toBe('active');
+  });
+
+  it('кнопки ответов видят запись как есть: по залипшей active печатать нельзя', () => {
+    put();
+    const reader = createProgressReader();
+    vi.spyOn(Date, 'now').mockReturnValue(at(86_400));
+    expect(reader.read(dir, ID).state).toBe('active');
+    expect(reader.read(dir, ID, { fresh: true }).state).toBe('active');
+  });
+});
+
 describe('createProgressReader', () => {
   const OTHER = 'e8afde49-0000-4c64-970e-46c05bf5d516';
   const THIRD = 'e8afde49-1111-4c64-970e-46c05bf5d516';
