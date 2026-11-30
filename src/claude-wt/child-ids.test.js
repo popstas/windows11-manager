@@ -1,0 +1,122 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { describe, it, expect, vi } from 'vitest';
+import { createChildIds, CHILD_IDS_REFRESH_MS } from './child-ids.js';
+
+const MIN = 60_000;
+
+function setup({ dirIds = [], registry = [] } = {}) {
+  const t = { now: 1_000_000 };
+  const state = { dirIds, registry };
+  const winMan = {
+    getClaudeWtConfig: () => ({ sessionsFile: 'V:/.ccfzf.sessions.json' }),
+  };
+  const readDir = vi.fn(() => state.dirIds.map(id => `${id}.json`));
+  const log = vi.fn();
+  const childIds = createChildIds({
+    winMan, log, readDir, readRegistry: () => state.registry, now: () => t.now,
+  });
+  return { t, state, readDir, log, childIds };
+}
+
+describe('createChildIds', () => {
+  it('берёт детей из каталога children рядом с файлом сессий', () => {
+    const { readDir, childIds } = setup({ dirIds: ['kid'] });
+    expect(childIds()).toEqual(new Set(['kid']));
+    expect(readDir).toHaveBeenCalledWith('V:/.ccfzf/children');
+  });
+
+  it('сетевой каталог читается раз в 15 с, а не на каждую сборку слотов', () => {
+    const { t, state, readDir, childIds } = setup({ dirIds: ['kid'] });
+    childIds();
+    state.dirIds = ['kid', 'new'];
+    t.now += CHILD_IDS_REFRESH_MS - 1;
+    expect(childIds()).toEqual(new Set(['kid']));
+    expect(readDir).toHaveBeenCalledTimes(1);
+
+    t.now += 1;
+    expect(childIds()).toEqual(new Set(['kid', 'new']));
+    expect(readDir).toHaveBeenCalledTimes(2);
+    expect(CHILD_IDS_REFRESH_MS).toBe(15_000);
+  });
+
+  it('только что открытый ребёнок виден сразу — из местного реестра', () => {
+    const { t, state, childIds } = setup();
+    expect(childIds()).toEqual(new Set());
+    state.registry = [{ sessionId: 'fresh', headId: 'head', windowId: 1, at: t.now }];
+    expect(childIds()).toEqual(new Set(['fresh']));
+  });
+
+  it('старой записи местного реестра не верит: ребёнка могли отпустить', () => {
+    const { t, state, childIds } = setup();
+    state.registry = [{ sessionId: 'old', headId: 'head', windowId: 1, at: t.now }];
+    t.now += 10 * MIN + 1;
+    expect(childIds()).toEqual(new Set());
+  });
+
+  it('сбой чтения не роняет сборку слотов: остаётся последний список, в логе одна строка', () => {
+    const { t, readDir, log, childIds } = setup({ dirIds: ['kid'] });
+    childIds();
+    readDir.mockImplementation(() => { throw new Error('V: отвалился'); });
+    for (let i = 0; i < 3; i += 1) {
+      t.now += CHILD_IDS_REFRESH_MS;
+      expect(childIds()).toEqual(new Set(['kid']));
+    }
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toContain('V: отвалился');
+
+    // Неудача тоже ждёт свой срок: повтор на каждую сборку держал бы службу.
+    expect(readDir).toHaveBeenCalledTimes(4);
+    childIds();
+    expect(readDir).toHaveBeenCalledTimes(4);
+  });
+
+  it('сбой местного реестра не мешает каталогу и пишется в лог один раз', () => {
+    const { t, state, log, childIds } = setup({ dirIds: ['kid'] });
+    // Так ведёт себя readChildren без конфига.
+    Object.defineProperty(state, 'registry', { get() { throw new Error('Конфиг не найден'); } });
+    for (let i = 0; i < 3; i += 1) {
+      expect(childIds()).toEqual(new Set(['kid']));
+      t.now += CHILD_IDS_REFRESH_MS;
+    }
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it('отпущенный ребёнок (head adopt --release) перестаёт быть ребёнком', () => {
+    const { t, state, childIds } = setup({ dirIds: ['kid'] });
+    expect(childIds()).toEqual(new Set(['kid']));
+    state.dirIds = [];
+    t.now += CHILD_IDS_REFRESH_MS;
+    expect(childIds()).toEqual(new Set());
+  });
+
+  // Каталог настоящий: подменённое чтение бросает и там, где живое молчит.
+  it('пропавший каталог (так выглядит и отвалившийся V:) не стирает список', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'child-ids-'));
+    try {
+      const dir = path.join(root, '.ccfzf', 'children');
+      fs.mkdirSync(dir, { recursive: true });
+      for (const name of ['kid.json', '.tmp.json', 'note.txt']) fs.writeFileSync(path.join(dir, name), '{}');
+      const t = { now: 1_000_000 };
+      const log = vi.fn();
+      const childIds = createChildIds({
+        winMan: { getClaudeWtConfig: () => ({ sessionsFile: path.join(root, '.ccfzf.sessions.json') }) },
+        log, readRegistry: () => [], now: () => t.now,
+      });
+      expect(childIds()).toEqual(new Set(['kid']));
+
+      fs.renameSync(dir, `${dir}-gone`);
+      t.now += CHILD_IDS_REFRESH_MS;
+      expect(childIds()).toEqual(new Set(['kid']));
+      expect(log).toHaveBeenCalledTimes(1);
+
+      fs.renameSync(`${dir}-gone`, dir);
+      fs.unlinkSync(path.join(dir, 'kid.json'));
+      t.now += CHILD_IDS_REFRESH_MS;
+      expect(childIds()).toEqual(new Set());
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

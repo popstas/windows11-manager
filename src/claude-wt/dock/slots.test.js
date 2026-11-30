@@ -106,6 +106,36 @@ describe('createDock', () => {
     expect(dock.svg(2)).toContain('#141416');
   });
 
+  it('дочерние сессии на доску не попадают, их места занимают следующие', () => {
+    const winMan = fakeWinMan([
+      session({ id: 'kid', title: 'kid', lastActivity: 400 }),
+      session({ id: 'head', title: 'head', lastActivity: 300 }),
+      // Coord — ребёнок head, хотя у неё есть свои дети.
+      session({ id: 'coord', title: 'coord', lastActivity: 200 }),
+      session({ id: 'single', title: 'single', lastActivity: 100 }),
+    ]);
+    const childIds = () => new Set(['kid', 'coord']);
+    const dock = createDock({ winMan, config: CONFIG, log: () => {}, childIds });
+
+    expect(dock.slots().map((s) => s.id)).toEqual(['head', 'single', '']);
+    const { version } = dock.frame();
+    expect(dock.resolveAt(1, version)).toEqual({ id: 'head' });
+    expect(dock.resolveAt(3, version)).toEqual({ empty: true });
+  });
+
+  it('список детей читается вместе со снимком, а не на каждую кнопку', () => {
+    let now = 1000;
+    let reads = 0;
+    const childIds = () => { reads += 1; return new Set(); };
+    const dock = createDock({ winMan: fakeWinMan([session()]), config: CONFIG, log: () => {}, now: () => now, childIds });
+    dock.svg(1);
+    dock.svg(2);
+    expect(reads).toBe(1);
+    now += 10001;
+    dock.svg(1);
+    expect(reads).toBe(2);
+  });
+
   it('номер вне диапазона — null у обеих дорог', () => {
     // Это опечатка в настройке кнопки, и молчать о ней нельзя: сервер отвечает
     // на null четырёхсотчетвёркой.

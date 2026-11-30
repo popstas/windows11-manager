@@ -1,0 +1,63 @@
+/**
+ * Id дочерних сессий head для доски StreamDock: она их не показывает.
+ *
+ * Правило то же, что у звонка детей (`childSessionIds`): каталог `children` на
+ * стороне ssh (session-spawn и head adopt) и свежие записи местного реестра —
+ * новый ребёнок виден до того, как его запись доедет по SMB.
+ *
+ * Жив ли head, не проверяется: запись о ребёнке остаётся и после него.
+ *
+ * Каталог сетевой, в нём сотни файлов, а снимок слотов строится раз в 3 с,
+ * поэтому список файлов читается не чаще раза в CHILD_IDS_REFRESH_MS. Реестр
+ * местный и маленький, он читается каждый раз.
+ *
+ * Сбой чтения не мешает строить слоты: вместо каталога остаётся последний
+ * прочитанный список, вместо реестра — пусто. Каждая ошибка — в лог один раз.
+ *
+ * Каталог читается здесь, а не через `claudeWtHeadIds`: тот на любой сбой молча
+ * отдаёт пустой список, и дети вышли бы на доску. ENOENT — тоже сбой: так может
+ * выглядеть отвалившийся сетевой диск.
+ */
+import fs from 'fs';
+import { childSessionIds, childrenDirFor } from './bell-children-helpers.js';
+import { readChildren } from './child-registry.js';
+
+const CHILD_IDS_REFRESH_MS = 15_000;
+
+function createChildIds({
+  winMan, log, readDir = fs.readdirSync, readRegistry = readChildren, now = Date.now,
+}) {
+  let dirIds = new Set();
+  let readAt = -Infinity;
+  const reported = new Set();
+
+  function attempt(read, fallback) {
+    try {
+      return read();
+    } catch (e) {
+      if (!reported.has(e.message)) log(`streamdock: список детей не прочитан — ${e.message}`, 'warn');
+      reported.add(e.message);
+      return fallback;
+    }
+  }
+
+  function readDirIds() {
+    const dir = childrenDirFor(winMan.getClaudeWtConfig());
+    if (!dir) return new Set();
+    return new Set(readDir(dir)
+      .filter(name => name.endsWith('.json') && !name.startsWith('.'))
+      .map(name => name.slice(0, -'.json'.length)));
+  }
+
+  return function childIds() {
+    const t = now();
+    if (t - readAt >= CHILD_IDS_REFRESH_MS) {
+      // Отметка ставится и за неудачу, как у снимка слотов.
+      readAt = t;
+      dirIds = attempt(readDirIds, dirIds);
+    }
+    return childSessionIds(dirIds, attempt(readRegistry, []), t);
+  };
+}
+
+export { createChildIds, CHILD_IDS_REFRESH_MS };
