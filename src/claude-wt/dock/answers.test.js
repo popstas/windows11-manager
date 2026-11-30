@@ -462,11 +462,12 @@ describe('press: проверка не прошла — 409 с причиной,
   });
 
   it('send вернул unknown: false — текст не ушёл, экран не перечитывается', async () => {
-    const { answers, world, calls } = setup();
+    const { answers, world, calls, logs } = setup();
     world.send = () => ({ ok: false, unknown: false, reason: 'нет сокета' });
     const { status, body } = await answers.press(1, answers.frame().version);
     expect(status).toBe(409);
-    expect(body.reason).toBe('нет сокета');
+    expect(body.reason).toMatch(/\S/);
+    expect(logs.some((l) => l.includes('нет сокета'))).toBe(true);
     expect(labels(body)).toEqual(['1a', '1b', '', '']);
     expect(calls.map(([name]) => name)).toEqual(['list', 'getText', 'send']);
   });
@@ -558,6 +559,67 @@ describe('press: неясно, ушёл ли текст', () => {
     expect(sends()).toHaveLength(1);
     world.time += 1;
     world.send = () => ({ ok: true });
+    expect((await answers.press(1, body.version)).status).toBe(200);
+  });
+});
+
+describe('press: внешний текст в http не уходит', () => {
+  // Заголовок панели (`claude --resume <id>`) и stderr wezterm могут нести id
+  // сессии и пути: в ответе им не место, в логе они нужны.
+  const LEAK = 'claude --resume 00000000-1111-2222-3333-444444444444';
+  const fail = { ok: false, reason: LEAK };
+
+  it.each([
+    ['заголовок панели', (world) => { world.panes = [{ pane_id: 0, title: LEAK }]; }, 409],
+    ['list', (world) => { world.listFails = fail; }, 409],
+    ['getText', (world) => { world.textFails = fail; }, 409],
+    ['send, текст не ушёл', (world) => { world.send = () => ({ ...fail, unknown: false }); }, 409],
+    ['send, неясно', (world) => { world.send = () => ({ ...fail, unknown: true }); }, 500],
+  ])('%s', async (_name, change, expected) => {
+    const { answers, world, logs } = setup();
+    const { version } = answers.frame();
+    change(world);
+    const { status, body } = await answers.press(1, version);
+    expect(status).toBe(expected);
+    expect(body.reason).toMatch(/\S/);
+    expect(JSON.stringify(body)).not.toContain('00000000');
+    expect(logs.some((l) => l.includes(LEAK))).toBe(true);
+  });
+});
+
+describe('press: пауза считается от готового ответа', () => {
+  // Кадр для ответа читает V:, и диск может подвиснуть. Человек видит новый шаг
+  // только после ответа, поэтому пауза раньше начинаться не может.
+  const slowFrame = (ctx) => {
+    const read = ctx.winMan.claudeWtWindowChoices.getMockImplementation();
+    ctx.winMan.claudeWtWindowChoices.mockImplementation((win, opts) => {
+      if (!opts?.fresh) ctx.world.time += 600;
+      return read(win, opts);
+    });
+    return () => ctx.winMan.claudeWtWindowChoices.mockImplementation(read);
+  };
+
+  it.each([
+    ['после шага Enter сразу не нажать', () => ({ ok: true }), 200],
+    ['после 500 ответ сразу не повторить', () => ({ ok: false, unknown: true, reason: 'таймаут' }), 500],
+  ])('%s', async (_name, send, expected) => {
+    const ctx = setup();
+    const { answers, world, sends } = ctx;
+    world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
+    const { version } = answers.frame();
+    world.send = send;
+    const restore = slowFrame(ctx);
+    const { status, body } = await answers.press(1, version);
+    restore();
+    expect(status).toBe(expected);
+
+    world.send = () => ({ ok: true });
+    world.box = 'набрано';
+    expect((await answers.press(1, body.version)).status).toBe(409);
+    expect(sends()).toHaveLength(1);
+    world.time += 499;
+    expect((await answers.press(1, body.version)).status).toBe(409);
+    world.time += 1;
     expect((await answers.press(1, body.version)).status).toBe(200);
   });
 });

@@ -35,11 +35,21 @@ const PAUSE_MS = 500;
 
 const MAX_SESSIONS = 100;
 
-/** Проверка не прошла, ничего не отправлено. `message` уходит в http-ответ. */
-class Refusal extends Error {}
+/**
+ * Проверка не прошла, ничего не отправлено. `message` уходит в http-ответ,
+ * поэтому он всегда из этого файла. Чужой текст (заголовок панели, stderr
+ * wezterm, исключение) может нести id сессии или путь — он в `detail`, только
+ * для лога.
+ */
+class Refusal extends Error {
+  constructor(message, detail = '') {
+    super(message);
+    this.detail = detail;
+  }
+}
 
-const refuseIf = (bad, reason) => {
-  if (bad) throw new Refusal(reason);
+const refuseIf = (bad, reason, detail) => {
+  if (bad) throw new Refusal(reason, detail);
 };
 
 const squash = (text) => String(text).replace(/\s+/g, '');
@@ -129,6 +139,19 @@ function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = random
 
   const reply = (status, reason) => ({ status, body: reason ? { ...frame(), reason } : frame() });
 
+  /**
+   * Ответ, после которого нажатия 500 мс не принимаются. Отсчёт — от готового
+   * ответа, а не от отправки: кадр читает `V:`, тот может подвиснуть, и пауза
+   * кончилась бы раньше, чем человек увидит новый шаг.
+   */
+  function replyAndPause(status, reason) {
+    try {
+      return reply(status, reason);
+    } finally {
+      pausedAt = now();
+    }
+  }
+
   /** Всё то же, что при приёме нажатия? Читает state.json мимо кеша. */
   function checkSession({ hwnd, sessionId, choicesId, step, key, action }) {
     refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
@@ -155,7 +178,6 @@ function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = random
    * отправки мог уже увидеть новый, и он начинается с первого вопроса.
    */
   function advance({ sessionId, choicesId, step }) {
-    pausedAt = now();
     const known = memory.get(sessionId);
     if (!known || (known.choicesId === choicesId && known.step === step)) {
       memory.set(sessionId, { choicesId, step: step + 1 });
@@ -186,12 +208,12 @@ function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = random
       const checked = checkSession(target);
       pid = checked.pid;
       const list = await timed('list', () => wezterm.list(pid));
-      refuseIf(!list.ok, list.reason);
+      refuseIf(!list.ok, 'список панелей WezTerm не прочитан', list.reason);
       const picked = pickPane(list.out, [checked.title]);
-      refuseIf(picked.error, picked.error);
+      refuseIf(picked.error, 'в окне не та панель или их несколько', picked.error);
       pane = picked.pane;
       const screen = await timed('get-text', () => wezterm.getText(pid, pane));
-      refuseIf(!screen.ok, screen.reason);
+      refuseIf(!screen.ok, 'экран не прочитан', screen.reason);
       checkScreen(screen.out, checked.marks, action);
       note('отправляю');
       // Пока читался экран, активным могло стать другое окно. Между этой
@@ -199,10 +221,8 @@ function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = random
       refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
       sending = timed('send', () => wezterm.send(pid, pane, action.text, { paste: action.paste }));
     } catch (e) {
-      // В тексте чужого исключения может быть путь с id сессии: наружу он не
-      // уходит, только в лог.
-      const reason = e instanceof Refusal ? e.message : 'проверка сорвалась';
-      note(`отказ — ${reason}${e instanceof Refusal ? '' : `: ${e.message}`}`, 'warn');
+      const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('проверка сорвалась', e.message);
+      note(`отказ — ${reason}${detail ? `: ${detail}` : ''}`, 'warn');
       return reply(409, reason);
     }
 
@@ -210,17 +230,16 @@ function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = random
     try {
       sent = await sending;
     } catch (e) {
-      note(`сбой отправки — ${e.message}`, 'error');
-      sent = { ok: false, unknown: true, reason: 'отправка сорвалась' };
+      sent = { ok: false, unknown: true, reason: e.message };
     }
     if (sent.ok) {
       advance(target);
       note('отправлено');
-      return reply(200);
+      return replyAndPause(200);
     }
     if (!sent.unknown) {
       note(`не отправлено — ${sent.reason}`, 'warn');
-      return reply(409, sent.reason);
+      return reply(409, 'WezTerm не запустился, ничего не отправлено');
     }
 
     // Текст мог уйти: сами не повторяем, один раз смотрим на поле.
@@ -234,13 +253,12 @@ function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = random
     if (arrived(box, action)) {
       advance(target);
       note(`отправлено, видно по полю — ${sent.reason}`, 'warn');
-      return reply(200);
+      return replyAndPause(200);
     }
     // Пауза нужна и здесь: двойное нажатие сразу после отказа напечатало бы
     // ответ второй раз. После неё решает человек, он видит поле.
-    pausedAt = now();
     note(`неясно, отправлено ли, — ${sent.reason}`, 'error');
-    return reply(500, sent.reason);
+    return replyAndPause(500, 'неясно, отправлено ли: посмотрите на поле ввода');
   }
 
   /**
