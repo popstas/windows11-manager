@@ -8,6 +8,9 @@ import { fileOps, netReads, runSync } from './net-reads.js';
 let cache = new Map();
 let cachedDir = '';
 const MAX_AGE_MS = 3000;
+// Мета почти не меняется, поэтому фон службы берёт её реже состояний. Период
+// равен сроку, и фон каждый раз перечитывает файл целиком.
+const META_EVERY_MS = 3000;
 
 /** Правила чтения одного файла (`net-reads.js`), как у состояний. */
 function* entryRules(hit, file, nowMs, aheadMs = 0) {
@@ -41,7 +44,7 @@ function loadMeta(dir, sessionIds, nowMs = Date.now(), { oneOff = false } = {}) 
     const found = {};
     for (const id of sessionIds) {
       const file = path.join(dir, `${id}.meta.json`);
-      const entry = net.get(file, (hit, at, aheadMs) => entryRules(hit, file, at, aheadMs));
+      const entry = net.get(file, (hit, at, aheadMs) => entryRules(hit, file, at, aheadMs), META_EVERY_MS);
       if (entry?.value) found[id] = entry.value;
     }
     return found;

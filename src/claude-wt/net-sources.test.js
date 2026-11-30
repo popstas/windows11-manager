@@ -49,6 +49,11 @@ async function refresh(ms = 1000) {
   await new Promise((resolve) => { setTimeout(resolve, 20); });
 }
 
+/** Проходы до чтения меты (раз в 3 с) и каталогов (раз в 5 с). */
+async function refreshAll(passes) {
+  for (let i = 0; i < passes; i += 1) await refresh();
+}
+
 /** Что из синхронного чтения делает `fn` с файлами теста. */
 function syncCalls(fn) {
   const spies = SYNC.map((name) => [name, vi.spyOn(fs, name)]);
@@ -83,8 +88,11 @@ describe('состояния и мета', () => {
     await refresh();
     expect(syncCalls(() => {
       expect(loadProgress(dir, ['a']).a.state).toBe('review');
-      expect(loadMeta(dir, ['a']).a.started).toBe(6);
+      // Мета читается раз в 3 с, состояние — раз в секунду.
+      expect(loadMeta(dir, ['a']).a.started).toBe(5);
     })).toEqual([]);
+    await refreshAll(2);
+    expect(syncCalls(() => expect(loadMeta(dir, ['a']).a.started).toBe(6))).toEqual([]);
   });
 
   it('сессия без файлов второй раз синхронно не читается, появившийся файл виден', async () => {
@@ -129,6 +137,8 @@ describe('состояния и мета', () => {
     expect(loadProgress(dir, ['a']).a.state).toBe('active');
     await refresh();
     expect(loadProgress(dir, ['a']).a.state).toBe('question');
+    expect(loadMeta(dir, ['a']).a.started).toBe(5);
+    await refresh();
     expect(loadMeta(dir, ['a']).a.started).toBe(6);
   });
 
@@ -301,6 +311,8 @@ describe('каталоги children и heads', () => {
   it('первый список синхронный, дальше из памяти, новый файл приносит фон', async () => {
     expect([...claudeWtHeadIds(heads())]).toEqual(['one']);
     fs.writeFileSync(path.join(heads(), 'two.json'), '{}');
+    await refreshAll(4);
+    expect([...claudeWtHeadIds(heads())]).toEqual(['one']);
     await refresh();
     expect(syncCalls(() => expect([...claudeWtHeadIds(heads())]).toEqual(['one', 'two']))).toEqual([]);
   });
@@ -316,7 +328,7 @@ describe('каталоги children и heads', () => {
     expect([...claudeWtHeadIds(children())]).toEqual(['one']);
 
     fs.rmSync(children(), { recursive: true });
-    await refresh();
+    await refreshAll(5);
     t.now += CHILD_IDS_REFRESH_MS;
     expect(syncCalls(() => {
       // Доска держит прежний список, а звонок видит пустой: так было и без фона.

@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Настоящие службы на настоящих периодах и одно правило: после запуска их тики
 // не читают сетевой каталог синхронно. Подменены только окна и конфиг.
-const world = vi.hoisted(() => ({ cfg: {}, titles: {} }));
+const world = vi.hoisted(() => ({ cfg: {}, titles: {}, slots: {} }));
 const WEZ = 'wezterm-gui.exe';
 const win = (id) => ({
   id: Number(id), path: WEZ, processId: 42,
@@ -15,9 +15,7 @@ const win = (id) => ({
 vi.mock('../windows.js', () => ({ getWindows: () => Object.keys(world.titles).map(win) }));
 vi.mock('../monitors.js', () => ({ getMons: () => [] }));
 vi.mock('../claude-wt/index.js', () => ({ getClaudeWtConfig: () => world.cfg, isTerminalWindow: () => true }));
-vi.mock('../claude-wt/state.js', () => ({
-  readState: () => ({ slots: { one: { titles: ['one'], focusedAt: 1 }, two: { titles: ['two'], focusedAt: 1 }, bare: {} } }),
-}));
+vi.mock('../claude-wt/state.js', () => ({ readState: () => ({ slots: world.slots }) }));
 
 const view = await import('../claude-wt/view.js');
 const { startNetReads, keepMsFor } = await import('../claude-wt/net-reads.js');
@@ -40,6 +38,7 @@ const START = 1_700_000_000_000;
 let root;
 let syncCalls;
 let asyncCalls;
+let asyncOps;
 let hang;
 let stops;
 
@@ -60,9 +59,11 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-wt-ticks-'));
   syncCalls = [];
   asyncCalls = [];
+  asyncOps = [];
   hang = () => false;
   stops = [];
   world.titles = { 1: 'one', 2: 'two', 3: 'bare' };
+  world.slots = { one: { titles: ['one'], focusedAt: 1 }, two: { titles: ['two'], focusedAt: 1 }, bare: {} };
   world.cfg = mergeClaudeWtConfig({
     enabled: true, statePath: 'local', sessionsFile: file('dump.json'),
     progressDir: file('progress'), windowsFile: file('windows.json'),
@@ -86,6 +87,7 @@ beforeEach(() => {
   // дождаться. `hang` подвешивает чтение выбранного файла.
   const background = (name, run) => vi.spyOn(fs.promises, name).mockImplementation((target, ...rest) => {
     asyncCalls.push(path.relative(root, String(target)));
+    asyncOps.push(`${name} ${path.relative(root, String(target))}`);
     if (hang(String(target))) return new Promise(() => {});
     return new Promise((resolve) => { resolve(run(target, ...rest)); });
   });
@@ -253,6 +255,63 @@ describe('тики службы не читают сеть синхронно', 
     asyncCalls.length = 0;
     await beat(60_000);
     expect(asyncCalls.filter((f) => f !== 'windows.json')).toEqual([]);
+  });
+});
+
+describe('обращения к сети за минуту при 10 окнах', () => {
+  /** `stat progress/w3.state.json` → `state stat`: вид файла и операция. */
+  function count(calls) {
+    const out = {};
+    for (const call of calls) {
+      const [op, name] = call.split(' ');
+      const kind = name.match(/(state|meta)\.json$/)?.[1] ?? path.basename(name, '.json');
+      const key = `${kind} ${op.replace('Sync', '')}`;
+      out[key] = (out[key] ?? 0) + 1;
+    }
+    return out;
+  }
+
+  /**
+   * `keptUpdated` — хук сохранил прежний `updated`, а mtime новее: так у
+   * простаивающих сессий, и каждое чтение повторяется через r+.
+   */
+  async function minute({ keptUpdated, background = true }) {
+    const ids = ['one', 'two', ...Array.from({ length: 8 }, (_, i) => `w${i}`)];
+    world.titles = Object.fromEntries(ids.map((id, i) => [i + 1, id]));
+    world.slots = Object.fromEntries(ids.map((id) => [id, { titles: [id], focusedAt: 1 }]));
+    write('dump.json', {
+      sessions: ids.map((id) => ({ id, title: id, cwd: `/x/${id}`, live: true, mtime: 1, activityAt: 1 })),
+    });
+    for (const id of ids) {
+      writeState(id, 'idle', Date.now() + (keptUpdated ? 60_000 : 0));
+      write(`progress/${id}.meta.json`, { started: 5 });
+    }
+    startAll({ background });
+    await run(30_000);
+    write('windows.json', { host: 'demo', pid: 42, generated: nowSec() });
+    asyncOps.length = 0;
+    syncCalls.length = 0;
+    await run(60_000);
+    return count(background ? asyncOps : syncCalls);
+  }
+
+  const REST = {
+    'meta stat': 200, 'meta readFile': 200,
+    'dump stat': 60, 'dump open': expect.any(Number), 'dump readFile': expect.any(Number),
+    'children readdir': 12, 'heads readdir': 12, 'windows readFile': 2,
+  };
+
+  it('состояния и дамп — раз в секунду, мета — раз в 3 с, каталоги — раз в 5 с', async () => {
+    const got = await minute({ keptUpdated: false });
+    expect(got).toEqual({ 'state stat': 600, 'state readFile': 300, ...REST });
+    expect(got['dump readFile']).toBeLessThanOrEqual(5);
+    expect(got['dump open']).toBe(got['dump readFile']);
+    expect(syncCalls).toEqual([]);
+  });
+
+  it('у простаивающих сессий добавляется только второе чтение состояния через r+', async () => {
+    expect(await minute({ keptUpdated: true }))
+      .toEqual({ 'state stat': 600, 'state readFile': 300, 'state open': 300, ...REST });
   });
 });
 

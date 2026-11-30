@@ -181,6 +181,69 @@ describe('память и фон', () => {
   });
 });
 
+describe('свой период у ключа', () => {
+  const every = (key, s, ms) => netReads().get(key, s.rules, ms);
+
+  it('за минуту: раз в секунду, раз в 3 с и раз в 5 с', async () => {
+    start();
+    const keys = [['state', 1000], ['meta', 3000], ['dir', 5000]].map(([key, ms]) => [key, ms, source(key)]);
+    for (const [key, ms, s] of keys) {
+      s.auto = true;
+      every(key, s, ms);
+    }
+    for (let i = 0; i < 60; i += 1) {
+      for (const [key, ms, s] of keys) every(key, s, ms);
+      await pass();
+    }
+    expect(keys.map(([, , s]) => s.reads.length)).toEqual([60, 20, 12]);
+    expect(keys.map(([, , s]) => s.sync)).toEqual([1, 1, 1]);
+  });
+
+  it('дрожание таймера не сдвигает чтение на лишний проход', async () => {
+    let tick;
+    let time = 0;
+    start({ now: () => time, setIntervalFn: (fn) => { tick = fn; }, clearIntervalFn: () => {} });
+    const s = source('x');
+    s.auto = true;
+    every('meta', s, 3000);
+    for (let i = 0; i < 30; i += 1) {
+      time += i % 2 ? 1015 : 984;
+      tick();
+      await flush();
+    }
+    expect(s.reads).toHaveLength(10);
+  });
+
+  it('запас к сроку считается от периода ключа, а первое чтение идёт без запаса', async () => {
+    start();
+    const aheads = {};
+    const rules = (key) => function* run(hit, nowMs, aheadMs) {
+      (aheads[key] ??= []).push(aheadMs);
+      return yield { sync: () => 1, async: async () => 1 };
+    };
+    netReads().get('state', rules('state'));
+    netReads().get('meta', rules('meta'), 3000);
+    await pass(3);
+    expect(aheads).toEqual({ state: [0, 1500, 1500, 1500], meta: [0, 4500] });
+  });
+
+  it('пришедший срок не теряется, пока занята очередь', async () => {
+    start({ limit: 1 });
+    const [slow, meta] = [source('a'), source('b')];
+    meta.auto = true;
+    get('slow', slow);
+    every('meta', meta, 3000);
+    await pass(8);
+    expect(meta.reads).toHaveLength(0);
+    slow.reads[0].resolve('a');
+    await flush();
+    await pass();
+    slow.reads.at(-1).resolve('a');
+    await flush();
+    expect(meta.reads).toHaveLength(1);
+  });
+});
+
 describe('порядок чтений', () => {
   it('чтение, начатое до fresh и законченное после, его не заменяет', async () => {
     start();

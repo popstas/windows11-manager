@@ -12,7 +12,8 @@
  *
  * - Первое чтение каждого ключа синхронное. Иначе панель задач или звонок на
  *   один тик увидели бы сессию без состояния. «Файла нет» — тоже результат.
- * - Дальше ключ читается раз в PASS_MS, пока его спрашивают. О чём не
+ * - Дальше ключ читается со своим периодом, пока его спрашивают: состояния и
+ *   дамп — раз в секунду, мета — раз в 3 с, каталоги — раз в 5 с. О чём не
  *   спрашивали дольше `keepMs`, забывается. Нет спроса — нет и чтений.
  * - Файл не читается дважды одновременно. Новый проход ждёт, пока разберут
  *   очередь прошлого.
@@ -27,6 +28,9 @@
 import fs from 'node:fs';
 
 const PASS_MS = 1000;
+// В `children` и `heads` сотни файлов, а меняются они редко. Потребители и так
+// берут эти списки раз в 15 с, так что новое может прийти ещё на 5 с позже.
+const DIR_EVERY_MS = 5000;
 const READ_LIMIT = 3;
 const HUNG_MS = 5000;
 
@@ -34,9 +38,10 @@ const HUNG_MS = 5000;
 // спрашивают раз в 15 с.
 const MIN_KEEP_MS = 60_000;
 
-// Возраст записи проверяется раз в проход, поэтому фон перечитывает её
-// заранее. Без запаса срок правил (3 с, 15 с) вырос бы на целый проход.
-const AHEAD_MS = PASS_MS * 1.5;
+// Возраст записи проверяется раз в период ключа, поэтому фон перечитывает её
+// заранее. Без запаса срок правил (3 с, 15 с) вырос бы на целый период. Чаще
+// периода ключ из-за запаса не читается.
+const AHEAD_PERIODS = 1.5;
 
 /**
  * Операции, из которых собраны правила чтения. Правила — генератор: он отдаёт
@@ -97,7 +102,10 @@ function keepMsFor(config) {
 }
 
 function createStore({ log, keepMs, limit, hungMs, now }) {
-  // Ключ → { key, rules, value, askedAt, started, applied, distrusted, busy }.
+  // Ключ → { key, rules, everyMs, wait, value, askedAt, started, applied,
+  // distrusted, busy }. `wait` — сколько проходов осталось до чтения. Счёт
+  // в проходах, а не в мс: проход на миллисекунды раньше срока откладывал бы
+  // чтение на целый проход.
   const entries = new Map();
   const queue = [];
   // Идущие чтения: { name, since, reported }.
@@ -136,17 +144,25 @@ function createStore({ log, keepMs, limit, hungMs, now }) {
   async function refresh(entry) {
     try {
       if (expired(entry)) return;
+      // С начала чтения, а не с постановки в очередь: после долгого ожидания
+      // в ней следующее чтение пошло бы чаще периода.
+      entry.wait = passesOf(entry.everyMs);
       const number = ++entry.started;
-      const value = await runAsync(entry.rules(entry.distrusted ? null : entry.value, now(), AHEAD_MS));
+      const value = await runAsync(entry.rules(
+        entry.distrusted ? null : entry.value, now(), entry.everyMs * AHEAD_PERIODS,
+      ));
       if (!stopped) apply(entry, number, value);
     } finally {
       entry.busy = false;
     }
   }
 
-  function add(key, rules) {
+  const passesOf = (everyMs) => Math.round(everyMs / PASS_MS);
+
+  function add(key, rules, everyMs) {
     const entry = {
-      key, rules, value: null, askedAt: now(), started: 0, applied: 0, distrusted: false, busy: false,
+      key, rules, everyMs, wait: passesOf(everyMs), value: null, askedAt: now(),
+      started: 0, applied: 0, distrusted: false, busy: false,
     };
     entries.set(key, entry);
     return entry;
@@ -155,13 +171,14 @@ function createStore({ log, keepMs, limit, hungMs, now }) {
   return {
     /**
      * Значение ключа из памяти; незнакомый ключ читается сразу и синхронно.
-     * `rules(прежняя запись или null, время, запас)` — правила чтения.
+     * `rules(прежняя запись или null, время, запас)` — правила чтения,
+     * `everyMs` — период фона. Правила и период запоминаются с первого запроса.
      */
-    get(key, rules) {
+    get(key, rules, everyMs = PASS_MS) {
       let entry = entries.get(key);
       if (!entry) {
         const value = runSync(rules(null, now(), 0));
-        entry = add(key, rules);
+        entry = add(key, rules, everyMs);
         entry.value = value;
       }
       entry.askedAt = now();
@@ -169,8 +186,8 @@ function createStore({ log, keepMs, limit, hungMs, now }) {
     },
 
     /** Запись, прочитанная мимо хранилища: она новее всех начатых чтений. */
-    put(key, rules, value) {
-      const entry = entries.get(key) ?? add(key, rules);
+    put(key, rules, value, everyMs = PASS_MS) {
+      const entry = entries.get(key) ?? add(key, rules, everyMs);
       apply(entry, ++entry.started, value);
       entry.askedAt = now();
     },
@@ -215,9 +232,10 @@ function createStore({ log, keepMs, limit, hungMs, now }) {
         log(`сеть: чтение ${reading.name} зависло, отдаётся последнее значение`, 'warn');
       }
       for (const [key, entry] of entries) if (!entry.busy && expired(entry)) entries.delete(key);
+      for (const entry of entries.values()) entry.wait -= 1;
       if (queue.length) return;
       for (const entry of entries.values()) {
-        if (entry.busy) continue;
+        if (entry.busy || entry.wait > 0) continue;
         entry.busy = true;
         queue.push({ name: entry.key, run: () => refresh(entry) });
       }
@@ -252,7 +270,7 @@ function* listRules(dir) {
  */
 function listDir(dir) {
   const { names, error } = current
-    ? current.get(`каталог ${dir}`, () => listRules(dir))
+    ? current.get(`каталог ${dir}`, () => listRules(dir), DIR_EVERY_MS)
     : runSync(listRules(dir));
   if (error) throw error;
   return names;
