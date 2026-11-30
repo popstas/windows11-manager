@@ -31,6 +31,7 @@ import { startDaemonWatchdog } from './daemon-watchdog.js';
 import { startInboxes } from './telegram-inbox.js';
 import { startHttpServer } from '../http-server.js';
 import { createDock } from '../claude-wt/dock/slots.js';
+import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
 
@@ -84,7 +85,7 @@ function startService({
   // Доска StreamDock: физические кнопки с картинками сессий. Брокер ей не
   // нужен — ровно как http-транспорту, автопостановщику и сторожу демона.
   // Блока `streamdock` в конфиге нет — доски нет, и роутов у сервера тоже.
-  const dock = createDock({ winMan, config: withBase, log });
+  const dock = createDock({ winMan, config: withBase, log, childIds: createChildIds({ winMan, log }) });
   // Кнопки ответов на вопросы агента — на той же доске и под тем же блоком
   // конфига. Печатают в терминал, поэтому их пути открыты только этой машине.
   const answers = dock ? createAnswers({ winMan, wezterm: createWezterm(), log }) : null;
