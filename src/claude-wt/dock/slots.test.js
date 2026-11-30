@@ -1,5 +1,5 @@
 // src/claude-wt/dock/slots.test.js
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createDock } from './slots.js';
 
 const session = (over = {}) => ({
@@ -134,6 +134,38 @@ describe('createDock', () => {
     now += 10001;
     dock.svg(1);
     expect(reads).toBe(2);
+  });
+
+  it('hideChildren: false — дети на доске, и список детей не читается', () => {
+    const winMan = fakeWinMan([
+      session({ id: 'kid', title: 'kid', lastActivity: 400 }),
+      session({ id: 'head', title: 'head', lastActivity: 300 }),
+    ]);
+    const childIds = vi.fn(() => new Set(['kid']));
+    const ids = (hideChildren) => createDock({
+      winMan, config: { streamdock: { ...CONFIG.streamdock, hideChildren } }, log: () => {}, childIds,
+    }).slots().map((s) => s.id);
+
+    expect(ids(false)).toEqual(['kid', 'head', '']);
+    expect(childIds).not.toHaveBeenCalled();
+    expect(ids(true)).toEqual(['head', '', '']);
+    expect(ids(undefined)).toEqual(['head', '', '']);
+  });
+
+  it('погашенных сессий на доске нет, место занимает следующая; hideDimmed: false их возвращает', () => {
+    const winMan = fakeWinMan([
+      session({ id: 'dim', title: 'dim', lastActivity: 400 }),
+      session({ id: 'bright', title: 'bright', lastActivity: 300 }),
+    ]);
+    const dimmedIds = vi.fn(() => new Set(['dim']));
+    const ids = (hideDimmed) => createDock({
+      winMan, config: { streamdock: { ...CONFIG.streamdock, hideDimmed } }, log: () => {}, dimmedIds,
+    }).slots().map((s) => s.id);
+
+    expect(ids(false)).toEqual(['dim', 'bright', '']);
+    expect(dimmedIds).not.toHaveBeenCalled();
+    expect(ids(true)).toEqual(['bright', '', '']);
+    expect(ids(undefined)).toEqual(['bright', '', '']);
   });
 
   it('номер вне диапазона — null у обеих дорог', () => {

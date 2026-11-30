@@ -85,7 +85,13 @@ function startService({
   // Доска StreamDock: физические кнопки с картинками сессий. Брокер ей не
   // нужен — ровно как http-транспорту, автопостановщику и сторожу демона.
   // Блока `streamdock` в конфиге нет — доски нет, и роутов у сервера тоже.
-  const dock = createDock({ winMan, config: withBase, log, childIds: createChildIds({ winMan, log }) });
+  // Погашенных сессий на ней нет; кто погашен, знает служба кнопок панели
+  // задач — она заводится ниже, отсюда замыкание.
+  const dock = createDock({
+    winMan, config: withBase, log,
+    childIds: createChildIds({ winMan, log }),
+    dimmedIds: () => taskbarHide.dimmedSessions(),
+  });
   // Кнопки ответов на вопросы агента — на той же доске и под тем же блоком
   // конфига. Печатают в терминал, поэтому их пути открыты только этой машине.
   const answers = dock ? createAnswers({ winMan, wezterm: createWezterm(), log }) : null;

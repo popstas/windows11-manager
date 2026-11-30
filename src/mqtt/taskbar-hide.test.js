@@ -118,6 +118,43 @@ describe('startTaskbarHide', () => {
     expect(logs).toContain(`info: taskbar hide: 1 ${A} возвращена`);
   });
 
+  it('dimmedSessions: сессии набора, чьи кнопки сейчас спрятаны; явная hide — не погашенность', () => {
+    const { svc, world, store, advance } = setup({ sessions: { 1: A, 2: B } });
+    expect(svc.dimmedSessions()).toEqual(new Set());
+    store.set(B, 'hide');
+    svc.setSet({ sessions: [A] });
+    expect(svc.dimmedSessions()).toEqual(new Set([A]));
+
+    world.agents[1] = { state: 'question' };
+    svc.tick();
+    expect(svc.dimmedSessions(), 'сигнал').toEqual(new Set());
+
+    world.agents[1] = { state: 'review', seen: true };
+    svc.tick();
+    expect(svc.dimmedSessions()).toEqual(new Set([A]));
+    advance(TASKBAR_HIDE_TTL_MS + 1);
+    expect(svc.dimmedSessions(), 'набор протух, тика ещё не было').toEqual(new Set());
+  });
+
+  it('dimmedSessions: свёрнутое — через минуту, развёрнутое — сразу нет', () => {
+    const { svc, world, advance } = setup({ sessions: { 1: A } });
+    world.windows[0].minimized = true;
+    svc.setSet({ sessions: [A] });
+    expect(svc.dimmedSessions()).toEqual(new Set());
+    advance(MINIMIZED_HIDE_DELAY_MS);
+    svc.tick();
+    expect(svc.dimmedSessions()).toEqual(new Set([A]));
+    world.windows[0].minimized = false;
+    svc.tick();
+    expect(svc.dimmedSessions()).toEqual(new Set());
+  });
+
+  it('dimmedSessions без поддержки кнопок панели задач — пусто', () => {
+    const { svc } = setup({ control: false, sessions: { 1: A } });
+    svc.setSet({ sessions: [A] });
+    expect(svc.dimmedSessions()).toEqual(new Set());
+  });
+
   it('непросмотренный итог возвращает кнопку, просмотренный — нет', () => {
     const { svc, world, calls, reset } = setup({ sessions: { 1: A }, agents: { 1: { state: 'review', seen: true } } });
     reset();
