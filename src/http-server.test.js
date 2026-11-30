@@ -316,7 +316,12 @@ describe('кнопки ответов', () => {
   let servers;
 
   beforeEach(() => {
-    answers = { count: 4, frame: vi.fn(() => FRAME), press: vi.fn(async () => ({ status: 200, body: FRAME })) };
+    answers = {
+      count: 4,
+      frame: vi.fn(() => FRAME),
+      press: vi.fn(async () => ({ status: 200, body: FRAME })),
+      result: vi.fn(async () => ({ status: 200, body: { result: 'sent' } })),
+    };
     dispatch = vi.fn(async () => ({ ok: true }));
     logged = [];
     servers = [];
@@ -349,6 +354,7 @@ describe('кнопки ответов', () => {
   const PATHS = [
     ['GET', ''], ['GET', '/'], ['GET', '?x=1'], ['GET', '/?x=1'],
     ['POST', '/1/press?v=v1'], ['POST', '/1/press/?v=v1'], ['POST', '/9/press'], ['POST', ''],
+    ['GET', '/result?v=v1'], ['GET', '/result/?v=v1'],
   ];
 
   it('GET: 200 с версией и картинками, та же версия — 304', async () => {
@@ -374,6 +380,7 @@ describe('кнопки ответов', () => {
     }
     expect(answers.frame).not.toHaveBeenCalled();
     expect(answers.press).not.toHaveBeenCalled();
+    expect(answers.result).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
   });
 
@@ -382,6 +389,7 @@ describe('кнопки ответов', () => {
     expect(await fromAddress(server, method, `/claude-wt/answers${path}`, '192.168.1.5')).toBe(403);
     expect(answers.frame).not.toHaveBeenCalled();
     expect(answers.press).not.toHaveBeenCalled();
+    expect(answers.result).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
   });
 
@@ -393,7 +401,7 @@ describe('кнопки ответов', () => {
     expect(dispatch).toHaveBeenCalledOnce();
   });
 
-  it.each([200, 409, 500])('POST: %s из press() доходит с телом', async (status) => {
+  it.each([200, 409])('POST: %s из press() доходит с телом', async (status) => {
     const body = { ...FRAME, ...(status === 200 ? {} : { reason: 'придуманная причина' }) };
     answers.press.mockResolvedValue({ status, body });
     const { base } = await listen();
@@ -403,6 +411,69 @@ describe('кнопки ответов', () => {
     expect(await res.json()).toEqual(body);
     expect(answers.press).toHaveBeenCalledExactlyOnceWith(2, 'v1');
     expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [200, { result: 'sent' }],
+    [200, { result: 'refused', reason: 'придуманная причина' }],
+    [404, { error: 'Unknown press' }],
+  ])('GET result отдаёт статус %s и тело из result(): %j', async (status, body) => {
+    answers.result.mockResolvedValue({ status, body });
+    const { base } = await listen();
+    const res = await fetch(`${base}/result?v=v1`);
+    expect(res.status).toBe(status);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('content-type')).toContain('application/json');
+    expect(await res.json()).toEqual(body);
+    expect(answers.result).toHaveBeenCalledExactlyOnceWith('v1');
+    // Результат нажатия не читает кнопки и ничего не печатает.
+    expect(answers.frame).not.toHaveBeenCalled();
+    expect(answers.press).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('GET result: косая черта в конце не мешает, без v приходит undefined', async () => {
+    const { base } = await listen();
+    expect((await fetch(`${base}/result/?v=v2`)).status).toBe(200);
+    expect((await fetch(`${base}/result`)).status).toBe(200);
+    expect(answers.result.mock.calls).toEqual([['v2'], [undefined]]);
+  });
+
+  it('POST result — 404, result не вызван', async () => {
+    const { base } = await listen();
+    expect((await fetch(`${base}/result?v=v1`, { method: 'POST' })).status).toBe(404);
+    expect(answers.result).not.toHaveBeenCalled();
+  });
+
+  it('пока результат ждут, другие запросы работают', async () => {
+    let finish;
+    answers.result.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const { base } = await listen();
+    const waiting = fetch(`${base}/result?v=v1`);
+    await vi.waitFor(() => expect(answers.result).toHaveBeenCalledOnce());
+    expect((await fetch(base)).status).toBe(200);
+    finish({ status: 200, body: { result: 'sent' } });
+    const res = await waiting;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ result: 'sent' });
+  });
+
+  it('клиент ушёл, не дождавшись результата: ошибок нет, служба работает дальше', async () => {
+    let finish;
+    answers.result.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const { base } = await listen();
+    const abort = new AbortController();
+    const waiting = fetch(`${base}/result?v=v1`, { signal: abort.signal });
+    await vi.waitFor(() => expect(answers.result).toHaveBeenCalledOnce());
+    abort.abort();
+    await expect(waiting).rejects.toThrow();
+    // Служба должна заметить обрыв до того, как результат станет известен.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    finish({ status: 200, body: { result: 'sent' } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // В журнале только строка запуска: ни ошибки записи, ни отказа.
+    expect(logged.filter((line) => !line.includes('listening'))).toEqual([]);
+    expect((await fetch(base)).status).toBe(200);
   });
 
   it('клавиша 0 или 5 — 404; без v приходит undefined, пустая v — пустая строка', async () => {
@@ -424,6 +495,16 @@ describe('кнопки ответов', () => {
     expect(answers.press).not.toHaveBeenCalled();
   });
 
+  it('исключение в result() — 500 без текста исключения, он только в логе', async () => {
+    answers.result.mockRejectedValueOnce(new Error('сбой result sess-demo'));
+    const { base } = await listen();
+    const res = await fetch(`${base}/result?v=v1`);
+    expect(res.status).toBe(500);
+    expect(await res.text()).not.toContain('sess-demo');
+    expect(logged.some((l) => l.includes('сбой result'))).toBe(true);
+    expect((await fetch(base)).status).toBe(200);
+  });
+
   it('исключение в frame() или press() — 500, служба работает дальше', async () => {
     const { base } = await listen();
     answers.frame.mockImplementationOnce(() => { throw new Error('сбой frame sess-demo'); });
@@ -442,6 +523,7 @@ describe('кнопки ответов', () => {
   it('answers: null — как неизвестные пути: GET 405, POST 404', async () => {
     const { server, base } = await listen({ answers: null });
     expect((await fetch(base)).status).toBe(405);
+    expect((await fetch(`${base}/result?v=v1`)).status).toBe(405);
     expect((await fetch(`${base}/1/press?v=v1`, { method: 'POST' })).status).toBe(404);
     expect(await fromAddress(server, 'GET', '/claude-wt/answers', '192.168.1.5')).toBe(405);
     expect(dispatch).not.toHaveBeenCalled();
