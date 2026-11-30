@@ -4,10 +4,11 @@
  *
  * Снимок свой, но строитель — тот же, что у экспорта в Home Assistant
  * (`buildSlots`), и умолчания те же: общие сессии на доске и на панели обязаны
- * стоять в одном порядке, а разойтись ему негде — функция одна. Различия два:
+ * стоять в одном порядке, а разойтись ему негде — функция одна. Различия три:
  * дочерних сессий head на доске нет (решение Стаса 30.11), пока включён
- * `hideChildren`, и погашенных сессий, пока включён `hideDimmed`. Панель
- * показывает и тех и других, как и раньше: решение было только о доске.
+ * `hideChildren`, погашенных сессий — пока включён `hideDimmed`, а тихий ход
+ * сессию непрочитанной не делает, как и на панели задач (`quietHidesButton`).
+ * На панели openHASP всё это как раньше: речь была только о доске.
  *
  * Почему не `haExport.slots()` напрямую: тот наполняется тиком экспорта, а тик
  * заводится только по подключению к брокеру. Доска от брокера не зависит вовсе
@@ -17,6 +18,7 @@
 import { createHash } from 'node:crypto';
 import { buildSlots, sessionIdForSlot } from '../ha/session-slots.js';
 import { labelSessions, normalizeSort } from '../ha/session-groups.js';
+import { quietHidesButton } from '../taskbar-helpers.js';
 import { slotSvg } from './render.js';
 
 const DEFAULT_SLOTS = 5;
@@ -118,7 +120,8 @@ function createDock({
       const dimmed = cfg.hideDimmed ? dimmedIds() : new Set();
       // Подписи считаются до отбора, по всем сессиям, — как на панели.
       const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly)
-        && !children.has(s.id) && !dimmed.has(s.id));
+        && !children.has(s.id) && !dimmed.has(s.id))
+        .map((s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s));
       current = makeFrame(buildSlots(forSlots, cfg.slots, cfg.sort));
       taken = true;
     } catch (e) {

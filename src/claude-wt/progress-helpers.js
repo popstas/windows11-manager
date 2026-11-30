@@ -192,6 +192,25 @@ function seenSinceUpdate(slot, progress) {
   return focusedAt >= updated;
 }
 
+/**
+ * Признаки тихого хода (`quiet` хука) для тех, кто решает, звать ли человека:
+ * кнопка на панели задач и доска. Считаются здесь, чтобы ответ был один.
+ *
+ * `agentUnread` — «непросмотрено» в слоте новее фокуса окна. `agentLoudUnseen` —
+ * окно не выходило вперёд после последнего нетихого хода, его итог не видели.
+ */
+function quietFlags(slot, progress) {
+  const focusedAt = Number.isFinite(slot?.focusedAt) ? slot.focusedAt : 0;
+  const unreadAt = Number.isFinite(slot?.unreadAt) ? slot.unreadAt : 0;
+  const loudAt = progress?.loudAt ?? 0;
+  return {
+    agentQuiet: progress?.quiet === true,
+    agentUnread: unreadAt > 0 && unreadAt > focusedAt,
+    agentLoudUnseen: loudAt > 0 && focusedAt < loudAt,
+  };
+}
+
 export {
   AGENT_STATES, TURN_FROM, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
+  quietFlags,
 };

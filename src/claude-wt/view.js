@@ -8,7 +8,7 @@ import { stripTitleDecoration } from './title-helpers.js';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
 import { buildSessionList, agentIds } from './view-helpers.js';
 import { loadProgress, createProgressReader } from './progress.js';
-import { seenSinceUpdate } from './progress-helpers.js';
+import { quietFlags, seenSinceUpdate } from './progress-helpers.js';
 import { loadMeta } from './meta.js';
 import { listSnapshots } from './snapshotter.js';
 import { noTiming } from './timing.js';
@@ -150,9 +150,7 @@ function claudeWtWindowAgents(windows) {
     agentState: progress[r.sessionId]?.state ?? null,
     agentSeen: seenSinceUpdate({ focusedAt: r.focusedAt }, progress[r.sessionId]),
     agentUpdated: progress[r.sessionId]?.updated ?? 0,
-    agentQuiet: progress[r.sessionId]?.quiet === true,
-    agentUnread: r.unreadAt > 0 && r.unreadAt > r.focusedAt,
-    agentLoudUnseen: (progress[r.sessionId]?.loudAt ?? 0) > 0 && r.focusedAt < progress[r.sessionId].loudAt,
+    ...quietFlags(r, progress[r.sessionId]),
     shell: shells.has(r.sessionId),
   }));
 }
