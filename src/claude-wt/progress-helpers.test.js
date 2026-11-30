@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  normalizeProgress, sessionDescription, lastActivityAt, seenSinceUpdate,
+  normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
 } from './progress-helpers.js';
 
 describe('normalizeProgress', () => {
@@ -11,7 +11,7 @@ describe('normalizeProgress', () => {
     })).toEqual({
       state: 'active', updated: 100, event: '', message: 'hi', summary: '', lastSummary: 'Закоммитил',
       prompt: 'добавь тесты', question: '', costUsd: 12, contextPct: 47, turnAt: 0, branch: '', pr_url: '',
-      quiet: false, turnFrom: '', loudAt: 0,
+      quiet: false, turnFrom: '', loudAt: 0, choices: null,
     });
   });
 
@@ -84,7 +84,7 @@ describe('normalizeProgress', () => {
       .toEqual({
         state: null, updated: 42, event: '', message: '', summary: '', lastSummary: '',
         prompt: '', question: '', costUsd: 0, contextPct: 0, turnAt: 0, branch: '', pr_url: '',
-        quiet: false, turnFrom: '', loudAt: 0,
+        quiet: false, turnFrom: '', loudAt: 0, choices: null,
       });
   });
 
@@ -100,7 +100,7 @@ describe('normalizeProgress', () => {
       .toEqual({
         state: 'idle', updated: 0, event: '', message: '', summary: '', lastSummary: '',
         prompt: '', question: '', costUsd: 0, contextPct: 0, turnAt: 0, branch: '', pr_url: '',
-        quiet: false, turnFrom: '', loudAt: 0,
+        quiet: false, turnFrom: '', loudAt: 0, choices: null,
       });
   });
 
@@ -244,5 +244,92 @@ describe('normalizeProgress with a PR', () => {
     const out = normalizeProgress({ state: 'idle', updated: 5 });
     expect(out.branch).toBe('');
     expect(out.pr_url).toBe('');
+  });
+});
+
+describe('normalizeChoices', () => {
+  // Из `n` и `options` собирается текст для терминала, а `marks` решают, можно
+  // ли печатать, поэтому любое нарушение обнуляет поле целиком.
+  const MARK = 'придуманнаястрокаответа';
+  const good = (over = {}) => ({
+    id: 'abc', questions: [{ n: 1, options: ['a', 'b'] }], marks: [MARK], ...over,
+  });
+
+  it('верный объект проходит, лишние поля отбрасываются', () => {
+    const raw = {
+      ...good({ questions: [{ n: 2, options: ['a', 'b', 'c'], text: 'лишнее' }, { n: 99, options: ['a', 'b'] }] }),
+      extra: 1,
+    };
+    expect(normalizeChoices(raw)).toEqual({
+      id: 'abc',
+      questions: [{ n: 2, options: ['a', 'b', 'c'] }, { n: 99, options: ['a', 'b'] }],
+      marks: [MARK],
+    });
+  });
+
+  it('границы: 60 меток, длина 20 и 40, все 26 букв', () => {
+    const az = [...'abcdefghijklmnopqrstuvwxyz'];
+    expect(normalizeChoices(good({
+      questions: [{ n: 1, options: az }], marks: Array.from({ length: 60 }, () => 'я'.repeat(20)),
+    }))?.marks).toHaveLength(60);
+    expect(normalizeChoices(good({ marks: ['7'.repeat(40)] }))?.marks).toEqual(['7'.repeat(40)]);
+  });
+
+  it.each([0, 100, 1.5, '1', null, undefined, -1])('номер %s — весь choices null', (n) => {
+    expect(normalizeChoices(good({ questions: [{ n: 5, options: ['a', 'b'] }, { n, options: ['a', 'b'] }] }))).toBe(null);
+  });
+
+  it.each([
+    ['один вариант', ['a']],
+    ['пропущена буква', ['a', 'c']],
+    ['не с a', ['b', 'c']],
+    ['управляющий символ', ['a', 'b\r']],
+    ['кириллица', ['а', 'б']],
+    ['заглавные', ['A', 'B']],
+    ['не строки', ['a', 1]],
+    ['не массив', 'ab'],
+    ['длиннее алфавита', [...'abcdefghijklmnopqrstuvwxyz', '{']],
+    ['нет вовсе', undefined],
+  ])('варианты: %s — null', (_name, options) => {
+    expect(normalizeChoices(good({ questions: [{ n: 1, options }] }))).toBe(null);
+  });
+
+  it('повтор номера, пустые вопросы, мусор вместо вопроса — null', () => {
+    const q = { n: 1, options: ['a', 'b'] };
+    expect(normalizeChoices(good({ questions: [q, q] }))).toBe(null);
+    expect(normalizeChoices(good({ questions: [] }))).toBe(null);
+    expect(normalizeChoices(good({ questions: {} }))).toBe(null);
+    expect(normalizeChoices(good({ questions: [null] }))).toBe(null);
+  });
+
+  it.each([[''], [undefined], [7]])('id %s — null', (id) => {
+    expect(normalizeChoices(good({ id }))).toBe(null);
+  });
+
+  it.each([
+    ['пустые', []],
+    ['61 штука', Array.from({ length: 61 }, () => MARK)],
+    ['19 знаков', ['ж'.repeat(19)]],
+    ['41 знак', ['ж'.repeat(41)]],
+    ['с пробелом', ['придуманная строка ответа']],
+    ['с переводом строки в конце', [`${MARK}\n`]],
+    ['одна из двух плохая', [MARK, 'коротко']],
+    ['не строка', [123456789012345]],
+    ['не массив', MARK],
+    ['нет вовсе', undefined],
+  ])('метки: %s — null', (_name, marks) => {
+    expect(normalizeChoices(good({ marks }))).toBe(null);
+  });
+
+  it('не объект — null', () => {
+    for (const raw of [null, undefined, 'x', 1, []]) expect(normalizeChoices(raw)).toBe(null);
+  });
+
+  it('normalizeProgress: choices проверены, а кривые не портят остальную запись', () => {
+    const rec = { state: 'review', updated: 5, summary: 'готово' };
+    const bare = normalizeProgress(rec);
+    expect(bare.choices).toBe(null);
+    expect(normalizeProgress({ ...rec, choices: good() })).toEqual({ ...bare, choices: good() });
+    expect(normalizeProgress({ ...rec, choices: good({ id: '' }) })).toEqual(bare);
   });
 });

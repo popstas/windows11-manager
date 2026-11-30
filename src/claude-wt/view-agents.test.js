@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // claudeWtWindowAgents: что из state.json и слота доезжает до кнопок панели
 // задач и списка тихих звонка. Соседи view.js — заглушки.
@@ -35,7 +35,9 @@ vi.mock('./sessions.js', () => ({
   loadBackgroundAgentsFor: () => [],
   loadShellSessionsFor: () => new Set(),
 }));
+const readOne = vi.hoisted(() => vi.fn());
 vi.mock('./progress.js', () => ({
+  createProgressReader: () => ({ read: readOne }),
   loadProgress: () => ({
     q1: { state: 'review', updated: 40, quiet: true },
     u1: { state: 'idle', updated: 40, quiet: true },
@@ -45,7 +47,7 @@ vi.mock('./progress.js', () => ({
   }),
 }));
 
-const { claudeWtWindowAgents } = await import('./view.js');
+const { claudeWtWindowAgents, claudeWtWindowChoices } = await import('./view.js');
 
 describe('claudeWtWindowAgents — тихий ход', () => {
   it('agentQuiet из state.json, agentUnread — unreadAt слота новее фокуса', () => {
@@ -64,5 +66,34 @@ describe('claudeWtWindowAgents — тихий ход', () => {
       { id: 1, title: 'loud-head' }, { id: 2, title: 'loud-seen' }, { id: 3, title: 'quiet-head' },
     ]);
     expect(got.map(a => [a.sessionId, a.agentLoudUnseen])).toEqual([['l1', true], ['l2', false], ['q1', false]]);
+  });
+});
+
+describe('claudeWtWindowChoices', () => {
+  const choices = { id: 'c1', questions: [{ n: 1, options: ['a', 'b'] }], marks: ['придуманнаястрокаответа'] };
+  beforeEach(() => readOne.mockReset());
+
+  it('сессия окна, её заголовок без приставок, состояние и вопросы', () => {
+    readOne.mockReturnValue({ state: 'review', updated: 40, choices });
+    expect(claudeWtWindowChoices({ id: 1, title: 'work | ✳ quiet-head' })).toEqual({
+      sessionId: 'q1', title: 'quiet-head', state: 'review', choices,
+    });
+    expect(readOne).toHaveBeenCalledWith('p', 'q1', { fresh: false });
+  });
+
+  it('fresh доходит до чтения файла', () => {
+    readOne.mockReturnValue({ state: 'idle', updated: 40, choices: null });
+    expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' }, { fresh: true })).toEqual({
+      sessionId: 'q1', title: 'quiet-head', state: 'idle', choices: null,
+    });
+    expect(readOne).toHaveBeenCalledWith('p', 'q1', { fresh: true });
+  });
+
+  it('нет сессии — null без чтения; нет записи — null', () => {
+    expect(claudeWtWindowChoices({ id: 1, title: 'чужое окно' })).toBe(null);
+    expect(claudeWtWindowChoices(null)).toBe(null);
+    expect(readOne).not.toHaveBeenCalled();
+    readOne.mockReturnValue(null);
+    expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' })).toBe(null);
   });
 });

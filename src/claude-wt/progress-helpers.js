@@ -25,6 +25,40 @@ const QUIET_STATES = ['review', 'idle'];
 
 const PR_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/\d+$/;
 
+// Вопросы последнего ответа агента (`choices`, контракт с хуком ccfzf).
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
+const MAX_QUESTION = 99;
+const MAX_MARKS = 60;
+const MARK_RE = /^[\p{L}\p{N}]{20,40}$/u;
+
+const isOptions = (options) => Array.isArray(options)
+  && options.length >= 2 && options.length <= LETTERS.length
+  && options.every((letter, i) => letter === LETTERS[i]);
+
+/**
+ * Вопросы для кнопок доски: `{ id, questions: [{ n, options }], marks }` или
+ * `null`.
+ *
+ * Из `n` и `options` собирается текст, который служба печатает в терминал, а
+ * `marks` решают, можно ли печатать. Файл пишет чужой процесс, поэтому любое
+ * нарушение отбрасывает поле целиком: половина вопросов хуже, чем ни одного.
+ */
+function normalizeChoices(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const { id, questions, marks } = raw;
+  if (typeof id !== 'string' || !id) return null;
+  if (!Array.isArray(questions) || !questions.length) return null;
+  const seen = new Set();
+  for (const q of questions) {
+    if (!Number.isInteger(q?.n) || q.n < 1 || q.n > MAX_QUESTION || seen.has(q.n)) return null;
+    if (!isOptions(q.options)) return null;
+    seen.add(q.n);
+  }
+  if (!Array.isArray(marks) || !marks.length || marks.length > MAX_MARKS) return null;
+  if (!marks.every((m) => typeof m === 'string' && MARK_RE.test(m))) return null;
+  return { id, questions: questions.map(({ n, options }) => ({ n, options: [...options] })), marks: [...marks] };
+}
+
 /**
  * Привести запись хука к тому, на что можно смотреть.
  *
@@ -93,6 +127,8 @@ function normalizeProgress(raw) {
     // переносит. Нужен, чтобы тихий ход не гасил итог для Стаса, который тот
     // ещё не видел (решение head 26.11). Ноль — старый хук, поля нет.
     loudAt: Number.isFinite(raw.loudAt) && raw.loudAt > 0 ? raw.loudAt : 0,
+    // Вопросы последнего ответа для кнопок доски; непроверенное — null.
+    choices: normalizeChoices(raw.choices),
   };
 }
 
@@ -157,5 +193,5 @@ function seenSinceUpdate(slot, progress) {
 }
 
 export {
-  AGENT_STATES, TURN_FROM, normalizeProgress, sessionDescription, lastActivityAt, seenSinceUpdate,
+  AGENT_STATES, TURN_FROM, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
 };

@@ -7,7 +7,7 @@ import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
 import { buildSessionList, agentIds } from './view-helpers.js';
-import { loadProgress } from './progress.js';
+import { loadProgress, createProgressReader } from './progress.js';
 import { seenSinceUpdate } from './progress-helpers.js';
 import { loadMeta } from './meta.js';
 import { listSnapshots } from './snapshotter.js';
@@ -157,6 +157,30 @@ function claudeWtWindowAgents(windows) {
   }));
 }
 
+let choicesReader = null;
+
+/**
+ * Вопросы последнего ответа в одном окне: {id, title} →
+ * {sessionId, title, state, choices} или `null` (нет сессии или записи хука).
+ *
+ * Для кнопок ответов доски (src/claude-wt/dock/answers.js). Сессия ищется как
+ * у остальных служб, а state.json читается своим кешем на один файл:
+ * `loadProgress` с одним id вытеснил бы из общего кеша сессии панели задач.
+ * `fresh` — прочитать файл мимо всех кешей (перед печатью). `title` — уже без
+ * приставок zellij/WezTerm.
+ */
+function claudeWtWindowChoices(win, { fresh = false } = {}) {
+  if (!win) return null;
+  const [found] = claudeWtWindowSessions([win]);
+  if (!found) return null;
+  choicesReader ??= createProgressReader();
+  const progress = choicesReader.read(getClaudeWtConfig().progressDir, found.sessionId, { fresh });
+  if (!progress) return null;
+  return {
+    sessionId: found.sessionId, title: found.title, state: progress.state, choices: progress.choices,
+  };
+}
+
 /**
  * Id сессий, у которых есть метка head (<sessionId>.json в каталоге меток).
  *
@@ -192,5 +216,6 @@ function claudeWtSnapshots() {
 }
 
 export {
-  openSessionMap, claudeWtSessions, claudeWtWindowSessions, claudeWtWindowAgents, claudeWtHeadIds, claudeWtSnapshots,
+  openSessionMap, claudeWtSessions, claudeWtWindowSessions, claudeWtWindowAgents, claudeWtWindowChoices,
+  claudeWtHeadIds, claudeWtSnapshots,
 };

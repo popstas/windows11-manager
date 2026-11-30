@@ -215,4 +215,5 @@ function slotSvg(slot, { size = 128 } = {}) {
   ].join('');
 }
 
-export { slotSvg, textW };
+// Остальное — для клавиш ответов (render-answers.js): шрифт, поля и разметка общие.
+export { slotSvg, textW, esc, open, FONT, TEXT_W };

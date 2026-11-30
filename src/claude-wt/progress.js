@@ -50,6 +50,44 @@ function readBypassingCache(file) {
 }
 
 /**
+ * Запись одного файла: прежняя `hit`, если она ещё годна, иначе прочитанная
+ * заново. `null` — файла нет. Правила срока и устаревшего содержимого — выше.
+ */
+function readEntry(hit, dir, id, nowMs) {
+  const file = path.join(dir, `${id}.state.json`);
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    // Файла нет — у сессии просто не установлен хук, это не ошибка.
+    return null;
+  }
+  if (hit && hit.mtimeMs === stat.mtimeMs && nowMs - hit.readAt < MAX_AGE_MS) return hit;
+  let value = null;
+  try {
+    value = normalizeProgress(JSON.parse(fs.readFileSync(file, 'utf8')));
+    if (value && stat.mtimeMs / 1000 - value.updated > STALE_CONTENT_S) {
+      try {
+        const fresh = normalizeProgress(JSON.parse(readBypassingCache(file)));
+        if (fresh && fresh.updated > value.updated) {
+          // Редкое событие и единственное живое доказательство, что кэш
+          // клиента SMB снова соврал, — в журнал.
+          console.warn(`[claude-wt] ${id}.state.json: прочитано устаревшее `
+            + `(${value.state}, updated ${value.updated}), через r+ — ${fresh.state}, updated ${fresh.updated}`);
+          value = fresh;
+        }
+      } catch { /* нет права на запись или файл пишется — что прочли, то и есть */ }
+    }
+  } catch {
+    // Хук пишет через временный файл и rename, так что рваного JSON быть не
+    // должно; если он всё же случился — запомнить пустоту для этого mtime
+    // дешевле, чем разбирать те же байты каждую секунду.
+    value = null;
+  }
+  return { mtimeMs: stat.mtimeMs, readAt: nowMs, value };
+}
+
+/**
  * Состояния агента для перечисленных сессий.
  *
  * Читаются только файлы известных сессий, а не весь каталог: файлов там
@@ -71,49 +109,61 @@ function loadProgress(dir, sessionIds, nowMs = Date.now()) {
   const out = {};
   const alive = new Set();
   for (const id of sessionIds) {
-    const file = path.join(dir, `${id}.state.json`);
     alive.add(id);
-    let stat;
-    try {
-      stat = fs.statSync(file);
-    } catch {
-      // Файла нет — у сессии просто не установлен хук, это не ошибка.
+    const entry = readEntry(cache.get(id), dir, id, nowMs);
+    if (!entry) {
       cache.delete(id);
       continue;
     }
-    const hit = cache.get(id);
-    if (hit && hit.mtimeMs === stat.mtimeMs && nowMs - hit.readAt < MAX_AGE_MS) {
-      if (hit.value) out[id] = hit.value;
-      continue;
-    }
-    let value = null;
-    try {
-      value = normalizeProgress(JSON.parse(fs.readFileSync(file, 'utf8')));
-      if (value && stat.mtimeMs / 1000 - value.updated > STALE_CONTENT_S) {
-        try {
-          const fresh = normalizeProgress(JSON.parse(readBypassingCache(file)));
-          if (fresh && fresh.updated > value.updated) {
-            // Редкое событие и единственное живое доказательство, что кэш
-            // клиента SMB снова соврал, — в журнал.
-            console.warn(`[claude-wt] ${id}.state.json: прочитано устаревшее `
-              + `(${value.state}, updated ${value.updated}), через r+ — ${fresh.state}, updated ${fresh.updated}`);
-            value = fresh;
-          }
-        } catch { /* нет права на запись или файл пишется — что прочли, то и есть */ }
-      }
-    } catch {
-      // Хук пишет через временный файл и rename, так что рваного JSON быть не
-      // должно; если он всё же случился — запомнить пустоту для этого mtime
-      // дешевле, чем разбирать те же байты каждую секунду.
-      value = null;
-    }
-    cache.set(id, { mtimeMs: stat.mtimeMs, readAt: nowMs, value });
-    if (value) out[id] = value;
+    cache.set(id, entry);
+    if (entry.value) out[id] = entry.value;
   }
   // Сессии, о которых больше не спрашивают, из кэша уходят: иначе он растёт
   // на каждую когда-либо виденную сессию за всё время работы процесса.
   for (const id of [...cache.keys()]) if (!alive.has(id)) cache.delete(id);
   return out;
+}
+
+/**
+ * Чтение одной сессии со своим кешем на один файл.
+ *
+ * `loadProgress` с одним id выбросил бы из общего кеша остальные сессии, и
+ * другие части службы чаще читали бы `V:`. Здесь кеш свой, правила те же.
+ *
+ * `fresh` — для решения «печатать ли»: всегда `r+` мимо кеша клиента SMB. Не
+ * открылось или не разобралось — `null` без обычного чтения: по старым данным
+ * печатать нельзя. Прочитанное остаётся и в кеше — следующий опрос доски
+ * покажет то же, по чему принято решение.
+ */
+function createProgressReader() {
+  let key = '';
+  let entry = null;
+
+  function readFresh(dir, id) {
+    const file = path.join(dir, `${id}.state.json`);
+    entry = null;
+    try {
+      const value = normalizeProgress(JSON.parse(readBypassingCache(file)));
+      entry = { mtimeMs: fs.statSync(file).mtimeMs, readAt: Date.now(), value };
+      return value;
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    read(dir, sessionId, { fresh = false } = {}) {
+      if (!dir || !sessionId) return null;
+      const next = path.join(dir, sessionId);
+      if (next !== key) {
+        key = next;
+        entry = null;
+      }
+      if (fresh) return readFresh(dir, sessionId);
+      entry = readEntry(entry, dir, sessionId, Date.now());
+      return entry?.value ?? null;
+    },
+  };
 }
 
 /**
@@ -150,4 +200,4 @@ function activityAt(dir, id) {
 }
 
 export * from './progress-helpers.js';
-export { loadProgress, progressStamp, activityAt };
+export { loadProgress, createProgressReader, progressStamp, activityAt };

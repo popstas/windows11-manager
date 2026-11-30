@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import http from 'node:http';
 import net from 'node:net';
-import { startHttpServer, routeToCommand } from './http-server.js';
+import { startHttpServer, routeToCommand, isLocalRequest } from './http-server.js';
 import { DROPPED } from './commands/press-throttle.js';
 
 describe('routeToCommand', () => {
@@ -284,5 +285,165 @@ describe('startHttpServer', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, ...result });
     server.close();
+  });
+});
+
+describe('isLocalRequest', () => {
+  it.each(['127.0.0.1', '::1', '::ffff:127.0.0.1'])('адрес %s с местным Host — да', (remoteAddress) => {
+    for (const host of ['127.0.0.1:9722', 'localhost:9722', 'localhost', '127.0.0.1', 'LOCALHOST:9722']) {
+      expect(isLocalRequest({ remoteAddress, host })).toBe(true);
+    }
+  });
+
+  it.each(['192.168.1.5', '::ffff:192.168.1.5', '0.0.0.0', '', undefined])('адрес %s — нет', (remoteAddress) => {
+    expect(isLocalRequest({ remoteAddress, host: '127.0.0.1:9722' })).toBe(false);
+  });
+
+  it.each([
+    'evil.test', '127.0.0.1.evil.test:9722', 'localhost.evil.test', 'evil.test:9722', 'localhost:9722@evil.test',
+    'x127.0.0.1', '127x0x0x1', 'localhost:', '', undefined,
+  ])('Host %s — нет', (host) => {
+    // Подмена DNS: страница evil.test ведёт на 127.0.0.1, но Host у неё свой.
+    expect(isLocalRequest({ remoteAddress: '127.0.0.1', host })).toBe(false);
+  });
+});
+
+describe('кнопки ответов', () => {
+  const FRAME = { version: 'v1', keys: [{ key: 1, svg: '<svg/>' }] };
+  let answers;
+  let dispatch;
+  let logged;
+  let servers;
+
+  beforeEach(() => {
+    answers = { count: 4, frame: vi.fn(() => FRAME), press: vi.fn(async () => ({ status: 200, body: FRAME })) };
+    dispatch = vi.fn(async () => ({ ok: true }));
+    logged = [];
+    servers = [];
+  });
+  afterEach(() => servers.forEach((server) => server.close()));
+
+  async function listen(opts = {}) {
+    const server = startHttpServer({ router: { dispatch }, port: 0, log: (msg) => logged.push(msg), answers, ...opts });
+    servers.push(server);
+    await new Promise((resolve) => server.once('listening', resolve));
+    return { server, base: `http://127.0.0.1:${server.address().port}/claude-wt/answers` };
+  }
+
+  /** Запрос со своим Host: fetch его подменяет. */
+  const withHost = (base, method, path, host) => new Promise((resolve, reject) => {
+    const req = http.request(`${base}${path}`, { method, headers: { Host: host } }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+
+  /** Запрос с чужого адреса: обработчик получает поддельные req и res. */
+  const fromAddress = (server, method, url, remoteAddress) => new Promise((resolve) => {
+    const res = { writeHead(status) { this.status = status; }, end() { resolve(this.status); } };
+    server.emit('request', { method, url, headers: { host: '127.0.0.1:9722' }, socket: { remoteAddress } }, res);
+  });
+
+  const PATHS = [
+    ['GET', ''], ['GET', '/'], ['GET', '?x=1'], ['GET', '/?x=1'],
+    ['POST', '/1/press?v=v1'], ['POST', '/1/press/?v=v1'], ['POST', '/9/press'], ['POST', ''],
+  ];
+
+  it('GET: 200 с версией и картинками, та же версия — 304', async () => {
+    const { base } = await listen();
+    const first = await fetch(base);
+    expect(first.status).toBe(200);
+    expect(first.headers.get('etag')).toBe('"v1"');
+    expect(first.headers.get('cache-control')).toBe('no-store');
+    expect(first.headers.get('content-type')).toContain('application/json');
+    expect(await first.json()).toEqual(FRAME);
+
+    const same = await fetch(base, { headers: { 'If-None-Match': '"v1"' } });
+    expect(same.status).toBe(304);
+    expect(same.headers.get('etag')).toBe('"v1"');
+    expect(same.headers.get('cache-control')).toBe('no-store');
+    expect((await fetch(base, { headers: { 'If-None-Match': '"v0"' } })).status).toBe(200);
+  });
+
+  it.each(PATHS)('%s %s с чужим Host — 403, ничего не вызвано', async (method, path) => {
+    const { base } = await listen();
+    for (const host of ['evil.test', '127.0.0.1.evil.test:9722']) {
+      expect(await withHost(base, method, path, host)).toBe(403);
+    }
+    expect(answers.frame).not.toHaveBeenCalled();
+    expect(answers.press).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each(PATHS)('%s %s с чужого адреса — 403, ничего не вызвано', async (method, path) => {
+    const { server } = await listen();
+    expect(await fromAddress(server, method, `/claude-wt/answers${path}`, '192.168.1.5')).toBe(403);
+    expect(answers.frame).not.toHaveBeenCalled();
+    expect(answers.press).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('остальные пути с чужого адреса и с чужим Host работают как раньше', async () => {
+    // Их зовут пикер и CLI с других машин.
+    const { server, base } = await listen();
+    expect(await fromAddress(server, 'GET', '/claude-wt/slots', '192.168.1.5')).toBe(404);
+    expect(await withHost(base.replace('/answers', '/terminal'), 'POST', '', 'manager.test')).toBe(200);
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+
+  it.each([200, 409, 500])('POST: %s из press() доходит с телом', async (status) => {
+    const body = { ...FRAME, ...(status === 200 ? {} : { reason: 'придуманная причина' }) };
+    answers.press.mockResolvedValue({ status, body });
+    const { base } = await listen();
+    // Тело не читается: кривой JSON не мешает нажатию.
+    const res = await fetch(`${base}/2/press?v=v1`, { method: 'POST', body: '{криво' });
+    expect(res.status).toBe(status);
+    expect(await res.json()).toEqual(body);
+    expect(answers.press).toHaveBeenCalledExactlyOnceWith(2, 'v1');
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('клавиша 0 или 5 — 404; без v приходит undefined, пустая v — пустая строка', async () => {
+    const { base } = await listen();
+    const post = (path) => fetch(`${base}${path}`, { method: 'POST' });
+    expect((await post('/0/press?v=v1')).status).toBe(404);
+    expect((await post('/5/press?v=v1')).status).toBe(404);
+    expect((await post('/x/press?v=v1')).status).toBe(404);
+    expect(answers.press).not.toHaveBeenCalled();
+    await post('/4/press');
+    await post('/1/press?v=');
+    expect(answers.press.mock.calls).toEqual([[4, undefined], [1, '']]);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('нажать через GET нельзя — 405', async () => {
+    const { base } = await listen();
+    expect((await fetch(`${base}/1/press?v=v1`)).status).toBe(405);
+    expect(answers.press).not.toHaveBeenCalled();
+  });
+
+  it('исключение в frame() или press() — 500, служба работает дальше', async () => {
+    const { base } = await listen();
+    answers.frame.mockImplementationOnce(() => { throw new Error('сбой frame sess-demo'); });
+    const get = await fetch(base);
+    expect(get.status).toBe(500);
+    expect(await get.text()).not.toContain('sess-demo');
+    answers.press.mockRejectedValueOnce(new Error('сбой press sess-demo'));
+    const post = await fetch(`${base}/1/press?v=v1`, { method: 'POST' });
+    expect(post.status).toBe(500);
+    expect(await post.text()).not.toContain('sess-demo');
+    expect(logged.some((l) => l.includes('сбой frame'))).toBe(true);
+    expect(logged.some((l) => l.includes('сбой press'))).toBe(true);
+    expect((await fetch(base)).status).toBe(200);
+  });
+
+  it('answers: null — как неизвестные пути: GET 405, POST 404', async () => {
+    const { server, base } = await listen({ answers: null });
+    expect((await fetch(base)).status).toBe(405);
+    expect((await fetch(`${base}/1/press?v=v1`, { method: 'POST' })).status).toBe(404);
+    expect(await fromAddress(server, 'GET', '/claude-wt/answers', '192.168.1.5')).toBe(405);
+    expect(dispatch).not.toHaveBeenCalled();
   });
 });
