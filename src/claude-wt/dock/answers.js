@@ -7,13 +7,19 @@
  * (`choices` в state.json). Шаги: вопросы по очереди → Enter → пусто. Они живут
  * в памяти и привязаны к `choices.id`: новый ответ начинает с первого вопроса.
  *
+ * Нажатие принимается сразу, а печатается позже, по очереди. Поэтому шагов два:
+ * подтверждённый (в памяти, растёт, только когда текст ушёл) и показанный —
+ * после последнего нажатия в очереди. Не дошло одно нажатие — следующие не
+ * печатаются, и доска возвращается к подтверждённому шагу.
+ *
  * Модуль печатает в терминал и нажимает Enter, поэтому:
- * - нажатие принимается только по текущей версии, а она меняется сразу, ещё до
- *   первого `await`, — одна версия не сработает дважды;
+ * - нажатие принимается только по текущей версии, а она меняется сразу,
+ *   синхронно с приёмом, — одна версия срабатывает один раз;
+ * - в очереди нажатия только одного окна, сессии и ответа;
  * - запрос не несёт текста: он собирается здесь из проверенных `n` и буквы;
  * - решения принимаются по снимку, сделанному при приёме нажатия. Общее
  *   состояние во время ожиданий меняет опрос (`frame`);
- * - последняя проверка активного окна и `send` идут подряд, без `await`;
+ * - последняя проверка срока и активного окна и `send` идут подряд, без `await`;
  * - неясная отправка не повторяется.
  *
  * Своего таймера нет: окно читается, только когда плагин просит кнопки.
@@ -23,18 +29,25 @@ import { startLoopWatch } from '../../loop-watch.js';
 import { canAnswer } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
 import { pickPane, inputBox, hasMark } from '../wezterm-screen.js';
+import { createPressQueue } from './press-queue.js';
 import { answerSvg } from './render-answers.js';
 
 const KEYS = [1, 2, 3, 4];
 
-// Пауза после шага: дребезг клавиши не ответит на следующий вопрос и не нажмёт
-// Enter.
-const PAUSE_MS = 500;
+// Пауза, пока новый шаг только показан; нажатие в это время отбрасывается, а не
+// откладывается. `option` и `enter` — что показано: дребезг не должен нажать
+// Enter, а ошибку в ответе до него ещё видно. `rollback` — после отката: иначе
+// следующее нажатие серии ответило бы на прежний вопрос.
+const PAUSE_MS = { option: 100, enter: 500, rollback: 1000 };
+
+// Срок от приёма нажатия до отправки: wezterm может зависнуть на секунды, и
+// нажатия из очереди сработали бы, когда человек о них уже забыл.
+const MAX_AGE_MS = 3000;
 
 const MAX_SESSIONS = 100;
 
 /**
- * Проверка не прошла, ничего не отправлено. `message` уходит в http-ответ,
+ * Проверка не прошла, ничего не отправлено. `message` уходит в результат нажатия,
  * поэтому он всегда из этого файла. Чужой текст (заголовок панели, stderr
  * wezterm, исключение) может нести id сессии или путь — он в `detail`, только
  * для лога.
@@ -65,6 +78,9 @@ function actionsAt(choices, step) {
   return [];
 }
 
+/** То же окно, сессия и ответ? Показанный шаг и очередь действуют только для них. */
+const sameAnswer = (a, b) => a.hwnd === b.hwnd && a.sessionId === b.sessionId && a.choicesId === b.choicesId;
+
 const isSame = (a, b) => Boolean(a && b) && a.kind === b.kind && a.text === b.text;
 
 /** Дошёл ли текст, судя по полю ввода после неясной отправки. */
@@ -75,15 +91,16 @@ function arrived(box, action) {
 
 function createAnswers({
   winMan, wezterm, log, now = Date.now, randomId = randomUUID, watchLoop = startLoopWatch,
+  defer = setImmediate,
 }) {
   // sessionId → { choicesId, step }; дольше всех не активная — первая.
   const memory = new Map();
+  const queue = createPressQueue({ run, onFail: rollback, defer });
   let current = null;
-  let busy = false;
-  let pausedAt = -Infinity;
+  let pausedUntil = -Infinity;
   let lastError = '';
 
-  /** Шаг сессии. Новый `choices.id` начинает с первого вопроса. */
+  /** Подтверждённый шаг сессии. Новый `choices.id` начинает с первого вопроса. */
   function stepOf(sessionId, choices) {
     const known = memory.get(sessionId);
     // Удалить и вставить — активная сессия уходит в конец очереди на забывание.
@@ -109,9 +126,14 @@ function createAnswers({
     const found = readWindow(hwnd)?.found;
     if (!found) return { hwnd, actions: [] };
     const { sessionId, state, choices } = found;
-    const step = stepOf(sessionId, choices);
+    const answer = { hwnd, sessionId, choicesId: choices?.id };
+    // `stepOf` нужен и при непустой очереди: он отмечает сессию активной и
+    // сбрасывает шаг на новом ответе.
+    const confirmed = stepOf(sessionId, choices);
+    const last = queue.last();
+    const step = last && sameAnswer(last, answer) ? last.step + 1 : confirmed;
     const actions = canAnswer(found) ? actionsAt(choices, step) : [];
-    return { hwnd, sessionId, state, choicesId: choices?.id, step, actions };
+    return { ...answer, state, step, actions };
   }
 
   function frame() {
@@ -137,18 +159,18 @@ function createAnswers({
     return { version: current.version, keys: current.keys };
   }
 
-  const reply = (status, reason) => ({ status, body: reason ? { ...frame(), reason } : frame() });
-
   /**
-   * Ответ, после которого нажатия 500 мс не принимаются. Отсчёт — от готового
-   * ответа, а не от отправки: кадр читает `V:`, тот может подвиснуть, и пауза
-   * кончилась бы раньше, чем человек увидит новый шаг.
+   * Нажатие не дошло, очередь уже пуста: вернуться к подтверждённому шагу.
+   *
+   * Сброс `current` меняет версию, даже если вид остался прежним (активно другое
+   * окно): нажатие по кадру, отданному до отката, не сработает.
    */
-  function replyAndPause(status, reason) {
+  function rollback() {
+    current = null;
     try {
-      return reply(status, reason);
+      frame();
     } finally {
-      pausedAt = now();
+      pausedUntil = now() + PAUSE_MS.rollback;
     }
   }
 
@@ -175,7 +197,7 @@ function createAnswers({
 
   /**
    * Текст ушёл. Сдвигается только ответ, на который нажимали: опрос во время
-   * отправки мог уже увидеть новый, и он начинается с первого вопроса.
+   * печати мог уже увидеть новый, и он начинается с первого вопроса.
    */
   function advance({ sessionId, choicesId, step }) {
     const known = memory.get(sessionId);
@@ -184,10 +206,11 @@ function createAnswers({
     }
   }
 
-  async function run(target, loop) {
-    const { hwnd, action } = target;
+  /** Проверить и отправить одно нажатие. Возвращает его результат. */
+  async function type(target, loop) {
+    const { hwnd, action, acceptedAt } = target;
     const shown = action.kind === 'enter' ? 'Enter' : JSON.stringify(action.text);
-    const times = [];
+    const times = [`queue ${now() - acceptedAt} мс`];
     const note = (text, level) => {
       // `loop` — задержка цикла событий: по ней видно, медленный `wezterm cli`
       // или сама служба была занята.
@@ -227,16 +250,18 @@ function createAnswers({
       refuseIf(!screen.ok, 'экран не прочитан', screen.reason);
       checkScreen(screen.out, checked.marks, action);
       note('отправляю');
-      // Пока читался экран, активным могло стать другое окно. Между этой
-      // проверкой и отправкой не должно быть ни одного `await`.
+      // Пока читался экран, мог выйти срок, а активным стать другое окно. Между
+      // этими проверками и отправкой не должно быть ни одного `await`.
+      refuseIf(now() - acceptedAt > MAX_AGE_MS, 'нажатие ждало слишком долго');
       refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
       sending = timed('send', () => wezterm.send(pid, pane, action.text, { paste: action.paste }));
     } catch (e) {
       const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('проверка сорвалась', e.message);
       note(`отказ — ${reason}${detail ? `: ${detail}` : ''}`, 'warn');
-      return reply(409, reason);
+      return { result: 'refused', reason };
     }
 
+    // Отправка началась: отсюда исключение — уже не отказ, текст мог уйти.
     let sent;
     try {
       sent = await sending;
@@ -246,11 +271,11 @@ function createAnswers({
     if (sent.ok) {
       advance(target);
       note('отправлено');
-      return replyAndPause(200);
+      return { result: 'sent' };
     }
     if (!sent.unknown) {
       note(`не отправлено — ${sent.reason}`, 'warn');
-      return reply(409, 'WezTerm не запустился, ничего не отправлено');
+      return { result: 'refused', reason: 'WezTerm не запустился, ничего не отправлено' };
     }
 
     // Текст мог уйти: сами не повторяем, один раз смотрим на поле.
@@ -264,36 +289,66 @@ function createAnswers({
     if (arrived(box, action)) {
       advance(target);
       note(`отправлено, видно по полю — ${sent.reason}`, 'warn');
-      return replyAndPause(200);
+      return { result: 'sent' };
     }
-    // Пауза нужна и здесь: двойное нажатие сразу после отказа напечатало бы
-    // ответ второй раз. После неё решает человек, он видит поле.
+    // Дальше решает человек, он видит поле. Пауза отката не даст двойному
+    // нажатию напечатать ответ второй раз.
     note(`неясно, отправлено ли, — ${sent.reason}`, 'error');
-    return replyAndPause(500, 'неясно, отправлено ли: посмотрите на поле ввода');
+    return { result: 'unclear', reason: 'неясно, отправлено ли: посмотрите на поле ввода' };
+  }
+
+  /** Печать нажатия из очереди. Её исключение очередь считает неясной отправкой. */
+  async function run(target) {
+    const loop = watchLoop();
+    try {
+      return await type(target, loop);
+    } catch (e) {
+      // Текст исключения очередь наружу не отдаёт, а откат должен быть виден в логе.
+      log(`streamdock: печать сорвалась, сессия ${target.sessionId} — ${e.message}`, 'error');
+      throw e;
+    } finally {
+      loop.stop();
+    }
   }
 
   /**
-   * Нажатие. Блокировка и смена версии — синхронно, до первого `await`.
+   * Нажатие. Приём, смена версии и новый кадр — синхронно; печать начнётся,
+   * когда ответ уже уйдёт.
    *
    * Версия сверяется с отданной, а вид перед этим не пересчитывается: человек
-   * нажал то, что видел, и смену окна ловит проверка, уже с причиной отказа.
+   * нажал то, что видел, и смену окна ловит проверка перед печатью.
    */
   async function press(key, version) {
     const action = KEYS.includes(key) ? current?.view.actions[key - 1] : undefined;
-    if (busy || !action || version !== current.version || now() - pausedAt < PAUSE_MS) return reply(409);
+    const last = queue.last();
+    if (!action || version !== current.version || now() < pausedUntil || (last && !sameAnswer(last, current.view))) {
+      return { status: 409, body: frame() };
+    }
     const { hwnd, sessionId, choicesId, step } = current.view;
-    busy = true;
-    const loop = watchLoop();
+    const target = { hwnd, sessionId, choicesId, step, key, action, acceptedAt: now(), first: !last };
+    current = { ...current, version: randomId() };
+    queue.add(version, target);
+
+    // Отсчёт — от готового кадра: он читает `V:`, тот может подвиснуть, и пауза
+    // кончилась бы раньше, чем человек увидит новый шаг. Кадра нет — неизвестно,
+    // что покажет следующий, возможно Enter, поэтому пауза самая долгая.
+    let pause = PAUSE_MS.rollback;
     try {
-      current = { ...current, version: randomId() };
-      return await run({ hwnd, sessionId, choicesId, step, key, action }, loop);
+      const shown = frame();
+      if (!current.view.failed) pause = PAUSE_MS[current.view.actions[0]?.kind ?? 'option'];
+      return { status: 200, body: { ...shown, queued: true } };
     } finally {
-      loop.stop();
-      busy = false;
+      pausedUntil = now() + pause;
     }
   }
 
-  return { count: KEYS.length, frame, press };
+  /** Результат нажатия по версии, с которой оно пришло. Ждёт конца печати. */
+  async function result(version) {
+    const outcome = await queue.result(version);
+    return outcome ? { status: 200, body: outcome } : { status: 404, body: { error: 'Unknown press' } };
+  }
+
+  return { count: KEYS.length, frame, press, result };
 }
 
 export { createAnswers };

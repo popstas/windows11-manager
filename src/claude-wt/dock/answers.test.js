@@ -31,7 +31,7 @@ function setup() {
     box: '',
     raw: undefined, // экран целиком, если он должен отличаться
     panes: undefined,
-    send: () => ({ ok: true }),
+    send: () => ({ ok: true }), // получает отправленный текст
     on: {}, // list | getText | send: что случится, пока команда работает
     loop: 0, // самая долгая задержка цикла событий
   };
@@ -39,7 +39,10 @@ function setup() {
   const stopLoop = vi.fn();
   const calls = [];
   const logs = [];
+  const deferred = []; // отложенный запуск печати
   let id = 0;
+  const randomId = vi.fn(() => `v${++id}`);
+  const log = vi.fn((msg, level = 'info') => { logs.push(`${level}: ${msg}`); });
 
   const winMan = {
     getActiveWindowId: vi.fn(() => world.active),
@@ -63,24 +66,75 @@ function setup() {
       world.listFails ?? { ok: true, out: JSON.stringify(world.panes ?? [{ pane_id: 0, title: '✳ demo' }]) }))),
     getText: vi.fn((pid, pane) => step('getText', [pid, pane], () => (
       world.textFails ?? { ok: true, out: world.raw ?? screen(world.box) }))),
-    send: vi.fn((pid, pane, text, opts) => step('send', [pid, pane, text, opts], () => world.send())),
+    send: vi.fn((pid, pane, text, opts) => step('send', [pid, pane, text, opts], () => world.send(text))),
   };
   const answers = createAnswers({
-    winMan, wezterm, log: (msg, level = 'info') => logs.push(`${level}: ${msg}`),
-    now: () => world.time, randomId: () => `v${++id}`, watchLoop,
+    winMan, wezterm, log, now: () => world.time, randomId, watchLoop, defer: (fn) => deferred.push(fn),
   });
   const sends = () => calls.filter(([name]) => name === 'send');
-  /** Нажать по текущей версии, выждав паузу после прошлого шага. */
-  const pressNow = (key) => {
-    world.time += 500;
-    return answers.press(key, answers.frame().version);
+  /** Запустить отложенную печать. Закончится она позже, см. `result` и `settle`. */
+  const flush = () => { for (const fn of deferred.splice(0)) fn(); };
+  /** Запустить печать и дать ей дойти до конца: так видно и то, что не напечаталось. */
+  const settle = async () => {
+    flush();
+    await new Promise((resolve) => setImmediate(resolve));
   };
-  return { world, winMan, wezterm, calls, logs, answers, sends, pressNow, watchLoop, stopLoop };
+  /** Результат нажатия, которое очередь помнит. */
+  const outcomeOf = async (version) => {
+    const { status, body } = await answers.result(version);
+    expect(status).toBe(200);
+    return body;
+  };
+  /** Нажать и дождаться конца печати. Нажатие не принято — `outcome` равен null. */
+  const pressDone = async (key, version = answers.frame().version) => {
+    const accepted = await answers.press(key, version);
+    flush();
+    const outcome = accepted.status === 200 ? await outcomeOf(version) : null;
+    return { accepted, outcome, frame: answers.frame() };
+  };
+  /** Нажать по текущей версии, выждав самую долгую паузу после прошлого шага. */
+  const pressNow = (key) => {
+    world.time += 1000;
+    return pressDone(key);
+  };
+  /**
+   * Принять нажатия подряд, без печати: между ними проходит `gap` мс.
+   * Возвращает их версии и последний принятый кадр.
+   */
+  const pressSeries = async (keys, gap = 100) => {
+    const versions = [];
+    let body = answers.frame();
+    for (const key of keys) {
+      if (versions.length) world.time += gap;
+      versions.push(body.version);
+      const accepted = await answers.press(key, body.version);
+      expect(accepted.status).toBe(200);
+      ({ body } = accepted);
+    }
+    return { versions, body };
+  };
+  /** Печать до конца и результаты всех нажатий по порядку. */
+  const finish = (versions) => {
+    flush();
+    return Promise.all(versions.map(outcomeOf));
+  };
+  return {
+    world, winMan, wezterm, calls, logs, log, randomId, answers, watchLoop, stopLoop,
+    sends, flush, settle, outcomeOf, pressDone, pressNow, pressSeries, finish,
+  };
 }
 
 /** Надписи клавиш; у пустой — ''. */
 const labels = (frame) => frame.keys.map(({ svg }) => svg.match(/<text[^>]*>([^<]*)</)?.[1] ?? '');
 const BLANK = ['', '', '', ''];
+
+const SENT = { result: 'sent' };
+const REFUSED = { result: 'refused', reason: expect.stringMatching(/\S/) };
+const UNCLEAR = { result: 'unclear', reason: expect.stringMatching(/\S/) };
+const DROPPED = { result: 'dropped' };
+const THREE = [Q(1, 'ab'), Q(2, 'abc'), Q(3, 'ab')];
+// Экран, на котором нет ни одной метки ответа.
+const NO_MARK = screen('', 'Совсем другой придуманный ответ другой сессии');
 
 describe('frame', () => {
   it('вопросы по очереди, затем Enter, затем пусто', async () => {
@@ -155,7 +209,9 @@ describe('frame', () => {
     const answerFirst = async (title) => {
       show(title);
       world.panes = [{ pane_id: 0, title }];
-      expect((await pressNow(1)).status).toBe(200);
+      const { accepted, outcome } = await pressNow(1);
+      expect(accepted.status).toBe(200);
+      expect(outcome).toEqual(SENT);
     };
     await answerFirst('demo');
     await answerFirst('second');
@@ -165,6 +221,26 @@ describe('frame', () => {
     show('one-more');
     expect(show('demo')[0]).toBe('2a');
     expect(show('second')[0]).toBe('1a');
+  });
+
+  it('сессию, у которой очередь не пуста, тоже считает активной: после отката шаг не потерян', async () => {
+    const { answers, world, pressNow, pressSeries, finish } = setup();
+    const show = (title) => {
+      world.sessions[title] ??= session(`sess-${title}`, title);
+      world.windows[10].title = title;
+      return labels(answers.frame())[0];
+    };
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    world.time += 1000;
+    const { versions } = await pressSeries([1]);
+    for (let i = 0; i < 99; i += 1) show(`s${i}`);
+    // Память полна, и demo в ней старшая. Показ с непустой очередью это меняет.
+    expect(show('demo')).toBe('Enter');
+    show('one-more');
+    expect(show('demo')).toBe('Enter');
+    world.raw = NO_MARK;
+    expect(await finish(versions)).toEqual([REFUSED]);
+    expect(show('demo')).toBe('2a');
   });
 
   it('версия прежняя, пока ничего не изменилось', () => {
@@ -230,39 +306,46 @@ describe('frame', () => {
 
 describe('press: печать', () => {
   it('ответ: list → getText → send вставкой, в теле следующий вопрос', async () => {
-    const { answers, calls, winMan } = setup();
+    const { answers, calls, winMan, pressDone } = setup();
     const { version } = answers.frame();
-    const { status, body } = await answers.press(2, version);
-    expect(status).toBe(200);
+    const { accepted, outcome, frame } = await pressDone(2, version);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(SENT);
     expect(calls).toEqual([['list', 42], ['getText', 42, 0], ['send', 42, 0, '1b ', { paste: true }]]);
-    expect(labels(body)).toEqual(['2a', '2b', '2c', '']);
-    expect(body).toEqual(answers.frame());
-    expect(body).not.toHaveProperty('reason');
-    expect(body.version).not.toBe(version);
+    expect(labels(accepted.body)).toEqual(['2a', '2b', '2c', '']);
+    expect(labels(frame)).toEqual(['2a', '2b', '2c', '']);
+    expect(accepted.body).toEqual({ ...frame, queued: true });
+    expect(accepted.body).not.toHaveProperty('reason');
+    expect(frame.version).not.toBe(version);
     expect(winMan.claudeWtWindowChoices.mock.calls).toContainEqual([{ id: 10, title: 'demo' }, { fresh: true }]);
   });
 
   it('Enter: \\r без вставки, потом все клавиши пустые', async () => {
     const { world, sends, pressNow } = setup();
     world.sessions.demo.choices = choices('c1', [Q(7, 'ab')]);
-    expect(labels((await pressNow(1)).body)).toEqual(['Enter', '', '', '']);
+    const first = await pressNow(1);
+    expect(first.outcome).toEqual(SENT);
+    expect(labels(first.frame)).toEqual(['Enter', '', '', '']);
     world.box = '7a';
-    const { status, body } = await pressNow(1);
-    expect(status).toBe(200);
+    const { accepted, outcome, frame } = await pressNow(1);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(SENT);
     expect(sends().at(-1)).toEqual(['send', 42, 0, '\r', { paste: false }]);
-    expect(labels(body)).toEqual(BLANK);
+    expect(labels(frame)).toEqual(BLANK);
   });
 
   it('review сменился на idle до нажатия — не отказ: спека разрешает оба', async () => {
     // Хук сам переводит review в idle через минуту, choices.id при этом прежний.
-    const { answers, world } = setup();
+    const { answers, world, pressDone } = setup();
     const { version } = answers.frame();
     world.sessions.demo.state = 'idle';
-    expect((await answers.press(1, version)).status).toBe(200);
+    const { accepted, outcome } = await pressDone(1, version);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(SENT);
   });
 
   it('между последней проверкой активного окна и send нет ни одной микрозадачи', async () => {
-    const { answers, winMan, wezterm, world } = setup();
+    const { winMan, wezterm, world, pressDone } = setup();
     let gap = true;
     winMan.getActiveWindowId.mockImplementation(() => {
       gap = false;
@@ -275,99 +358,324 @@ describe('press: печать', () => {
       gapAtSend = gap;
       return send(...args);
     });
-    expect((await answers.press(1, answers.frame().version)).status).toBe(200);
+    const { accepted, outcome } = await pressDone(1);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(SENT);
     expect(gapAtSend).toBe(false);
   });
 });
 
-describe('press: 409 без причины, wezterm не вызван', () => {
-  const refusedQuietly = ({ status, body }, calls) => {
+describe('press: очередь', () => {
+  it('следующий шаг отдан до начала печати', async () => {
+    const { answers, calls, winMan } = setup();
+    const { version } = answers.frame();
+    const { status, body } = await answers.press(1, version);
+    expect(status).toBe(200);
+    expect(body.queued).toBe(true);
+    expect(labels(body)).toEqual(['2a', '2b', '2c', '']);
+    expect(calls).toEqual([]);
+    expect(winMan.claudeWtWindowChoices.mock.calls.filter(([, opts]) => opts?.fresh)).toEqual([]);
+  });
+
+  it('серия печатается по порядку', async () => {
+    const { answers, world, calls, sends, finish } = setup();
+    world.send = (text) => {
+      if (text !== '\r') world.box += text;
+      return { ok: true };
+    };
+    const { version } = answers.frame();
+    const one = await answers.press(1, version);
+    expect(one.status).toBe(200);
+    world.time += 100;
+    const two = await answers.press(2, one.body.version);
+    expect(two.status).toBe(200);
+    expect(labels(two.body)).toEqual(['Enter', '', '', '']);
+    world.time += 500;
+    const enter = await answers.press(1, two.body.version);
+    expect(enter.status).toBe(200);
+    expect(labels(enter.body)).toEqual(BLANK);
+    expect(calls).toEqual([]);
+
+    expect(await finish([version, one.body.version, two.body.version])).toEqual([SENT, SENT, SENT]);
+    expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ', '\r']);
+    // Следующее нажатие проверяется, только когда прежнее уже ушло.
+    const each = ['list', 'getText', 'send'];
+    expect(calls.map(([name]) => name)).toEqual([...each, ...each, ...each]);
+    expect(answers.frame().version).toBe(enter.body.version);
+  });
+
+  it('опрос во время печати не возвращает старый шаг', async () => {
+    const { answers, world, pressDone } = setup();
+    const during = [];
+    for (const name of ['list', 'getText', 'send']) {
+      world.on[name] = () => { during.push(answers.frame()); };
+    }
+    const { accepted, outcome, frame } = await pressDone(1);
+    expect(outcome).toEqual(SENT);
+    expect(during).toHaveLength(3);
+    for (const shown of [...during, frame]) {
+      expect(labels(shown)).toEqual(['2a', '2b', '2c', '']);
+      expect(shown.version).toBe(accepted.body.version);
+    }
+  });
+
+  it('нажатие, пришедшее во время печати, принимается и печатается следом', async () => {
+    const { answers, world, sends, pressDone, outcomeOf } = setup();
+    let second;
+    world.on.getText = async () => {
+      if (second) return;
+      world.time += 100;
+      const { version } = answers.frame();
+      second = { version, ...await answers.press(3, version) };
+    };
+    const { outcome } = await pressDone(1);
+    expect(outcome).toEqual(SENT);
+    expect(second.status).toBe(200);
+    expect(labels(second.body)).toEqual(['Enter', '', '', '']);
+    expect(await outcomeOf(second.version)).toEqual(SENT);
+    expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2c ']);
+  });
+
+  it.each([1, 2, 3])('отказ %i-го нажатия: следующие не печатаются, доска возвращается', async (bad) => {
+    const { answers, world, sends, pressSeries, finish, pressDone } = setup();
+    world.sessions.demo.choices = choices('c1', THREE);
+    let reads = 0;
+    world.on.getText = () => {
+      reads += 1;
+      if (reads === bad) world.raw = NO_MARK;
+    };
+    const { versions, body } = await pressSeries([1, 1, 1]);
+    expect(labels(body)).toEqual(['Enter', '', '', '']);
+    expect(await finish(versions)).toEqual([1, 2, 3].map((n) => {
+      if (n < bad) return SENT;
+      return n === bad ? REFUSED : DROPPED;
+    }));
+    const before = ['1a ', '2a ', '3a '].slice(0, bad - 1);
+    expect(sends().map(([, , , text]) => text)).toEqual(before);
+
+    const frame = answers.frame();
+    expect(labels(frame)[0]).toBe(`${bad}a`);
+    expect([...versions, body.version]).not.toContain(frame.version);
+
+    // Очередь не зависла: после паузы сорвавшийся вопрос можно ответить снова.
+    world.raw = undefined;
+    world.time += 1000;
+    expect((await pressDone(1, frame.version)).outcome).toEqual(SENT);
+    expect(sends().at(-1)[3]).toBe(`${bad}a `);
+  });
+
+  it.each([
+    ['сменилось окно', (world) => { world.active = 20; }, (world) => { world.active = 10; }, '2a'],
+    ['пришёл новый ответ', (world) => { world.sessions.demo.choices = choices('c2', THREE); }, () => {}, '1a'],
+    ['агент стал active', (world) => { world.sessions.demo.state = 'active'; },
+      (world) => { world.sessions.demo.state = 'review'; }, '2a'],
+  ])('посреди очереди %s — печать останавливается', async (_name, change, restore, label) => {
+    const { answers, world, sends, pressSeries, finish } = setup();
+    world.sessions.demo.choices = choices('c1', THREE);
+    const { versions } = await pressSeries([1, 1, 1]);
+    world.on.send = () => change(world);
+    expect(await finish(versions)).toEqual([SENT, REFUSED, DROPPED]);
+    expect(sends().map(([, , , text]) => text)).toEqual(['1a ']);
+    restore(world);
+    expect(labels(answers.frame())[0]).toBe(label);
+  });
+
+  it('пока очередь не пуста, нажатие в другом окне получает 409 без причины', async () => {
+    const { answers, world, sends, flush, settle, outcomeOf, pressDone } = setup();
+    const { version } = answers.frame();
+    expect((await answers.press(1, version)).status).toBe(200);
+    world.active = 20;
+    world.time += 1000;
+    const other = answers.frame();
+    expect(labels(other)).toEqual(['1a', '1b', '', '']);
+    const { status, body } = await answers.press(1, other.version);
+    expect(status).toBe(409);
+    expect(body).toEqual(other);
+    expect(body).not.toHaveProperty('reason');
+    expect(sends()).toEqual([]);
+
+    // Нажатие из очереди в чужое окно не ушло, отброшенное тоже не напечаталось.
+    flush();
+    expect(await outcomeOf(version)).toEqual(REFUSED);
+    await settle();
+    expect(sends()).toEqual([]);
+
+    // Очередь пуста — в другом окне снова можно отвечать.
+    world.panes = [{ pane_id: 0, title: 'other' }];
+    world.time += 1000;
+    expect((await pressDone(1)).outcome).toEqual(SENT);
+    expect(sends()).toEqual([['send', 43, 0, '1a ', { paste: true }]]);
+  });
+
+  it.each([
+    ['другая сессия в том же окне', (world) => { world.sessions.demo.sessionId = 'sess-new'; }],
+    ['новый ответ той же сессии', (world) => { world.sessions.demo.choices = choices('c2'); }],
+    ['та же сессия в другом окне', (world) => {
+      world.windows[20].title = 'demo';
+      world.active = 20;
+    }],
+  ])('очередь не пуста, %s: кнопки обычные, нажатие получает 409', async (_name, change) => {
+    const { answers, world, sends, settle, outcomeOf } = setup();
+    const { version } = answers.frame();
+    expect((await answers.press(1, version)).status).toBe(200);
+    change(world);
+    world.time += 1000;
+    const next = answers.frame();
+    expect(labels(next)).toEqual(['1a', '1b', '', '']);
+    const { status, body } = await answers.press(1, next.version);
     expect(status).toBe(409);
     expect(body).not.toHaveProperty('reason');
+    await settle();
+    expect(await outcomeOf(version)).toEqual(REFUSED);
+    expect(sends()).toEqual([]);
+  });
+
+  it.each([
+    ['ушёл ровно в срок', 3000, SENT, 1],
+    ['опоздал на 1 мс', 3001, { result: 'refused', reason: 'нажатие ждало слишком долго' }, 0],
+  ])('срок 3 с: %s', async (_name, ms, expected, count) => {
+    const { answers, world, sends, pressDone } = setup();
+    const { version } = answers.frame();
+    world.on.getText = () => { world.time += ms; };
+    const { accepted, outcome } = await pressDone(1, version);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(expected);
+    expect(sends()).toHaveLength(count);
+  });
+
+  it.each([
+    ['ушло ровно в срок', 3000, SENT, ['1a ', '2a ']],
+    ['опоздало на 1 мс', 3001, { result: 'refused', reason: 'нажатие ждало слишком долго' }, ['1a ']],
+  ])('срок 3 с, время ушло на первое нажатие: второе %s', async (_name, ms, expected, texts) => {
+    const { world, sends, pressSeries, finish } = setup();
+    const { versions } = await pressSeries([1, 1]);
+    const acceptedAt = world.time;
+    // Сама отправка первого долгая: его срок к этому времени уже проверен.
+    world.on.send = () => { world.time = acceptedAt + ms; };
+    expect(await finish(versions)).toEqual([SENT, expected]);
+    expect(sends().map(([, , , text]) => text)).toEqual(texts);
+  });
+
+  it.each([
+    ['текст виден в поле — следующее печатается', '1a 2a', [SENT, SENT, SENT], ['1a ', '2a ', '3a '], 'Enter'],
+    ['текста не видно — следующее не печатается', '1a', [SENT, UNCLEAR, DROPPED], ['1a ', '2a '], '2a'],
+  ])('неясная отправка посреди очереди: %s', async (_name, box, outcomes, texts, label) => {
+    const { answers, world, sends, pressSeries, finish } = setup();
+    world.sessions.demo.choices = choices('c1', THREE);
+    world.send = (text) => {
+      if (text !== '2a ') return { ok: true };
+      world.box = box;
+      return { ok: false, unknown: true, reason: 'send-text: таймаут' };
+    };
+    const { versions } = await pressSeries([1, 1, 1]);
+    expect(await finish(versions)).toEqual(outcomes);
+    expect(sends().map(([, , , text]) => text)).toEqual(texts);
+    expect(labels(answers.frame())[0]).toBe(label);
+  });
+});
+
+describe('result', () => {
+  it('неизвестная версия, undefined и отброшенное нажатие — 404', async () => {
+    const { answers, pressDone } = setup();
+    const unknown = { status: 404, body: { error: 'Unknown press' } };
+    const { accepted } = await pressDone(1);
+    expect((await answers.press(1, accepted.body.version)).status).toBe(409);
+    for (const version of ['nope', undefined, accepted.body.version]) {
+      expect(await answers.result(version)).toEqual(unknown);
+    }
+  });
+
+  it('ждёт конца печати, а после неё отвечает то же самое', async () => {
+    const { answers, world, flush } = setup();
+    const { version } = answers.frame();
+    let sent = false;
+    world.on.send = () => { sent = true; };
+    await answers.press(1, version);
+    const early = answers.result(version).then((result) => ({ sent, result }));
+    flush();
+    expect(await early).toEqual({ sent: true, result: { status: 200, body: SENT } });
+    expect(await answers.result(version)).toEqual({ status: 200, body: SENT });
+  });
+});
+
+describe('press: 409 без причины, wezterm не вызван', () => {
+  const refusedQuietly = async ({ status, body }, { calls, settle }) => {
+    expect(status).toBe(409);
+    expect(body).not.toHaveProperty('reason');
+    expect(body).not.toHaveProperty('queued');
     expect(body.keys).toHaveLength(4);
+    // Печать отложена, поэтому «не вызван» проверяется после её запуска.
+    await settle();
     expect(calls).toEqual([]);
   };
 
   it.each([['чужая', 'nope'], ['пустая', ''], ['отсутствующая', undefined]])('%s версия', async (_name, version) => {
-    const { answers, calls } = setup();
-    answers.frame();
-    refusedQuietly(await answers.press(1, version), calls);
+    const ctx = setup();
+    ctx.answers.frame();
+    await refusedQuietly(await ctx.answers.press(1, version), ctx);
   });
 
   it('до первого опроса версии ещё нет', async () => {
-    const { answers, calls } = setup();
-    refusedQuietly(await answers.press(1, undefined), calls);
-    refusedQuietly(await answers.press(1, null), calls);
+    const ctx = setup();
+    await refusedQuietly(await ctx.answers.press(1, undefined), ctx);
+    await refusedQuietly(await ctx.answers.press(1, null), ctx);
   });
 
   it('старая версия, даже если вид вернулся к прежнему', async () => {
-    const { answers, world, calls } = setup();
+    const ctx = setup();
+    const { answers, world } = ctx;
     const { version } = answers.frame();
     world.active = 20;
     answers.frame();
     world.active = 10;
     answers.frame();
-    refusedQuietly(await answers.press(1, version), calls);
+    await refusedQuietly(await answers.press(1, version), ctx);
   });
 
   it.each([3, 4, 0, 5, 1.5, '1', undefined])('пустая или несуществующая клавиша %s', async (key) => {
-    const { answers, calls } = setup();
-    const { version } = answers.frame();
-    refusedQuietly(await answers.press(key, version), calls);
+    const ctx = setup();
+    const { version } = ctx.answers.frame();
+    await refusedQuietly(await ctx.answers.press(key, version), ctx);
     // Нажатие не принято в работу, поэтому версия прежняя.
-    expect(answers.frame().version).toBe(version);
-  });
-
-  it('499 мс после шага — отказ, 500 мс — печатает', async () => {
-    const { answers, world, calls, sends } = setup();
-    const { body } = await answers.press(1, answers.frame().version);
-    calls.length = 0;
-    world.time += 499;
-    refusedQuietly(await answers.press(1, body.version), calls);
-    world.time += 1;
-    expect((await answers.press(1, body.version)).status).toBe(200);
-    expect(sends()).toEqual([['send', 42, 0, '2a ', { paste: true }]]);
+    expect(ctx.answers.frame().version).toBe(version);
   });
 
   it('дребезг после последнего ответа не нажимает Enter', async () => {
-    const { answers, world, sends } = setup();
+    const { answers, world, sends, settle } = setup();
     world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
     const { body } = await answers.press(1, answers.frame().version);
     world.box = '1a';
     expect(labels(body)[0]).toBe('Enter');
+    // И пока ответ ещё в очереди, и когда он уже напечатан.
     expect((await answers.press(1, body.version)).status).toBe(409);
-    expect(sends()).toHaveLength(1);
+    await settle();
+    expect((await answers.press(1, body.version)).status).toBe(409);
+    await settle();
+    expect(sends()).toEqual([['send', 42, 0, '1a ', { paste: true }]]);
   });
 
   it('два одновременных нажатия с одной версией — один send', async () => {
-    const { answers, sends } = setup();
+    const { answers, sends, settle } = setup();
     const { version } = answers.frame();
     const results = await Promise.all([answers.press(1, version), answers.press(2, version)]);
     expect(results.map(({ status }) => status)).toEqual([200, 409]);
     expect(results[1].body).not.toHaveProperty('reason');
+    await settle();
     expect(sends()).toEqual([['send', 42, 0, '1a ', { paste: true }]]);
   });
 
-  it('версия меняется до list; нажатие с новой, пока первое в работе, — отказ', async () => {
-    const { answers, world, sends } = setup();
+  it('одна версия не срабатывает дважды', async () => {
+    const { answers, world, sends, settle, outcomeOf } = setup();
     const { version } = answers.frame();
-    const during = [];
-    for (const name of ['list', 'getText', 'send']) {
-      world.on[name] = async () => {
-        const frame = answers.frame();
-        during.push(frame.version);
-        expect(labels(frame)).toEqual(['1a', '1b', '', '']);
-        world.time += 1000;
-        const second = await answers.press(1, frame.version);
-        expect(second.status).toBe(409);
-        expect(second.body).not.toHaveProperty('reason');
-      };
-    }
     expect((await answers.press(1, version)).status).toBe(200);
-    expect(during).toHaveLength(3);
-    expect(new Set(during).size).toBe(1);
-    expect(during[0]).not.toBe(version);
-    expect(sends()).toHaveLength(1);
+    world.time += 1000;
+    expect((await answers.press(1, version)).status).toBe(409);
+    await settle();
+    world.time += 1000;
+    expect((await answers.press(1, version)).status).toBe(409);
+    await settle();
+    expect(await outcomeOf(version)).toEqual(SENT);
+    expect(sends()).toEqual([['send', 42, 0, '1a ', { paste: true }]]);
   });
 
   it('версия сменена синхронно, ещё до первого await', () => {
@@ -378,7 +686,7 @@ describe('press: 409 без причины, wezterm не вызван', () => {
   });
 });
 
-describe('press: проверка не прошла — 409 с причиной, шаг прежний', () => {
+describe('press: проверка не прошла — отказ с причиной, шаг прежний', () => {
   const cases = {
     'сменилось окно': ({ world }) => { world.active = 20; },
     'активного окна нет': ({ world }) => { world.active = 0; },
@@ -409,69 +717,76 @@ describe('press: проверка не прошла — 409 с причиной,
     'getText не ответил': ({ world }) => { world.textFails = { ok: false, reason: 'get-text: таймаут' }; },
     'list бросил исключение': ({ world }) => { world.on.list = () => { throw new Error('сбой'); }; },
     'вместо поля ввода диалог': ({ world }) => { world.box = null; },
-    'на экране нет ни одной метки': ({ world }) => {
-      world.raw = screen('', 'Совсем другой придуманный ответ другой сессии');
-    },
+    'на экране нет ни одной метки': ({ world }) => { world.raw = NO_MARK; },
     'окно сменилось, пока работал list': ({ world }) => { world.on.list = () => { world.active = 20; }; },
     'окно сменилось, пока читался экран': ({ world }) => { world.on.getText = () => { world.active = 20; }; },
   };
 
   it.each(Object.entries(cases))('%s', async (_name, change) => {
     const ctx = setup();
-    const { answers, world, sends, logs } = ctx;
+    const { answers, world, sends, logs, pressDone } = ctx;
     const { version } = answers.frame();
     change(ctx);
-    const { status, body } = await answers.press(1, version);
-    expect(status).toBe(409);
-    expect(body.reason).toEqual(expect.stringMatching(/\S/));
-    expect(body.version).not.toBe(version);
-    expect(body.keys).toHaveLength(4);
-    expect(JSON.stringify(body)).not.toContain('sess-');
+    const { accepted, outcome, frame: after } = await pressDone(1, version);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(REFUSED);
+    expect(accepted.body.version).not.toBe(version);
+    expect([version, accepted.body.version]).not.toContain(after.version);
+    for (const { keys } of [accepted.body, after]) expect(keys).toHaveLength(4);
+    expect(JSON.stringify([accepted.body, outcome, after])).not.toContain('sess-');
     expect(sends()).toEqual([]);
-    expect(logs.some((l) => l.includes('sess-demo') && l.includes(body.reason))).toBe(true);
+    expect(logs.some((l) => l.includes('sess-demo') && l.includes(outcome.reason))).toBe(true);
 
-    // Вернули всё как было: шаг прежний, блокировки и паузы нет.
+    // Вернули всё как было: шаг прежний, после паузы можно нажать снова.
     const clean = setup().world;
     Object.assign(world, { ...clean, time: world.time, listFails: undefined, textFails: undefined, on: {} });
     ctx.winMan.claudeWtWindowChoices.mockImplementation(({ title }) => world.sessions[title] ?? null);
     const frame = answers.frame();
     expect(labels(frame)).toEqual(['1a', '1b', '', '']);
-    expect((await answers.press(1, frame.version)).status).toBe(200);
+    world.time += 1000;
+    const again = await pressDone(1, frame.version);
+    expect(again.accepted.status).toBe(200);
+    expect(again.outcome).toEqual(SENT);
     expect(sends()).toHaveLength(1);
   });
 
   it('окно сменилось ещё до проверок — wezterm не вызван вовсе', async () => {
-    const { answers, world, calls } = setup();
+    const { answers, world, calls, flush, outcomeOf } = setup();
     const { version } = answers.frame();
     world.active = 20;
     const { status, body } = await answers.press(1, version);
-    expect(status).toBe(409);
-    expect(body.reason).toMatch(/\S/);
-    expect(calls).toEqual([]);
+    expect(status).toBe(200);
     // В теле — кнопки того окна, которое активно сейчас.
     expect(body.version).toBe(answers.frame().version);
+    flush();
+    expect(await outcomeOf(version)).toEqual(REFUSED);
+    expect(calls).toEqual([]);
+    // После отката версия новая, хотя вид этого окна не менялся.
+    const after = answers.frame();
+    expect(after.keys).toEqual(body.keys);
+    expect(after.version).not.toBe(body.version);
   });
 
   it('Enter с пустым полем не отправляется, шаг остаётся Enter', async () => {
-    const { answers, world, sends, pressNow } = setup();
+    const { world, sends, pressNow } = setup();
     world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
-    await pressNow(1);
+    expect((await pressNow(1)).outcome).toEqual(SENT);
     world.box = '';
-    const { status, body } = await pressNow(1);
-    expect(status).toBe(409);
-    expect(body.reason).toMatch(/\S/);
-    expect(labels(answers.frame())).toEqual(['Enter', '', '', '']);
+    const { accepted, outcome, frame } = await pressNow(1);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(REFUSED);
+    expect(labels(frame)).toEqual(['Enter', '', '', '']);
     expect(sends()).toHaveLength(1);
   });
 
   it('send вернул unknown: false — текст не ушёл, экран не перечитывается', async () => {
-    const { answers, world, calls, logs } = setup();
+    const { world, calls, logs, pressDone } = setup();
     world.send = () => ({ ok: false, unknown: false, reason: 'нет сокета' });
-    const { status, body } = await answers.press(1, answers.frame().version);
-    expect(status).toBe(409);
-    expect(body.reason).toMatch(/\S/);
+    const { accepted, outcome, frame } = await pressDone(1);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(REFUSED);
     expect(logs.some((l) => l.includes('нет сокета'))).toBe(true);
-    expect(labels(body)).toEqual(['1a', '1b', '', '']);
+    expect(labels(frame)).toEqual(['1a', '1b', '', '']);
     expect(calls.map(([name]) => name)).toEqual(['list', 'getText', 'send']);
   });
 });
@@ -480,37 +795,43 @@ describe('press: неясно, ушёл ли текст', () => {
   const unknown = () => ({ ok: false, unknown: true, reason: 'send-text: таймаут' });
 
   it('ответ виден в конце поля — следующий шаг, второго send нет', async () => {
-    const { answers, world, calls } = setup();
+    const { answers, world, calls, sends, settle, pressDone } = setup();
     world.sessions.demo.choices = choices('c1', [Q(1, 'ab'), Q(12, 'ab')]);
     world.send = () => {
       world.box = 'набрано раньше 1\n  a';
       return unknown();
     };
-    const { status, body } = await answers.press(1, answers.frame().version);
-    expect(status).toBe(200);
-    expect(labels(body)[0]).toBe('12a');
+    const { accepted, outcome, frame } = await pressDone(1);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(SENT);
+    expect(labels(frame)[0]).toBe('12a');
     expect(calls.map(([name]) => name)).toEqual(['list', 'getText', 'send', 'getText']);
 
-    // Шаг сменился, значит и здесь 500 мс нажатия не принимаются.
+    // Шаг сменился, значит и здесь 100 мс нажатия не принимаются.
     world.send = () => ({ ok: true });
-    world.time += 499;
-    expect((await answers.press(1, body.version)).status).toBe(409);
+    world.time += 99;
+    expect((await answers.press(1, frame.version)).status).toBe(409);
+    await settle();
+    expect(sends()).toHaveLength(1);
     world.time += 1;
-    expect((await answers.press(1, body.version)).status).toBe(200);
+    const next = await pressDone(1, frame.version);
+    expect(next.accepted.status).toBe(200);
+    expect(next.outcome).toEqual(SENT);
   });
 
   it('Enter: поле стало пустым — готово', async () => {
     const { world, sends, pressNow } = setup();
     world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
-    await pressNow(1);
+    expect((await pressNow(1)).outcome).toEqual(SENT);
     world.box = '1a';
     world.send = () => {
       world.box = '';
       return unknown();
     };
-    const { status, body } = await pressNow(1);
-    expect(status).toBe(200);
-    expect(labels(body)).toEqual(BLANK);
+    const { accepted, outcome, frame } = await pressNow(1);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(SENT);
+    expect(labels(frame)).toEqual(BLANK);
     expect(sends()).toHaveLength(2);
   });
 
@@ -520,56 +841,91 @@ describe('press: неясно, ушёл ли текст', () => {
     ['вместо поля диалог', (world) => { world.box = null; }],
     ['экран не прочитан', (world) => { world.textFails = { ok: false, reason: 'get-text: таймаут' }; }],
     ['чтение бросило исключение', (world) => { world.on.getText = () => { throw new Error('сбой'); }; }],
-  ])('ответ: %s — 500, шаг прежний, один send и одно чтение', async (_name, after) => {
-    const { answers, world, calls } = setup();
+  ])('ответ: %s — неясно, шаг прежний, один send и одно чтение', async (_name, after) => {
+    const { world, calls, pressDone } = setup();
     world.send = () => {
       after(world);
       return unknown();
     };
-    const { status, body } = await answers.press(1, answers.frame().version);
-    expect(status).toBe(500);
-    expect(body.reason).toMatch(/\S/);
-    expect(labels(body)).toEqual(['1a', '1b', '', '']);
+    const { accepted, outcome, frame } = await pressDone(1);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(UNCLEAR);
+    expect(labels(frame)).toEqual(['1a', '1b', '', '']);
     expect(calls.map(([name]) => name)).toEqual(['list', 'getText', 'send', 'getText']);
   });
 
-  it.each([['текст остался', '1a'], ['вместо поля диалог', null]])('Enter: %s — 500, шаг прежний', async (_name, box) => {
+  it.each([['текст остался', '1a'], ['вместо поля диалог', null]])('Enter: %s — неясно, шаг прежний', async (_name, box) => {
     const { world, pressNow, sends } = setup();
     world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
-    await pressNow(1);
+    expect((await pressNow(1)).outcome).toEqual(SENT);
     world.box = '1a';
     world.send = () => {
       world.box = box;
       return unknown();
     };
-    const { status, body } = await pressNow(1);
-    expect(status).toBe(500);
-    expect(labels(body)).toEqual(['Enter', '', '', '']);
+    const { accepted, outcome, frame } = await pressNow(1);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(UNCLEAR);
+    expect(labels(frame)).toEqual(['Enter', '', '', '']);
     expect(sends()).toHaveLength(2);
   });
 
   it('send бросил исключение — тоже неясно: одно чтение, без повтора', async () => {
-    const { answers, world, calls } = setup();
+    const { world, calls, pressDone } = setup();
     world.send = () => { throw new Error('сбой send sess-demo'); };
-    const { status, body } = await answers.press(1, answers.frame().version);
-    expect(status).toBe(500);
-    expect(JSON.stringify(body)).not.toContain('sess-');
+    const { accepted, outcome } = await pressDone(1);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(UNCLEAR);
+    expect(JSON.stringify([accepted.body, outcome])).not.toContain('sess-');
     expect(calls.map(([name]) => name)).toEqual(['list', 'getText', 'send', 'getText']);
   });
 
-  it('двойное нажатие сразу после 500 не печатает второй раз', async () => {
-    // Текст мог уйти. Пауза 500 мс действует и здесь, потом решает человек.
-    const { answers, world, sends } = setup();
+  it('send бросил исключение синхронно — тоже неясно, а не отказ', async () => {
+    const { wezterm, calls, pressDone } = setup();
+    wezterm.send.mockImplementation(() => { throw new Error('сбой'); });
+    expect((await pressDone(1)).outcome).toEqual(UNCLEAR);
+    expect(wezterm.send).toHaveBeenCalledOnce();
+    expect(calls.map(([name]) => name)).toEqual(['list', 'getText', 'getText']);
+  });
+
+  it('исключение после отправки — неясно, а не отказ; дальше очередь не печатает, но живёт', async () => {
+    const { answers, world, log, logs, sends, pressSeries, finish, pressDone } = setup();
+    world.sessions.demo.choices = choices('c1', THREE);
+    const write = log.getMockImplementation();
+    log.mockImplementation((msg, level) => {
+      if (msg.includes(': отправлено')) throw new Error('журнал сломался');
+      write(msg, level);
+    });
+    const { versions } = await pressSeries([1, 1]);
+    const outcomes = await finish(versions);
+    expect(outcomes).toEqual([UNCLEAR, DROPPED]);
+    expect(JSON.stringify(outcomes)).not.toContain('журнал');
+    expect(sends()).toHaveLength(1);
+    // Причина отката видна в логе.
+    expect(logs.at(-1)).toMatch(/^error: .*журнал сломался/);
+
+    log.mockImplementation(write);
+    world.time += 1000;
+    expect((await pressDone(1, answers.frame().version)).outcome).toEqual(SENT);
+  });
+
+  it('двойное нажатие сразу после неясной отправки не печатает второй раз', async () => {
+    // Текст мог уйти. Пауза 1000 мс действует и здесь, потом решает человек.
+    const { answers, world, sends, settle, pressDone } = setup();
     world.send = unknown;
-    const { body } = await answers.press(1, answers.frame().version);
-    world.time += 499;
-    const second = await answers.press(1, body.version);
+    const { outcome, frame } = await pressDone(1);
+    expect(outcome).toEqual(UNCLEAR);
+    world.time += 999;
+    const second = await answers.press(1, frame.version);
     expect(second.status).toBe(409);
     expect(second.body).not.toHaveProperty('reason');
+    await settle();
     expect(sends()).toHaveLength(1);
     world.time += 1;
     world.send = () => ({ ok: true });
-    expect((await answers.press(1, body.version)).status).toBe(200);
+    const third = await pressDone(1, frame.version);
+    expect(third.accepted.status).toBe(200);
+    expect(third.outcome).toEqual(SENT);
   });
 });
 
@@ -580,26 +936,71 @@ describe('press: внешний текст в http не уходит', () => {
   const fail = { ok: false, reason: LEAK };
 
   it.each([
-    ['заголовок панели', (world) => { world.panes = [{ pane_id: 0, title: LEAK }]; }, 409],
-    ['list', (world) => { world.listFails = fail; }, 409],
-    ['getText', (world) => { world.textFails = fail; }, 409],
-    ['send, текст не ушёл', (world) => { world.send = () => ({ ...fail, unknown: false }); }, 409],
-    ['send, неясно', (world) => { world.send = () => ({ ...fail, unknown: true }); }, 500],
+    ['заголовок панели', (world) => { world.panes = [{ pane_id: 0, title: LEAK }]; }, REFUSED],
+    ['list', (world) => { world.listFails = fail; }, REFUSED],
+    ['getText', (world) => { world.textFails = fail; }, REFUSED],
+    ['send, текст не ушёл', (world) => { world.send = () => ({ ...fail, unknown: false }); }, REFUSED],
+    ['send, неясно', (world) => { world.send = () => ({ ...fail, unknown: true }); }, UNCLEAR],
   ])('%s', async (_name, change, expected) => {
-    const { answers, world, logs } = setup();
+    const { answers, world, logs, pressDone } = setup();
     const { version } = answers.frame();
     change(world);
-    const { status, body } = await answers.press(1, version);
-    expect(status).toBe(expected);
-    expect(body.reason).toMatch(/\S/);
-    expect(JSON.stringify(body)).not.toContain('00000000');
+    const { accepted, outcome } = await pressDone(1, version);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(expected);
+    expect(JSON.stringify([accepted.body, outcome])).not.toContain('00000000');
     expect(logs.some((l) => l.includes(LEAK))).toBe(true);
   });
 });
 
-describe('press: пауза считается от готового ответа', () => {
-  // Кадр для ответа читает V:, и диск может подвиснуть. Человек видит новый шаг
-  // только после ответа, поэтому пауза раньше начинаться не может.
+describe('press: паузы', () => {
+  const ok = () => ({ ok: true });
+  /** За 1 мс до конца паузы нажатие отбрасывается насовсем, в конце — принимается. */
+  const expectPause = async ({ answers, world, sends, settle, pressDone }, version, ms) => {
+    const before = sends().length;
+    world.time += ms - 1;
+    const early = await answers.press(1, version);
+    expect(early.status).toBe(409);
+    expect(early.body).not.toHaveProperty('reason');
+    world.time += 1;
+    await settle();
+    expect(sends()).toHaveLength(before);
+    const { accepted, outcome } = await pressDone(1, version);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(SENT);
+    expect(sends()).toHaveLength(before + 1);
+  };
+
+  it.each([
+    ['вопрос', 100, 'sent', () => {}],
+    ['Enter', 500, 'sent', (world) => { world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]); }],
+    ['шаг после refused', 1000, 'refused', (world) => { world.raw = NO_MARK; }],
+    ['шаг после unclear', 1000, 'unclear', (world) => {
+      world.send = () => ({ ok: false, unknown: true, reason: 'таймаут' });
+    }],
+  ])('на границе, показан %s: %i мс', async (_name, ms, result, prepare) => {
+    const ctx = setup();
+    prepare(ctx.world);
+    const { outcome, frame } = await ctx.pressDone(1);
+    expect(outcome.result).toBe(result);
+    Object.assign(ctx.world, { raw: undefined, send: ok, box: 'набрано' });
+    await expectPause(ctx, frame.version, ms);
+  });
+
+  it('с печатью не связаны: 99 мс и 100 мс, пока первое ещё в очереди', async () => {
+    const { answers, world, sends, finish } = setup();
+    const { version } = answers.frame();
+    const { body } = await answers.press(1, version);
+    world.time += 99;
+    expect((await answers.press(1, body.version)).status).toBe(409);
+    world.time += 1;
+    expect((await answers.press(2, body.version)).status).toBe(200);
+    expect(await finish([version, body.version])).toEqual([SENT, SENT]);
+    expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ']);
+  });
+
+  // Кадр читает V:, и диск может подвиснуть. Человек видит новый шаг только
+  // после ответа, поэтому пауза раньше начинаться не может.
   const slowFrame = (ctx) => {
     const read = ctx.winMan.claudeWtWindowChoices.getMockImplementation();
     ctx.winMan.claudeWtWindowChoices.mockImplementation((win, opts) => {
@@ -610,52 +1011,106 @@ describe('press: пауза считается от готового ответ�
   };
 
   it.each([
-    ['после шага Enter сразу не нажать', () => ({ ok: true }), 200],
-    ['после 500 ответ сразу не повторить', () => ({ ok: false, unknown: true, reason: 'таймаут' }), 500],
-  ])('%s', async (_name, send, expected) => {
+    ['после шага Enter сразу не нажать', ok, SENT, 500],
+    ['после неясной отправки ответ сразу не повторить',
+      () => ({ ok: false, unknown: true, reason: 'таймаут' }), UNCLEAR, 1000],
+  ])('считаются от готового кадра: %s', async (_name, send, expected, ms) => {
     const ctx = setup();
-    const { answers, world, sends } = ctx;
+    const { answers, world, sends, flush, settle, outcomeOf } = ctx;
     world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
     const { version } = answers.frame();
     world.send = send;
     const restore = slowFrame(ctx);
-    const { status, body } = await answers.press(1, version);
+    expect((await answers.press(1, version)).status).toBe(200);
+    flush();
+    expect(await outcomeOf(version)).toEqual(expected);
     restore();
-    expect(status).toBe(expected);
 
-    world.send = () => ({ ok: true });
+    world.send = ok;
     world.box = 'набрано';
-    expect((await answers.press(1, body.version)).status).toBe(409);
+    const shown = answers.frame().version;
+    expect((await answers.press(1, shown)).status).toBe(409);
+    await settle();
     expect(sends()).toHaveLength(1);
-    world.time += 499;
-    expect((await answers.press(1, body.version)).status).toBe(409);
-    world.time += 1;
-    expect((await answers.press(1, body.version)).status).toBe(200);
+    await expectPause(ctx, shown, ms);
+  });
+
+  it('кадр не построен (чтение сорвалось) — самая долгая пауза', async () => {
+    const ctx = setup();
+    const { answers, world, winMan, flush, outcomeOf } = ctx;
+    world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
+    const { version } = answers.frame();
+    winMan.claudeWtWindowChoices.mockImplementationOnce(() => { throw new Error('сбой чтения'); });
+    const { status, body } = await answers.press(1, version);
+    expect(status).toBe(200);
+    expect(labels(body)).toEqual(BLANK);
+    flush();
+    expect(await outcomeOf(version)).toEqual(SENT);
+    world.box = '1a';
+    const frame = answers.frame();
+    expect(labels(frame)[0]).toBe('Enter');
+    await expectPause(ctx, frame.version, 1000);
+  });
+
+  it('frame бросил исключение при приёме — пауза всё равно есть, и самая долгая', async () => {
+    const ctx = setup();
+    const { answers, world, randomId, flush, outcomeOf } = ctx;
+    world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
+    const { version } = answers.frame();
+    // Первая версия — при приёме нажатия, вторая — у нового кадра.
+    randomId.mockImplementationOnce(() => 'v-accepted').mockImplementationOnce(() => { throw new Error('сбой кадра'); });
+    await expect(answers.press(1, version)).rejects.toThrow('сбой кадра');
+    flush();
+    expect(await outcomeOf(version)).toEqual(SENT);
+    world.box = '1a';
+    const frame = answers.frame();
+    expect(labels(frame)[0]).toBe('Enter');
+    await expectPause(ctx, frame.version, 1000);
+  });
+
+  it('frame бросил исключение при откате — пауза всё равно есть', async () => {
+    const ctx = setup();
+    const { answers, world, randomId, flush, outcomeOf } = ctx;
+    const { version } = answers.frame();
+    const { body } = await answers.press(1, version);
+    world.raw = NO_MARK;
+    randomId.mockImplementationOnce(() => { throw new Error('сбой кадра'); });
+    flush();
+    expect(await outcomeOf(version)).toEqual(REFUSED);
+    world.raw = undefined;
+    const frame = answers.frame();
+    expect(labels(frame)).toEqual(['1a', '1b', '', '']);
+    expect([version, body.version]).not.toContain(frame.version);
+    await expectPause(ctx, frame.version, 1000);
   });
 });
 
 describe('press: новый ответ во время send', () => {
   it.each([['опроса в это время не было', false], ['опрос был', true]])('%s — начинается с первого вопроса', async (_n, polled) => {
-    const { answers, world } = setup();
+    const { answers, world, pressDone } = setup();
+    let during;
     world.on.send = () => {
       world.sessions.demo.choices = choices('c2');
-      if (polled) expect(labels(answers.frame())).toEqual(['1a', '1b', '', '']);
+      if (polled) during = labels(answers.frame());
     };
-    const { status, body } = await answers.press(1, answers.frame().version);
-    expect(status).toBe(200);
-    expect(labels(body)).toEqual(['1a', '1b', '', '']);
+    const { accepted, outcome, frame } = await pressDone(1);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(SENT);
+    if (polled) expect(during).toEqual(['1a', '1b', '', '']);
+    expect(labels(frame)).toEqual(['1a', '1b', '', '']);
     expect(labels(answers.frame())).toEqual(['1a', '1b', '', '']);
   });
 
   it('окно сменилось во время send — шаг сдвинут у той сессии, в которую печатали', async () => {
-    const { answers, world } = setup();
+    const { answers, world, pressDone } = setup();
     world.on.send = () => {
       world.active = 20;
       answers.frame();
     };
-    const { status, body } = await answers.press(1, answers.frame().version);
-    expect(status).toBe(200);
-    expect(labels(body)).toEqual(['1a', '1b', '', '']);
+    const { accepted, outcome, frame } = await pressDone(1);
+    expect(accepted.status).toBe(200);
+    expect(outcome).toEqual(SENT);
+    expect(labels(frame)).toEqual(['1a', '1b', '', '']);
     world.active = 10;
     expect(labels(answers.frame())).toEqual(['2a', '2b', '2c', '']);
   });
@@ -663,7 +1118,7 @@ describe('press: новый ответ во время send', () => {
 
 describe('press: журнал', () => {
   it('до отправки и после неё: сессия, клавиша, текст, результат и время', async () => {
-    const { answers, world, logs, wezterm } = setup();
+    const { world, logs, wezterm, pressDone } = setup();
     world.on.list = () => { world.time += 40; };
     world.on.getText = () => { world.time += 30; };
     world.on.send = () => { world.time += 50; };
@@ -673,18 +1128,18 @@ describe('press: журнал', () => {
       before = [...logs];
       return send(...args);
     });
-    const { body } = await answers.press(2, answers.frame().version);
+    const { accepted, outcome } = await pressDone(2);
     expect(before).toHaveLength(1);
     for (const part of ['sess-demo', 'клавиша 2', '"1b "', 'list 40 мс', 'get-text 30 мс']) expect(before[0]).toContain(part);
     expect(logs).toHaveLength(2);
     for (const part of ['sess-demo', 'клавиша 2', '"1b "', 'отправлено', 'list 40 мс', 'get-text 30 мс', 'send 50 мс']) {
       expect(logs[1]).toContain(part);
     }
-    expect(JSON.stringify(body)).not.toContain('sess-');
+    expect(JSON.stringify([accepted.body, outcome])).not.toContain('sess-');
   });
 
-  it('время проверки сессии и задержка цикла — в каждой строке, остальные поля прежние', async () => {
-    const { answers, world, logs, winMan } = setup();
+  it('ожидание в очереди, проверка сессии и задержка цикла — в каждой строке, порядок полей прежний', async () => {
+    const { answers, world, logs, winMan, flush, outcomeOf } = setup();
     const choicesOf = winMan.claudeWtWindowChoices.getMockImplementation();
     winMan.claudeWtWindowChoices.mockImplementation((win, opts) => {
       if (opts?.fresh) world.time += 15;
@@ -692,37 +1147,67 @@ describe('press: журнал', () => {
     });
     world.on.list = () => { world.time += 40; world.loop = 25; };
     world.on.send = () => { world.loop = 120; };
-    await answers.press(1, answers.frame().version);
-    expect(logs[0]).toMatch(/: отправляю \(check 15 мс, list 40 мс, get-text 0 мс, loop 25 мс\)$/);
-    expect(logs[1]).toMatch(/: отправлено \(check 15 мс, list 40 мс, get-text 0 мс, send 0 мс, loop 120 мс\)$/);
+    const { version } = answers.frame();
+    await answers.press(1, version);
+    world.time += 250;
+    flush();
+    expect(await outcomeOf(version)).toEqual(SENT);
+    expect(logs[0]).toMatch(/: отправляю \(queue 250 мс, check 15 мс, list 40 мс, get-text 0 мс, loop 25 мс\)$/);
+    expect(logs[1]).toMatch(
+      /: отправлено \(queue 250 мс, check 15 мс, list 40 мс, get-text 0 мс, send 0 мс, loop 120 мс\)$/,
+    );
   });
 
   it('при отказе проверки её время тоже видно', async () => {
-    const { answers, world, logs } = setup();
+    const { answers, world, logs, pressDone } = setup();
     const { version } = answers.frame();
     world.active = 20;
-    await answers.press(1, version);
-    expect(logs[0]).toMatch(/отказ — активно другое окно \(check 0 мс, loop 0 мс\)$/);
+    await pressDone(1, version);
+    expect(logs[0]).toMatch(/отказ — активно другое окно \(queue 0 мс, check 0 мс, loop 0 мс\)$/);
   });
 
-  it('за циклом следят только во время принятого нажатия', async () => {
-    const { answers, world, watchLoop, stopLoop } = setup();
+  it('за циклом следят только во время печати', async () => {
+    const { answers, world, watchLoop, stopLoop, settle, flush, outcomeOf } = setup();
     const { version } = answers.frame();
     await answers.press(1, 'старая');
+    await settle();
     expect(watchLoop).not.toHaveBeenCalled();
-    world.on.list = () => expect(stopLoop).not.toHaveBeenCalled();
+    let stopsAtList;
+    world.on.list = () => { stopsAtList = stopLoop.mock.calls.length; };
     await answers.press(1, version);
+    expect(watchLoop).not.toHaveBeenCalled();
+    flush();
+    expect(await outcomeOf(version)).toEqual(SENT);
+    expect(stopsAtList).toBe(0);
     expect(watchLoop).toHaveBeenCalledOnce();
     expect(stopLoop).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['отказа', ({ world }) => { world.active = 20; }, REFUSED],
+    ['отказа запуска WezTerm', ({ world }) => {
+      world.send = () => ({ ok: false, unknown: false, reason: 'нет' });
+    }, REFUSED],
+    ['неясной отправки', ({ world }) => {
+      world.send = () => ({ ok: false, unknown: true, reason: 'таймаут' });
+    }, UNCLEAR],
+    ['исключения', ({ log }) => { log.mockImplementation(() => { throw new Error('сбой'); }); }, UNCLEAR],
+  ])('слежение за циклом останавливается и после %s', async (_name, change, expected) => {
+    const ctx = setup();
+    const { version } = ctx.answers.frame();
+    change(ctx);
+    expect((await ctx.pressDone(1, version)).outcome).toEqual(expected);
+    expect(ctx.watchLoop).toHaveBeenCalledOnce();
+    expect(ctx.stopLoop).toHaveBeenCalledOnce();
   });
 
   it('Enter в журнале — словом', async () => {
     const { world, logs, pressNow } = setup();
     world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
-    await pressNow(1);
+    expect((await pressNow(1)).outcome).toEqual(SENT);
     logs.length = 0;
     world.box = '1a';
-    await pressNow(1);
+    expect((await pressNow(1)).outcome).toEqual(SENT);
     expect(logs).toHaveLength(2);
     for (const line of logs) expect(line).toContain('Enter');
   });
