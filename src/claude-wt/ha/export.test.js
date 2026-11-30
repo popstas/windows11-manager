@@ -77,6 +77,25 @@ describe('createHaExport', () => {
     expect(configTopics()).toBe(afterFirst);
   });
 
+  it('признаки меток доски на сообщения и отпечаток имён не влияют', () => {
+    // buildSlots общий с доской, а метки — только её дело.
+    const published = (marks) => {
+      vi.setSystemTime(1_000_000_000);
+      // Признаки появляются на втором тике: сменись отпечаток, конфиги
+      // переиздались бы.
+      const claudeWtSessions = vi.fn()
+        .mockReturnValueOnce({ ok: true, sessions: SESSIONS })
+        .mockReturnValue({ ok: true, sessions: SESSIONS.map((s) => ({ ...s, ...marks })) });
+      const { exporter, publish } = make({ winMan: { claudeWtSessions } });
+      exporter.start();
+      vi.advanceTimersByTime(15000);
+      expect(claudeWtSessions).toHaveBeenCalledTimes(2);
+      exporter.stop();
+      return publish.mock.calls;
+    };
+    expect(published({ agentAsks: true, agentShell: true })).toEqual(published({}));
+  });
+
   it('повторный start переиздаёт конфиги: это переподключение к брокеру', () => {
     // Брокер, переживший перезапуск без сохранения retained, теряет конфиги
     // Discovery вместе с устройством claude_wt. Слепок имён переживал разрыв, а

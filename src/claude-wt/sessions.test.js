@@ -25,7 +25,7 @@ vi.mock('./progress.js', async (importOriginal) => ({
 import {
   loadSessionIndex, loadShellSessions, invalidateSessionIndex,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
-  loadProjectOwnersFor, loadSessionIndexAndOwnersFor,
+  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor,
 } from './sessions.js';
 
 // loadSessionIndex keeps its cache at module scope, keyed by path. Every test
@@ -443,6 +443,31 @@ describe('loadSessionIndexAndOwnersFor', () => {
     stat.mockRestore();
     expect(got.index.wt).toMatchObject({ id: 'w', cwd: '/p/a.feat' });
     expect(got.owners).toEqual({ w: '/p/a' });
+  });
+});
+
+describe('loadSessionSourcesFor', () => {
+  it('индекс, фоновые агенты и фоновые команды из обоих дампов — по одному stat на дамп', () => {
+    const p = freshPath();
+    const local = localDumpPath(dir);
+    const dump = (id, title) => ({ sessions: [
+      { id, title, live: true, shell: true },
+      { id: `${id}-bg`, kind: 'background', parent: id, title },
+    ] });
+    writeDump(p, dump('r1', 'remote'), T0);
+    writeDump(local, dump('l1', 'local'), T0);
+    const cfg = { sessionsFile: p, progressDir: '', features: { localSource: true } };
+    const stat = vi.spyOn(fs, 'statSync');
+    const got = loadSessionSourcesFor(cfg, 1, dir);
+    expect(stat.mock.calls.map(([f]) => f)).toEqual([p, local]);
+    stat.mockRestore();
+    // То же, что у отдельных загрузчиков.
+    expect(got).toEqual({
+      index: loadSessionIndexFor(cfg, 1, false, dir),
+      agents: loadBackgroundAgentsFor(cfg, 1, dir),
+      shells: loadShellSessionsFor(cfg, 1, dir),
+    });
+    expect([...got.shells].sort()).toEqual(['l1', 'r1']);
   });
 });
 

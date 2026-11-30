@@ -24,7 +24,6 @@ vi.mock('./state.js', () => ({
   }),
 }));
 vi.mock('./sessions.js', () => ({
-  loadSessionIndexFor: () => ({}),
   loadSessionIndexAndOwnersFor: () => ({
     index: {
       'quiet-head': { id: 'q1' }, 'unread-head': { id: 'u1' }, 'seen-head': { id: 'f1' },
@@ -32,7 +31,6 @@ vi.mock('./sessions.js', () => ({
     },
     owners: {},
   }),
-  loadBackgroundAgentsFor: () => [],
   loadShellSessionsFor: () => new Set(),
 }));
 const readOne = vi.hoisted(() => vi.fn());

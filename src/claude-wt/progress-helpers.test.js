@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate, settleStale,
+  canAnswer,
 } from './progress-helpers.js';
 
 describe('normalizeProgress', () => {
@@ -115,8 +116,15 @@ describe('settleStale', () => {
   it('active, молчащая дольше 1800 с, — idle; ровно 1800 с ещё active', () => {
     const p = { state: 'active', updated: 1000, event: 'tool-start' };
     expect(settleStale(p, 2800)).toBe(p);
-    expect(settleStale(p, 2801)).toEqual({ ...p, state: 'idle' });
+    expect(settleStale(p, 2801)).toEqual({ ...p, state: 'idle', choices: null });
     expect(p.state).toBe('active');
+  });
+
+  it('у залипшей active вопросов нет: кнопки ответов считают её работающей', () => {
+    const choices = { id: 'c1', questions: [{ n: 1, options: ['a', 'b'] }], marks: ['придуманнаястрокаответа'] };
+    const p = { state: 'active', updated: 1000, choices };
+    expect(canAnswer(settleStale(p, 2801))).toBe(false);
+    expect(p.choices).toBe(choices);
   });
 
   it('question, review, idle и запись без времени не меняются', () => {
@@ -127,6 +135,20 @@ describe('settleStale', () => {
     const noTime = { state: 'active', updated: 0 };
     expect(settleStale(noTime, 1e9)).toBe(noTime);
     expect(settleStale(null, 1e9)).toBe(null);
+  });
+});
+
+describe('canAnswer', () => {
+  const choices = { id: 'c1', questions: [{ n: 1, options: ['a', 'b'] }], marks: ['придуманнаястрокаответа'] };
+
+  it('только review и idle и только с вопросами', () => {
+    for (const state of ['review', 'idle']) {
+      expect(canAnswer({ state, choices })).toBe(true);
+      expect(canAnswer({ state, choices: null })).toBe(false);
+    }
+    for (const state of ['active', 'question', null]) expect(canAnswer({ state, choices })).toBe(false);
+    expect(canAnswer(null)).toBe(false);
+    expect(canAnswer(undefined)).toBe(false);
   });
 });
 

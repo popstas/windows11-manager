@@ -1,5 +1,5 @@
 /** Pure helpers for the session picker view. No external I/O. */
-import { lastActivityAt, quietFlags, seenSinceUpdate, sessionDescription } from './progress-helpers.js';
+import { canAnswer, lastActivityAt, quietFlags, seenSinceUpdate, sessionDescription } from './progress-helpers.js';
 
 /**
  * Monitor number for a window, taken from its centre point.
@@ -45,7 +45,9 @@ function activeAgent(id, progress, agents) {
   return best;
 }
 
-function buildSessionList({ slots, openMap, mons, progress = {}, meta = {}, agents = {} }) {
+function buildSessionList({
+  slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(),
+}) {
   return Object.entries(slots ?? {}).map(([id, slot]) => {
     const bounds = slot.bounds ?? null;
     const monitor = monitorNumberForBounds(mons, bounds);
@@ -127,6 +129,12 @@ function buildSessionList({ slots, openMap, mons, progress = {}, meta = {}, agen
       // Тихий ход отдельно от agentSeen: тот читает и панель openHASP, а
       // учитывает тихий ход пока только доска (dock/slots.js).
       ...quietFlags(slot, agent),
+      // Для меток на кнопке доски. Вопросы — из записи самой сессии, а не
+      // `agent`: тот может быть фоновым агентом, а кнопки ответов читают её.
+      // Только признак: самим вопросам за пределами кнопок делать нечего.
+      agentAsks: openMap.has(id) && canAnswer(progress[id]),
+      // Ход закончен, а фоновая команда идёт (`shell` в дампе ccfzf).
+      agentShell: shells.has(id),
     };
   });
 }

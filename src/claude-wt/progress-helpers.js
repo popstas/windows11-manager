@@ -59,6 +59,19 @@ function normalizeChoices(raw) {
   return { id, questions: questions.map(({ n, options }) => ({ n, options: [...options] })), marks: [...marks] };
 }
 
+// В остальных состояниях агент работает, спрашивает сам или о нём ничего не
+// известно: печатать некуда.
+const ANSWER_STATES = ['review', 'idle'];
+
+/**
+ * Можно ли ответить на вопросы кнопками доски. Условие одно для самих кнопок
+ * (dock/answers.js) и для метки `?` на кнопке сессии: метка обещает, что
+ * кнопки ответов появятся. `choices` — уже после `normalizeChoices`.
+ */
+function canAnswer(progress) {
+  return ANSWER_STATES.includes(progress?.state) && Boolean(progress.choices);
+}
+
 /**
  * Привести запись хука к тому, на что можно смотреть.
  *
@@ -146,11 +159,14 @@ const STALE_ACTIVE_S = 1800;
  * агент последний раз что-то сделал, от этого не меняется. `question` ждёт
  * человека часами и не трогается, запись без времени — тоже.
  *
+ * Вопросов у такой записи нет: агент может ещё работать, и кнопки ответов по
+ * ней не печатают (`createProgressReader`).
+ *
  * Возвращает копию: исходная запись лежит в кеше и должна стареть сама.
  */
 function settleStale(progress, nowSec) {
   if (progress?.state !== 'active' || !progress.updated) return progress;
-  return nowSec - progress.updated > STALE_ACTIVE_S ? { ...progress, state: 'idle' } : progress;
+  return nowSec - progress.updated > STALE_ACTIVE_S ? { ...progress, state: 'idle', choices: null } : progress;
 }
 
 /**
@@ -233,5 +249,5 @@ function quietFlags(slot, progress) {
 
 export {
   AGENT_STATES, TURN_FROM, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
-  quietFlags, settleStale,
+  quietFlags, settleStale, canAnswer,
 };

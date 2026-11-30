@@ -19,15 +19,12 @@
  * Своего таймера нет: окно читается, только когда плагин просит кнопки.
  */
 import { randomUUID } from 'node:crypto';
+import { canAnswer } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
 import { pickPane, inputBox, hasMark } from '../wezterm-screen.js';
 import { answerSvg } from './render-answers.js';
 
 const KEYS = [1, 2, 3, 4];
-
-// В остальных состояниях агент работает, спрашивает сам или о нём ничего не
-// известно: печатать некуда.
-const ANSWER_STATES = ['review', 'idle'];
 
 // Пауза после шага: дребезг клавиши не ответит на следующий вопрос и не нажмёт
 // Enter.
@@ -110,7 +107,7 @@ function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = random
     if (!found) return { hwnd, actions: [] };
     const { sessionId, state, choices } = found;
     const step = stepOf(sessionId, choices);
-    const actions = choices && ANSWER_STATES.includes(state) ? actionsAt(choices, step) : [];
+    const actions = canAnswer(found) ? actionsAt(choices, step) : [];
     return { hwnd, sessionId, state, choicesId: choices?.id, step, actions };
   }
 
@@ -161,7 +158,7 @@ function createAnswers({ winMan, wezterm, log, now = Date.now, randomId = random
     refuseIf(!found, 'состояние сессии не прочитано');
     refuseIf(found.sessionId !== sessionId, 'в окне другая сессия');
     refuseIf(found.choices?.id !== choicesId, 'пришёл новый ответ');
-    refuseIf(!ANSWER_STATES.includes(found.state), 'агент не ждёт ответа');
+    refuseIf(!canAnswer(found), 'агент не ждёт ответа');
     refuseIf(!isSame(actionsAt(found.choices, step)[key - 1], action), 'вопрос изменился');
     return { pid, title: found.title, marks: found.choices.marks };
   }

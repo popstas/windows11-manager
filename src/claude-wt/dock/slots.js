@@ -83,6 +83,18 @@ function makeFrame(snapshot) {
 }
 
 /**
+ * Слоты с признаками меток. Они добавляются здесь, а не в `buildSlots`: тот
+ * общий с панелью openHASP и Home Assistant, а метки есть только на доске.
+ */
+function markedSlots(sessions, cfg) {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  return buildSlots(sessions, cfg.slots, cfg.sort).map((slot) => {
+    const s = byId.get(slot.id);
+    return { ...slot, asks: s?.agentAsks === true, shell: s?.agentShell === true };
+  });
+}
+
+/**
  * `clock` — часы для замера сборки, отдельно от `now`, по которому снимок
  * стареет. `childIds` и `dimmedIds` — id дочерних и погашенных сессий,
  * которых на доске быть не должно.
@@ -122,7 +134,7 @@ function createDock({
       const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly)
         && !children.has(s.id) && !dimmed.has(s.id))
         .map((s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s));
-      current = makeFrame(buildSlots(forSlots, cfg.slots, cfg.sort));
+      current = makeFrame(markedSlots(forSlots, cfg));
       taken = true;
     } catch (e) {
       // Прежний снимок лучше пустых кнопок: дамп на сетевом диске не читается

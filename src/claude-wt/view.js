@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { getWindows } from '../windows.js';
 import { getMons } from '../monitors.js';
 import { readState } from './state.js';
-import { loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor, loadSessionIndexAndOwnersFor } from './sessions.js';
+import { loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor } from './sessions.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
@@ -19,8 +19,7 @@ import { noTiming } from './timing.js';
  * openSessionIds() answers the same question but throws the handle away, and
  * the picker cannot focus a window it has no handle for.
  */
-function openSessionMap(cfg, state) {
-  const sessionIndex = loadSessionIndexFor(cfg);
+function openSessionMap(sessionIndex, state) {
   const map = new Map();
   for (const w of getWindows().filter(isTerminalWindow)) {
     const resolved = resolveSession(stripTitleDecoration(w.getTitle()), sessionIndex, state.slots);
@@ -61,15 +60,17 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false } =
   if (!cfg.statePath) return { ok: false, reason: 'claudeWt.statePath is not set in config' };
   const state = readState(cfg.statePath);
   mark('sessions:state');
-  const openMap = openSessionMap(cfg, state);
+  // Фоновый агент пишет состояние под своим id, а слота у него нет: без
+  // `agents` его файл никто бы не прочитал, и работающая сессия выглядела бы
+  // замершей на том, что сказала перед уходом в фон.
+  //
+  // Всё из дампов — одним проходом: каждый проход — сетевой stat.
+  const { index, agents, shells } = loadSessionSourcesFor(cfg);
+  const openMap = openSessionMap(index, state);
   mark('sessions:openMap');
   // Прогресс и мета читаются только здесь — то есть пока открыт пикер. Каталог
   // лежит на сетевом диске, и в тике демона им не место.
   const slotIds = Object.keys(state.slots);
-  // Фоновый агент пишет состояние под своим id, а слота у него нет: без этого
-  // его файл никто бы не прочитал, и работающая сессия выглядела бы замершей
-  // на том, что сказала перед уходом в фон.
-  const agents = loadBackgroundAgentsFor(cfg);
   // `openOnly` — состояние и мета только у открытых: закрытые строки в списке
   // остаются, но без полей агента. Окна уже сопоставлены (`openMap`), и это
   // ничего не стоит, а слотов на машине копятся сотни — на ноутбуке 458 давали
@@ -83,7 +84,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false } =
   const meta = brief ? {} : loadMeta(cfg.progressDir, metaIds);
   mark('sessions:meta');
   const list = buildSessionList({
-    slots: state.slots, openMap, mons: getMons(), progress, meta, agents,
+    slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells,
   });
   mark('sessions:build');
   return { ok: true, sessions: list };

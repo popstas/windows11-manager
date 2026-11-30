@@ -12,7 +12,6 @@ vi.mock('./state.js', () => ({
   readState: () => ({ slots: { a1: { focusedAt: 5, cwd: '/p/exp' }, w1: { titles: ['wt-slot'], cwd: '/p/exp.feat', lastSeen: 1 } } }),
 }));
 vi.mock('./sessions.js', () => ({
-  loadSessionIndexFor: () => ({}),
   loadSessionIndexAndOwnersFor: () => ({
     index: {
       'planfix_bot-tg-1': { id: 'a1', cwd: '/p/exp' },
@@ -20,7 +19,6 @@ vi.mock('./sessions.js', () => ({
     },
     owners: { w1: '/p/exp', w2: '/p/exp' },
   }),
-  loadBackgroundAgentsFor: () => [],
   loadShellSessionsFor: () => [],
 }));
 
