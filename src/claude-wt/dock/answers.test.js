@@ -487,6 +487,13 @@ describe('press: неясно, ушёл ли текст', () => {
     expect(status).toBe(200);
     expect(labels(body)[0]).toBe('12a');
     expect(calls.map(([name]) => name)).toEqual(['list', 'getText', 'send', 'getText']);
+
+    // Шаг сменился, значит и здесь 500 мс нажатия не принимаются.
+    world.send = () => ({ ok: true });
+    world.time += 499;
+    expect((await answers.press(1, body.version)).status).toBe(409);
+    world.time += 1;
+    expect((await answers.press(1, body.version)).status).toBe(200);
   });
 
   it('Enter: поле стало пустым — готово', async () => {
