@@ -11,10 +11,12 @@ import { basenameOfCwd } from '../project-helpers.js';
 // нет. Оттенки приглушены нарочно — пять горящих кнопок рядом не должны
 // сливаться в одно пятно. Отдельного знака состояния на кнопке нет: цвет уже
 // сказал всё, а угол дороже — он ушёл под кольцо контекста.
+//
+// Строчными: тесты обоих рендеров узнают фон по `#[0-9a-f]{6}`.
 const BG = {
   active: '#2e7d32',
-  question: '#b26a00',
-  review: '#c62828',
+  question: '#7e6d1c',
+  review: '#b06a35',
   idle: '#3a3a3e',
   closed: '#26262a',
   empty: '#141416',
@@ -67,13 +69,13 @@ const TEXT_W = 128 - PAD * 2;
 // имя влезает целиком, без многоточия.
 const TITLE_MAX = 26;
 const TITLE_MIN = 13;
-const TITLE_LINES = 2;
+const TITLE_LINES = 3;
 const LINE_RATIO = 1.22;
 
-// Полоса под имя: сверху её держит подпись проекта, снизу — кольцо контекста.
+// Полоса под имя: сверху её держат подпись проекта и кольцо контекста, снизу —
+// только поле кнопки.
 const TITLE_TOP = 28;
-const TITLE_BOTTOM = 88;
-const TITLE_MID = (TITLE_TOP + TITLE_BOTTOM) / 2;
+const TITLE_BOTTOM = 128 - PAD;
 
 const PROJECT_SIZE = 12;
 
@@ -84,12 +86,21 @@ const PROJECT_SIZE = 12;
 // rotate: рисует картинку чужая программа, и чем меньше она обязана уметь, тем
 // вернее кнопка не погаснет. Цвета сплошные, без прозрачности, по тому же
 // доводу — и потому же различимы на всех шести фонах.
-const RING_CX = 104;
-const RING_CY = 104;
-const RING_R = 14;
-const RING_W = 6;
+//
+// Стоит в правом верхнем углу, на строке проекта: внизу оно отнимало высоту у
+// имени, а имя на кнопке главное.
+const RING_R = 9;
+const RING_W = 4;
+const RING_OUTER = RING_R + RING_W / 2;
+const RING_CX = 128 - PAD - RING_OUTER;
+const RING_CY = 16;
 const RING_TRACK = '#18181a';
 const RING_FILL = '#ffffff';
+
+// Подпись проекта кончается, не доходя до кольца. Отдельно от TEXT_W: тот общий
+// с клавишами ответов, и у них кольца нет.
+const RING_GAP = 6;
+const PROJECT_W = RING_CX - RING_OUTER - RING_GAP - PAD;
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -117,45 +128,78 @@ function fit(text, maxW, size) {
   return `${s.slice(0, cut)}${ELLIPSIS}`;
 }
 
-/** Перенос по словам. Слово длиннее строки не делится по слогам — обрезается. */
-function wrap(text, maxW, size, maxLines) {
-  const words = String(text ?? '').trim().split(/\s+/).filter(Boolean);
-  const lines = [''];
-  for (const word of words) {
-    const last = lines[lines.length - 1];
-    const next = last ? `${last} ${word}` : word;
-    if (textW(next, size) <= maxW) {
-      lines[lines.length - 1] = next;
-      continue;
-    }
-    if (lines.length === maxLines) {
-      // Место кончилось, а текст — нет: хвост показывает многоточие, иначе
-      // обрезанное имя читается как полное.
-      lines[lines.length - 1] = fit(next, maxW, size);
-      break;
-    }
-    lines.push(word);
+/**
+ * Имя для кнопки. Хвост `-head` есть у каждой head-сессии и ничего не различает,
+ * а места на кнопке мало. Само имя сессии не меняется: правило живёт здесь, а не
+ * в общих с openHASP подписях. Имя из одного `-head` остаётся как есть.
+ */
+function shortTitle(title) {
+  return String(title ?? '').trim().replace(/(.)-head$/, '$1');
+}
+
+/**
+ * Можно ли перенести строку в этом месте: по пробелу или после `-`, `_`, `/` —
+ * имена сессий и веток пишутся через них, без пробелов. Разделитель остаётся на
+ * своей строке, а в начале слова (`--force`) от него не отрывается.
+ */
+function canBreak(text, at) {
+  return text[at] === ' ' || (/[^-_/ ][-_/]+$/.test(text.slice(0, at)) && !/[-_/]/.test(text[at]));
+}
+
+/**
+ * Длина куска, который встаёт на одну строку. При `hard` рвётся где угодно,
+ * иначе только там, где можно перенести; негде — ноль.
+ */
+function lineEnd(text, size, hard) {
+  if (textW(text, size) <= TEXT_W) return text.length;
+  let end = 0;
+  // По знакам, а не по единицам UTF-16: половина эмодзи сломала бы картинку.
+  for (const ch of text) {
+    if (textW(text.slice(0, end + ch.length), size) > TEXT_W) break;
+    end += ch.length;
   }
-  return lines.map((line) => fit(line, maxW, size)).filter(Boolean);
+  if (hard) return end;
+  while (end > 0 && !canBreak(text, end)) end -= 1;
+  return end;
+}
+
+/** Строки имени и остаток, которому места не хватило. */
+function wrap(text, size, maxLines, hard) {
+  const lines = [];
+  let rest = text;
+  while (rest && lines.length < maxLines) {
+    const end = lineEnd(rest, size, hard);
+    if (!end) break;
+    lines.push(rest.slice(0, end).trim());
+    rest = rest.slice(end).trim();
+  }
+  return { lines, rest };
 }
 
 /**
  * Кегль имени и разбивка на строки разом: перебор сверху вниз, потому что одно
  * зависит от другого — от кегля считается длина строки, от неё выходит число
  * строк, а от него — влезает ли блок в полосу по высоте.
+ *
+ * Берётся самый крупный кегль, при котором имя видно целиком. Слово внутри
+ * рвётся, только если с обычными переносами имя не влезло ни при каком кегле.
  */
 function layoutTitle(text) {
-  const whole = String(text ?? '').trim().split(/\s+/).filter(Boolean).join(' ');
-  for (let size = TITLE_MAX; size >= TITLE_MIN; size -= 1) {
-    const lines = wrap(whole, TEXT_W, size, TITLE_LINES);
-    // Обрезанное имя читается как полное — такой кегль не годится, каким бы
-    // крупным он ни был.
-    if (lines.join(' ') !== whole) continue;
-    if (lines.length * size * LINE_RATIO > TITLE_BOTTOM - TITLE_TOP) continue;
-    return { size, lines };
+  const whole = String(text ?? '').trim().replace(/\s+/g, ' ');
+  for (const hard of [false, true]) {
+    for (let size = TITLE_MAX; size >= TITLE_MIN; size -= 1) {
+      const { lines, rest } = wrap(whole, size, TITLE_LINES, hard);
+      // Обрезанное имя читается как полное — такой кегль не годится, каким бы
+      // крупным он ни был.
+      if (rest) continue;
+      if (lines.length * size * LINE_RATIO > TITLE_BOTTOM - TITLE_TOP) continue;
+      return { size, lines };
+    }
   }
-  // Целиком не влезло ни при каком кегле: самый мелкий, с многоточием.
-  return { size: TITLE_MIN, lines: wrap(whole, TEXT_W, TITLE_MIN, TITLE_LINES) };
+  // Целиком не влезло никак: самый мелкий кегль, последняя строка с многоточием.
+  const soft = wrap(whole, TITLE_MIN, TITLE_LINES - 1, false);
+  const { lines, rest } = soft.lines.length ? soft : wrap(whole, TITLE_MIN, TITLE_LINES - 1, true);
+  return { size: TITLE_MIN, lines: [...lines, fit(rest, TEXT_W, TITLE_MIN)] };
 }
 
 function ring(pct) {
@@ -194,13 +238,13 @@ function slotSvg(slot, { size = 128 } = {}) {
     ].join('');
   }
 
-  const project = fit(basenameOfCwd(slot?.cwd), TEXT_W, PROJECT_SIZE);
-  const title = layoutTitle(slot?.title);
+  const project = fit(basenameOfCwd(slot?.cwd), PROJECT_W, PROJECT_SIZE);
+  const title = layoutTitle(shortTitle(slot?.title));
   const lh = Math.round(title.size * LINE_RATIO);
-  // Блок строк центрируется в полосе: одна строка садится посередине, две
-  // расходятся от неё. Треть кегля — поправка на то, что y у <text> это база
-  // буквы, а не её середина.
-  const y0 = Math.round(TITLE_MID - ((title.lines.length - 1) * lh) / 2 + title.size * 0.35);
+  // Имя начинается сразу под проектом: по центру полосы над коротким именем
+  // оставалась пустая строка. 0.8 кегля — от верха полосы до базы буквы, это
+  // заглавная Segoe UI (0.7) и небольшой зазор.
+  const y0 = Math.round(TITLE_TOP + title.size * 0.8);
   const pct = Number(slot?.contextPct) || 0;
 
   return [
