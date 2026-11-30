@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadProgress } from './progress.js';
+import { loadProgress, createProgressReader } from './progress.js';
 
 const ID = 'e8afde49-4254-4c64-970e-46c05bf5d516';
 
@@ -76,5 +76,110 @@ describe('loadProgress', () => {
     const open = vi.spyOn(fs, 'openSync');
     expect(loadProgress(dir, [ID], 1000)[ID]?.state).toBe('active');
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('createProgressReader', () => {
+  const OTHER = 'e8afde49-0000-4c64-970e-46c05bf5d516';
+  const THIRD = 'e8afde49-1111-4c64-970e-46c05bf5d516';
+
+  function put(id, rec, mtimeSec = 2000) {
+    const file = path.join(dir, `${id}.state.json`);
+    fs.writeFileSync(file, JSON.stringify(rec));
+    fs.utimesSync(file, mtimeSec, mtimeSec);
+  }
+
+  /** Обычное чтение по пути отдаёт `stale`, чтение через r+ — настоящий файл. */
+  function staleByPath(stale) {
+    const real = fs.readFileSync;
+    return vi.spyOn(fs, 'readFileSync').mockImplementation((target, ...rest) => (
+      typeof target === 'string' ? JSON.stringify(stale) : real(target, ...rest)));
+  }
+
+  it('чтение одной сессии не вытесняет кеш loadProgress', () => {
+    // Запрос с одним id через общий кеш выбросил бы из него остальные сессии,
+    // и кнопки панели задач чаще читали бы V:.
+    for (const id of [ID, OTHER, THIRD]) put(id, { state: 'idle', updated: 2000 });
+    loadProgress(dir, [ID, OTHER], 1000);
+    expect(createProgressReader().read(dir, THIRD)?.state).toBe('idle');
+
+    const read = vi.spyOn(fs, 'readFileSync');
+    expect(Object.keys(loadProgress(dir, [ID, OTHER], 1500))).toEqual([ID, OTHER]);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('держит запись 3 с и перечитывает по сроку и по mtime', () => {
+    const clock = vi.spyOn(Date, 'now');
+    const reader = createProgressReader();
+    put(ID, { state: 'active', updated: 2000 });
+    clock.mockReturnValue(1000);
+    expect(reader.read(dir, ID).state).toBe('active');
+    put(ID, { state: 'review', updated: 2000 });
+    clock.mockReturnValue(3999);
+    expect(reader.read(dir, ID).state).toBe('active');
+    clock.mockReturnValue(4000);
+    expect(reader.read(dir, ID).state).toBe('review');
+    put(ID, { state: 'idle', updated: 2001 }, 2001);
+    expect(reader.read(dir, ID).state).toBe('idle');
+  });
+
+  it('у другой сессии и другого каталога прежняя запись не всплывает', () => {
+    const reader = createProgressReader();
+    put(ID, { state: 'active', updated: 2000 });
+    put(OTHER, { state: 'review', updated: 2000 });
+    expect(reader.read(dir, ID).state).toBe('active');
+    expect(reader.read(dir, OTHER).state).toBe('review');
+    expect(reader.read(path.join(dir, 'нет'), OTHER)).toBe(null);
+  });
+
+  it('старое содержимое при свежем mtime перечитывается через r+', () => {
+    put(ID, { state: 'idle', updated: 2000 });
+    staleByPath({ state: 'active', updated: 1500 });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(createProgressReader().read(dir, ID)?.state).toBe('idle');
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it('нет файла, каталога или id — null', () => {
+    const reader = createProgressReader();
+    expect(reader.read(dir, ID)).toBe(null);
+    expect(reader.read('', ID)).toBe(null);
+    expect(reader.read(dir, '')).toBe(null);
+    expect(reader.read(dir, ID, { fresh: true })).toBe(null);
+  });
+
+  it('fresh читает через r+ мимо кеша, даже когда mtime и updated сходятся', () => {
+    const reader = createProgressReader();
+    put(ID, { state: 'review', updated: 2000 });
+    staleByPath({ state: 'idle', updated: 2000 });
+    expect(reader.read(dir, ID).state).toBe('idle');
+    expect(reader.read(dir, ID, { fresh: true }).state).toBe('review');
+    put(ID, { state: 'active', updated: 2000 });
+    expect(reader.read(dir, ID, { fresh: true }).state).toBe('active');
+  });
+
+  it('после fresh обычное чтение отдаёт то же, а не прежнюю запись кеша', () => {
+    // Отказ из-за нового ответа должен сразу показать новые вопросы.
+    const reader = createProgressReader();
+    put(ID, { state: 'review', updated: 2000 });
+    expect(reader.read(dir, ID).state).toBe('review');
+    put(ID, { state: 'active', updated: 2000 });
+    expect(reader.read(dir, ID, { fresh: true }).state).toBe('active');
+    expect(reader.read(dir, ID).state).toBe('active');
+  });
+
+  it('fresh: r+ не открылся или JSON битый — null, обычного чтения нет', () => {
+    // Печатать по старым данным нельзя: лучше отказ.
+    const reader = createProgressReader();
+    put(ID, { state: 'review', updated: 2000 });
+    expect(reader.read(dir, ID).state).toBe('review');
+    const read = vi.spyOn(fs, 'readFileSync');
+    const open = vi.spyOn(fs, 'openSync').mockImplementation(() => { throw new Error('EACCES'); });
+    expect(reader.read(dir, ID, { fresh: true })).toBe(null);
+    expect(open).toHaveBeenCalledWith(path.join(dir, `${ID}.state.json`), 'r+');
+    expect(read).not.toHaveBeenCalled();
+    open.mockRestore();
+    fs.writeFileSync(path.join(dir, `${ID}.state.json`), '{"state":');
+    expect(reader.read(dir, ID, { fresh: true })).toBe(null);
   });
 });
