@@ -179,7 +179,10 @@ openHASP они есть); выключает это `streamdock.hideChildren: f
 пикере включена галка `hide dimmed windows`.
 Внутри кольца контекста бывает метка: `?` — на вопросы можно ответить кнопками
 доски (`canAnswer` в `progress-helpers.js`, общее с ними условие), `>` — идёт
-фоновая команда; `?` важнее. Признаки добавляет `dock/slots.js` после
+фоновая команда; `?` важнее. `?` оранжевый, `>` голубой, кольцо серое,
+белое, жёлтое или красное по `streamdock.contextLevels` (умолчание 15/30/40).
+Цвета и пороги — копия ccfzf-picker, менять вместе с ним; под кольцом тёмный
+круг, прямо на фоне кнопки эти цвета не видны. Признаки добавляет `dock/slots.js` после
 `buildSlots`, у openHASP и Home Assistant их нет. Всё из дампов для
 `claudeWtSessions` берётся одним проходом (`loadSessionSourcesFor`).
 Плагину claude-wt всё отдаёт один `GET /claude-wt/slots` (`version`, `count`,

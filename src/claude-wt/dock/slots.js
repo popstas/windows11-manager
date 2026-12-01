@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import { buildSlots, sessionIdForSlot } from '../ha/session-slots.js';
 import { labelSessions, normalizeSort } from '../ha/session-groups.js';
 import { quietHidesButton } from '../taskbar-helpers.js';
-import { slotSvg } from './render.js';
+import { slotSvg, CONTEXT_LEVELS } from './render.js';
 
 const DEFAULT_SLOTS = 5;
 const DEFAULT_INTERVAL_SEC = 3;
@@ -47,6 +47,21 @@ function nonNegativeInt(value, fallback) {
 }
 
 /**
+ * Пороги цвета кольца. Разбор тот же, что у `contextLevels` в ccfzf-picker
+ * (`normalizeContextLevels` в config-shape.js), чтобы строку можно было
+ * скопировать оттуда: мусор сбрасывает только свой порог, 0 выключает ступень.
+ */
+function normalizeContextLevels(raw) {
+  const percent = (value, fallback) => {
+    const isText = typeof value === 'string' && value.trim();
+    const n = typeof value === 'number' || isText ? Number(value) : NaN;
+    return n >= 0 && n <= 100 ? n : fallback;
+  };
+  return Object.fromEntries(Object.entries(CONTEXT_LEVELS)
+    .map(([level, fallback]) => [level, percent(raw?.[level], fallback)]));
+}
+
+/**
  * Настройки доски. `null` — доски нет: у сервера тогда нет и роутов.
  *
  * `sort` читается и под именем `sessionsSort`: так этот же ключ называется в
@@ -63,6 +78,7 @@ function dockConfig(config) {
     openOnly: raw.openOnly !== false,
     hideChildren: raw.hideChildren !== false,
     hideDimmed: raw.hideDimmed !== false,
+    contextLevels: normalizeContextLevels(raw.contextLevels),
   };
 }
 
@@ -73,8 +89,8 @@ function dockConfig(config) {
  * авторизации), но в хэш входят: две разные сессии могут нарисоваться
  * одинаково, и без id нажатие после подмены ушло бы не в ту.
  */
-function makeFrame(snapshot) {
-  const slots = snapshot.map((s) => ({ slot: s.slot, svg: slotSvg(s) }));
+function makeFrame(snapshot, { contextLevels }) {
+  const slots = snapshot.map((s) => ({ slot: s.slot, svg: slotSvg(s, { contextLevels }) }));
   const version = createHash('sha256')
     .update(JSON.stringify(slots.map(({ svg }, i) => [snapshot[i].id, svg])))
     .digest('hex')
@@ -106,7 +122,7 @@ function createDock({
   const cfg = dockConfig(config);
   if (!cfg) return null;
 
-  let current = makeFrame(buildSlots([], cfg.slots, cfg.sort));
+  let current = makeFrame(buildSlots([], cfg.slots, cfg.sort), cfg);
   // Отданные через `frame()` снимки: версия → снимок, последний отданный — в
   // конце. Именно отданные, а не построенные: сборки ради старых `slot/N.svg`
   // вытеснили бы версию, которая сейчас нарисована у плагина.
@@ -134,7 +150,7 @@ function createDock({
       const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly)
         && !children.has(s.id) && !dimmed.has(s.id))
         .map((s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s));
-      current = makeFrame(markedSlots(forSlots, cfg));
+      current = makeFrame(markedSlots(forSlots, cfg), cfg);
       taken = true;
     } catch (e) {
       // Прежний снимок лучше пустых кнопок: дамп на сетевом диске не читается

@@ -197,10 +197,10 @@ describe('slotSvg', () => {
 
   it('кольцо стоит в правом верхнем углу и не задевает ни проект, ни имя', () => {
     const svg = slotSvg(slot({ cwd: '/srv/очень-длинное-имя-проекта', title: 'billing-reports-handover' }));
-    const [cx, cy, r, w] = svg.match(/<circle cx="(\d+)" cy="(\d+)" r="(\d+)" fill="none" stroke-width="(\d+)"/)
+    // Край — у тёмного круга: он на пиксель шире дуги.
+    const [cx, cy, outer] = svg.match(/<circle cx="(\d+)" cy="(\d+)" r="(\d+)" fill="#18181a"/)
       .slice(1).map(Number);
-    const outer = r + w / 2;
-    expect(cx + outer).toBe(120); // то же поле в 8, что у текста
+    expect(cx + outer - 1).toBe(120); // у дуги то же поле в 8, что у текста
     expect(cy - outer).toBeGreaterThanOrEqual(4);
     expect(outer).toBeLessThan(17); // прежний размер
 
@@ -222,7 +222,7 @@ describe('slotSvg', () => {
   it('контекст — доля кольца: ноль, половина, полный круг', () => {
     // Дорожка рисуется всегда: пустое место на её месте читалось бы как
     // сломанная кнопка. Перехват статуслайна стоит не у всех.
-    const track = '<circle cx="109" cy="16" r="9" fill="none" stroke-width="4" stroke="#18181a"/>';
+    const track = '<circle cx="109" cy="16" r="12" fill="#18181a"/>';
     const zero = slotSvg(slot({ contextPct: 0 }));
     expect(zero).toContain(track);
     expect(zero).not.toContain('<path');
@@ -234,7 +234,25 @@ describe('slotSvg', () => {
     // Полный круг дугой вырождается в точку, поэтому рисуется кругом.
     const full = slotSvg(slot({ contextPct: 100 }));
     expect(full).not.toContain('<path');
-    expect(full).toContain('stroke="#ffffff"/>');
+    expect(full).toContain('<circle cx="109" cy="16" r="9" fill="none" stroke="#f85149" stroke-width="4"/>');
+  });
+
+  describe('цвет кольца — ступени и цвета пикера', () => {
+    const color = (contextPct, contextLevels) => (
+      slotSvg(slot({ contextPct }), { contextLevels }).match(/ stroke="(#[0-9a-f]{6})"/)[1]);
+    const [GRAY, WHITE, YELLOW, RED] = ['#7d838c', '#e6e6e6', '#dfd94f', '#f85149'];
+
+    it('умолчания 15/30/40, порог входит в ступень', () => {
+      expect([1, 14, 15, 29, 30, 39, 40, 100].map((pct) => color(pct)))
+        .toEqual([GRAY, GRAY, WHITE, WHITE, YELLOW, YELLOW, RED, RED]);
+    });
+
+    it('свои пороги, ноль выключает ступень', () => {
+      expect([49, 50, 60, 70].map((pct) => color(pct, { bright: 50, warn: 60, hot: 70 })))
+        .toEqual([GRAY, WHITE, YELLOW, RED]);
+      expect([10, 35, 90].map((pct) => color(pct, { bright: 0, warn: 30, hot: 0 })))
+        .toEqual([GRAY, YELLOW, YELLOW]);
+    });
   });
 
   describe('метка в кольце', () => {
@@ -247,13 +265,17 @@ describe('slotSvg', () => {
       expect(slotSvg(slot({ asks: true, shell: true }))).toBe(slotSvg(slot({ asks: true })));
     });
 
-    it('белая, тем же шрифтом, по центру кольца и не касается его', () => {
+    it('вопросы оранжевые, фоновая команда голубая — цвета пикера (--warn, --shell)', () => {
+      expect(mark({ asks: true })[2]).toContain('fill="#d29922"');
+      expect(mark({ shell: true })[2]).toContain('fill="#39c5cf"');
+    });
+
+    it('тем же шрифтом, по центру кольца и не касается его', () => {
       // Габариты знаков в долях кегля — из segoeui.ttf: низ, верх и половина ширины.
       const GLYPHS = [[{ asks: true }, -0.0088, 0.7119, 0.1675], [{ shell: true }, 0.062, 0.5371, 0.21]];
       for (const [over, bottom, top, halfW] of GLYPHS) {
         const [, y, attrs] = mark(over);
         expect(attrs).toContain('text-anchor="middle"');
-        expect(attrs).toContain('fill="#ffffff"');
         expect(attrs).toContain(`font-family="'Segoe UI', Roboto, sans-serif"`);
         const size = Number(attrs.match(/font-size="(\d+)"/)[1]);
         expect(Math.abs(Number(y) - ((top + bottom) / 2) * size - 16)).toBeLessThan(0.1);
