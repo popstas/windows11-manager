@@ -256,25 +256,28 @@ describe('slotSvg', () => {
   });
 
   describe('метка в кольце', () => {
-    const mark = (over) => slotSvg(slot(over)).match(/<text x="109" y="([\d.]+)" ([^>]*)>([^<]*)<\/text>/);
+    const mark = (over) => slotSvg(slot(over))
+      .match(/<circle cx="109" cy="16" r="7" fill="(#[0-9a-f]{6})"\/><text x="109" y="([\d.]+)" ([^>]*)>([^<]*)<\/text>/);
 
     it('вопросы — «?», фоновая команда — «>», вместе — только «?»', () => {
       expect(mark({})).toBe(null);
-      expect(mark({ asks: true })[3]).toBe('?');
-      expect(mark({ shell: true })[3]).toBe('&gt;'); // сырой `>` в картинку не попадает
+      expect(mark({ asks: true })[4]).toBe('?');
+      expect(mark({ shell: true })[4]).toBe('&gt;'); // сырой `>` в картинку не попадает
       expect(slotSvg(slot({ asks: true, shell: true }))).toBe(slotSvg(slot({ asks: true })));
     });
 
-    it('вопросы жёлтые, фоновая команда голубая — цвета пикера (--attention, --shell)', () => {
-      expect(mark({ asks: true })[2]).toContain('fill="#dfd94f"');
-      expect(mark({ shell: true })[2]).toContain('fill="#39c5cf"');
+    it('белая на круге внутри кольца: вопросы — на оранжевом, фоновая команда — на голубом', () => {
+      for (const [over, color] of [[{ asks: true }, '#c2570c'], [{ shell: true }, '#0e7f9c']]) {
+        expect(mark(over)[1]).toBe(color);
+        expect(mark(over)[3]).toContain('fill="#ffffff"');
+      }
     });
 
     it('жирным того же шрифта, по центру кольца и не касается его', () => {
       // Габариты знаков в долях кегля — из segoeuib.ttf (жирный): низ, верх и половина ширины.
       const GLYPHS = [[{ asks: true }, -0.0112, 0.7119, 0.1995], [{ shell: true }, 0.0371, 0.541, 0.2285]];
       for (const [over, bottom, top, halfW] of GLYPHS) {
-        const [, y, attrs] = mark(over);
+        const [, , y, attrs] = mark(over);
         expect(attrs).toContain('text-anchor="middle"');
         expect(attrs).toContain(`font-family="'Segoe UI', Roboto, sans-serif"`);
         expect(attrs).toContain('font-size="16" font-weight="bold"');

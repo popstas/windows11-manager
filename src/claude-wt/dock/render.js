@@ -88,9 +88,9 @@ const PROJECT_SIZE = 12;
 // вернее кнопка не погаснет. Цвета сплошные, без прозрачности, по тому же
 // доводу.
 //
-// Под кольцом тёмный круг: он и дорожка, и подложка метки, и выступает за дугу
-// на пиксель. Прямо на фоне кнопки цвета пикера теряются: на review у серой
-// дуги контраст 1.11, у красной 1.26, у `>` 2.03. На круге — от 4.6.
+// Под кольцом тёмный круг: он и дорожка, и обводка, выступает за дугу на
+// пиксель. Прямо на фоне кнопки цвета пикера теряются: на review у серой дуги
+// контраст 1.11, у красной 1.26. На круге — от 4.6.
 //
 // Стоит в правом верхнем углу, на строке проекта: внизу оно отнимало высоту у
 // имени, а имя на кнопке главное.
@@ -118,12 +118,12 @@ function contextLevel(pct, levels) {
 // кегле 16 самая дальняя точка `?` — в 5.9 от центра кольца, у `>` — в 5.4; при
 // 17 до дуги оставалось бы 0.7, и `?` с ней слипался бы.
 //
-// Цвета — из пикера (--attention и --shell в theme.css): белые `?` и `>` издалека
-// путались. Сам «?» там янтарный (--warn), но на доске он плохо читался, поэтому
-// здесь жёлтый (Стас, 01.12).
+// Знак белый, цветом залит круг внутри кольца: белые `?` и `>` на фоне кнопки
+// издалека путались. Вариант Стас выбрал на самой доске (01.12). Оттенки темнее,
+// чем у пикера (--warn, --shell): на тех контраст белого 2.5 и 2.1, здесь 4.5.
 const MARK_SIZE = 16;
-const MARK_ASKS = { text: '?', mid: 0.35, color: '#dfd94f' };
-const MARK_SHELL = { text: '>', mid: 0.289, color: '#39c5cf' };
+const MARK_ASKS = { text: '?', mid: 0.35, color: '#c2570c' };
+const MARK_SHELL = { text: '>', mid: 0.289, color: '#0e7f9c' };
 
 // Подпись проекта кончается, не доходя до кольца. Отдельно от TEXT_W: тот общий
 // с клавишами ответов, и у них кольца нет.
@@ -254,7 +254,8 @@ function ringMark({ asks, shell }) {
   const mark = (asks && MARK_ASKS) || (shell && MARK_SHELL);
   if (!mark) return '';
   const y = round2(RING_CY + mark.mid * MARK_SIZE);
-  return `<text x="${RING_CX}" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${MARK_SIZE}" font-weight="bold" fill="${mark.color}">${esc(mark.text)}</text>`;
+  const disc = `<circle cx="${RING_CX}" cy="${RING_CY}" r="${RING_R - RING_W / 2}" fill="${mark.color}"/>`;
+  return `${disc}<text x="${RING_CX}" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${MARK_SIZE}" font-weight="bold" fill="#ffffff">${esc(mark.text)}</text>`;
 }
 
 function open(size) {
