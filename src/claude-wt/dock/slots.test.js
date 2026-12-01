@@ -37,6 +37,25 @@ describe('createDock', () => {
     expect(createDock({ winMan: fakeWinMan([]), config: { streamdock: { enabled: false } }, log: () => {} })).toBe(null);
   });
 
+  it('пороги цвета кольца берутся из streamdock.contextLevels', () => {
+    const color = (contextLevels, pct = 20) => createDock({
+      winMan: fakeWinMan([session({ agentContextPct: pct })]),
+      config: { streamdock: { ...CONFIG.streamdock, contextLevels } },
+      log: () => {},
+    }).svg(1).match(/ stroke="(#[0-9a-f]{6})"/)[1];
+    const [GRAY, WHITE, YELLOW, RED] = ['#7d838c', '#e6e6e6', '#dfd94f', '#f85149'];
+
+    expect(color({ bright: 10, warn: 20, hot: 30 })).toBe(YELLOW);
+    expect(color({ bright: 5, warn: 10, hot: '15' })).toBe(RED);
+    expect(color({ bright: 0 })).toBe(GRAY);
+    // Мусор — умолчание, и только у своего порога.
+    for (const bad of [undefined, null, 'abc', [], 7]) expect(color(bad)).toBe(WHITE);
+    for (const bad of [null, '', ' ', true, [], 'abc', -1, 101, NaN]) {
+      expect(color({ bright: bad }), String(bad)).toBe(WHITE);
+      expect(color({ bright: bad, warn: 20 }), String(bad)).toBe(YELLOW);
+    }
+  });
+
   it('снимок живёт свой интервал и не перечитывает дамп на каждую кнопку', () => {
     // Пять кнопок опрашивают картинку каждая по своему таймеру; чтение дампа
     // на каждый запрос означало бы пять чтений сетевого диска подряд.

@@ -86,7 +86,11 @@ const PROJECT_SIZE = 12;
 // Дуга рисуется <path>-ом с явными координатами, а не stroke-dasharray с
 // rotate: рисует картинку чужая программа, и чем меньше она обязана уметь, тем
 // вернее кнопка не погаснет. Цвета сплошные, без прозрачности, по тому же
-// доводу — и потому же различимы на всех шести фонах.
+// доводу.
+//
+// Под кольцом тёмный круг: он и дорожка, и обводка, выступает за дугу на
+// пиксель. Прямо на фоне кнопки цвета пикера теряются: на review у серой дуги
+// контраст 1.11, у красной 1.26. На круге — от 4.6.
 //
 // Стоит в правом верхнем углу, на строке проекта: внизу оно отнимало высоту у
 // имени, а имя на кнопке главное.
@@ -95,16 +99,31 @@ const RING_W = 4;
 const RING_OUTER = RING_R + RING_W / 2;
 const RING_CX = 128 - PAD - RING_OUTER;
 const RING_CY = 16;
-const RING_TRACK = '#18181a';
-const RING_FILL = '#ffffff';
+const RING_DISC = '#18181a';
+
+// Ступени и цвета те же, что у процента контекста в ccfzf-picker: `contextLevel`
+// и CONTEXT_LEVELS в session-glyph.js, тёмная палитра theme.css (--fg-dim, --fg,
+// --attention, --danger). Менять вместе с пикером.
+const CONTEXT_LEVELS = Object.freeze({ bright: 15, warn: 30, hot: 40 });
+const RING_FILL = { '': '#7d838c', bright: '#e6e6e6', warn: '#dfd94f', hot: '#f85149' };
+
+/** Самая тревожная из достигнутых ступеней или ''. Порог 0 выключает ступень. */
+function contextLevel(pct, levels) {
+  return ['hot', 'warn', 'bright'].find((level) => levels[level] > 0 && pct >= levels[level]) ?? '';
+}
 
 // Метка внутри кольца: свободен круг радиусом 7. `mid` — середина знака по
-// высоте над базовой линией, в долях кегля, из той же segoeui.ttf. У `?` и `>`
-// она разная, поэтому общая базовая линия сместила бы один из них. При кегле 14
-// самая дальняя точка `?` — в 5.2 от центра кольца, у `>` — в 4.4.
-const MARK_SIZE = 14;
-const MARK_ASKS = { text: '?', mid: 0.352 };
-const MARK_SHELL = { text: '>', mid: 0.3 };
+// высоте над базовой линией, в долях кегля, из segoeuib.ttf: знак жирный. У `?`
+// и `>` она разная, поэтому общая базовая линия сместила бы один из них. При
+// кегле 16 самая дальняя точка `?` — в 5.9 от центра кольца, у `>` — в 5.4; при
+// 17 до дуги оставалось бы 0.7, и `?` с ней слипался бы.
+//
+// Знак белый, цветом залит круг внутри кольца: белые `?` и `>` на фоне кнопки
+// издалека путались. Вариант Стас выбрал на самой доске (01.12). Оттенки темнее,
+// чем у пикера (--warn, --shell): на тех контраст белого 2.5 и 2.1, здесь 4.5.
+const MARK_SIZE = 16;
+const MARK_ASKS = { text: '?', mid: 0.35, color: '#c2570c' };
+const MARK_SHELL = { text: '>', mid: 0.289, color: '#0e7f9c' };
 
 // Подпись проекта кончается, не доходя до кольца. Отдельно от TEXT_W: тот общий
 // с клавишами ответов, и у них кольца нет.
@@ -211,22 +230,23 @@ function layoutTitle(text) {
   return { size: TITLE_MIN, lines: [...lines, fit(rest, TEXT_W, TITLE_MIN)] };
 }
 
-function ring(pct) {
+function ring(pct, levels) {
   const p = Math.min(100, Math.max(0, Number(pct) || 0));
-  const geom = `cx="${RING_CX}" cy="${RING_CY}" r="${RING_R}" fill="none" stroke-width="${RING_W}"`;
-  // Дорожка рисуется всегда: пустое место на её месте читалось бы как сломанная
-  // кнопка, а пустое кольцо — как нетронутое окно.
-  const track = `<circle ${geom} stroke="${RING_TRACK}"/>`;
+  const geom = `cx="${RING_CX}" cy="${RING_CY}" r="${RING_R}" fill="none"`;
+  const stroke = `stroke="${RING_FILL[contextLevel(p, levels)]}" stroke-width="${RING_W}"`;
+  // Круг рисуется всегда: пустое место на его месте читалось бы как сломанная
+  // кнопка, а круг без дуги — как нетронутое окно.
+  const track = `<circle cx="${RING_CX}" cy="${RING_CY}" r="${RING_OUTER + 1}" fill="${RING_DISC}"/>`;
   if (p <= 0) return track;
   // Полный круг дугой не рисуется вовсе: у дуги на 360° начало совпадает с
   // концом, и она вырождается в точку.
-  if (p >= 100) return `${track}<circle ${geom} stroke="${RING_FILL}"/>`;
+  if (p >= 100) return `${track}<circle ${geom} ${stroke}/>`;
   const angle = (p / 100) * 2 * Math.PI;
   const x = round2(RING_CX + RING_R * Math.sin(angle));
   const y = round2(RING_CY - RING_R * Math.cos(angle));
   const large = p > 50 ? 1 : 0;
   const d = `M ${RING_CX} ${RING_CY - RING_R} A ${RING_R} ${RING_R} 0 ${large} 1 ${x} ${y}`;
-  return `${track}<path d="${d}" fill="none" stroke="${RING_FILL}" stroke-width="${RING_W}"/>`;
+  return `${track}<path d="${d}" fill="none" ${stroke}/>`;
 }
 
 /** Метка одна: вопросы важнее фоновой команды. */
@@ -234,14 +254,15 @@ function ringMark({ asks, shell }) {
   const mark = (asks && MARK_ASKS) || (shell && MARK_SHELL);
   if (!mark) return '';
   const y = round2(RING_CY + mark.mid * MARK_SIZE);
-  return `<text x="${RING_CX}" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${MARK_SIZE}" fill="#ffffff">${esc(mark.text)}</text>`;
+  const disc = `<circle cx="${RING_CX}" cy="${RING_CY}" r="${RING_R - RING_W / 2}" fill="${mark.color}"/>`;
+  return `${disc}<text x="${RING_CX}" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${MARK_SIZE}" font-weight="bold" fill="#ffffff">${esc(mark.text)}</text>`;
 }
 
 function open(size) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 128 128">`;
 }
 
-function slotSvg(slot, { size = 128 } = {}) {
+function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
   const status = BG[slot?.status] ? slot.status : 'empty';
   const bg = `<rect width="128" height="128" fill="${BG[status]}"/>`;
 
@@ -271,11 +292,11 @@ function slotSvg(slot, { size = 128 } = {}) {
     ...title.lines.map((line, i) => (
       `<text x="${PAD}" y="${y0 + i * lh}" font-family="${FONT}" font-size="${title.size}" fill="#ffffff">${esc(line)}</text>`
     )),
-    ring(pct),
+    ring(pct, contextLevels),
     ringMark(slot),
     '</svg>',
   ].join('');
 }
 
 // Остальное — для клавиш ответов (render-answers.js): шрифт, поля и разметка общие.
-export { slotSvg, textW, esc, open, FONT, TEXT_W };
+export { slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W };
