@@ -99,14 +99,24 @@ function makeFrame(snapshot, { contextLevels }) {
 }
 
 /**
- * Слоты с признаками меток. Они добавляются здесь, а не в `buildSlots`: тот
- * общий с панелью openHASP и Home Assistant, а метки есть только на доске.
+ * Слоты с признаками меток и работы потомков. Они добавляются здесь, а не в
+ * `buildSlots`: тот общий с панелью openHASP и Home Assistant, а метки и цвет
+ * потомков есть только на доске.
+ *
+ * О потомках карточка говорит, только когда о самой сессии сказать нечего.
+ * Статус `idle` бывает и у просмотренного вопроса, и у сессии с меткой `?`, и
+ * у открытого вопроса при состоянии `active`: через 30 минут `settleStale`
+ * делает из него `idle`, а вопрос остаётся. Все они ждут человека и остаются
+ * серыми.
  */
 function markedSlots(sessions, cfg) {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return buildSlots(sessions, cfg.slots, cfg.sort).map((slot) => {
     const s = byId.get(slot.id);
-    return { ...slot, asks: s?.agentAsks === true, shell: s?.agentShell === true };
+    const asks = s?.agentAsks === true;
+    const childrenActive = slot.status === 'idle' && s?.agentState !== 'question'
+      && s?.agentQuestionOpen !== true && !asks && s?.agentChildrenActive === true;
+    return { ...slot, asks, shell: s?.agentShell === true, childrenActive };
   });
 }
 

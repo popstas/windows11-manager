@@ -23,6 +23,12 @@ const BG = {
   empty: '#141416',
 };
 
+// Исключение из правила выше: этот цвет говорит о потомках, а не о самой
+// сессии. Ей самой делать нечего, а кто-то из её потомков работает. Не ключ
+// `BG` нарочно: по ключам `slotSvg` узнаёт, какие статусы существуют. Контраст
+// с белым текстом 5.18, у `active` — 5.13.
+const BG_CHILDREN = '#0b7a75';
+
 const FONT = "'Segoe UI', Roboto, sans-serif";
 
 // Ширина знака в долях кегля. Измерено по самой `segoeui.ttf` с целевой машины
@@ -264,7 +270,8 @@ function open(size) {
 
 function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
   const status = BG[slot?.status] ? slot.status : 'empty';
-  const bg = `<rect width="128" height="128" fill="${BG[status]}"/>`;
+  const fill = status === 'idle' && slot.childrenActive === true ? BG_CHILDREN : BG[status];
+  const bg = `<rect width="128" height="128" fill="${fill}"/>`;
 
   if (status === 'empty') {
     const n = Number(slot?.slot) || '';

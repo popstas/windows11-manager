@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, compareSessions, hasHookStamp } from './sessions-helpers.js';
+import { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexHeads, compareSessions, hasHookStamp } from './sessions-helpers.js';
 
 const session = (over = {}) => ({
   id: 'a1', cwd: '/home/popstas/p', title: 'ccfzf', mtime: 100, live: false, ...over,
@@ -325,5 +325,16 @@ describe('indexProjectOwners', () => {
     expect(indexProjectOwners({ sessions: [session()] })).toEqual({});
     expect(indexProjectOwners(null)).toEqual({});
     expect(indexProjectOwners({ sessions: 'x' })).toEqual({});
+  });
+});
+
+describe('indexHeads', () => {
+  it('берёт только непустую строку, которая не равна id самой сессии', () => {
+    expect(indexHeads({ sessions: [
+      { id: 'kid', headId: 'head' }, { id: 'self', headId: 'self' },
+      { id: 'empty', headId: '' }, { id: 'num', headId: 7 }, { id: 'none' }, { headId: 'head' }, null,
+    ] })).toEqual({ kid: 'head' });
+    expect(indexHeads(null)).toEqual({});
+    expect(indexHeads({ sessions: 'x' })).toEqual({});
   });
 });

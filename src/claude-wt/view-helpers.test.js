@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { monitorNumberForBounds, buildSessionList, agentIds } from './view-helpers.js';
+import { monitorNumberForBounds, ancestorsOf, buildSessionList, agentIds } from './view-helpers.js';
+import { normalizeProgress, settleStale } from './progress-helpers.js';
 
 const mons = [
   {},
@@ -187,6 +188,104 @@ describe('background agents in the session list', () => {
     expect(r.agentState).toBe('active');
     expect(r.agentDescription).toBe('работаю');
     expect(r.agentBackground).toBe(true);
+  });
+});
+
+describe('ancestorsOf', () => {
+  it('поднимается на любую глубину, сама сессия в предки не попадает', () => {
+    expect([...ancestorsOf(['exec'], { exec: 'coord', coord: 'head' })].sort()).toEqual(['coord', 'head']);
+    expect(ancestorsOf(['head'], { exec: 'head' }).size).toBe(0);
+    expect(ancestorsOf([], { exec: 'head' }).size).toBe(0);
+  });
+
+  it('две работающие в одной ветке: нижняя отмечает и ту, с которой обход уже начинали', () => {
+    expect([...ancestorsOf(['coord', 'exec'], { exec: 'coord', coord: 'head' })].sort()).toEqual(['coord', 'head']);
+  });
+
+  it('цикл в записях обход не вешает', () => {
+    expect([...ancestorsOf(['a'], { a: 'b', b: 'c', c: 'a' })].sort()).toEqual(['b', 'c']);
+    expect([...ancestorsOf(['x'], { x: 'b', b: 'c', c: 'b' })].sort()).toEqual(['b', 'c']);
+  });
+});
+
+describe('работа потомков в списке сессий', () => {
+  const HEADS = { exec: 'coord', coord: 'head' };
+  const UPDATED = 1000;
+  const record = (over = {}) => normalizeProgress({ state: 'idle', event: 'attention', updated: UPDATED, ...over });
+  const working = (over = {}) => record({ state: 'active', event: 'tool-done', ...over });
+  const rowsWith = ({
+    exec = working(), open = ['head', 'coord', 'exec'], slots = ['head', 'coord', 'exec'], agent = null, heads = HEADS,
+  } = {}) => buildSessionList({
+    slots: Object.fromEntries(slots.map((id) => [id, { titles: [id] }])),
+    openMap: new Map(open.map((id, i) => [id, i + 1])),
+    mons: [],
+    progress: { head: record(), coord: record(), exec, ...(agent && { 'exec-bg': agent }) },
+    agents: agent ? { exec: [{ id: 'exec-bg' }] } : {},
+    // null — параметр не передаётся вовсе.
+    ...(heads && { heads }),
+  });
+  const waiting = (opts) => rowsWith(opts).filter((r) => r.agentChildrenActive === true).map((r) => r.id).sort();
+
+  it('работающий исполнитель отмечает и родителя, и деда', () => {
+    expect(waiting()).toEqual(['coord', 'head']);
+  });
+
+  it('промежуточная сессия закрыта или без слота — цепочка не рвётся', () => {
+    expect(waiting({ open: ['head', 'exec'] })).toEqual(['coord', 'head']);
+    expect(waiting({ open: ['head', 'exec'], slots: ['head', 'exec'] })).toEqual(['head']);
+  });
+
+  it('окно исполнителя закрыто — он не работает', () => {
+    expect(waiting({ open: ['head', 'coord'] })).toEqual([]);
+  });
+
+  it('исполнитель с открытым вопросом ждёт человека, а не работает', () => {
+    expect(waiting({ exec: working({ question: 'Какой вариант?' }) })).toEqual([]);
+  });
+
+  it('question, review и idle — не работа', () => {
+    for (const state of ['question', 'review', 'idle']) {
+      expect(waiting({ exec: record({ state }) }), state).toEqual([]);
+    }
+  });
+
+  it('состояние берётся после settleStale: 1800 с молчания — работа, 1801 — уже нет', () => {
+    expect(waiting({ exec: settleStale(working(), UPDATED + 1800) })).toEqual(['coord', 'head']);
+    expect(waiting({ exec: settleStale(working(), UPDATED + 1801) })).toEqual([]);
+  });
+
+  it('работает фоновый агент исполнителя — работает и исполнитель', () => {
+    const exec = record({ state: 'review', event: 'stop' });
+    const agent = { updated: UPDATED + 10 };
+    expect(waiting({ exec, agent: working(agent) })).toEqual(['coord', 'head']);
+    expect(waiting({ exec, agent: working({ ...agent, question: 'Какой вариант?' }) })).toEqual([]);
+  });
+
+  it('дерева нет (дамп старого ccfzf) — у всех строк false', () => {
+    expect(rowsWith({ heads: null }).map((r) => r.agentChildrenActive)).toEqual([false, false, false]);
+  });
+});
+
+describe('открытый вопрос в списке сессий', () => {
+  const asking = { state: 'active', event: 'tool-start', updated: 100, question: 'Какой вариант?' };
+  const row = (progress, agents = {}) => buildSessionList({
+    slots: { a: { titles: ['x'] } }, openMap: new Map([['a', 1]]), mons: [], agents,
+    progress: Object.fromEntries(Object.entries(progress).map(([id, p]) => [id, normalizeProgress(p)])),
+  })[0];
+
+  it('только признак, без текста вопроса', () => {
+    expect(row({ a: asking }).agentQuestionOpen).toBe(true);
+    expect(JSON.stringify(row({ a: asking }))).not.toContain(asking.question);
+    expect(row({ a: { ...asking, question: '' } }).agentQuestionOpen).toBe(false);
+    expect(row({}).agentQuestionOpen).toBe(false);
+  });
+
+  it('берётся у того же агента, что и agentState', () => {
+    const agents = { a: [{ id: 'bg' }] };
+    const plain = { ...asking, question: '', updated: 200 };
+    expect(row({ a: asking, bg: plain }, agents)).toMatchObject({ agentSessionId: 'bg', agentQuestionOpen: false });
+    expect(row({ a: { ...plain, updated: 50 }, bg: asking }, agents))
+      .toMatchObject({ agentSessionId: 'bg', agentQuestionOpen: true });
   });
 });
 

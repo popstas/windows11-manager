@@ -45,9 +45,42 @@ function activeAgent(id, progress, agents) {
   return best;
 }
 
+/**
+ * Все предки перечисленных сессий по карте `heads` (id → id родителя), на любую
+ * глубину. Предку не нужны ни слот, ни окно — хватает записи в карте.
+ *
+ * Пройденные id — свои у каждой стартовой сессии и включают её саму: записи
+ * о детях правят и руками, возможен цикл, и повтор останавливает подъём.
+ */
+function ancestorsOf(ids, heads) {
+  const ancestors = new Set();
+  for (const start of ids) {
+    const visited = new Set([start]);
+    for (let id = heads[start]; id && !visited.has(id); id = heads[id]) {
+      visited.add(id);
+      ancestors.add(id);
+    }
+  }
+  return ancestors;
+}
+
+/**
+ * Работает ли сессия для её предков: агент (сама или фоновый) в `active` и без
+ * открытого вопроса — с ним она ждёт человека. Вызывается после `settleStale`
+ * (`loadProgress`), так что молчащая дольше получаса уже `idle`. Окно проверяет
+ * зовущий. С хуком ccfzf (`active_descendant`) общее только одно: `active` с
+ * пустым `question`, его менять вместе. Различия — в AGENTS.md, раздел доски.
+ */
+function isWorking(id, progress, agents) {
+  const { agent } = activeAgent(id, progress, agents);
+  return agent?.state === 'active' && !agent.question;
+}
+
 function buildSessionList({
-  slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(),
+  slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(), heads = {},
 }) {
+  const working = Object.keys(slots ?? {}).filter((id) => openMap.has(id) && isWorking(id, progress, agents));
+  const waiting = ancestorsOf(working, heads);
   return Object.entries(slots ?? {}).map(([id, slot]) => {
     const bounds = slot.bounds ?? null;
     const monitor = monitorNumberForBounds(mons, bounds);
@@ -135,6 +168,13 @@ function buildSessionList({
       agentAsks: openMap.has(id) && canAnswer(progress[id]),
       // Ход закончен, а фоновая команда идёт (`shell` в дампе ccfzf).
       agentShell: shells.has(id),
+      // Работает хоть один потомок в дереве head-сессий. Сырой признак: что
+      // важнее — своё состояние или потомки — решает доска (dock/slots.js).
+      agentChildrenActive: waiting.has(id),
+      // Открыт вопрос агента (AskUserQuestion). Отдельно от состояния: оно при
+      // этом бывает и `active`, а через 30 минут — `idle` (settleStale). Только
+      // признак, без текста вопроса.
+      agentQuestionOpen: Boolean(agent?.question),
     };
   });
 }
@@ -152,4 +192,4 @@ function agentIds({ slotIds, agents, openIds = null }) {
   return [...new Set(own.concat(own.flatMap(id => (agents?.[id] ?? []).map(child => child.id))))];
 }
 
-export { monitorNumberForBounds, activeAgent, buildSessionList, agentIds };
+export { monitorNumberForBounds, activeAgent, ancestorsOf, buildSessionList, agentIds };

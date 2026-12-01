@@ -447,11 +447,11 @@ describe('loadSessionIndexAndOwnersFor', () => {
 });
 
 describe('loadSessionSourcesFor', () => {
-  it('индекс, фоновые агенты и фоновые команды из обоих дампов — по одному stat на дамп', () => {
+  it('индекс, фоновые агенты, фоновые команды и дерево из обоих дампов — по одному stat на дамп', () => {
     const p = freshPath();
     const local = localDumpPath(dir);
     const dump = (id, title) => ({ sessions: [
-      { id, title, live: true, shell: true },
+      { id, title, live: true, shell: true, headId: `h-${id}` },
       { id: `${id}-bg`, kind: 'background', parent: id, title },
     ] });
     writeDump(p, dump('r1', 'remote'), T0);
@@ -466,8 +466,16 @@ describe('loadSessionSourcesFor', () => {
       index: loadSessionIndexFor(cfg, 1, false, dir),
       agents: loadBackgroundAgentsFor(cfg, 1, dir),
       shells: loadShellSessionsFor(cfg, 1, dir),
+      heads: { r1: 'h-r1', l1: 'h-l1' },
     });
     expect([...got.shells].sort()).toEqual(['l1', 'r1']);
+  });
+
+  it('дампа нет или в нём битый JSON — дерево пустое', () => {
+    const broken = freshPath();
+    fs.writeFileSync(broken, '{not json');
+    expect(loadSessionSourcesFor({ sessionsFile: broken, progressDir: '' }, 1, dir).heads).toEqual({});
+    expect(loadSessionSourcesFor({ sessionsFile: freshPath(), progressDir: '' }, 1, dir).heads).toEqual({});
   });
 });
 

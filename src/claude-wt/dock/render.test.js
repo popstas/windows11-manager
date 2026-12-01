@@ -35,6 +35,26 @@ describe('slotSvg', () => {
     expect(bg('empty')).toBe('#141416');
   });
 
+  it('работающие потомки меняют только серый фон', () => {
+    const bg = (over) => slotSvg(slot(over)).match(/<rect[^>]*fill="(#[0-9a-f]{6})"/)[1];
+    expect(bg({ status: 'idle', childrenActive: true })).toBe('#0b7a75');
+    expect(bg({ status: 'idle', childrenActive: false })).toBe('#3a3a3e');
+    for (const status of ['active', 'question', 'review', 'closed', 'empty']) {
+      expect(bg({ status, childrenActive: true }), status).toBe(bg({ status }));
+    }
+  });
+
+  it('работающие потомки меняют фон, а не остальную картинку', () => {
+    const idle = { status: 'idle', contextPct: 42, shell: true };
+    const busy = slotSvg(slot({ ...idle, childrenActive: true }));
+    expect(busy).toContain('#0b7a75');
+    expect(busy.replace('#0b7a75', '#3a3a3e')).toBe(slotSvg(slot(idle)));
+  });
+
+  it('статуса children нет: такой слот рисуется как пустой', () => {
+    expect(slotSvg(slot({ status: 'children', childrenActive: true }))).toBe(slotSvg(slot({ status: 'empty' })));
+  });
+
   it('на кнопке всё, ради чего в неё смотрят: проект, имя, кольцо контекста', () => {
     const svg = slotSvg(slot());
     expect(svg).toContain('ccfzf-picker');
