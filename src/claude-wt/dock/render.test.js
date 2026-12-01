@@ -265,22 +265,23 @@ describe('slotSvg', () => {
       expect(slotSvg(slot({ asks: true, shell: true }))).toBe(slotSvg(slot({ asks: true })));
     });
 
-    it('вопросы оранжевые, фоновая команда голубая — цвета пикера (--warn, --shell)', () => {
-      expect(mark({ asks: true })[2]).toContain('fill="#d29922"');
+    it('вопросы жёлтые, фоновая команда голубая — цвета пикера (--attention, --shell)', () => {
+      expect(mark({ asks: true })[2]).toContain('fill="#dfd94f"');
       expect(mark({ shell: true })[2]).toContain('fill="#39c5cf"');
     });
 
-    it('тем же шрифтом, по центру кольца и не касается его', () => {
-      // Габариты знаков в долях кегля — из segoeui.ttf: низ, верх и половина ширины.
-      const GLYPHS = [[{ asks: true }, -0.0088, 0.7119, 0.1675], [{ shell: true }, 0.062, 0.5371, 0.21]];
+    it('жирным того же шрифта, по центру кольца и не касается его', () => {
+      // Габариты знаков в долях кегля — из segoeuib.ttf (жирный): низ, верх и половина ширины.
+      const GLYPHS = [[{ asks: true }, -0.0112, 0.7119, 0.1995], [{ shell: true }, 0.0371, 0.541, 0.2285]];
       for (const [over, bottom, top, halfW] of GLYPHS) {
         const [, y, attrs] = mark(over);
         expect(attrs).toContain('text-anchor="middle"');
         expect(attrs).toContain(`font-family="'Segoe UI', Roboto, sans-serif"`);
+        expect(attrs).toContain('font-size="16" font-weight="bold"');
         const size = Number(attrs.match(/font-size="(\d+)"/)[1]);
         expect(Math.abs(Number(y) - ((top + bottom) / 2) * size - 16)).toBeLessThan(0.1);
         // Внутренний радиус кольца — 7; берётся угол габарита, он дальше самого знака.
-        expect(Math.hypot(halfW * size, ((top - bottom) / 2) * size)).toBeLessThan(6);
+        expect(Math.hypot(halfW * size, ((top - bottom) / 2) * size)).toBeLessThan(6.7);
       }
     });
 
