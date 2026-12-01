@@ -636,10 +636,15 @@ describe('press: кадр отстал от подтверждённого ша�
   it('по новому кадру другого окна отвечать можно', async () => {
     const ctx = setup();
     const { version } = await staleFrame(ctx);
-    const { body } = await ctx.answers.press(1, version);
+    const { status, body } = await ctx.answers.press(1, version);
+    expect(status).toBe(409);
     ctx.world.time += 100;
     expect((await ctx.pressDone(1, body.version)).outcome).toEqual(SENT);
-    expect(ctx.sends().at(-1)).toEqual(['send', 43, 0, '2a ', { paste: true }]);
+    // Весь список: второй раз тот же ответ в другое окно не ушёл.
+    expect(ctx.sends()).toEqual([
+      ['send', 42, 0, '1a ', { paste: true }],
+      ['send', 43, 0, '2a ', { paste: true }],
+    ]);
   });
 
   it('отказ показал Enter — двойное нажатие его не нажмёт: 499 мс — 409, 500 мс — 200', async () => {

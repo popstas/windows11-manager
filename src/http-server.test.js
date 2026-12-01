@@ -402,7 +402,8 @@ describe('кнопки ответов', () => {
   });
 
   it.each([200, 409])('POST: %s из press() доходит с телом', async (status) => {
-    const body = { ...FRAME, ...(status === 200 ? {} : { reason: 'придуманная причина' }) };
+    // Кадр другой версии: видно, что тело из press(), а не из frame().
+    const body = { ...FRAME, version: 'v2' };
     answers.press.mockResolvedValue({ status, body });
     const { base } = await listen();
     // Тело не читается: кривой JSON не мешает нажатию.
