@@ -401,9 +401,9 @@ describe('press: очередь', () => {
     world.time += 100;
     const two = await answers.press(2, one.body.version);
     expect(two.status).toBe(200);
-    expect(labels(two.body)).toEqual(['Enter', '', '', '']);
+    expect(labels(two.body)).toEqual(['', 'Enter', '', '']);
     world.time += 500;
-    const enter = await answers.press(1, two.body.version);
+    const enter = await answers.press(2, two.body.version);
     expect(enter.status).toBe(200);
     expect(labels(enter.body)).toEqual(BLANK);
     expect(calls).toEqual([]);
@@ -443,7 +443,7 @@ describe('press: очередь', () => {
     const { outcome } = await pressDone(1);
     expect(outcome).toEqual(SENT);
     expect(second.status).toBe(200);
-    expect(labels(second.body)).toEqual(['Enter', '', '', '']);
+    expect(labels(second.body)).toEqual(['', '', 'Enter', '']);
     expect(await outcomeOf(second.version)).toEqual(SENT);
     expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2c ']);
   });
@@ -1506,7 +1506,7 @@ describe('press: паузы', () => {
     ])('Enter ждал ответы, %s 300 мс — осталось %i мс', async (_name, left, hook, call) => {
       const ctx = setup();
       const { answers, world, calls, sends, pressSeries, finish } = ctx;
-      const { versions, body } = await pressSeries([1, 2, 1], 500);
+      const { versions, body } = await pressSeries([1, 2, 2], 500);
       expect(labels(body)).toEqual(BLANK);
       world.on.sleep = () => {
         world.box = '1a 2b';
@@ -1528,6 +1528,111 @@ describe('press: паузы', () => {
   });
 });
 
+describe('Enter на клавише последнего ответа', () => {
+  const FOUR = [Q(1, 'abcd'), Q(2, 'abcd')];
+  /** Что на клавишах, когда Enter показан на `key`. */
+  const enterOn = (key) => BLANK.map((blank, i) => (i === key - 1 ? 'Enter' : blank));
+
+  it.each([1, 2, 3, 4])('последний ответ клавишей %i — Enter на ней же, и нажимается только там', async (key) => {
+    const { answers, world, sends, pressNow, pressDone } = setup();
+    world.sessions.demo.choices = choices('c1', FOUR);
+    // Клавиша первого ответа другая: важна только последняя.
+    const before = (key % 4) + 1;
+    expect((await pressNow(before)).outcome).toEqual(SENT);
+    const { accepted, outcome, frame } = await pressNow(key);
+    expect(outcome).toEqual(SENT);
+    // Место одно и то же, пока ответ в очереди и когда он уже напечатан.
+    expect(labels(accepted.body)).toEqual(enterOn(key));
+    expect(labels(frame)).toEqual(enterOn(key));
+    expect(frame.version).toBe(accepted.body.version);
+
+    world.box = `1${'abcd'[before - 1]} 2${'abcd'[key - 1]}`;
+    world.time += 1000;
+    for (const other of [1, 2, 3, 4].filter((k) => k !== key)) {
+      expect((await answers.press(other, frame.version)).status).toBe(409);
+    }
+    const enter = await pressDone(key, frame.version);
+    expect(enter.outcome).toEqual(SENT);
+    expect(sends().slice(2)).toEqual([['send', 42, 0, '\r', { paste: false }]]);
+    expect(labels(enter.frame)).toEqual(BLANK);
+  });
+
+  it.each([2, 3, 4])('двойное нажатие клавиши %i не нажимает Enter: 499 мс — 409, 500 мс — 200', async (key) => {
+    const { answers, world, sends, settle, pressDone } = setup();
+    world.sessions.demo.choices = choices('c1', [Q(1, 'abcd')]);
+    const { body } = await answers.press(key, answers.frame().version);
+    expect(labels(body)).toEqual(enterOn(key));
+    const text = `1${'abcd'[key - 1]} `;
+    world.box = text;
+    expect((await answers.press(key, body.version)).status).toBe(409);
+    await settle();
+    world.time += 499;
+    expect((await answers.press(key, body.version)).status).toBe(409);
+    await settle();
+    expect(sends()).toEqual([['send', 42, 0, text, { paste: true }]]);
+    world.time += 1;
+    expect((await pressDone(key, body.version)).outcome).toEqual(SENT);
+    expect(sends().slice(1)).toEqual([['send', 42, 0, '\r', { paste: false }]]);
+  });
+
+  it('409 показал Enter не на первой клавише — пауза тоже 500 мс', async () => {
+    const { answers, world, sends, settle, pressNow } = setup();
+    world.sessions.demo.choices = choices('c1', [Q(1, 'abcd')]);
+    const { frame } = await pressNow(3);
+    world.box = '1c';
+    world.time += 1000;
+    const stale = await answers.press(3, 'v-old');
+    expect(stale.status).toBe(409);
+    expect(labels(stale.body)).toEqual(enterOn(3));
+    expect(stale.body.version).toBe(frame.version);
+    world.time += 499;
+    expect((await answers.press(3, frame.version)).status).toBe(409);
+    await settle();
+    expect(sends()).toHaveLength(1);
+    world.time += 1;
+    expect((await answers.press(3, frame.version)).status).toBe(200);
+  });
+
+  it('Enter не ушёл — после отката он на той же клавише и нажимается', async () => {
+    const { world, sends, pressNow } = setup();
+    world.sessions.demo.choices = choices('c1', FOUR);
+    await pressNow(1);
+    await pressNow(3);
+    world.box = '';
+    const refused = await pressNow(3);
+    expect(refused.outcome).toEqual(REFUSED);
+    expect(labels(refused.frame)).toEqual(enterOn(3));
+    world.box = '1a 2c';
+    expect((await pressNow(3)).outcome).toEqual(SENT);
+    expect(sends().at(-1)).toEqual(['send', 42, 0, '\r', { paste: false }]);
+  });
+
+  it('последний ответ не ушёл, нажали другой вариант — Enter на новой клавише', async () => {
+    const { world, pressNow } = setup();
+    world.sessions.demo.choices = choices('c1', FOUR);
+    await pressNow(1);
+    world.raw = NO_MARK;
+    const refused = await pressNow(4);
+    expect(refused.outcome).toEqual(REFUSED);
+    expect(labels(refused.accepted.body)).toEqual(enterOn(4));
+    expect(labels(refused.frame)).toEqual(['2a', '2b', '2c', '2d']);
+    world.raw = undefined;
+    expect(labels((await pressNow(2)).frame)).toEqual(enterOn(2));
+  });
+
+  it('у каждой сессии своя клавиша: место не теряется, пока активно другое окно', async () => {
+    const { answers, world, pressNow } = setup();
+    world.sessions.demo.choices = choices('c1', [Q(1, 'abcd')]);
+    world.sessions.other.choices = choices('c1', [Q(1, 'abcd')]);
+    await pressNow(2);
+    world.active = 20;
+    world.panes = [{ pane_id: 0, title: 'other' }];
+    expect(labels((await pressNow(4)).frame)).toEqual(enterOn(4));
+    world.active = 10;
+    expect(labels(answers.frame())).toEqual(enterOn(2));
+  });
+});
+
 describe('press: Enter сразу после ответов', () => {
   const NOT_ALL = { result: 'refused', reason: 'в поле ввода не все ответы' };
   const TOO_LATE = { result: 'refused', reason: 'нажатие ждало слишком долго' };
@@ -1535,7 +1640,7 @@ describe('press: Enter сразу после ответов', () => {
 
   /** Принять 1a, 2b и Enter, потом напечатать. Результаты по порядку. */
   const runSeries = async ({ pressSeries, finish }) => {
-    const { versions, body } = await pressSeries([1, 2, 1], 500);
+    const { versions, body } = await pressSeries([1, 2, 2], 500);
     expect(labels(body)).toEqual(BLANK);
     return finish(versions);
   };
@@ -1580,7 +1685,7 @@ describe('press: Enter сразу после ответов', () => {
     expect(await runSeries(ctx)).toEqual([SENT, SENT, NOT_ALL]);
     expect(texts(ctx)).toEqual(['1a ', '2b ']);
     expect(ctx.sleep.mock.calls).toEqual(WAIT_500);
-    expect(labels(ctx.answers.frame())).toEqual(['Enter', '', '', '']);
+    expect(labels(ctx.answers.frame())).toEqual(['', 'Enter', '', '']);
   });
 
   it('ответы перенеслись на вторую строку поля — видит их', async () => {
@@ -1702,7 +1807,7 @@ describe('press: Enter сразу после ответов', () => {
 
     Object.assign(world, { on: {}, send: () => ({ ok: true }), box: '1a 2b и ещё' });
     world.time += ms;
-    const { accepted, outcome } = await pressDone(1, body.version);
+    const { accepted, outcome } = await pressDone(2, body.version);
     expect(accepted.status).toBe(200);
     expect(outcome).toEqual(expected);
     expect(sleep.mock.calls).toEqual(sleeps);
@@ -1713,7 +1818,7 @@ describe('press: Enter сразу после ответов', () => {
     const { versions, body } = await pressSeries([1, 2]);
     expect(await finish(versions)).toEqual([SENT, SENT]);
     world.time += 500;
-    expect((await pressDone(1, body.version)).outcome).toEqual({ result: 'refused', reason: 'поле ввода пустое' });
+    expect((await pressDone(2, body.version)).outcome).toEqual({ result: 'refused', reason: 'поле ввода пустое' });
     expect(sleep).not.toHaveBeenCalled();
   });
 
@@ -1724,7 +1829,7 @@ describe('press: Enter сразу после ответов', () => {
     expect(await runSeries(ctx)).toEqual([SENT, SENT, NOT_ALL]);
     sleep.mockClear();
     world.time += 1000;
-    const { accepted, outcome } = await pressDone(1, answers.frame().version);
+    const { accepted, outcome } = await pressDone(2, answers.frame().version);
     expect(accepted.status).toBe(200);
     expect(outcome).toEqual(SENT);
     expect(texts(ctx)).toEqual(['1a ', '2b ', '\r']);
@@ -1751,7 +1856,7 @@ describe('press: Enter сразу после ответов', () => {
     expect((await pressDone(1)).outcome).toEqual(SENT);
     world.box = '1a, но синим. 2b';
     world.time += 100;
-    const { versions } = await pressSeries([2, 1], 500);
+    const { versions } = await pressSeries([2, 2], 500);
     expect(await finish(versions)).toEqual([SENT, SENT]);
     expect(texts(ctx)).toEqual(['1a ', '2b ', '\r']);
     expect(sleep).not.toHaveBeenCalled();
@@ -1795,7 +1900,7 @@ describe('press: Enter сразу после ответов', () => {
     ['не дождался', '1a', /: отказ — в поле ввода не все ответы \(queue 500 мс, check 15 мс, list 0 мс, get-text 30 мс, wait 560 мс, loop 0 мс\)$/],
   ])('в журнале всё ожидание — одно поле: %s', async (_name, box, line) => {
     const { world, logs, pressSeries, flush, outcomeOf } = setup();
-    const { versions } = await pressSeries([1, 2, 1], 500);
+    const { versions } = await pressSeries([1, 2, 2], 500);
     world.send = (text) => {
       if (text === '2b ') {
         world.time += 500;

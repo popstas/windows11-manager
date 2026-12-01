@@ -4,8 +4,9 @@
  * ответа в терминал.
  *
  * Показывается вопрос из последнего ответа сессии активного окна WezTerm
- * (`choices` в state.json). Шаги: вопросы по очереди → Enter → пусто. Они живут
- * в памяти и привязаны к `choices.id`: новый ответ начинает с первого вопроса.
+ * (`choices` в state.json). Шаги: вопросы по очереди → Enter → пусто. Enter — на
+ * клавише последнего ответа. Шаги живут в памяти и привязаны к `choices.id`:
+ * новый ответ начинает с первого вопроса.
  *
  * Нажатие принимается сразу, а печатается позже, по очереди. Поэтому шагов два:
  * подтверждённый (в памяти, растёт, только когда текст ушёл) и показанный —
@@ -83,8 +84,12 @@ const refuseIf = (bad, reason, detail) => {
 
 const squash = (text) => String(text).replace(/\s+/g, '');
 
-/** Что делают клавиши на этом шаге, по порядку; пустых в списке нет. */
-function actionsAt(choices, step) {
+/**
+ * Что делают клавиши на этом шаге: первая в списке — клавиша 1, у пустой `null`
+ * или ничего. `enterKey` — где показать Enter. До него шаг доходит только после
+ * ответа, поэтому клавиша известна всегда, а 1 — на всякий случай.
+ */
+function actionsAt(choices, step, enterKey = 1) {
   const question = choices.questions[step];
   if (question) {
     return question.options.slice(0, KEYS.length).map((letter) => {
@@ -92,7 +97,10 @@ function actionsAt(choices, step) {
       return { kind: 'option', label, text: `${label} `, paste: true };
     });
   }
-  if (step === choices.questions.length) return [{ kind: 'enter', label: 'Enter', text: '\r', paste: false }];
+  if (step === choices.questions.length) {
+    const enter = { kind: 'enter', label: 'Enter', text: '\r', paste: false };
+    return KEYS.map((key) => (key === enterKey ? enter : null));
+  }
   return [];
 }
 
@@ -114,7 +122,8 @@ function createAnswers({
   winMan, wezterm, log, now = Date.now, randomId = randomUUID, watchLoop = startLoopWatch,
   defer = setImmediate, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
-  // sessionId → { choicesId, step }; дольше всех не активная — первая.
+  // sessionId → { choicesId, step, key }; дольше всех не активная — первая.
+  // `key` — клавиша последнего напечатанного нажатия, на первом шаге её нет.
   const memory = new Map();
   const queue = createPressQueue({ run, onFail: rollback, defer });
   // Ответы, напечатанные подряд, пока очередь не опустела: { sessionId, choicesId, text, at }.
@@ -123,7 +132,7 @@ function createAnswers({
   let pausedUntil = -Infinity;
   let lastError = '';
 
-  /** Подтверждённый шаг сессии. Новый `choices.id` начинает с первого вопроса. */
+  /** Подтверждённый шаг сессии и его `key`. Новый `choices.id` начинает с первого вопроса. */
   function stepOf(sessionId, choices) {
     const known = memory.get(sessionId);
     // Удалить и вставить — активная сессия уходит в конец очереди на забывание.
@@ -131,7 +140,7 @@ function createAnswers({
     const entry = choices && known?.choicesId !== choices.id ? { choicesId: choices.id, step: 0 } : known;
     if (entry) memory.set(sessionId, entry);
     if (memory.size > MAX_SESSIONS) memory.delete(memory.keys().next().value);
-    return entry?.step ?? 0;
+    return entry ?? { step: 0 };
   }
 
   /** Окно WezTerm и его сессия; у остальных окон сессию не ищем. */
@@ -154,8 +163,8 @@ function createAnswers({
     // сбрасывает шаг на новом ответе.
     const confirmed = stepOf(sessionId, choices);
     const last = queue.last();
-    const step = last && sameAnswer(last, answer) ? last.step + 1 : confirmed;
-    const actions = canAnswer(found) ? actionsAt(choices, step) : [];
+    const { step, key } = last && sameAnswer(last, answer) ? { step: last.step + 1, key: last.key } : confirmed;
+    const actions = canAnswer(found) ? actionsAt(choices, step, key) : [];
     return { ...answer, state, step, actions };
   }
 
@@ -230,7 +239,8 @@ function createAnswers({
     refuseIf(found.sessionId !== sessionId, 'в окне другая сессия');
     refuseIf(found.choices?.id !== choicesId, 'пришёл новый ответ');
     refuseIf(!canAnswer(found), 'агент не ждёт ответа');
-    refuseIf(!isSame(actionsAt(found.choices, step)[key - 1], action), 'вопрос изменился');
+    // Место Enter проверено при приёме, здесь важно только, что шаг — всё ещё он.
+    refuseIf(!isSame(actionsAt(found.choices, step, key)[key - 1], action), 'вопрос изменился');
     return { pid, title: found.title, marks: found.choices.marks };
   }
 
@@ -269,10 +279,10 @@ function createAnswers({
    * этого момента текста в поле могло не быть.
    */
   function advance(target) {
-    const { sessionId, choicesId, step, action, first } = target;
+    const { sessionId, choicesId, step, key, action, first } = target;
     const known = memory.get(sessionId);
     if (!known || (known.choicesId === choicesId && known.step === step)) {
-      memory.set(sessionId, { choicesId, step: step + 1 });
+      memory.set(sessionId, { choicesId, step: step + 1, key });
     }
     if (action.kind === 'option') {
       const before = !first && inSeries(target) ? series.text : '';
@@ -432,7 +442,7 @@ function createAnswers({
     try {
       const shown = frame();
       if (shown.version === version) pause = 0;
-      else if (!current.view.failed) pause = PAUSE_MS[current.view.actions[0]?.kind ?? 'enter'];
+      else if (!current.view.failed) pause = PAUSE_MS[current.view.actions.find(Boolean)?.kind ?? 'enter'];
       return shown;
     } finally {
       if (pause > 0) pausedUntil = Math.max(pausedUntil, now() + pause);
