@@ -290,6 +290,93 @@ describe('createDock', () => {
     });
   });
 
+  describe('работа потомков', () => {
+    // Тоже через настоящий список сессий: признак собирается в нём.
+    const FOCUSED = 1000;
+    const [CHILDREN, IDLE, ACTIVE, QUESTION, REVIEW] = ['#0b7a75', '#3a3a3e', '#2e7d32', '#7e6d1c', '#b06a35'];
+    const CHOICES = { id: 'c1', questions: [{ n: 1, options: ['a', 'b'] }], marks: ['придуманнаястрокаответа'] };
+    const COMPACT = { state: 'idle', event: 'compact', updated: FOCUSED };
+    const SEEN = { updated: FOCUSED - 10 };
+    const UNSEEN = { updated: FOCUSED + 10 };
+    const listed = (head = COMPACT, kid = { state: 'active', event: 'tool-done' }) => buildSessionList({
+      slots: {
+        head: { titles: ['head'], cwd: '/x/alpha', focusedAt: FOCUSED },
+        kid: { titles: ['kid'], cwd: '/x/alpha' },
+      },
+      openMap: new Map([['head', 1], ['kid', 2]]),
+      mons: [],
+      progress: { head: normalizeProgress(head), kid: normalizeProgress({ updated: FOCUSED, ...kid }) },
+      heads: { kid: 'head' },
+    });
+    const dockOf = (sessions, over = {}) => createDock({
+      winMan: fakeWinMan(sessions), config: CONFIG, log: () => {}, ...over,
+    });
+    const headSvg = (dock) => dock.svg(dock.slots().find((s) => s.id === 'head').slot);
+    const bg = (svg) => svg.match(/<rect[^>]*fill="(#[0-9a-f]{6})"/)[1];
+    const headBg = (head) => bg(headSvg(dockOf(listed(head))));
+    const attention = { state: 'idle', event: 'attention' };
+    const review = { state: 'review', event: 'stop' };
+    const question = { state: 'question', event: 'attention' };
+
+    it('head, которому делать нечего, — цвета морской волны', () => {
+      expect(headBg(COMPACT)).toBe(CHILDREN);
+      expect(headBg({ ...review, ...SEEN })).toBe(CHILDREN);
+      // Итог для человека просмотрен, после него закончился тихий ход.
+      expect(headBg({ ...attention, updated: FOCUSED + 88, quiet: true, loudAt: FOCUSED - 7 })).toBe(CHILDREN);
+    });
+
+    it('непросмотренный итог, вопрос и своя работа важнее', () => {
+      expect(headBg({ ...review, ...UNSEEN })).toBe(REVIEW);
+      expect(headBg({ ...attention, ...UNSEEN })).toBe(REVIEW);
+      expect(headBg({ ...question, ...UNSEEN })).toBe(QUESTION);
+      expect(headBg({ state: 'active', event: 'tool-done', ...UNSEEN })).toBe(ACTIVE);
+      // Признака нет и у самого слота, не только в картинке.
+      const flag = (head) => dockOf(listed(head)).slots().find((s) => s.id === 'head').childrenActive;
+      expect([COMPACT, { ...review, ...UNSEEN }, { state: 'active', ...UNSEEN }].map(flag)).toEqual([true, false, false]);
+    });
+
+    it('просмотренный вопрос и «?» остаются серыми: head ждёт человека', () => {
+      expect(headBg({ ...question, ...SEEN })).toBe(IDLE);
+      expect(headBg({ ...review, ...SEEN, choices: CHOICES })).toBe(IDLE);
+    });
+
+    it('ребёнок скрыт с доски — цвет всё равно есть', () => {
+      for (const over of [{ childIds: () => new Set(['kid']) }, { dimmedIds: () => new Set(['kid']) }]) {
+        const dock = dockOf(listed(), over);
+        expect(dock.slots().map((s) => s.id)).toEqual(['head', '', '']);
+        expect(bg(headSvg(dock))).toBe(CHILDREN);
+      }
+    });
+
+    it('ребёнок закончил — карточка снова серая, и версия кадра другая', () => {
+      let now = 1000;
+      let sessions = listed();
+      const dock = createDock({
+        winMan: { claudeWtSessions: () => ({ ok: true, sessions }) },
+        config: CONFIG, log: () => {}, now: () => now, childIds: () => new Set(['kid']),
+      });
+      // Ребёнок скрыт: версию меняет только карточка head.
+      expect(dock.slots().map((s) => s.id)).toEqual(['head', '', '']);
+      const before = { svg: headSvg(dock), version: dock.frame().version };
+      expect(bg(before.svg)).toBe(CHILDREN);
+
+      sessions = listed(COMPACT, review);
+      now += 10001;
+      expect(dock.slots().map((s) => s.id)).toEqual(['head', '', '']);
+      expect(headSvg(dock)).not.toBe(before.svg);
+      expect(bg(headSvg(dock))).toBe(IDLE);
+      expect(dock.frame().version).not.toBe(before.version);
+    });
+
+    it('признак наружу не уходит: только номер и картинка', () => {
+      const dock = dockOf(listed());
+      const frame = dock.frame();
+      expect(bg(headSvg(dock))).toBe(CHILDREN);
+      expect(Object.keys(frame)).toEqual(['version', 'slots']);
+      for (const s of frame.slots) expect(Object.keys(s)).toEqual(['slot', 'svg']);
+    });
+  });
+
   it('номер вне диапазона — null у обеих дорог', () => {
     // Это опечатка в настройке кнопки, и молчать о ней нельзя: сервер отвечает
     // на null четырёхсотчетвёркой.
