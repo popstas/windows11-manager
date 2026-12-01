@@ -68,7 +68,8 @@ function ancestorsOf(ids, heads) {
  * Работает ли сессия для её предков: агент (сама или фоновый) в `active` и без
  * открытого вопроса — с ним она ждёт человека. Вызывается после `settleStale`
  * (`loadProgress`), так что молчащая дольше получаса уже `idle`. Окно проверяет
- * зовущий. Правило есть и в хуке ccfzf (`active_descendant`) — менять вместе.
+ * зовущий. С хуком ccfzf (`active_descendant`) общее только одно: `active` с
+ * пустым `question`, его менять вместе. Различия — в AGENTS.md, раздел доски.
  */
 function isWorking(id, progress, agents) {
   const { agent } = activeAgent(id, progress, agents);

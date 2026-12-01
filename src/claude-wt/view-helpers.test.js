@@ -198,6 +198,10 @@ describe('ancestorsOf', () => {
     expect(ancestorsOf([], { exec: 'head' }).size).toBe(0);
   });
 
+  it('две работающие в одной ветке: нижняя отмечает и ту, с которой обход уже начинали', () => {
+    expect([...ancestorsOf(['coord', 'exec'], { exec: 'coord', coord: 'head' })].sort()).toEqual(['coord', 'head']);
+  });
+
   it('цикл в записях обход не вешает', () => {
     expect([...ancestorsOf(['a'], { a: 'b', b: 'c', c: 'a' })].sort()).toEqual(['b', 'c']);
     expect([...ancestorsOf(['x'], { x: 'b', b: 'c', c: 'b' })].sort()).toEqual(['b', 'c']);
