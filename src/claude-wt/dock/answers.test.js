@@ -32,7 +32,10 @@ function setup() {
     raw: undefined, // экран целиком, если он должен отличаться
     panes: undefined,
     send: () => ({ ok: true }), // получает отправленный текст
-    on: {}, // list | getText | send | sleep | fresh: что случится, пока это выполняется
+    // list | getText | send | sleep | fresh: что случится, пока это выполняется.
+    // У всех, кроме fresh, это ожидание: промис уже отдан.
+    on: {},
+    start: {}, // list | getText | send: то же при синхронном запуске, до промиса
     loop: 0, // самая долгая задержка цикла событий
   };
   const watchLoop = vi.fn(() => ({ maxMs: () => world.loop, stop: stopLoop }));
@@ -56,11 +59,15 @@ function setup() {
       return world.sessions[title] ?? null;
     }),
   };
-  const step = async (name, args, answer) => {
-    calls.push([name, ...args]);
+  const wait = async (name, answer) => {
     await null;
     await world.on[name]?.();
     return answer();
+  };
+  const step = (name, args, answer) => {
+    calls.push([name, ...args]);
+    world.start[name]?.();
+    return wait(name, answer);
   };
   const wezterm = {
     list: vi.fn((pid) => step('list', [pid], () => (
@@ -1142,7 +1149,7 @@ describe('press: паузы', () => {
     expect(ctx.sends().at(-1)).toEqual(['send', 42, 0, text, { paste: text !== '\r' }]);
   });
 
-  it('с печатью не связаны: 99 мс и 100 мс, пока первое ещё в очереди', async () => {
+  it('конца печати не ждут: 99 мс и 100 мс, пока первое ещё в очереди', async () => {
     const { answers, world, sends, finish } = setup();
     const { version } = answers.frame();
     const { body } = await answers.press(1, version);
@@ -1352,6 +1359,167 @@ describe('press: паузы', () => {
     expect(labels(frame)).toEqual(['1a', '1b', '', '']);
     expect([version, body.version]).not.toContain(frame.version);
     await expectPause(ctx, frame.version, 1000);
+  });
+
+  describe('долгий синхронный кусок печати', () => {
+    // Пока служба занята, нажатие ждёт в сокете. Часы, сдвинутые в `on.fresh` и
+    // `start.*`, — это такая занятость, а в остальных `on.*` — только ожидание.
+    const ONE = [Q(1, 'ab')];
+
+    /** Принять `1a`, настроить мир через `prepare` и напечатать. Поле уже с ответом. */
+    const typeFirst = async (ctx, questions, prepare) => {
+      const { answers, world, flush, outcomeOf } = ctx;
+      world.sessions.demo.choices = choices('c1', questions);
+      const { version } = answers.frame();
+      const { status, body } = await answers.press(1, version);
+      expect(status).toBe(200);
+      world.box = '1a';
+      prepare(world);
+      flush();
+      expect(await outcomeOf(version)).toEqual(SENT);
+      Object.assign(world, { on: {}, start: {}, send: ok });
+      return body;
+    };
+
+    it('чтение 520 мс после последнего ответа: ждавшее нажатие Enter не нажимает; 1019 мс — 409, 1020 мс — 200', async () => {
+      const ctx = setup();
+      const { answers, world, sends, flush, settle, pressDone } = ctx;
+      world.sessions.demo.choices = choices('c1', ONE);
+      const { body } = await answers.press(1, answers.frame().version);
+      expect(labels(body)[0]).toBe('Enter');
+      const shownAt = world.time;
+      world.box = '1a';
+      world.on.fresh = () => { world.time += 520; };
+      flush();
+      // Чтение закончилось, печать ещё нет: служба берётся за ждавший запрос.
+      expect(world.time).toBe(shownAt + 520);
+      expect((await answers.press(1, body.version)).status).toBe(409);
+      await settle();
+      expect((await answers.press(1, body.version)).status).toBe(409);
+      world.on = {};
+      world.time = shownAt + 1019;
+      expect((await answers.press(1, body.version)).status).toBe(409);
+      await settle();
+      expect(sends()).toEqual([['send', 42, 0, '1a ', { paste: true }]]);
+
+      world.time = shownAt + 1020;
+      const { accepted, outcome } = await pressDone(1, body.version);
+      expect(accepted.status).toBe(200);
+      expect(outcome).toEqual(SENT);
+      expect(sends().slice(1)).toEqual([['send', 42, 0, '\r', { paste: false }]]);
+    });
+
+    it.each([
+      ['2a', 99, 1, undefined],
+      ['2a', 100, 100, undefined],
+      ['Enter', 99, 401, ONE],
+      ['Enter', 100, 500, ONE],
+    ])('показан %s, проверка %i мс — осталось %i мс', async (shown, spent, left, questions) => {
+      const ctx = setup();
+      const body = await typeFirst(ctx, questions, (world) => {
+        world.on.fresh = () => { world.time += spent; };
+      });
+      expect(labels(body)[0]).toBe(shown);
+      await expectPause(ctx, body.version, left);
+    });
+
+    it('начался за 1 мс до конца паузы — продлевает её на всё своё время', async () => {
+      const ctx = setup();
+      const body = await typeFirst(ctx, ONE, (world) => {
+        world.time += 499;
+        world.on.fresh = () => { world.time += 520; };
+      });
+      await expectPause(ctx, body.version, 1);
+    });
+
+    it('начался, когда пауза уже кончилась, — новой не начинает, даже если часы чуть перевели назад', async () => {
+      const ctx = setup();
+      const body = await typeFirst(ctx, ONE, (world) => {
+        world.time += 500;
+        world.on.fresh = () => { world.time += 520; };
+      });
+      // Сдвинься конец паузы, он пришёлся бы ровно на конец куска. Без перевода
+      // часов этого не увидеть: время на них всегда не меньше.
+      ctx.world.time -= 1;
+      const { accepted, outcome } = await ctx.pressDone(1, body.version);
+      expect(accepted.status).toBe(200);
+      expect(outcome).toEqual(SENT);
+      expect(ctx.sends().map(([, , , text]) => text)).toEqual(['1a ', '\r']);
+    });
+
+    it.each(['list', 'getText', 'send'])('запуск %s 300 мс продлевает паузу', async (name) => {
+      const ctx = setup();
+      const body = await typeFirst(ctx, ONE, (world) => {
+        world.start[name] = () => { world.time += 300; };
+      });
+      await expectPause(ctx, body.version, 500);
+    });
+
+    it.each(['list', 'getText', 'send'])('ожидание %s 300 мс паузу не продлевает', async (name) => {
+      const ctx = setup();
+      const body = await typeFirst(ctx, ONE, (world) => {
+        world.on[name] = () => { world.time += 300; };
+      });
+      await expectPause(ctx, body.version, 200);
+    });
+
+    // После отказа это не проверить: пауза отката всё равно не короче. Отправка
+    // же бросила исключение, но ответ нашёлся в поле, и отката нет.
+    it('бросил исключение — пауза всё равно продлевается', async () => {
+      const ctx = setup();
+      const body = await typeFirst(ctx, ONE, (world) => {
+        world.start.send = () => {
+          world.time += 300;
+          throw new Error('сбой запуска');
+        };
+      });
+      await expectPause(ctx, body.version, 500);
+    });
+
+    it.each([
+      ['запуск', 500, 'start'],
+      ['ожидание', 200, 'on'],
+    ])('чтение поля после неясной отправки: %s 300 мс — осталось %i мс', async (_name, left, hook) => {
+      const ctx = setup();
+      const body = await typeFirst(ctx, ONE, (world) => {
+        world.send = () => {
+          world[hook].getText = () => { world.time += 300; };
+          return { ok: false, unknown: true, reason: 'таймаут' };
+        };
+      });
+      expect(ctx.calls.map(([name]) => name)).toEqual(['list', 'getText', 'send', 'getText']);
+      await expectPause(ctx, body.version, left);
+    });
+
+    // Пока Enter ждёт ответы, идёт пауза пустых клавиш: 500 мс от его приёма.
+    // Первое перечитывание — на 50-й мс, так что кусок в 300 мс начинается во время
+    // неё. После Enter пришёл новый ответ, и паузу видно по его вопросу.
+    it.each([
+      ['запуск перечитывания экрана', 450, 'start', 'getText'],
+      ['ожидание перечитывания экрана', 150, 'on', 'getText'],
+      ['повторная проверка', 450, 'on', 'fresh'],
+    ])('Enter ждал ответы, %s 300 мс — осталось %i мс', async (_name, left, hook, call) => {
+      const ctx = setup();
+      const { answers, world, calls, sends, pressSeries, finish } = ctx;
+      const { versions, body } = await pressSeries([1, 2, 1], 500);
+      expect(labels(body)).toEqual(BLANK);
+      world.on.sleep = () => {
+        world.box = '1a 2b';
+        world[hook][call] = () => {
+          calls.push(['долго', call]);
+          world.time += 300;
+        };
+      };
+      expect(await finish(versions)).toEqual([SENT, SENT, SENT]);
+      expect(calls.filter(([name]) => name === 'долго')).toEqual([['долго', call]]);
+      expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ', '\r']);
+
+      Object.assign(world, { on: {}, start: {} });
+      world.sessions.demo.choices = choices('c2');
+      const next = answers.frame();
+      expect(labels(next)[0]).toBe('1a');
+      await expectPause(ctx, next.version, left);
+    });
   });
 });
 

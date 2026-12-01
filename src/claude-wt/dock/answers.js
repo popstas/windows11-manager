@@ -43,6 +43,11 @@ const KEYS = [1, 2, 3, 4];
 // следующее нажатие серии ответило бы на прежний вопрос.
 const PAUSE_MS = { option: 100, enter: 500, rollback: 1000 };
 
+// С какой длительности синхронный кусок печати продлевает паузу (см.
+// `keepPause`). Более короткие в неё входят: обычная проверка сессии
+// (23–46 мс) не должна удлинять паузу 100 мс между ответами.
+const LONG_BLOCK_MS = 100;
+
 // Срок от приёма нажатия до отправки: wezterm может зависнуть на секунды, и
 // нажатия из очереди сработали бы, когда человек о них уже забыл.
 const MAX_AGE_MS = 3000;
@@ -189,6 +194,29 @@ function createAnswers({
     }
   }
 
+  /**
+   * Выполнить синхронный кусок печати: проверку сессии или запуск вызова
+   * wezterm. Ожидание конца вызова сюда не входит: служба тогда свободна.
+   *
+   * Пока служба занята, новое нажатие ждёт в сокете и обрабатывается после
+   * этой работы. Проверка читает `V:` и может подвиснуть. Пауза бы за это время
+   * кончилась, и случайное второе нажатие отправило бы Enter. Поэтому долгий
+   * кусок, начавшийся во время паузы, сдвигает её конец на всё своё время, даже
+   * если бросил исключение.
+   *
+   * Результат возвращается как есть, и `await` здесь быть не должно: через эту
+   * функцию проходит и `send`, сразу после проверки активного окна.
+   */
+  function keepPause(work) {
+    const startedAt = now();
+    try {
+      return work();
+    } finally {
+      const spent = now() - startedAt;
+      if (startedAt < pausedUntil && spent >= LONG_BLOCK_MS) pausedUntil += spent;
+    }
+  }
+
   /** Всё то же, что при приёме нажатия? Читает state.json мимо кеша. */
   function checkSession({ hwnd, sessionId, choicesId, step, key, action }) {
     refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
@@ -264,7 +292,7 @@ function createAnswers({
     const timed = async (name, start) => {
       const startedAt = now();
       try {
-        return await start();
+        return await keepPause(start);
       } finally {
         took(name, startedAt);
       }
@@ -272,7 +300,7 @@ function createAnswers({
     const check = () => {
       const startedAt = now();
       try {
-        return checkSession(target);
+        return keepPause(() => checkSession(target));
       } finally {
         took('check', startedAt);
       }
@@ -302,7 +330,7 @@ function createAnswers({
           do {
             refuseIf(now() - readAt >= WAIT_MS, 'в поле ввода не все ответы');
             await sleep(WAIT_STEP_MS);
-          } while (!isReady(await readScreen()));
+          } while (!isReady(await keepPause(readScreen)));
         } finally {
           took('wait', readAt);
         }
