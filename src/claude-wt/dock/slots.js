@@ -104,16 +104,18 @@ function makeFrame(snapshot, { contextLevels }) {
  * потомков есть только на доске.
  *
  * О потомках карточка говорит, только когда о самой сессии сказать нечего.
- * Статус `idle` бывает и у просмотренного вопроса, и у сессии с меткой `?` —
- * обе ждут человека и остаются серыми.
+ * Статус `idle` бывает и у просмотренного вопроса, и у сессии с меткой `?`, и
+ * у открытого вопроса при состоянии `active`: через 30 минут `settleStale`
+ * делает из него `idle`, а вопрос остаётся. Все они ждут человека и остаются
+ * серыми.
  */
 function markedSlots(sessions, cfg) {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return buildSlots(sessions, cfg.slots, cfg.sort).map((slot) => {
     const s = byId.get(slot.id);
     const asks = s?.agentAsks === true;
-    const childrenActive = slot.status === 'idle' && s?.agentState !== 'question' && !asks
-      && s?.agentChildrenActive === true;
+    const childrenActive = slot.status === 'idle' && s?.agentState !== 'question'
+      && s?.agentQuestionOpen !== true && !asks && s?.agentChildrenActive === true;
     return { ...slot, asks, shell: s?.agentShell === true, childrenActive };
   });
 }

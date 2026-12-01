@@ -171,6 +171,10 @@ function buildSessionList({
       // Работает хоть один потомок в дереве head-сессий. Сырой признак: что
       // важнее — своё состояние или потомки — решает доска (dock/slots.js).
       agentChildrenActive: waiting.has(id),
+      // Открыт вопрос агента (AskUserQuestion). Отдельно от состояния: оно при
+      // этом бывает и `active`, а через 30 минут — `idle` (settleStale). Только
+      // признак, без текста вопроса.
+      agentQuestionOpen: Boolean(agent?.question),
     };
   });
 }

@@ -93,7 +93,9 @@ describe('createHaExport', () => {
       exporter.stop();
       return publish.mock.calls;
     };
-    expect(published({ agentAsks: true, agentShell: true, agentChildrenActive: true })).toEqual(published({}));
+    expect(published({
+      agentAsks: true, agentShell: true, agentChildrenActive: true, agentQuestionOpen: true,
+    })).toEqual(published({}));
   });
 
   it('повторный start переиздаёт конфиги: это переподключение к брокеру', () => {

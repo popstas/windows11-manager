@@ -266,6 +266,29 @@ describe('работа потомков в списке сессий', () => {
   });
 });
 
+describe('открытый вопрос в списке сессий', () => {
+  const asking = { state: 'active', event: 'tool-start', updated: 100, question: 'Какой вариант?' };
+  const row = (progress, agents = {}) => buildSessionList({
+    slots: { a: { titles: ['x'] } }, openMap: new Map([['a', 1]]), mons: [], agents,
+    progress: Object.fromEntries(Object.entries(progress).map(([id, p]) => [id, normalizeProgress(p)])),
+  })[0];
+
+  it('только признак, без текста вопроса', () => {
+    expect(row({ a: asking }).agentQuestionOpen).toBe(true);
+    expect(JSON.stringify(row({ a: asking }))).not.toContain(asking.question);
+    expect(row({ a: { ...asking, question: '' } }).agentQuestionOpen).toBe(false);
+    expect(row({}).agentQuestionOpen).toBe(false);
+  });
+
+  it('берётся у того же агента, что и agentState', () => {
+    const agents = { a: [{ id: 'bg' }] };
+    const plain = { ...asking, question: '', updated: 200 };
+    expect(row({ a: asking, bg: plain }, agents)).toMatchObject({ agentSessionId: 'bg', agentQuestionOpen: false });
+    expect(row({ a: { ...plain, updated: 50 }, bg: asking }, agents))
+      .toMatchObject({ agentSessionId: 'bg', agentQuestionOpen: true });
+  });
+});
+
 describe('buildSessionList with a PR', () => {
   it('passes the branch and the pull request url through to the row', () => {
     const [row] = buildSessionList({

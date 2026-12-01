@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createDock } from './slots.js';
 import { buildSessionList } from '../view-helpers.js';
-import { normalizeProgress } from '../progress-helpers.js';
+import { normalizeProgress, settleStale } from '../progress-helpers.js';
 import { slotStatus } from '../ha/session-slots.js';
 
 const session = (over = {}) => ({
@@ -298,14 +298,19 @@ describe('createDock', () => {
     const COMPACT = { state: 'idle', event: 'compact', updated: FOCUSED };
     const SEEN = { updated: FOCUSED - 10 };
     const UNSEEN = { updated: FOCUSED + 10 };
-    const listed = (head = COMPACT, kid = { state: 'active', event: 'tool-done' }) => buildSessionList({
+    // Записи проходят settleStale, как в loadProgress. `age` — сколько секунд
+    // прошло с FOCUSED; запись ребёнка всегда свежая, иначе отсекло бы и его.
+    const listed = (head = COMPACT, kid = { state: 'active', event: 'tool-done' }, age = 0) => buildSessionList({
       slots: {
         head: { titles: ['head'], cwd: '/x/alpha', focusedAt: FOCUSED },
         kid: { titles: ['kid'], cwd: '/x/alpha' },
       },
       openMap: new Map([['head', 1], ['kid', 2]]),
       mons: [],
-      progress: { head: normalizeProgress(head), kid: normalizeProgress({ updated: FOCUSED, ...kid }) },
+      progress: {
+        head: settleStale(normalizeProgress(head), FOCUSED + age),
+        kid: settleStale(normalizeProgress({ updated: FOCUSED + age, ...kid }), FOCUSED + age),
+      },
       heads: { kid: 'head' },
     });
     const dockOf = (sessions, over = {}) => createDock({
@@ -338,6 +343,17 @@ describe('createDock', () => {
     it('просмотренный вопрос и «?» остаются серыми: head ждёт человека', () => {
       expect(headBg({ ...question, ...SEEN })).toBe(IDLE);
       expect(headBg({ ...review, ...SEEN, choices: CHOICES })).toBe(IDLE);
+    });
+
+    it('открытый вопрос остаётся серым и после settleStale', () => {
+      // Вопрос открыт, а состояние `active`: через 30 минут молчания settleStale
+      // делает из него idle, а `question` остаётся.
+      const active = { state: 'active', event: 'tool-done', updated: FOCUSED };
+      const after = (head, age) => bg(headSvg(dockOf(listed(head, undefined, age))));
+      const asking = { ...active, question: 'Какой вариант?' };
+      expect(after(asking, 10)).toBe(ACTIVE);
+      expect(after(active, 1801)).toBe(CHILDREN);
+      expect(after(asking, 1801)).toBe(IDLE);
     });
 
     it('ребёнок скрыт с доски — цвет всё равно есть', () => {
