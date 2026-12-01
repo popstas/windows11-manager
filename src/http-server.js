@@ -66,6 +66,7 @@ const SLOT_PRESS = /^\/claude-wt\/slot\/(\d+)\/press$/;
  */
 const ANSWERS = '/claude-wt/answers';
 const ANSWER_PRESS = /^\/claude-wt\/answers\/(\d+)\/press$/;
+const ANSWER_RESULT = `${ANSWERS}/result`;
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
@@ -131,6 +132,14 @@ async function handleAnswers(req, res, answers, log) {
     if (req.method === 'GET' && url === ANSWERS) {
       const frame = answers.frame();
       replyFrame(req, res, frame.version, frame);
+      return true;
+    }
+    if (req.method === 'GET' && url === ANSWER_RESULT) {
+      // Ответ ждёт конца печати, а служба в это время работает: ждёт только этот
+      // запрос. Ушёл клиент — ничего не отменяется, печать идёт как шла, а
+      // запись в закрытое соединение ошибкой не считается.
+      const { status, body } = await answers.result(pressVersion(req.url));
+      json(status, body);
       return true;
     }
     const key = req.method === 'POST' ? slotNumber(req.url, ANSWER_PRESS) : null;
