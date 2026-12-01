@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, hasHookStamp, mergeIndexes } from './sessions-helpers.js';
+import {
+  indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexHeads, hasHookStamp, mergeIndexes,
+} from './sessions-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
 import { fileOps, netReads, runSync } from './net-reads.js';
 
@@ -9,7 +11,7 @@ import { fileOps, netReads, runSync } from './net-reads.js';
 // `features.localSource`), и общий слот на двоих вытеснял бы один другим —
 // каждый тик перечитывался бы дамп в двести килобайт по сетевому диску.
 const caches = new Map();
-const EMPTY = Object.freeze({ index: {}, agents: {}, shells: new Set(), owners: {} });
+const EMPTY = Object.freeze({ index: {}, agents: {}, shells: new Set(), owners: {}, heads: {} });
 let lastWarnedAt = 0;
 const WARN_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -194,14 +196,14 @@ function* dumpRules(cache, {
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump),
-      owners: indexProjectOwners(dump),
+      owners: indexProjectOwners(dump), heads: indexHeads(dump),
       usesHookStamps: dumpNeedsHookStamps(dump),
     };
   } catch (e) {
     warnThrottled(`session dump unreadable (${filePath}): ${e.message}`);
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, index: {}, agents: {},
-      shells: new Set(), owners: {}, usesHookStamps: true,
+      shells: new Set(), owners: {}, heads: {}, usesHookStamps: true,
     };
   }
 }
@@ -292,11 +294,14 @@ function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir
 
 /**
  * Всё, что нужно списку сессий (`claudeWtSessions`): индекс заголовков, фоновые
- * агенты и сессии с фоновой командой. Тоже за один проход.
+ * агенты, сессии с фоновой командой и дерево head-сессий. Тоже за один проход.
  */
 function loadSessionSourcesFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   const all = loadAll(cfg, nowMs, false, home);
-  return { index: mergeField(all, 'index'), agents: mergeField(all, 'agents'), shells: mergeShells(all) };
+  return {
+    index: mergeField(all, 'index'), agents: mergeField(all, 'agents'), shells: mergeShells(all),
+    heads: mergeField(all, 'heads'),
+  };
 }
 
 /** Фоновые агенты из всех источников; удалённый перебивает на том же родителе. */

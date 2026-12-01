@@ -31,7 +31,9 @@ beforeAll(() => {
   fs.writeFileSync(dumpPath, JSON.stringify({
     sessions: [
       session('ask', 'asking'),
-      session('build', 'building', { shell: true }),
+      session('build', 'building', { shell: true, headId: 'mid' }),
+      // Ни слота, ни окна: для дерева хватает записи в дампе.
+      session('mid', 'middle', { headId: 'ask' }),
       session('fork', 'forked'),
       session('bg', 'forked', { kind: 'background', parent: 'fork' }),
     ],
@@ -40,7 +42,7 @@ beforeAll(() => {
     path.join(dir, `${id}.state.json`), JSON.stringify({ state: 'review', event: 'stop', updated, ...over }),
   );
   record('ask', { choices: CHOICES });
-  record('build');
+  record('build', { state: 'active', event: 'tool-done' });
   record('fork', { updated: updated - 10 });
   record('bg', { choices: CHOICES });
 });
@@ -57,6 +59,11 @@ describe('claudeWtSessions — признаки для меток доски', (
       // Вопросы задал фоновый агент, а кнопки ответов читают запись самой сессии.
       ['fork', 'bg', false, false],
     ]);
+  });
+
+  it('работа внука доходит до head через сессию без слота', () => {
+    const rows = claudeWtSessions({ openOnly: true }).sessions;
+    expect(rows.filter((s) => s.agentChildrenActive).map((s) => s.id)).toEqual(['ask']);
   });
 
   it('обращений к файлам не больше прежнего: дамп проверяется один раз за вызов', () => {

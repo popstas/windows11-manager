@@ -212,6 +212,21 @@ function indexProjectOwners(dump) {
 }
 
 /**
+ * id → id родителя (`headId` дампа): кто чей потомок в дереве head-сессий.
+ * Хранит дерево ccfzf, здесь только индекс. Ссылка на саму себя — не родитель.
+ * Дамп без поля (старый ccfzf) даёт пусто.
+ */
+function indexHeads(dump) {
+  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const heads = {};
+  for (const s of sessions) {
+    if (!s?.id || typeof s.headId !== 'string' || !s.headId || s.headId === s.id) continue;
+    heads[s.id] = s.headId;
+  }
+  return heads;
+}
+
+/**
  * Слить индексы двух источников: сначала местные, поверх — удалённые, то есть
  * на совпадающем ключе выигрывает удалённый (см. `loadSessionIndexFor`).
  */
@@ -221,5 +236,5 @@ function mergeIndexes(local = [], remote = []) {
 
 export {
   compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
-  indexShellSessions, indexProjectOwners, mergeIndexes,
+  indexShellSessions, indexProjectOwners, indexHeads, mergeIndexes,
 };
