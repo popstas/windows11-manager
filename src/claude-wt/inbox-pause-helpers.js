@@ -46,6 +46,17 @@ function parsePauseMinutes(payload) {
 }
 
 /**
+ * Аргумент CLI `inbox pause [minutes]` → тело http-просьбы. Не число уходит
+ * строкой как есть: NaN в JSON стал бы `null`, а `null` служба читает как
+ * «пауза до resume», и опечатка молча включила бы бессрочную паузу.
+ */
+function pauseRequestBody(arg) {
+  if (arg === undefined) return {};
+  const n = Number(arg);
+  return { minutes: Number.isFinite(n) ? n : String(arg) };
+}
+
+/**
  * Состояние паузы → служебная строка для трея. `label` — человеку: когда
  * пауза кончится; считается здесь, чтобы трей не знал о часовом поясе.
  */
@@ -58,4 +69,4 @@ function pauseLine(state, label = clockLabel) {
   return INBOX_MARKER + JSON.stringify(body);
 }
 
-export { INBOX_MARKER, clockLabel, parsePauseMinutes, pauseLine };
+export { INBOX_MARKER, clockLabel, parsePauseMinutes, pauseLine, pauseRequestBody };

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { INBOX_MARKER, clockLabel, parsePauseMinutes, pauseLine } from './inbox-pause-helpers.js';
+import { INBOX_MARKER, clockLabel, parsePauseMinutes, pauseLine, pauseRequestBody } from './inbox-pause-helpers.js';
 
 describe('parsePauseMinutes', () => {
   it('нет значения — пауза до resume', () => {
@@ -38,5 +38,24 @@ describe('pauseLine', () => {
     const until = new Date(2026, 11, 2, 9, 5).getTime();
     expect(clockLabel(until)).toBe('09:05');
     expect(pauseLine({ paused: true, until })).toBe(`${INBOX_MARKER}{"paused":true,"until":${until},"label":"09:05"}`);
+  });
+});
+
+describe('pauseRequestBody', () => {
+  it('без аргумента тело пустое — пауза до resume', () => {
+    expect(pauseRequestBody(undefined)).toEqual({});
+  });
+
+  it('число из командной строки уходит числом', () => {
+    expect(pauseRequestBody('30')).toEqual({ minutes: 30 });
+    expect(pauseRequestBody('0.5')).toEqual({ minutes: 0.5 });
+  });
+
+  it('не число уходит строкой, а не null: служба ответит 400, а не включит бессрочную паузу', () => {
+    for (const bad of ['abc', 'Infinity', '1e999']) {
+      const body = pauseRequestBody(bad);
+      expect(body).toEqual({ minutes: bad });
+      expect(parsePauseMinutes(body)).toEqual({ error: 'minutes must be a positive number' });
+    }
   });
 });
