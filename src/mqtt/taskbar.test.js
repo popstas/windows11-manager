@@ -4,12 +4,13 @@ import { startTaskbarState } from './taskbar.js';
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
 const WT = 'C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal\\WindowsTerminal.exe';
 
-function setup({ windows = [], agents = {}, control = true, bellQuiet } = {}) {
+function setup({ windows = [], agents = {}, control = true, bellQuiet, children = new Set() } = {}) {
   const calls = [];
   const logs = [];
-  const world = { windows, agents, seen: {}, updated: {}, shell: {}, quiet: {}, unread: {}, loud: {}, foreground: 0, now: 0 };
+  const world = { windows, agents, seen: {}, updated: {}, shell: {}, quiet: {}, unread: {}, loud: {}, foreground: 0, now: 0, muted: false };
   const timers = [];
   const cleared = [];
+  const childIds = vi.fn(() => children);
   const winMan = {
     hasTaskbarControl: () => control,
     getVisibleWindowIds: vi.fn(() => world.windows.map(w => w.id)),
@@ -36,9 +37,11 @@ function setup({ windows = [], agents = {}, control = true, bellQuiet } = {}) {
     setIntervalFn: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearIntervalFn: t => cleared.push(t),
     nowSec: () => world.now,
+    childIds,
+    childrenMuted: () => world.muted,
     ...(bellQuiet ? { bellQuiet } : {}),
   });
-  return { svc, calls, logs, winMan, world, timers, cleared };
+  return { svc, calls, logs, winMan, world, timers, cleared, childIds };
 }
 
 describe('startTaskbarState', () => {
@@ -397,6 +400,105 @@ describe('тихий конец хода (quiet)', () => {
     const spy = quietSpy();
     setup({ control: false, bellQuiet: spy });
     expect(spy.drops.n).toBe(1);
+  });
+});
+
+describe('дети в тихих режимах звонка', () => {
+  // Окно 1 — ребёнок s1, окно 2 — обычная сессия s2.
+  const WINDOWS = () => [{ id: 1, path: WEZ, title: 'a' }, { id: 2, path: WEZ, title: 'b' }];
+  const kids = () => new Set(['s1']);
+
+  it('тихий режим: непросмотренный review ребёнка не мигает, обычной — мигает', () => {
+    const { svc, calls, world } = setup({ windows: WINDOWS(), agents: { 1: 'review', 2: 'review' }, children: kids() });
+    world.muted = true;
+    calls.length = 0;
+    svc.tick();
+    expect(calls).toContainEqual(['flash', 2, true]);
+    expect(calls).not.toContainEqual(['flash', 1, true]);
+  });
+
+  it('горящий ребёнок гаснет при включении режима', () => {
+    const { svc, calls, world, logs } = setup({ windows: WINDOWS(), agents: { 1: 'review' }, children: kids() });
+    calls.length = 0;
+    svc.tick();
+    expect(calls).toContainEqual(['flash', 1, true]);
+    world.muted = true;
+    calls.length = 0;
+    svc.tick();
+    expect(calls).toContainEqual(['flash', 1, false]);
+    expect(logs.filter(l => l.includes('дети не мигают'))).toHaveLength(1);
+    svc.tick();
+    expect(logs.filter(l => l.includes('дети не мигают'))).toHaveLength(1);
+  });
+
+  it('режим all снова зажигает review, idle остаётся тёмным', () => {
+    const review = setup({ windows: WINDOWS(), agents: { 1: 'review' }, children: kids() });
+    review.world.muted = true;
+    review.svc.tick();
+    expect(review.calls).not.toContainEqual(['flash', 1, true]);
+    review.world.muted = false;
+    review.calls.length = 0;
+    review.svc.tick();
+    expect(review.calls).toContainEqual(['flash', 1, true]);
+
+    const idle = setup({ windows: WINDOWS(), agents: { 1: 'idle' }, children: kids() });
+    idle.world.muted = true;
+    idle.svc.tick();
+    idle.world.muted = false;
+    idle.calls.length = 0;
+    idle.svc.tick();
+    expect(idle.calls.filter(c => c[0] === 'flash' && c[1] === 1 && c[2] === true)).toEqual([]);
+  });
+
+  it('вопрос и работа ребёнка в тихом режиме как раньше', () => {
+    const { svc, calls, world } = setup({ windows: WINDOWS(), agents: { 1: 'question' }, children: kids() });
+    world.muted = true;
+    calls.length = 0;
+    svc.tick();
+    expect(calls).toContainEqual(['progress', 1, 8, 22]);
+    expect(calls).toContainEqual(['flash', 1, true]);
+    world.agents[1] = 'active';
+    calls.length = 0;
+    svc.tick();
+    expect(calls).toContainEqual(['progress', 1, 2, 100]);
+  });
+
+  it('отметка службы зажигает ребёнка и в тихом режиме', () => {
+    const { svc, calls, world } = setup({ windows: WINDOWS(), agents: { 1: 'review' }, children: kids() });
+    world.muted = true;
+    world.seen[1] = true;
+    svc.tick();
+    calls.length = 0;
+    svc.markUnread('s1');
+    expect(calls).toContainEqual(['flash', 1, true]);
+  });
+
+  it('«непросмотрено» в слоте зажигает ребёнка и в тихом режиме', () => {
+    // claude-session-unread откатывает focusedAt, поэтому seen=false.
+    const { svc, calls, world } = setup({ windows: WINDOWS(), agents: { 1: 'review' }, children: kids() });
+    Object.assign(world, { muted: true, seen: { 1: false }, unread: { 1: true } });
+    calls.length = 0;
+    svc.tick();
+    expect(calls).toContainEqual(['flash', 1, true]);
+  });
+
+  it('список детей пуст — мигают все', () => {
+    const { svc, calls, world } = setup({ windows: WINDOWS(), agents: { 1: 'review' } });
+    world.muted = true;
+    calls.length = 0;
+    svc.tick();
+    expect(calls).toContainEqual(['flash', 1, true]);
+  });
+
+  it('childIds не зовётся в режиме all', () => {
+    const { svc, world, childIds, logs } = setup({ windows: WINDOWS(), agents: { 1: 'review' }, children: kids() });
+    svc.tick();
+    svc.tick();
+    expect(childIds).not.toHaveBeenCalled();
+    expect(logs.filter(l => l.includes('дети'))).toEqual([]);
+    world.muted = true;
+    svc.tick();
+    expect(childIds).toHaveBeenCalled();
   });
 });
 

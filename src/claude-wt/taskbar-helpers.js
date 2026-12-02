@@ -94,6 +94,20 @@ function quietHidesButton(agent) {
   return isQuietAgent(agent) && agent?.agentLoudUnseen !== true;
 }
 
+/**
+ * Гасит ли режим звонка кнопку ребёнка (спека
+ * docs/superpowers/specs/2026-12-02-taskbar-children-quiet-design.md): в
+ * режимах `no children` и `off` (`muted`) окно дочерней сессии не мигает
+ * концом хода. Ребёнок — по `createChildIds`, как у звонка и доски (решение
+ * Стаса 02.12, «2a»). Гасится только конец хода (`review`/`idle`, «1a»):
+ * результат идёт в `quiet` у `taskbarLook`, а тот вопрос и отметку `unread`
+ * не гасит. «Непросмотрено» в слоте (`agentUnread`) сильнее подавления.
+ * `agent` может не быть (окно без сессии) — тогда не гасит.
+ */
+function childHidesButton(agent, children, muted) {
+  return muted === true && !!agent && children?.has(agent.sessionId) === true && agent.agentUnread !== true;
+}
+
 function isWeztermPath(path) {
   const name = String(path ?? '').split(/[\\/]/).pop() ?? '';
   return name.toLowerCase() === 'wezterm-gui.exe';
@@ -265,7 +279,7 @@ function parseCacheWarn(body) {
 }
 
 export {
-  TBPF, taskbarLook, isQuietAgent, quietHidesButton, isWeztermPath, planTaskbar, resetOps, markHolds, pruneMarks,
+  TBPF, taskbarLook, isQuietAgent, quietHidesButton, childHidesButton, isWeztermPath, planTaskbar, resetOps, markHolds, pruneMarks,
   CACHE_TTL_SEC, CACHE_SAFETY_SEC, NEW_TURN_MARGIN_SEC, BLINK_MS,
   cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, newTurnSince,
 };

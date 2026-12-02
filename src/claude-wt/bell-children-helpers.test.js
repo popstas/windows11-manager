@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   BELL_CHILDREN_FILE, BELL_FLAG_OFF, BELL_FLAG_CHILDREN_OFF, BELL_HEADER, GLYPH_RANGES,
   BELL_QUIET_FILE, BELL_QUIET_HEADER, bellQuietKeys,
-  bellTitleKey, childSessionIds, bellChildKeys, bellChildrenText, childrenDirFor,
+  bellTitleKey, childSessionIds, bellChildKeys, bellChildrenText, childrenDirFor, bellMutesChildren,
 } from './bell-children-helpers.js';
 
 const LUA = fs.readFileSync(
@@ -222,5 +222,13 @@ describe('bellQuietKeys', () => {
 
   it('текст файла — тот же формат с заголовком тихих', () => {
     expect(bellChildrenText(['a'], 7, BELL_QUIET_HEADER)).toBe('# wezterm-bell-quiet 7\na\n');
+  });
+});
+
+describe('bellMutesChildren', () => {
+  it('off и children-off подавляют, без флагов — нет', () => {
+    expect(bellMutesChildren(n => n === BELL_FLAG_OFF)).toBe(true);
+    expect(bellMutesChildren(n => n === BELL_FLAG_CHILDREN_OFF)).toBe(true);
+    expect(bellMutesChildren(() => false)).toBe(false);
   });
 });
