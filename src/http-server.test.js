@@ -634,7 +634,7 @@ describe('дашборд агентов: GET /claude-wt/dashboard', () => {
     await new Promise((resolve) => server.once('listening', resolve));
     return `http://127.0.0.1:${server.address().port}/claude-wt/dashboard`;
   }
-  const dashboard = { html: () => '<!DOCTYPE html><meta http-equiv="refresh" content="3">дерево' };
+  const dashboard = { html: () => '<!DOCTYPE html><meta http-equiv="refresh" content="10">дерево' };
 
   it('отдаёт HTML без кэша', async () => {
     const url = await listen({ dashboard });
@@ -642,7 +642,7 @@ describe('дашборд агентов: GET /claude-wt/dashboard', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(await res.text()).toContain('<meta http-equiv="refresh" content="3">');
+    expect(await res.text()).toContain('<meta http-equiv="refresh" content="10">');
   });
 
   it('терпит запрос и хвостовую косую черту', async () => {

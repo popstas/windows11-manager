@@ -26,13 +26,13 @@ describe('createDashboard', () => {
     const log = vi.fn();
     const html = make(() => ({ ok: false, reason: 'claudeWt <disabled>' }), log).html();
     expect(html).toContain('claudeWt &lt;disabled&gt;');
-    expect(html).toContain('<meta http-equiv="refresh" content="3">');
+    expect(html).toContain('<meta http-equiv="refresh" content="10">');
     expect(log).toHaveBeenCalled();
   });
 
   it('исключение — страница с причиной, наружу не летит', () => {
     const html = make(() => { throw new Error('V: недоступен'); }).html();
     expect(html).toContain('V: недоступен');
-    expect(html).toContain('<meta http-equiv="refresh" content="3">');
+    expect(html).toContain('<meta http-equiv="refresh" content="10">');
   });
 });

@@ -168,9 +168,9 @@ describe('dashboardHtml', () => {
     expect(html).not.toContain('<off>');
   });
 
-  it('meta refresh 3 с, без JS, подвал с хостом и временем', () => {
+  it('meta refresh 10 с, без JS, подвал с хостом и временем', () => {
     const html = page([node(sess())], { host: 'n<b' });
-    expect(html).toContain('<meta http-equiv="refresh" content="3">');
+    expect(html).toContain('<meta http-equiv="refresh" content="10">');
     expect(html).not.toContain('<script');
     expect(html).toContain('n&lt;b · обновлено 14:32:05');
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
