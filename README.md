@@ -236,7 +236,7 @@ All inboxes (`telegramInbox` and `inboxes`) can be paused at once: tray menu
 (until the service restarts)" checkbox in the settings window, or the CLI:
 
 ```
-node src/index.js inbox pause [minutes]   # no minutes: until resume
+node src/index.js inbox pause [minutes]   # no minutes: until resume; up to 10080 (a week)
 node src/index.js inbox resume
 node src/index.js inbox status
 ```
@@ -263,7 +263,7 @@ non-local clients, 400 to a bad `minutes`, and are not available over MQTT.
 The **tauri-app** subfolder contains a system tray application that wraps the CLI. It lets you place windows and run the autoplacer without using the terminal.
 
 ### What it does
-- **Tray menu**: Place Windows, Start/Stop Autoplacer, Start/Stop claude-wt, Restore claude sessions, Settings, Quit
+- **Tray menu**: Place Windows, Start/Stop Autoplacer, Start/Stop claude-wt, Restore claude sessions, Pause inbox (submenu, see [Pausing the inboxes](#pausing-the-inboxes)), Settings, Quit
 - **Place Windows**: Runs `node src place` in the configured project directory
 - **Autoplacer**: Starts or stops `node examples/autoplace-server.js` to automatically place new windows
 - **claude-wt**: Starts or stops `node src/index.js claude-wt watch`; "Restore claude sessions" runs `claude-wt restore` (see [Claude Windows Terminals sessions restore](#claude-windows-terminals-sessions-restore))
