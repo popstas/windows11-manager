@@ -1,0 +1,142 @@
+/**
+ * HTML HTTP-дашборда агентов: дерево живых сессий, блоки залиты цветом статуса.
+ * Чистая функция, без I/O. Спека: docs/superpowers/specs/2026-12-02-agents-dashboard-design.md,
+ * вид — демо, одобренное Стасом (4a, 02.12).
+ *
+ * Страницу смотрят издалека и редко: цвет говорит всё, текст вторичен. JS на
+ * странице нет, браузер перечитывает её сам (`meta refresh`), так что упавший
+ * менеджер виден ошибкой браузера, а не застывшей картинкой.
+ *
+ * Статус, цвета, пороги кольца и метки — с доски StreamDock (dock/render.js,
+ * dock/slots.js): дашборд и кнопки обязаны говорить одним цветом.
+ */
+import { slotStatus } from '../ha/session-slots.js';
+import { quietHidesButton } from '../taskbar-helpers.js';
+import { basenameOfCwd } from '../project-helpers.js';
+import { childrenActiveFor } from '../dock/slots.js';
+import {
+  BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_SHELL, CONTEXT_LEVELS,
+  contextLevel, shortTitle, esc, FONT,
+} from '../dock/render.js';
+
+const REFRESH_SEC = 3;
+
+// Кольцо по глубине: корень, ребёнок, внук и глубже.
+const RING_SIZES = [76, 52, 42];
+
+// Фон страницы и текст — не цвета статуса, их на доске нет.
+const CSS = `
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #0f0f11; color: #fff; font-family: ${FONT}; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 18px; padding: 18px; align-items: start; }
+  .s { border-radius: 14px; padding: 14px 16px 16px; }
+  .s .head { display: flex; align-items: flex-start; gap: 12px; }
+  .s .txt { flex: 1; min-width: 0; }
+  .s .proj { font-size: 15px; opacity: .75; }
+  .s .title { font-size: 30px; font-weight: 600; line-height: 1.15; word-break: break-word; }
+  .s svg { flex: none; }
+  .kids { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+  .kids > .s { flex: 1 1 200px; padding: 10px 12px 12px; border: 2px solid rgba(0,0,0,.35); box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+  .kids > .s .title { font-size: 21px; }
+  .kids > .s .proj { font-size: 13px; }
+  .kids .kids > .s { flex: 1 1 150px; padding: 8px 10px 10px; }
+  .kids .kids > .s .title { font-size: 17px; }
+  .empty { padding: 18vh 18px 0; text-align: center; font-size: 48px; opacity: .6; }
+  .error { font-size: 28px; word-break: break-word; }
+  .foot { position: fixed; right: 14px; bottom: 8px; font-size: 13px; opacity: .45; }
+`;
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+/**
+ * Статус как на доске: тихий ход сессию непрочитанной не делает
+ * (`quietHidesButton`), просмотренный вопрос серый (`slotStatus`, решение 1b).
+ */
+function statusOf(session) {
+  return slotStatus(quietHidesButton(session) ? { ...session, agentSeen: true } : session);
+}
+
+function fillOf(session) {
+  const status = statusOf(session);
+  if (childrenActiveFor(session, status)) return { status: 'children', fill: BG_CHILDREN };
+  return { status, fill: BG[status] ?? BG.idle };
+}
+
+/**
+ * Кольцо контекста с меткой. Геометрия из демо, правила — как у `ring` доски:
+ * ноль — один тёмный круг, 100 и больше — целая окружность (дуга на 360°
+ * вырождается в точку), мусор считается нулём.
+ */
+function ring(pct, size, mark) {
+  const p = Math.min(100, Math.max(0, Number(pct) || 0));
+  const c = size / 2;
+  const r = round2(size * 0.36);
+  const w = round2(size * 0.14);
+  const stroke = `stroke="${RING_FILL[contextLevel(p, CONTEXT_LEVELS)]}" stroke-width="${w}" fill="none"`;
+  let arc = '';
+  if (p >= 100) {
+    arc = `<circle cx="${c}" cy="${c}" r="${r}" ${stroke}/>`;
+  } else if (p > 0) {
+    const angle = (p / 100) * 2 * Math.PI;
+    const x = round2(c + r * Math.sin(angle));
+    const y = round2(c - r * Math.cos(angle));
+    arc = `<path d="M ${c} ${round2(c - r)} A ${r} ${r} 0 ${p > 50 ? 1 : 0} 1 ${x} ${y}" ${stroke}/>`;
+  }
+  const label = mark
+    ? `<circle cx="${c}" cy="${c}" r="${round2(r - w / 2 - 1)}" fill="${mark.color}"/>`
+      + `<text x="${c}" y="${c}" dy=".35em" text-anchor="middle" font-weight="700" font-size="${round2(size * 0.4)}" fill="#fff">${esc(mark.text)}</text>`
+    : '';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">`
+    + `<circle cx="${c}" cy="${c}" r="${round2(r + w / 2 + 1)}" fill="${RING_DISC}"/>${arc}${label}</svg>`;
+}
+
+/** Метка одна: вопросы важнее фоновой команды (как `ringMark` доски). */
+function markOf(session) {
+  return (session.agentAsks === true && MARK_ASKS) || (session.agentShell === true && MARK_SHELL) || null;
+}
+
+function block({ session, children }, depth, parentProject) {
+  const project = basenameOfCwd(session.cwd);
+  const { status, fill } = fillOf(session);
+  const proj = project && project !== parentProject ? `<div class="proj">${esc(project)}</div>` : '';
+  const title = `<div class="title">${esc(shortTitle(session.title))}</div>`;
+  const size = RING_SIZES[Math.min(depth, RING_SIZES.length - 1)];
+  const kids = children.length
+    ? `<div class="kids">${children.map((k) => block(k, depth + 1, project)).join('')}</div>`
+    : '';
+  return `<div class="s ${status}" style="background:${fill}">`
+    + `<div class="head"><div class="txt">${proj}${title}</div>${ring(session.agentContextPct, size, markOf(session))}</div>`
+    + `${kids}</div>`;
+}
+
+const pad2 = (n) => String(n).padStart(2, '0');
+const clock = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+
+/**
+ * `roots` — дерево из `buildTree`. `error` — сессии не прочитаны: страница всё
+ * равно отдаётся и перечитывается, причина видна вместо дерева.
+ */
+function dashboardHtml(roots, { now = new Date(), host = '', error = '' } = {}) {
+  let body;
+  if (error) body = `<div class="empty error">сессии не прочитаны: ${esc(error)}</div>`;
+  else if (!roots?.length) body = '<div class="empty">нет живых сессий</div>';
+  else body = `<div class="grid">${roots.map((n) => block(n, 0, null)).join('')}</div>`;
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="ru">',
+    '<head>',
+    '<meta charset="utf-8">',
+    `<meta http-equiv="refresh" content="${REFRESH_SEC}">`,
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<title>claude-wt — агенты</title>',
+    `<style>${CSS}</style>`,
+    '</head>',
+    '<body>',
+    body,
+    `<div class="foot">${esc(host)} · обновлено ${clock(now)}</div>`,
+    '</body>',
+    '</html>',
+  ].join('\n');
+}
+
+export { dashboardHtml };
