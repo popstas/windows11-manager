@@ -25,7 +25,7 @@ vi.mock('./progress.js', async (importOriginal) => ({
 import {
   loadSessionIndex, loadShellSessions, invalidateSessionIndex,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
-  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor,
+  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor,
 } from './sessions.js';
 
 // loadSessionIndex keeps its cache at module scope, keyed by path. Every test
@@ -468,8 +468,11 @@ describe('loadSessionSourcesFor', () => {
       shells: loadShellSessionsFor(cfg, 1, dir),
       heads: { r1: 'h-r1', l1: 'h-l1' },
       owners: loadProjectOwnersFor(cfg, 1, dir),
+      vendors: loadVendorsFor(cfg, 1, dir),
     });
     expect(got.owners).toEqual({ r1: '/p/r1', l1: '/p/l1' });
+    // Строки Claude вендора не несут.
+    expect(got.vendors).toEqual({});
     expect([...got.shells].sort()).toEqual(['l1', 'r1']);
   });
 
@@ -488,5 +491,40 @@ describe('loadProjectOwnersFor', () => {
     expect(loadProjectOwnersFor({ sessionsFile: broken, progressDir: '' }, 1, dir)).toEqual({});
     expect(loadProjectOwnersFor({ sessionsFile: path.join(dir, 'нет.json'), progressDir: '' }, 1, dir)).toEqual({});
     expect(loadProjectOwnersFor({}, 1, dir)).toEqual({});
+  });
+});
+
+describe('codex-строки дампа', () => {
+  const codexDump = () => ({ sessions: [
+    { id: 'c1', title: 'claude-a', cwd: '/p/a', live: true, mtime: 100, activityAt: 100, kind: 'interactive' },
+    {
+      id: 'x1', title: 'bus-smoke-codex', cwd: '/p/a', live: true, mtime: 200.5, activityAt: 210,
+      kind: 'interactive', vendor: 'codex',
+      agent: { state: 'active', summary: 'Читаю план', turnAt: 205, contextPct: 12 },
+    },
+  ] });
+
+  it('окно bus-smoke-codex находит строку codex в индексе — тем же путём, что Claude', () => {
+    const p = freshPath();
+    writeDump(p, codexDump(), T0);
+    const cfg = { sessionsFile: p, progressDir: '' };
+    const index = loadSessionIndexFor(cfg, 1, false, dir);
+    expect(index['bus-smoke-codex']).toMatchObject({ id: 'x1', cwd: '/p/a', title: 'bus-smoke-codex' });
+    expect(index['claude-a']).toEqual({ id: 'c1', cwd: '/p/a', title: 'claude-a', ambiguous: false });
+  });
+
+  it('вендоры из того же прохода: только codex, agent с updated из activityAt', () => {
+    const p = freshPath();
+    writeDump(p, codexDump(), T0);
+    const cfg = { sessionsFile: p, progressDir: '' };
+    const stat = vi.spyOn(fs, 'statSync');
+    const got = loadSessionSourcesFor(cfg, 1, dir);
+    expect(stat.mock.calls.filter(([f]) => f === p)).toHaveLength(1);
+    stat.mockRestore();
+    expect(got.vendors).toEqual({
+      x1: { vendor: 'codex', agent: { state: 'active', summary: 'Читаю план', turnAt: 205, contextPct: 12, updated: 210 } },
+    });
+    expect(loadVendorsFor(cfg, 1, dir)).toEqual(got.vendors);
+    expect(loadSessionIndexAndOwnersFor(cfg, 1, dir).vendors).toEqual(got.vendors);
   });
 });

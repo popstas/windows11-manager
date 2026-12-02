@@ -170,6 +170,18 @@ openHASP — на shome (`R:`). Состояние течёт в одну сто
 Chrome нужен флаг `#unsafely-treat-insecure-origin-as-secure`). Подключается всегда,
 от блока `streamdock` не зависит; цвета, метки и правило `childrenActiveFor` — с доски.
 
+**Codex-сессии шины — строки дампа с `vendor: "codex"`** (план «Codex в
+связке claude-wt», 02.12). Окно codex привязывается обычным путём, по
+заголовку = имени в шине (`indexSessions`, `stripTitleDecoration`). Файла хука у
+codex нет: ccfzf кладёт в строку дампа компактное `agent: {state, summary,
+turnAt, contextPct}`, `indexVendors` собирает его в `vendors` кэша дампа, а
+`withVendorAgents` ставит запись туда, где `<id>.state.json` нет (список
+сессий, HA и плата, кнопки панели задач, отметка «непросмотрено»). Файл хука,
+если он есть, главнее. Строка списка codex несёт `vendor: 'codex'`, у Claude
+ключа нет. В HA атрибут `vendor` — `claude` или `codex`, у пустого слота пусто.
+На плате перед заголовком codex стоит метка `cx:` (`VENDOR_LABEL` в
+`ha/entities.js`): `> cx:bus-smoke-codex`.
+
 **Доска StreamDock висит на том же слушателе.** `GET /claude-wt/slot/<n>.svg`
 отдаёт картинку кнопки 128×128 (`src/claude-wt/dock/`), `POST
 /claude-wt/slot/<n>/press` поднимает окно сессии этого слота. Слоты строит тот

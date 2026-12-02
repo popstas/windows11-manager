@@ -170,6 +170,29 @@ function settleStale(progress, nowSec) {
 }
 
 /**
+ * Запасной путь состояния для строк чужого вендора (codex): у них нет файла
+ * хука, а ccfzf кладёт в дамп компактное `agent` (`indexVendors`). Добавляет
+ * запись только тем id из `ids`, у кого записи хука нет: файл хука, если он
+ * всё же появился, главнее дампа. Строки Claude в `vendors` не бывают вовсе,
+ * поэтому их состояние не меняется ничем.
+ *
+ * Запись проходит те же `normalizeProgress` и `settleStale`, что и файл хука:
+ * незнакомое состояние отбрасывается, залипшая `active` гаснет так же.
+ * Возвращает новый объект, `progress` не трогает.
+ */
+function withVendorAgents(progress, ids, vendors, nowSec = Date.now() / 1000) {
+  const out = { ...(progress ?? {}) };
+  for (const id of ids ?? []) {
+    if (out[id]) continue;
+    const agent = vendors?.[id]?.agent;
+    if (!agent) continue;
+    const value = normalizeProgress(agent);
+    if (value) out[id] = settleStale(value, nowSec);
+  }
+  return out;
+}
+
+/**
  * Что сессия говорит о себе одной строкой.
  *
  * Свежая сводка, а у работающей её нет: `summary` отвечает за текущий ход, а он
@@ -249,5 +272,5 @@ function quietFlags(slot, progress) {
 
 export {
   AGENT_STATES, TURN_FROM, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
-  quietFlags, settleStale, canAnswer,
+  quietFlags, settleStale, canAnswer, withVendorAgents,
 };

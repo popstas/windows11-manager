@@ -134,3 +134,13 @@ describe('session-slots', () => {
     expect(sessionIdForSlot(slots, 'nope')).toBe(null);
   });
 });
+
+describe('buildSlots: vendor', () => {
+  it('codex из строки, claude у строки без поля, пусто у пустого слота', () => {
+    const slots = buildSlots([
+      { id: 'a', title: 'alpha', open: true },
+      { id: 'x', title: 'bus-smoke-codex', open: true, vendor: 'codex' },
+    ], 3, 'name');
+    expect(slots.map(s => [s.id, s.vendor])).toEqual([['a', 'claude'], ['x', 'codex'], ['', '']]);
+  });
+});

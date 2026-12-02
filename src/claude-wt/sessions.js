@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexHeads, hasHookStamp, mergeIndexes,
+  indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexHeads, indexVendors, hasHookStamp,
+  mergeIndexes,
 } from './sessions-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
 import { fileOps, netReads, runSync } from './net-reads.js';
@@ -11,7 +12,7 @@ import { fileOps, netReads, runSync } from './net-reads.js';
 // `features.localSource`), и общий слот на двоих вытеснял бы один другим —
 // каждый тик перечитывался бы дамп в двести килобайт по сетевому диску.
 const caches = new Map();
-const EMPTY = Object.freeze({ index: {}, agents: {}, shells: new Set(), owners: {}, heads: {} });
+const EMPTY = Object.freeze({ index: {}, agents: {}, shells: new Set(), owners: {}, heads: {}, vendors: {} });
 let lastWarnedAt = 0;
 const WARN_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -196,14 +197,14 @@ function* dumpRules(cache, {
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump),
-      owners: indexProjectOwners(dump), heads: indexHeads(dump),
+      owners: indexProjectOwners(dump), heads: indexHeads(dump), vendors: indexVendors(dump),
       usesHookStamps: dumpNeedsHookStamps(dump),
     };
   } catch (e) {
     warnThrottled(`session dump unreadable (${filePath}): ${e.message}`);
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, index: {}, agents: {},
-      shells: new Set(), owners: {}, heads: {}, usesHookStamps: true,
+      shells: new Set(), owners: {}, heads: {}, vendors: {}, usesHookStamps: true,
     };
   }
 }
@@ -289,19 +290,28 @@ function mergeField(all, field) {
  */
 function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   const all = loadAll(cfg, nowMs, false, home);
-  return { index: mergeField(all, 'index'), owners: mergeField(all, 'owners') };
+  return { index: mergeField(all, 'index'), owners: mergeField(all, 'owners'), vendors: mergeField(all, 'vendors') };
+}
+
+/**
+ * id → `{vendor, agent}` строк чужого вендора (codex) из всех источников
+ * (`indexVendors`); удалённый перебивает на том же id. Из того же кэша, что
+ * индекс заголовков.
+ */
+function loadVendorsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
+  return mergeField(loadAll(cfg, nowMs, false, home), 'vendors');
 }
 
 /**
  * Всё, что нужно списку сессий (`claudeWtSessions`): индекс заголовков, фоновые
- * агенты, сессии с фоновой командой, дерево head-сессий и проекты-владельцы
- * worktree. Тоже за один проход.
+ * агенты, сессии с фоновой командой, дерево head-сессий, проекты-владельцы
+ * worktree и вендоры (codex) с их состоянием из дампа. Тоже за один проход.
  */
 function loadSessionSourcesFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   const all = loadAll(cfg, nowMs, false, home);
   return {
     index: mergeField(all, 'index'), agents: mergeField(all, 'agents'), shells: mergeShells(all),
-    heads: mergeField(all, 'heads'), owners: mergeField(all, 'owners'),
+    heads: mergeField(all, 'heads'), owners: mergeField(all, 'owners'), vendors: mergeField(all, 'vendors'),
   };
 }
 
@@ -333,5 +343,5 @@ export { mergeIndexes } from './sessions-helpers.js';
 export {
   loadSessionIndex, loadBackgroundAgents, loadShellSessions, invalidateSessionIndex,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
-  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor,
+  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor,
 };

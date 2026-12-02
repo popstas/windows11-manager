@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate, settleStale,
-  canAnswer,
+  canAnswer, withVendorAgents,
 } from './progress-helpers.js';
 
 describe('normalizeProgress', () => {
@@ -374,5 +374,48 @@ describe('normalizeChoices', () => {
     expect(bare.choices).toBe(null);
     expect(normalizeProgress({ ...rec, choices: good() })).toEqual({ ...bare, choices: good() });
     expect(normalizeProgress({ ...rec, choices: good({ id: '' }) })).toEqual(bare);
+  });
+});
+
+describe('withVendorAgents', () => {
+  const NOW = 1_800_000_000;
+  const vendors = {
+    x1: { vendor: 'codex', agent: { state: 'review', summary: 'Готово', turnAt: NOW - 100, contextPct: 31, updated: NOW - 10 } },
+    x2: { vendor: 'codex', agent: { state: 'active', summary: '', turnAt: NOW - 50, contextPct: 5, updated: NOW - 5 } },
+    x3: { vendor: 'codex', agent: null },
+  };
+
+  it('codex без state.json берёт agent из дампа — как запись хука с тем же состоянием', () => {
+    const got = withVendorAgents({}, ['x1'], vendors, NOW);
+    expect(got.x1).toEqual(normalizeProgress({
+      state: 'review', summary: 'Готово', turnAt: NOW - 100, contextPct: 31, updated: NOW - 10,
+    }));
+    expect(sessionDescription(got.x1)).toBe('Готово');
+  });
+
+  it('state.json есть — дамп не перебивает', () => {
+    const hook = normalizeProgress({ state: 'question', updated: NOW, question: 'Да?' });
+    expect(withVendorAgents({ x1: hook }, ['x1'], vendors, NOW).x1).toBe(hook);
+  });
+
+  it('только запрошенные id; без agent — записи нет; исходный объект не меняется', () => {
+    const progress = {};
+    const got = withVendorAgents(progress, ['x1', 'x3', 'nope'], vendors, NOW);
+    expect(Object.keys(got)).toEqual(['x1']);
+    expect(progress).toEqual({});
+  });
+
+  it('залипшая active гаснет так же, как у записи хука (settleStale)', () => {
+    const old = { x2: { agent: { ...vendors.x2.agent, updated: NOW - 4000 } } };
+    expect(withVendorAgents({}, ['x2'], old, NOW).x2.state).toBe('idle');
+  });
+
+  it('незнакомое состояние без времени — записи нет', () => {
+    expect(withVendorAgents({}, ['q'], { q: { agent: { state: 'thinking' } } }, NOW)).toEqual({});
+  });
+
+  it('строки Claude (нет в vendors) не трогаются', () => {
+    const claude = { c1: normalizeProgress({ state: 'active', updated: NOW }) };
+    expect(withVendorAgents(claude, ['c1', 'c2'], vendors, NOW)).toEqual(claude);
   });
 });

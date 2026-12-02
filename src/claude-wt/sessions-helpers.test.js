@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
-import { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexHeads, compareSessions, hasHookStamp } from './sessions-helpers.js';
+import { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexHeads, indexVendors, compareSessions, hasHookStamp } from './sessions-helpers.js';
+import { resolveSession } from './tracker-helpers.js';
+import { stripTitleDecoration } from './title-helpers.js';
 
 const session = (over = {}) => ({
   id: 'a1', cwd: '/home/popstas/p', title: 'ccfzf', mtime: 100, live: false, ...over,
@@ -336,5 +338,59 @@ describe('indexHeads', () => {
     ] })).toEqual({ kid: 'head' });
     expect(indexHeads(null)).toEqual({});
     expect(indexHeads({ sessions: 'x' })).toEqual({});
+  });
+});
+
+describe('codex в дампе', () => {
+  const codex = (over = {}) => session({
+    id: 'x1', title: 'bus-smoke-codex', cwd: '/p/a', live: true, mtime: 200.7, activityAt: 210,
+    kind: 'interactive', vendor: 'codex',
+    agent: { state: 'review', summary: 'Готово', turnAt: 205, contextPct: 31 },
+    ...over,
+  });
+
+  it.each([
+    ['bus-smoke-codex'],
+    ['✳ bus-smoke-codex'],
+    ['⠂ bus-smoke-codex'],
+    ['popstas | ✳ bus-smoke-codex'],
+  ])('окно «%s» привязывается к строке codex', (windowTitle) => {
+    const index = indexSessions({ sessions: [session(), codex()] });
+    expect(stripTitleDecoration(windowTitle)).toBe('bus-smoke-codex');
+    expect(resolveSession(stripTitleDecoration(windowTitle), index, {})).toEqual({ id: 'x1', cwd: '/p/a', ambiguous: false });
+  });
+
+  it('имена вида <суть>-codex и codex-* stripTitleDecoration не трогает', () => {
+    for (const t of ['ccfzf-codex', 'codex-wt-head', 'bus-smoke-codex-2', 'co-codex-wt']) {
+      expect(stripTitleDecoration(t)).toBe(t);
+    }
+  });
+
+  it('indexVendors: только codex, agent с updated из activityAt', () => {
+    expect(indexVendors({ sessions: [session(), codex()] })).toEqual({
+      x1: { vendor: 'codex', agent: { state: 'review', summary: 'Готово', turnAt: 205, contextPct: 31, updated: 210 } },
+    });
+  });
+
+  it('indexVendors: без activityAt updated — mtime, без agent — null', () => {
+    expect(indexVendors({ sessions: [codex({ activityAt: undefined })] }).x1.agent.updated).toBe(200);
+    expect(indexVendors({ sessions: [codex({ agent: undefined })] })).toEqual({ x1: { vendor: 'codex', agent: null } });
+  });
+
+  it('indexVendors: строка Claude с agent или чужим vendor не попадает', () => {
+    expect(indexVendors({ sessions: [
+      session({ agent: { state: 'active' } }),
+      session({ id: 'z', vendor: 'claude', agent: { state: 'active' } }),
+      session({ id: 'q', vendor: 'gemini' }),
+    ] })).toEqual({});
+    expect(indexVendors(null)).toEqual({});
+  });
+
+  it('индекс заголовков с codex для строк Claude не меняется', () => {
+    const claude = [session(), session({ id: 'b2', title: 'other' })];
+    expect(indexSessions({ sessions: [...claude, codex()] })).toEqual({
+      ...indexSessions({ sessions: claude }),
+      'bus-smoke-codex': { id: 'x1', cwd: '/p/a', title: 'bus-smoke-codex', ambiguous: false },
+    });
   });
 });

@@ -78,6 +78,7 @@ function isWorking(id, progress, agents) {
 
 function buildSessionList({
   slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(), heads = {}, owners = {},
+  vendors = {},
 }) {
   const working = Object.keys(slots ?? {}).filter((id) => openMap.has(id) && isWorking(id, progress, agents));
   const waiting = ancestorsOf(working, heads);
@@ -181,6 +182,10 @@ function buildSessionList({
       // этом бывает и `active`, а через 30 минут — `idle` (settleStale). Только
       // признак, без текста вопроса.
       agentQuestionOpen: Boolean(agent?.question),
+      // Вендор агента (`vendor` дампа ccfzf), только у чужого — codex. У строки
+      // Claude ключа нет, и её форма остаётся прежней; Home Assistant пишет
+      // `claude` сам (ha/session-slots.js).
+      ...(vendors?.[id]?.vendor ? { vendor: vendors[id].vendor } : {}),
     };
   });
 }

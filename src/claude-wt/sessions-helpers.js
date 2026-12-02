@@ -226,6 +226,37 @@ function indexHeads(dump) {
   return heads;
 }
 
+// Вендоры, которых менеджер знает кроме Claude. У строк Claude поля `vendor`
+// в дампе нет вовсе (план «Codex в связке claude-wt», Global Constraints).
+const VENDORS = new Set(['codex']);
+
+/**
+ * id → `{vendor, agent}` у строк дампа чужого вендора (codex).
+ *
+ * У codex нет хуков и файла `<id>.state.json`: его состояние ccfzf считает из
+ * хвоста rollout и кладёт в дамп компактным `agent: {state, summary, turnAt,
+ * contextPct}`. Сырой `agent` здесь не нормализуется — это дело
+ * `progressFromDumpAgent`, у которого есть `normalizeProgress`. `updated` —
+ * отметка активности строки (`activityAt`, иначе mtime rollout): на ней
+ * держится «просмотрено», как у записи хука.
+ *
+ * Строки Claude сюда не попадают никогда, даже с `agent`: для них источник
+ * состояния — файл хука, и дамп его не перебивает.
+ */
+function indexVendors(dump) {
+  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const out = {};
+  for (const s of sessions) {
+    if (!s?.id || !VENDORS.has(s.vendor)) continue;
+    const agent = s.agent && typeof s.agent === 'object' ? s.agent : null;
+    const updated = Number.isFinite(s.activityAt) && s.activityAt > 0
+      ? s.activityAt
+      : (Number.isFinite(s.mtime) ? Math.floor(s.mtime) : 0);
+    out[s.id] = { vendor: s.vendor, agent: agent ? { ...agent, updated } : null };
+  }
+  return out;
+}
+
 /**
  * Слить индексы двух источников: сначала местные, поверх — удалённые, то есть
  * на совпадающем ключе выигрывает удалённый (см. `loadSessionIndexFor`).
@@ -236,5 +267,5 @@ function mergeIndexes(local = [], remote = []) {
 
 export {
   compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
-  indexShellSessions, indexProjectOwners, indexHeads, mergeIndexes,
+  indexShellSessions, indexProjectOwners, indexHeads, indexVendors, mergeIndexes,
 };
