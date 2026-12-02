@@ -51,13 +51,16 @@ const round2 = (n) => Math.round(n * 100) / 100;
 /**
  * Статус как на доске: тихий ход сессию непрочитанной не делает
  * (`quietHidesButton`), просмотренный вопрос серый (`slotStatus`, решение 1b).
+ * Дочерняя сессия непрочитанной не бывает вовсе (решение Стаса 02.12): детей
+ * читает их head, не Стас. Вопрос ребёнка виден меткой `?` в кольце.
  */
-function statusOf(session) {
-  return slotStatus(quietHidesButton(session) ? { ...session, agentSeen: true } : session);
+function statusOf(session, isChild) {
+  const seen = isChild || quietHidesButton(session);
+  return slotStatus(seen ? { ...session, agentSeen: true } : session);
 }
 
-function fillOf(session) {
-  const status = statusOf(session);
+function fillOf(session, isChild) {
+  const status = statusOf(session, isChild);
   if (childrenActiveFor(session, status)) return { status: 'children', fill: BG_CHILDREN };
   return { status, fill: BG[status] ?? BG.idle };
 }
@@ -110,7 +113,7 @@ function sameProject(child, parent) {
 function block({ session, children }, depth, parentProject) {
   // Проект — владелец worktree, как у иконок окон (`iconFor`), иначе cwd.
   const project = basenameOfCwd(session.projectCwd || session.cwd);
-  const { status, fill } = fillOf(session);
+  const { status, fill } = fillOf(session, depth > 0);
   const proj = project && !sameProject(project, parentProject) ? `<div class="proj">${esc(project)}</div>` : '';
   const title = `<div class="title">${esc(shortTitle(session.title))}</div>`;
   const size = RING_SIZES[Math.min(depth, RING_SIZES.length - 1)];

@@ -32,6 +32,20 @@ describe('dashboardHtml', () => {
     expect(blockOf(html, 'smi-parser')).toContain(`background:${BG.idle}`);
   });
 
+  it('ребёнок непрочитанным не бывает: вопрос и ревью серые, метка ? остаётся', () => {
+    const html = page([node(sess({ id: 'h', title: 'head-x', agentState: 'review' }), [
+      node(sess({ id: 'c', title: 'kid-review', agentState: 'review' }), [
+        node(sess({ id: 'g', title: 'grand-q', agentState: 'question', agentAsks: true })),
+      ]),
+      node(sess({ id: 'd', title: 'kid-active', agentState: 'active' })),
+    ])]);
+    expect(blockOf(html, 'head-x')).toContain(`background:${BG.review}`);
+    expect(blockOf(html, 'kid-review')).toContain(`background:${BG.idle}`);
+    expect(blockOf(html, 'grand-q')).toContain(`background:${BG.idle}`);
+    expect(html.slice(html.indexOf('>grand-q</div>'))).toContain(MARK_ASKS.color);
+    expect(blockOf(html, 'kid-active')).toContain(`background:${BG.active}`);
+  });
+
   it('idle-родитель с работающими потомками — BG_CHILDREN', () => {
     const html = page([node(sess({ agentChildrenActive: true }))]);
     expect(blockOf(html, 'smi-parser')).toContain(`background:${BG_CHILDREN}`);
