@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** в режимах звонка `no children` и `off` кнопка окна WezTerm дочерней сессии не мигает «непросмотрено» после конца хода и не возвращает спрятанную кнопку.
+**Goal:** в режимах звонка `no children` и `off` кнопка окна WezTerm дочерней сессии не мигает «непросмотрено» после конца хода.
 
-**Architecture:** две чистые функции (режим по флаг-файлам, «гасит ли подавление кнопку ребёнка») и проводка в тик `src/mqtt/taskbar.js` и `src/mqtt/taskbar-hide.js`: признак складывается с `quietHidesButton` и идёт в уже существующий аргумент `quiet` у `taskbarLook` / в `hasSignal`. Кто ребёнок — общий экземпляр `createChildIds` из `service.js`.
+**Architecture:** две чистые функции (режим по флаг-файлам, «гасит ли подавление кнопку ребёнка») и проводка в тик `src/mqtt/taskbar.js`: признак складывается с `quietHidesButton` и идёт в уже существующий аргумент `quiet` у `taskbarLook`. Прятание кнопок (`taskbar-hide`) не меняется — решение Стаса 02.12, «3a». Кто ребёнок — общий экземпляр `createChildIds` из `service.js`.
 
 **Tech Stack:** Node ESM, vitest (`npm test`), eslint (`npm run lint`).
 
@@ -26,7 +26,6 @@
 2. Режим вернули в `all` — непросмотренный review ребёнка загорается снова, idle остаётся тёмным. Тест в задаче 2.
 3. Служба только стартовала, каталог детей ещё не прочитан (`childIds()` → пустой Set) — мигают все. Тест в задаче 2.
 4. Вопрос ребёнка в тихом режиме мигает, работа ребёнка рисует зелёную полосу. Тест в задаче 2.
-5. Спрятанная кнопка ребёнка в тихом режиме не возвращается на его review, но возвращается на его вопрос. Тест в задаче 3.
 
 ---
 
@@ -39,7 +38,7 @@
 
 **Interfaces:**
 - Produces: `bellMutesChildren(exists: (name: string) => boolean): boolean` в `bell-children-helpers.js` — `true`, если `exists(BELL_FLAG_OFF) || exists(BELL_FLAG_CHILDREN_OFF)`.
-- Produces: `childHidesButton(agent: {sessionId, agentUnread}, children: Set<string>, muted: boolean): boolean` в `taskbar-helpers.js` — `muted && children.has(agent?.sessionId) && agent?.agentUnread !== true`. `agent` бывает `undefined`: в `taskbar-hide.js` `signalOf` зовётся для всех сессий набора, а `agentOf` знает только кандидатов.
+- Produces: `childHidesButton(agent: {sessionId, agentUnread}, children: Set<string>, muted: boolean): boolean` в `taskbar-helpers.js` — `muted && children.has(agent?.sessionId) && agent?.agentUnread !== true`. `agent` может быть `undefined` — не падать.
 
 - [ ] **Step 1: тесты**
 
@@ -101,32 +100,9 @@ describe('childHidesButton', () => {
 - [ ] **Step 4:** `npm test && npm run lint` — PASS.
 - [ ] **Step 5:** коммит `feat(taskbar): дети не мигают концом хода в режимах no children и off`.
 
-### Task 3: спрятанная кнопка ребёнка не возвращается
+### Task 3: документация, PR, выкатка на nb
 
-Решение head 02.12 (по цели Стаса «уменьшить отвлечения»): конец хода ребёнка в тихом режиме — не сигнал; вопрос и «непросмотрено» в слоте — сигнал. Следствия, принятые сознательно (сверка coord, п. 2 → head «a»): `wantedHidden` прячет из набора пикера всё без сигнала, поэтому **видимая** кнопка устаревшего ребёнка с непросмотренным review в тихом режиме тоже прячется; `statusOf` перестаёт отвечать «session needs attention» на явный `hide` такого ребёнка; правило касается детей и в Windows Terminal (`terminalWindowsOf` берёт оба терминала) — это прятание кнопок, а не мигание, которое wt рисует сам.
-
-**Files:**
-- Modify: `src/claude-wt/taskbar-hide-helpers.js` (`hasSignal`)
-- Modify: `src/mqtt/taskbar-hide.js` (тик около строки 340; параметры `childIds`, `childrenMuted` как в задаче 2)
-- Modify: `src/mqtt/service.js` — тот же `childIds` в `startTaskbarHide`
-- Test: `src/claude-wt/taskbar-hide-helpers.test.js`, `src/mqtt/taskbar-hide.test.js`
-
-**Interfaces:**
-- Produces: `hasSignal(agent, { childHidden = false } = {})` — при `childHidden` review не сигнал; `question` — сигнал всегда.
-
-- [ ] **Step 1: тесты** — `hasSignal({agentState:'review', agentSeen:false}, {childHidden:true})` → `false`; с `question` → `true`; без второго аргумента — как раньше. В `taskbar-hide.test.js` расширить `setup()`: опции `children` и `world.muted` → `childIds`/`childrenMuted`, поле `agentUnread` в моке `claudeWtWindowAgents` (строки 62–68). Тесты на тике:
-  - спрятанный ребёнок в тихом режиме на review остаётся спрятанным;
-  - на question возвращается (`addTab`);
-  - с `agentUnread` возвращается (`addTab`);
-  - сессия набора, не попавшая в кандидаты (`agentOf` без записи), при `muted` тик не роняет — прятание остальных идёт.
-- [ ] **Step 2:** прогон — FAIL.
-- [ ] **Step 3:** реализация; `childHidden = childHidesButton(agent, children, muted)`.
-- [ ] **Step 4:** `npm test && npm run lint` — PASS.
-- [ ] **Step 5:** коммит `feat(taskbar-hide): конец хода ребёнка в тихом режиме не возвращает кнопку`.
-
-### Task 4: документация, PR, выкатка на nb
-
-- [ ] **Step 1:** AGENTS.md:588 («A third one: taskbar buttons of WezTerm windows») — одна-две фразы про подавление детей (флаги, `createChildIds`, явная отметка сильнее, fail-open) и кто считается ребёнком: любая сессия с записью в `children`, включая вложенный head (coord) и сироту, чей head умер, пока запись не снята `head adopt --release` — как у звонка. AGENTS.md:640 (taskbar-hide) — review ребёнка в тихом режиме не сигнал, следствия из задачи 3. README не трогать: мигания там нет.
+- [ ] **Step 1:** AGENTS.md:588 («A third one: taskbar buttons of WezTerm windows») — одна-две фразы про подавление детей (флаги, `createChildIds`, явная отметка сильнее, fail-open) и кто считается ребёнком: любая сессия с записью в `children`, включая вложенный head (coord) и сироту, чей head умер, пока запись не снята `head adopt --release` — как у звонка. README не трогать: мигания там нет.
 - [ ] **Step 2:** коммит `docs: дети не мигают в тихих режимах звонка`, push ветки `feat/taskbar-children-quiet`, PR в `master`. Мержа нет до ока Стаса.
 - [ ] **Step 3 (по оку Стаса):** выкатка ветки на nb до мержа: `BRANCH=feat/taskbar-children-quiet ./data/scripts/deploy-pc.sh --no-build` из основного каталога `~/projects/js/windows11-manager`. Проверить, что живой один `node src/index.js mqtt` с `ppid` трея.
 - [ ] **Step 4: живая проверка на nb** — окно ребёнка WezTerm в `idle`/`review`, кнопка горит; режим звонка `no children` (кнопка в пикере) → кнопка гаснет за ≤3 с; строка `taskbar: дети не мигают` в логе трея; кнопка head с непросмотренным review горит; режим `all` → review ребёнка загорается снова.
