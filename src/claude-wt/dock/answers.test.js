@@ -647,7 +647,7 @@ describe('press: кадр отстал от подтверждённого ша�
     ]);
   });
 
-  it('отказ показал Enter — двойное нажатие его не нажмёт: 499 мс — 409, 500 мс — 200', async () => {
+  it('отказ показал Enter — двойное нажатие его не нажмёт: 99 мс — 409, 100 мс — 200', async () => {
     const ctx = setup();
     const { answers, world, sends, settle, pressDone } = ctx;
     world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
@@ -656,7 +656,7 @@ describe('press: кадр отстал от подтверждённого ша�
     const { status, body } = await answers.press(1, stale.version);
     expect(status).toBe(409);
     expect(labels(body)[0]).toBe('Enter');
-    world.time += 499;
+    world.time += 99;
     expect((await answers.press(1, body.version)).status).toBe(409);
     await settle();
     expect(sends()).toEqual([['send', 42, 0, '1a ', { paste: true }]]);
@@ -1118,19 +1118,24 @@ describe('press: внешний текст в http не уходит', () => {
 
 describe('press: паузы', () => {
   const ok = () => ({ ok: true });
-  /** За 1 мс до конца паузы нажатие отбрасывается насовсем, в конце — принимается. */
+  /**
+   * За 1 мс до конца паузы нажатие отбрасывается насовсем, в конце — принимается.
+   * `ms` 0 — паузы уже нет, нажатие принимается сразу.
+   */
   const expectPause = async ({ answers, world, calls, sends, settle, pressDone }, version, ms) => {
     const before = sends().length;
-    const callsBefore = calls.length;
-    world.time += ms - 1;
-    const early = await answers.press(1, version);
-    expect(early.status).toBe(409);
-    expect(early.body).not.toHaveProperty('reason');
-    expect(early.body.keys).toHaveLength(4);
-    world.time += 1;
-    await settle();
-    // Не только `send`: отброшенное нажатие не вызывает wezterm вовсе.
-    expect(calls).toHaveLength(callsBefore);
+    if (ms > 0) {
+      const callsBefore = calls.length;
+      world.time += ms - 1;
+      const early = await answers.press(1, version);
+      expect(early.status).toBe(409);
+      expect(early.body).not.toHaveProperty('reason');
+      expect(early.body.keys).toHaveLength(4);
+      world.time += 1;
+      await settle();
+      // Не только `send`: отброшенное нажатие не вызывает wezterm вовсе.
+      expect(calls).toHaveLength(callsBefore);
+    }
     const { accepted, outcome } = await pressDone(1, version);
     expect(accepted.status).toBe(200);
     expect(outcome).toEqual(SENT);
@@ -1139,7 +1144,7 @@ describe('press: паузы', () => {
 
   it.each([
     ['вопрос', 100, 'sent', '2a ', () => {}],
-    ['Enter', 500, 'sent', '\r', (world) => { world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]); }],
+    ['Enter', 100, 'sent', '\r', (world) => { world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]); }],
     ['шаг после refused', 1000, 'refused', '1a ', (world) => { world.raw = NO_MARK; }],
     ['шаг после unclear', 1000, 'unclear', '1a ', (world) => {
       world.send = () => ({ ok: false, unknown: true, reason: 'таймаут' });
@@ -1149,7 +1154,8 @@ describe('press: паузы', () => {
     prepare(ctx.world);
     const { outcome, frame } = await ctx.pressDone(1);
     expect(outcome.result).toBe(result);
-    Object.assign(ctx.world, { raw: undefined, send: ok, box: 'набрано' });
+    // Enter нажимается раньше `SERIES_MS` после ответа и ждёт его в поле.
+    Object.assign(ctx.world, { raw: undefined, send: ok, box: text === '\r' ? '1a' : 'набрано' });
     await expectPause(ctx, frame.version, ms);
     expect(ctx.sends().at(-1)).toEqual(['send', 42, 0, text, { paste: text !== '\r' }]);
   });
@@ -1178,10 +1184,11 @@ describe('press: паузы', () => {
   };
 
   it.each([
-    ['после шага Enter сразу не нажать', ok, SENT, 500],
+    // Enter нажимается раньше `SERIES_MS` после ответа и ждёт его в поле.
+    ['после шага Enter сразу не нажать', ok, SENT, 100, '1a'],
     ['после неясной отправки ответ сразу не повторить',
-      () => ({ ok: false, unknown: true, reason: 'таймаут' }), UNCLEAR, 1000],
-  ])('считаются от готового кадра: %s', async (_name, send, expected, ms) => {
+      () => ({ ok: false, unknown: true, reason: 'таймаут' }), UNCLEAR, 1000, 'набрано'],
+  ])('считаются от готового кадра: %s', async (_name, send, expected, ms, box) => {
     const ctx = setup();
     const { answers, world, sends, flush, settle, outcomeOf } = ctx;
     world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
@@ -1194,7 +1201,7 @@ describe('press: паузы', () => {
     restore();
 
     world.send = ok;
-    world.box = 'набрано';
+    world.box = box;
     const shown = answers.frame().version;
     expect((await answers.press(1, shown)).status).toBe(409);
     await settle();
@@ -1202,7 +1209,7 @@ describe('press: паузы', () => {
     await expectPause(ctx, shown, ms);
   });
 
-  it('409 по устаревшей версии после смены окна показал Enter — 500 мс', async () => {
+  it('409 по устаревшей версии после смены окна показал Enter — 100 мс', async () => {
     const ctx = setup();
     const { answers, world, pressNow } = ctx;
     world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
@@ -1216,12 +1223,12 @@ describe('press: паузы', () => {
     const { status, body } = await answers.press(1, old.version);
     expect(status).toBe(409);
     expect(labels(body)[0]).toBe('Enter');
-    await expectPause(ctx, body.version, 500);
+    await expectPause(ctx, body.version, 100);
   });
 
   it.each([
     ['вопрос', 100, () => {}, ['1a', '1b', '', '']],
-    ['пустые клавиши', 500, ({ winMan }) => {
+    ['пустые клавиши', 100, ({ winMan }) => {
       winMan.claudeWtWindowChoices.mockImplementationOnce(() => null);
     }, BLANK],
     ['чтение сорвалось', 1000, ({ winMan }) => {
@@ -1257,7 +1264,7 @@ describe('press: паузы', () => {
     world.sessions.demo.choices = choices('c1', [Q(1, 'ab')]);
     const { frame } = await pressDone(1);
     world.box = '1a';
-    for (const ms of [200, 200, 99]) {
+    for (const ms of [40, 40, 19]) {
       world.time += ms;
       const { status, body } = await answers.press(1, frame.version);
       expect(status).toBe(409);
@@ -1314,7 +1321,7 @@ describe('press: паузы', () => {
     world.box = '1a';
     const frame = answers.frame();
     expect(labels(frame)[0]).toBe('Enter');
-    await expectPause(ctx, frame.version, 500);
+    await expectPause(ctx, frame.version, 100);
   });
 
   it('кадр не построен (чтение сорвалось) — самая долгая пауза', async () => {
@@ -1386,7 +1393,7 @@ describe('press: паузы', () => {
       return body;
     };
 
-    it('чтение 520 мс после последнего ответа: ждавшее нажатие Enter не нажимает; 1019 мс — 409, 1020 мс — 200', async () => {
+    it('чтение 520 мс после последнего ответа: ждавшее нажатие Enter не нажимает; 619 мс — 409, 620 мс — 200', async () => {
       const ctx = setup();
       const { answers, world, sends, flush, settle, pressDone } = ctx;
       world.sessions.demo.choices = choices('c1', ONE);
@@ -1402,12 +1409,12 @@ describe('press: паузы', () => {
       await settle();
       expect((await answers.press(1, body.version)).status).toBe(409);
       world.on = {};
-      world.time = shownAt + 1019;
+      world.time = shownAt + 619;
       expect((await answers.press(1, body.version)).status).toBe(409);
       await settle();
       expect(sends()).toEqual([['send', 42, 0, '1a ', { paste: true }]]);
 
-      world.time = shownAt + 1020;
+      world.time = shownAt + 620;
       const { accepted, outcome } = await pressDone(1, body.version);
       expect(accepted.status).toBe(200);
       expect(outcome).toEqual(SENT);
@@ -1417,8 +1424,8 @@ describe('press: паузы', () => {
     it.each([
       ['2a', 99, 1, undefined],
       ['2a', 100, 100, undefined],
-      ['Enter', 99, 401, ONE],
-      ['Enter', 100, 500, ONE],
+      ['Enter', 99, 1, ONE],
+      ['Enter', 100, 100, ONE],
     ])('показан %s, проверка %i мс — осталось %i мс', async (shown, spent, left, questions) => {
       const ctx = setup();
       const body = await typeFirst(ctx, questions, (world) => {
@@ -1431,7 +1438,7 @@ describe('press: паузы', () => {
     it('начался за 1 мс до конца паузы — продлевает её на всё своё время', async () => {
       const ctx = setup();
       const body = await typeFirst(ctx, ONE, (world) => {
-        world.time += 499;
+        world.time += 99;
         world.on.fresh = () => { world.time += 520; };
       });
       await expectPause(ctx, body.version, 1);
@@ -1440,7 +1447,7 @@ describe('press: паузы', () => {
     it('начался, когда пауза уже кончилась, — новой не начинает, даже если часы чуть перевели назад', async () => {
       const ctx = setup();
       const body = await typeFirst(ctx, ONE, (world) => {
-        world.time += 500;
+        world.time += 100;
         world.on.fresh = () => { world.time += 520; };
       });
       // Сдвинься конец паузы, он пришёлся бы ровно на конец куска. Без перевода
@@ -1457,7 +1464,7 @@ describe('press: паузы', () => {
       const body = await typeFirst(ctx, ONE, (world) => {
         world.start[name] = () => { world.time += 300; };
       });
-      await expectPause(ctx, body.version, 500);
+      await expectPause(ctx, body.version, 100);
     });
 
     it.each(['list', 'getText', 'send'])('ожидание %s 300 мс паузу не продлевает', async (name) => {
@@ -1465,7 +1472,7 @@ describe('press: паузы', () => {
       const body = await typeFirst(ctx, ONE, (world) => {
         world.on[name] = () => { world.time += 300; };
       });
-      await expectPause(ctx, body.version, 200);
+      await expectPause(ctx, body.version, 0);
     });
 
     // После отказа это не проверить: пауза отката всё равно не короче. Отправка
@@ -1478,12 +1485,12 @@ describe('press: паузы', () => {
           throw new Error('сбой запуска');
         };
       });
-      await expectPause(ctx, body.version, 500);
+      await expectPause(ctx, body.version, 100);
     });
 
     it.each([
-      ['запуск', 500, 'start'],
-      ['ожидание', 200, 'on'],
+      ['запуск', 100, 'start'],
+      ['ожидание', 0, 'on'],
     ])('чтение поля после неясной отправки: %s 300 мс — осталось %i мс', async (_name, left, hook) => {
       const ctx = setup();
       const body = await typeFirst(ctx, ONE, (world) => {
@@ -1496,13 +1503,13 @@ describe('press: паузы', () => {
       await expectPause(ctx, body.version, left);
     });
 
-    // Пока Enter ждёт ответы, идёт пауза пустых клавиш: 500 мс от его приёма.
+    // Пока Enter ждёт ответы, идёт пауза пустых клавиш: 100 мс от его приёма.
     // Первое перечитывание — на 50-й мс, так что кусок в 300 мс начинается во время
     // неё. После Enter пришёл новый ответ, и паузу видно по его вопросу.
     it.each([
-      ['запуск перечитывания экрана', 450, 'start', 'getText'],
-      ['ожидание перечитывания экрана', 150, 'on', 'getText'],
-      ['повторная проверка', 450, 'on', 'fresh'],
+      ['запуск перечитывания экрана', 50, 'start', 'getText'],
+      ['ожидание перечитывания экрана', 0, 'on', 'getText'],
+      ['повторная проверка', 50, 'on', 'fresh'],
     ])('Enter ждал ответы, %s 300 мс — осталось %i мс', async (_name, left, hook, call) => {
       const ctx = setup();
       const { answers, world, calls, sends, pressSeries, finish } = ctx;
@@ -1557,7 +1564,7 @@ describe('Enter на клавише последнего ответа', () => {
     expect(labels(enter.frame)).toEqual(BLANK);
   });
 
-  it.each([2, 3, 4])('двойное нажатие клавиши %i не нажимает Enter: 499 мс — 409, 500 мс — 200', async (key) => {
+  it.each([2, 3, 4])('двойное нажатие клавиши %i не нажимает Enter: 99 мс — 409, 100 мс — 200', async (key) => {
     const { answers, world, sends, settle, pressDone } = setup();
     world.sessions.demo.choices = choices('c1', [Q(1, 'abcd')]);
     const { body } = await answers.press(key, answers.frame().version);
@@ -1566,7 +1573,7 @@ describe('Enter на клавише последнего ответа', () => {
     world.box = text;
     expect((await answers.press(key, body.version)).status).toBe(409);
     await settle();
-    world.time += 499;
+    world.time += 99;
     expect((await answers.press(key, body.version)).status).toBe(409);
     await settle();
     expect(sends()).toEqual([['send', 42, 0, text, { paste: true }]]);
@@ -1575,7 +1582,7 @@ describe('Enter на клавише последнего ответа', () => {
     expect(sends().slice(1)).toEqual([['send', 42, 0, '\r', { paste: false }]]);
   });
 
-  it('409 показал Enter не на первой клавише — пауза тоже 500 мс', async () => {
+  it('409 показал Enter не на первой клавише — пауза тоже 100 мс', async () => {
     const { answers, world, sends, settle, pressNow } = setup();
     world.sessions.demo.choices = choices('c1', [Q(1, 'abcd')]);
     const { frame } = await pressNow(3);
@@ -1585,7 +1592,7 @@ describe('Enter на клавише последнего ответа', () => {
     expect(stale.status).toBe(409);
     expect(labels(stale.body)).toEqual(enterOn(3));
     expect(stale.body.version).toBe(frame.version);
-    world.time += 499;
+    world.time += 99;
     expect((await answers.press(3, frame.version)).status).toBe(409);
     await settle();
     expect(sends()).toHaveLength(1);
