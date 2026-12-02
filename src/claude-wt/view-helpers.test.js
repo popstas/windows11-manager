@@ -264,6 +264,12 @@ describe('работа потомков в списке сессий', () => {
   it('дерева нет (дамп старого ccfzf) — у всех строк false', () => {
     expect(rowsWith({ heads: null }).map((r) => r.agentChildrenActive)).toEqual([false, false, false]);
   });
+
+  it('headId берётся из heads, без записи — null', () => {
+    const byId = Object.fromEntries(rowsWith().map((r) => [r.id, r.headId]));
+    expect(byId).toEqual({ head: null, coord: 'head', exec: 'coord' });
+    expect(rowsWith({ heads: null }).map((r) => r.headId)).toEqual([null, null, null]);
+  });
 });
 
 describe('открытый вопрос в списке сессий', () => {
