@@ -378,20 +378,26 @@ async function start() {
       process.exit(0);
     });
 
+  // Порт http-службы на этой машине. Без конфига служба не поднялась бы вовсе,
+  // но клиенту это не повод падать: пробует порт по умолчанию и говорит об этом.
+  async function servicePort(tag) {
+    const { getConfig } = await import('./config.js');
+    let port = 9722;
+    try {
+      port = getConfig().httpPort ?? 9722;
+    } catch (e) {
+      console.error(`${tag} config is not readable, trying port ${port}: ${e.message.split('\n')[0]}`);
+    }
+    return port;
+  }
+
   // Спрятанными кнопками владеет служба, поэтому сначала просят её. Не
   // отвечает (убита из трея, упала, не запущена) — кнопки возвращаются прямо
   // через аддон: иначе спрятанное оставалось бы спрятанным до перезапуска
   // explorer, а пункт трея «Show all taskbar buttons» не делал бы ничего
   // (финальное ревью, I2). Ответ с ошибкой — не «не отвечает»: служба жива.
   async function taskbarCall(route, body = {}) {
-    const { getConfig } = await import('./config.js');
-    // Без конфига служба не поднялась бы вовсе — но вернуть кнопки всё равно надо.
-    let port = 9722;
-    try {
-      port = getConfig().httpPort ?? 9722;
-    } catch (e) {
-      console.error(`[claude-wt] config is not readable, trying port ${port}: ${e.message.split('\n')[0]}`);
-    }
+    const port = await servicePort('[claude-wt]');
     try {
       const res = await fetch(`http://127.0.0.1:${port}/claude-wt/${route}`, {
         method: 'POST',
@@ -442,6 +448,53 @@ async function start() {
       console.log(JSON.stringify(res, null, 2));
       process.exit(res.ok ? 0 : 1);
     });
+
+  // Пауза наблюдателя входящих живёт в памяти службы, поэтому CLI только
+  // просит её. Трей зовёт ровно эти команды: в stdout JSON ответа, код выхода
+  // 0 при 2xx и 1 иначе (служба недоступна, 400 на плохое число минут).
+  async function inboxCall(route, body = {}) {
+    const port = await servicePort('[inbox]');
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/inbox/${route}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(1500),
+      });
+      const text = await res.text();
+      if (res.ok) {
+        console.log(text);
+        process.exit(0);
+      }
+      console.error(text);
+      process.exit(1);
+    } catch (e) {
+      const why = e.cause?.code ?? e.message;
+      console.error(`[inbox] service is not reachable on port ${port}: ${why}`);
+      process.exit(1);
+    }
+  }
+
+  const inbox = program.command('inbox').description('pause and resume the inbox watcher of the running service');
+
+  inbox
+    .command('pause')
+    .description('pause the inbox watcher: for [minutes], or until resume when omitted')
+    .argument('[minutes]', 'pause length in minutes; the service validates it')
+    .action(async (minutes) => {
+      const { pauseRequestBody } = await import('./claude-wt/inbox-pause-helpers.js');
+      await inboxCall('pause', pauseRequestBody(minutes));
+    });
+
+  inbox
+    .command('resume')
+    .description('resume the inbox watcher')
+    .action(() => inboxCall('resume'));
+
+  inbox
+    .command('status')
+    .description('show whether the inbox watcher is paused')
+    .action(() => inboxCall('status'));
 
   program
     .command('config-dump')

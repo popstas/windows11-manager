@@ -151,6 +151,15 @@ describe('buildCommandMap', () => {
     expect(Object.keys(m)).toContain('claude-window-taskbar');
   });
 
+  it('пауза входящих: три команды проведены к наблюдателю, без него их нет', async () => {
+    const inboxes = { pause: vi.fn(() => ({ paused: true, until: null })), resume: vi.fn(), pauseState: vi.fn(() => ({ paused: false, until: null })) };
+    const m = makeMap({ inboxes });
+    expect(await m['inbox-pause']({})).toEqual({ paused: true, until: null });
+    expect(inboxes.pause).toHaveBeenCalledWith(null);
+    expect(Object.keys(m)).toEqual(expect.arrayContaining(['inbox-resume', 'inbox-status']));
+    expect(Object.keys(makeMap({}))).not.toContain('inbox-pause');
+  });
+
   it('содержит claude-place', () => {
     expect(typeof map['claude-place']).toBe('function');
   });

@@ -1,4 +1,5 @@
 mod children;
+mod inbox_pause;
 mod logging;
 mod mqtt_link;
 mod tray_windows;
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager, State,
 };
@@ -508,6 +509,9 @@ struct AppState {
     mqtt_desired: bool,
     /// Сколько раз подряд служба не смогла прожить [`children::HEALTHY_UPTIME_SECS`].
     mqtt_restart_attempts: u32,
+    /// Зеркало паузы входящих. Истина — в памяти службы; сюда её приносит
+    /// служебная строка, а остановка службы сбрасывает зеркало.
+    inbox_pause: inbox_pause::InboxPause,
     update_download_url: Option<String>,
 }
 
@@ -527,6 +531,7 @@ impl AppState {
             mqtt_generation: 0,
             mqtt_desired: false,
             mqtt_restart_attempts: 0,
+            inbox_pause: inbox_pause::InboxPause::default(),
             update_download_url: None,
         }
     }
@@ -571,6 +576,58 @@ struct TrayMenuItems {
     /// Связь службы с брокером — отдельно от «Service: running»: процесс
     /// бывает жив, а связи нет (`mqtt_link`).
     mqtt_link: MenuItem<tauri::Wry>,
+    /// Подменю паузы входящих: подпись показывает состояние, активно, пока
+    /// служба жива (пауза живёт в ней).
+    inbox_menu: Submenu<tauri::Wry>,
+    inbox_paused: CheckMenuItem<tauri::Wry>,
+}
+
+/// Что окно настроек знает о паузе входящих.
+#[derive(Serialize, Clone)]
+struct InboxPauseView {
+    running: bool,
+    paused: bool,
+    label: Option<String>,
+}
+
+fn inbox_pause_view(app: &tauri::AppHandle) -> InboxPauseView {
+    let state = app.state::<Mutex<AppState>>();
+    let s = state.lock().unwrap();
+    InboxPauseView {
+        running: s.mqtt_running,
+        paused: s.inbox_pause.paused,
+        label: s.inbox_pause.label.clone(),
+    }
+}
+
+/// Записать зеркало паузы и показать его: подпись подменю, галочка, событие
+/// окну настроек. Под замком AppState не звать — UI трогается после него.
+fn apply_inbox_pause(app: &tauri::AppHandle, pause: &inbox_pause::InboxPause) {
+    info!("inbox pause: {}", pause.submenu_label());
+    app.state::<Mutex<AppState>>().lock().unwrap().inbox_pause = pause.clone();
+    if let Some(items) = app.try_state::<TrayMenuItems>() {
+        let _ = items.inbox_menu.set_text(pause.submenu_label());
+        let _ = items.inbox_paused.set_checked(pause.paused);
+    }
+    let _ = app.emit("inbox-pause-changed", inbox_pause_view(app));
+}
+
+#[tauri::command]
+fn get_inbox_pause(app: tauri::AppHandle) -> InboxPauseView {
+    inbox_pause_view(&app)
+}
+
+/// Включить или снять паузу. Пауза — в памяти службы, поэтому без неё ставить
+/// нечего; истину потом принесёт служебная строка (`apply_inbox_pause`).
+#[tauri::command]
+async fn set_inbox_pause(app: tauri::AppHandle, paused: bool) -> Result<(), String> {
+    let running = app.state::<Mutex<AppState>>().lock().unwrap().mqtt_running;
+    if !running {
+        return Err("service is not running".to_string());
+    }
+    let action = if paused { "pause" } else { "resume" };
+    node_config_command(&app, &["src/index.js", "inbox", action]).await?;
+    Ok(())
 }
 
 /// Часть меню, занятая списком отслеживаемых окон.
@@ -756,8 +813,12 @@ fn update_tray_label(app: &tauri::AppHandle, kind: ChildKind, running: bool) {
                 if running { mqtt_link::Link::Connecting } else { mqtt_link::Link::Stopped }
                     .menu_label(),
             );
+            let _ = items.inbox_menu.set_enabled(running);
             if !running {
                 apply_mqtt_link(app, &mqtt_link::Link::Stopped);
+                // Пауза жила в памяти службы и вместе с ней пропала: галочка
+                // не должна пережить упавший или остановленный процесс.
+                apply_inbox_pause(app, &inbox_pause::InboxPause::default());
             }
         }
     }
@@ -1811,9 +1872,11 @@ fn start_mqtt_locked(
             let app_handle = app.clone();
             let link_app = app.clone();
             let on_line = move |line: &str| {
-                let Some(link) = mqtt_link::parse_line(line) else {
+                let link = mqtt_link::parse_line(line);
+                let pause = if link.is_none() { inbox_pause::parse_line(line) } else { None };
+                if link.is_none() && pause.is_none() {
                     return false;
-                };
+                }
                 // Строка от сменённого процесса: её состояние уже не про
                 // текущую службу.
                 let current = link_app
@@ -1821,7 +1884,12 @@ fn start_mqtt_locked(
                     .map(|s| s.lock().map(|s| s.mqtt_generation == generation).unwrap_or(false))
                     .unwrap_or(false);
                 if current {
-                    apply_mqtt_link(&link_app, &link);
+                    if let Some(link) = link {
+                        apply_mqtt_link(&link_app, &link);
+                    }
+                    if let Some(pause) = pause {
+                        apply_inbox_pause(&link_app, &pause);
+                    }
                 }
                 true
             };
@@ -2003,7 +2071,7 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Mutex::new(AppState::new()))
-        .invoke_handler(tauri::generate_handler![get_settings, save_settings, get_dashboard_data, get_app_version, read_log, save_store_match_list, get_tile_zones, save_tile_zones, get_head_zones, save_head_zones, get_claude_config, save_claude_config, read_icon_preview])
+        .invoke_handler(tauri::generate_handler![get_settings, save_settings, get_dashboard_data, get_app_version, read_log, save_store_match_list, get_tile_zones, save_tile_zones, get_head_zones, save_head_zones, get_claude_config, save_claude_config, read_icon_preview, get_inbox_pause, set_inbox_pause])
         .setup(|app| {
             let project_path = get_project_path(app.handle());
             logging::init(&project_path);
@@ -2096,6 +2164,42 @@ pub fn run() {
                 false,
                 None::<&str>,
             )?;
+            // Подменю паузы входящих: неактивно, пока служба не поднялась —
+            // пауза живёт в её памяти. Подпись и галочку ведёт apply_inbox_pause.
+            let inbox_paused_i = CheckMenuItem::with_id(
+                app,
+                "inbox_paused",
+                "Paused",
+                true,
+                false,
+                None::<&str>,
+            )?;
+            let inbox_sep = PredefinedMenuItem::separator(app)?;
+            let inbox_10_i =
+                MenuItem::with_id(app, "inbox_pause_10", "10 min", true, None::<&str>)?;
+            let inbox_30_i =
+                MenuItem::with_id(app, "inbox_pause_30", "30 min", true, None::<&str>)?;
+            let inbox_60_i =
+                MenuItem::with_id(app, "inbox_pause_60", "60 min", true, None::<&str>)?;
+            let inbox_120_i =
+                MenuItem::with_id(app, "inbox_pause_120", "120 min", true, None::<&str>)?;
+            let inbox_240_i =
+                MenuItem::with_id(app, "inbox_pause_240", "240 min", true, None::<&str>)?;
+            let inbox_menu_i = Submenu::with_id_and_items(
+                app,
+                "inbox_menu",
+                inbox_pause::InboxPause::default().submenu_label(),
+                false,
+                &[
+                    &inbox_paused_i,
+                    &inbox_sep,
+                    &inbox_10_i,
+                    &inbox_30_i,
+                    &inbox_60_i,
+                    &inbox_120_i,
+                    &inbox_240_i,
+                ],
+            )?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let restart_store_i =
                 MenuItem::with_id(app, "restart_store", "Restart (Store)", true, None::<&str>)?;
@@ -2144,6 +2248,7 @@ pub fn run() {
                 &mqtt_status_i,
                 &mqtt_link_i,
                 &mqtt_toggle_i,
+                &inbox_menu_i,
                 &sep2,
                 &restart_store_i,
                 &restart_i,
@@ -2179,6 +2284,8 @@ pub fn run() {
                 mqtt_status: mqtt_status_i.clone(),
                 mqtt_toggle: mqtt_toggle_i.clone(),
                 mqtt_link: mqtt_link_i.clone(),
+                inbox_menu: inbox_menu_i.clone(),
+                inbox_paused: inbox_paused_i.clone(),
             });
             let download_update_i_check = download_update_i.clone();
 
@@ -2263,6 +2370,29 @@ pub fn run() {
                     "mqtt_toggle" => {
                         let state = app.state::<Mutex<AppState>>();
                         toggle_mqtt(app, &state);
+                    }
+                    "inbox_paused" => {
+                        // CheckMenuItem переключается сам на клике; истину
+                        // ставит строка службы, поэтому галочку тут же
+                        // возвращаем по зеркалу.
+                        let paused = app.state::<Mutex<AppState>>().lock().unwrap().inbox_pause.paused;
+                        if paused {
+                            run_node_command(app, &["src/index.js", "inbox", "resume"], "Resume inbox");
+                        } else {
+                            run_node_command(app, &["src/index.js", "inbox", "pause"], "Pause inbox");
+                        }
+                        if let Some(items) = app.try_state::<TrayMenuItems>() {
+                            let _ = items.inbox_paused.set_checked(paused);
+                        }
+                    }
+                    id @ ("inbox_pause_10" | "inbox_pause_30" | "inbox_pause_60"
+                    | "inbox_pause_120" | "inbox_pause_240") => {
+                        let minutes = id.trim_start_matches("inbox_pause_");
+                        run_node_command(
+                            app,
+                            &["src/index.js", "inbox", "pause", minutes],
+                            "Pause inbox",
+                        );
                     }
                     "restart_store" => {
                         let project_path = get_project_path(app);
