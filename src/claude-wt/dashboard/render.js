@@ -4,8 +4,9 @@
  * вид — демо, одобренное Стасом (4a, 02.12).
  *
  * Страницу смотрят издалека и редко: цвет говорит всё, текст вторичен. JS на
- * странице нет, браузер перечитывает её сам (`meta refresh`), так что упавший
- * менеджер виден ошибкой браузера, а не застывшей картинкой.
+ * странице только для Wake Lock (`WAKE_LOCK_JS`). Перечитывает её браузер сам
+ * (`meta refresh` раз в 10 с, решение Стаса 02.12), так что упавший менеджер
+ * виден ошибкой браузера, а не застывшей картинкой.
  *
  * Статус, цвета, пороги кольца и метки — с доски StreamDock (dock/render.js,
  * dock/slots.js): дашборд и кнопки обязаны говорить одним цветом.
@@ -19,7 +20,7 @@ import {
   contextLevel, shortTitle, esc, FONT,
 } from '../dock/render.js';
 
-const REFRESH_SEC = 3;
+const REFRESH_SEC = 10;
 
 // Кольцо по глубине: корень, ребёнок, внук и глубже.
 const RING_SIZES = [76, 52, 42];
@@ -51,13 +52,16 @@ const round2 = (n) => Math.round(n * 100) / 100;
 /**
  * Статус как на доске: тихий ход сессию непрочитанной не делает
  * (`quietHidesButton`), просмотренный вопрос серый (`slotStatus`, решение 1b).
+ * Дочерняя сессия непрочитанной не бывает вовсе (решение Стаса 02.12): детей
+ * читает их head, не Стас. Вопрос ребёнка виден меткой `?` в кольце.
  */
-function statusOf(session) {
-  return slotStatus(quietHidesButton(session) ? { ...session, agentSeen: true } : session);
+function statusOf(session, isChild) {
+  const seen = isChild || quietHidesButton(session);
+  return slotStatus(seen ? { ...session, agentSeen: true } : session);
 }
 
-function fillOf(session) {
-  const status = statusOf(session);
+function fillOf(session, isChild) {
+  const status = statusOf(session, isChild);
   if (childrenActiveFor(session, status)) return { status: 'children', fill: BG_CHILDREN };
   return { status, fill: BG[status] ?? BG.idle };
 }
@@ -110,7 +114,7 @@ function sameProject(child, parent) {
 function block({ session, children }, depth, parentProject) {
   // Проект — владелец worktree, как у иконок окон (`iconFor`), иначе cwd.
   const project = basenameOfCwd(session.projectCwd || session.cwd);
-  const { status, fill } = fillOf(session);
+  const { status, fill } = fillOf(session, depth > 0);
   const proj = project && !sameProject(project, parentProject) ? `<div class="proj">${esc(project)}</div>` : '';
   const title = `<div class="title">${esc(shortTitle(session.title))}</div>`;
   const size = RING_SIZES[Math.min(depth, RING_SIZES.length - 1)];
@@ -121,6 +125,18 @@ function block({ session, children }, depth, parentProject) {
     + `<div class="head"><div class="txt">${proj}${title}</div>${ring(session.agentContextPct, size, markOf(session))}</div>`
     + `${kids}</div>`;
 }
+
+// Единственный JS на странице (решение Стаса 02.12): не дать экрану смотрящей
+// машины уснуть. Wake Lock есть только в безопасном контексте, а дашборд — на
+// http://, поэтому на смотрящем Chrome нужен флаг
+// chrome://flags/#unsafely-treat-insecure-origin-as-secure с адресом страницы.
+// Без него в подвале остаётся «экран погаснет» — видно, что флаг не встал.
+// Обновление от скрипта не зависит, его делает meta refresh; блокировка
+// снимается при каждой перезагрузке и берётся заново.
+const WAKE_LOCK_JS = "(function(){var w=document.getElementById('wl');"
+  + "function lock(){if(!navigator.wakeLock)return;"
+  + "navigator.wakeLock.request('screen').then(function(){w.textContent=' · экран держится';},function(){});}"
+  + "lock();document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')lock();});})();";
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const clock = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
@@ -146,7 +162,8 @@ function dashboardHtml(roots, { now = new Date(), host = '', error = '' } = {}) 
     '</head>',
     '<body>',
     body,
-    `<div class="foot">${esc(host)} · обновлено ${clock(now)}</div>`,
+    `<div class="foot">${esc(host)} · обновлено ${clock(now)}<span id="wl"> · экран погаснет</span></div>`,
+    `<script>${WAKE_LOCK_JS}</script>`,
     '</body>',
     '</html>',
   ].join('\n');

@@ -32,6 +32,20 @@ describe('dashboardHtml', () => {
     expect(blockOf(html, 'smi-parser')).toContain(`background:${BG.idle}`);
   });
 
+  it('ребёнок непрочитанным не бывает: вопрос и ревью серые, метка ? остаётся', () => {
+    const html = page([node(sess({ id: 'h', title: 'head-x', agentState: 'review' }), [
+      node(sess({ id: 'c', title: 'kid-review', agentState: 'review' }), [
+        node(sess({ id: 'g', title: 'grand-q', agentState: 'question', agentAsks: true })),
+      ]),
+      node(sess({ id: 'd', title: 'kid-active', agentState: 'active' })),
+    ])]);
+    expect(blockOf(html, 'head-x')).toContain(`background:${BG.review}`);
+    expect(blockOf(html, 'kid-review')).toContain(`background:${BG.idle}`);
+    expect(blockOf(html, 'grand-q')).toContain(`background:${BG.idle}`);
+    expect(html.slice(html.indexOf('>grand-q</div>'))).toContain(MARK_ASKS.color);
+    expect(blockOf(html, 'kid-active')).toContain(`background:${BG.active}`);
+  });
+
   it('idle-родитель с работающими потомками — BG_CHILDREN', () => {
     const html = page([node(sess({ agentChildrenActive: true }))]);
     expect(blockOf(html, 'smi-parser')).toContain(`background:${BG_CHILDREN}`);
@@ -154,11 +168,19 @@ describe('dashboardHtml', () => {
     expect(html).not.toContain('<off>');
   });
 
-  it('meta refresh 3 с, без JS, подвал с хостом и временем', () => {
+  it('meta refresh 10 с, подвал с хостом и временем', () => {
     const html = page([node(sess())], { host: 'n<b' });
-    expect(html).toContain('<meta http-equiv="refresh" content="3">');
-    expect(html).not.toContain('<script');
+    expect(html).toContain('<meta http-equiv="refresh" content="10">');
     expect(html).toContain('n&lt;b · обновлено 14:32:05');
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
+  });
+
+  it('единственный JS — держит экран (Wake Lock), без него в подвале «экран погаснет»', () => {
+    const html = page([node(sess())]);
+    expect(html.match(/<script/g)).toHaveLength(1);
+    expect(html).toContain("navigator.wakeLock.request('screen')");
+    expect(html).toContain('экран погаснет');
+    // Обновление не зависит от скрипта: его делает meta refresh.
+    expect(html.indexOf('http-equiv="refresh"')).toBeLessThan(html.indexOf('<script'));
   });
 });

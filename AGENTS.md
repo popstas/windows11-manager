@@ -165,7 +165,9 @@ openHASP — на shome (`R:`). Состояние течёт в одну сто
 
 **Дашборд агентов — там же.** `GET /claude-wt/dashboard` отдаёт готовый HTML
 (`src/claude-wt/dashboard/`): живые сессии деревом по `headId`, блоки цвета статуса
-доски, кольцо контекста с `?`/`>`; JS нет, `meta refresh` 3 с. Подключается всегда,
+доски (дети непрочитанными не бывают: их вопрос виден только меткой `?`), кольцо
+контекста с `?`/`>`; `meta refresh` 10 с; JS только для Wake Lock (на смотрящем
+Chrome нужен флаг `#unsafely-treat-insecure-origin-as-secure`). Подключается всегда,
 от блока `streamdock` не зависит; цвета, метки и правило `childrenActiveFor` — с доски.
 
 **Доска StreamDock висит на том же слушателе.** `GET /claude-wt/slot/<n>.svg`
