@@ -2176,15 +2176,15 @@ pub fn run() {
             )?;
             let inbox_sep = PredefinedMenuItem::separator(app)?;
             let inbox_10_i =
-                MenuItem::with_id(app, "inbox_pause_10", "Pause for 10 minutes", true, None::<&str>)?;
+                MenuItem::with_id(app, "inbox_pause_10", "10 min", true, None::<&str>)?;
             let inbox_30_i =
-                MenuItem::with_id(app, "inbox_pause_30", "Pause for 30 minutes", true, None::<&str>)?;
+                MenuItem::with_id(app, "inbox_pause_30", "30 min", true, None::<&str>)?;
             let inbox_60_i =
-                MenuItem::with_id(app, "inbox_pause_60", "Pause for 1 hour", true, None::<&str>)?;
+                MenuItem::with_id(app, "inbox_pause_60", "60 min", true, None::<&str>)?;
             let inbox_120_i =
-                MenuItem::with_id(app, "inbox_pause_120", "Pause for 2 hours", true, None::<&str>)?;
+                MenuItem::with_id(app, "inbox_pause_120", "120 min", true, None::<&str>)?;
             let inbox_240_i =
-                MenuItem::with_id(app, "inbox_pause_240", "Pause for 4 hours", true, None::<&str>)?;
+                MenuItem::with_id(app, "inbox_pause_240", "240 min", true, None::<&str>)?;
             let inbox_menu_i = Submenu::with_id_and_items(
                 app,
                 "inbox_menu",
