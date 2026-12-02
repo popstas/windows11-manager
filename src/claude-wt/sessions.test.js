@@ -451,7 +451,7 @@ describe('loadSessionSourcesFor', () => {
     const p = freshPath();
     const local = localDumpPath(dir);
     const dump = (id, title) => ({ sessions: [
-      { id, title, live: true, shell: true, headId: `h-${id}` },
+      { id, title, live: true, shell: true, headId: `h-${id}`, cwd: `/p/${id}.wt`, projectCwd: `/p/${id}` },
       { id: `${id}-bg`, kind: 'background', parent: id, title },
     ] });
     writeDump(p, dump('r1', 'remote'), T0);
@@ -467,7 +467,9 @@ describe('loadSessionSourcesFor', () => {
       agents: loadBackgroundAgentsFor(cfg, 1, dir),
       shells: loadShellSessionsFor(cfg, 1, dir),
       heads: { r1: 'h-r1', l1: 'h-l1' },
+      owners: loadProjectOwnersFor(cfg, 1, dir),
     });
+    expect(got.owners).toEqual({ r1: '/p/r1', l1: '/p/l1' });
     expect([...got.shells].sort()).toEqual(['l1', 'r1']);
   });
 

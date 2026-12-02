@@ -96,7 +96,8 @@ function markOf(session) {
 }
 
 /**
- * Тот же проект, что у родителя: basename совпадает или это его worktree
+ * Тот же проект, что у родителя. Основной путь — `projectCwd` (см. `block`);
+ * это запасной для сессий без него: basename совпадает или это его worktree
  * (`windows11-manager.agents-dashboard` под `windows11-manager`) — так живёт
  * большинство исполнителей. Нужна именно точка: `windows11-manager-old` — уже
  * другой проект. Пустой проект родителя не совпадает ни с чем.
@@ -107,7 +108,8 @@ function sameProject(child, parent) {
 }
 
 function block({ session, children }, depth, parentProject) {
-  const project = basenameOfCwd(session.cwd);
+  // Проект — владелец worktree, как у иконок окон (`iconFor`), иначе cwd.
+  const project = basenameOfCwd(session.projectCwd || session.cwd);
   const { status, fill } = fillOf(session);
   const proj = project && !sameProject(project, parentProject) ? `<div class="proj">${esc(project)}</div>` : '';
   const title = `<div class="title">${esc(shortTitle(session.title))}</div>`;

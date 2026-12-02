@@ -105,6 +105,17 @@ describe('dashboardHtml', () => {
     expect(blockOf(html, 'kid-old')).toContain('<div class="proj">windows11-manager-old</div>');
   });
 
+  it('проект — по projectCwd, а не по cwd worktree', () => {
+    const html = page([node(sess({
+      id: 'h', title: 'root-wt', cwd: '/p/windows11-manager.agents-dashboard', projectCwd: '/p/windows11-manager',
+    }), [
+      node(sess({ id: 'k', title: 'kid-owned', cwd: '/p/other-wt-name', projectCwd: '/p/windows11-manager' })),
+    ])]);
+    expect(blockOf(html, 'root-wt')).toContain('<div class="proj">windows11-manager</div>');
+    expect(html).not.toContain('agents-dashboard</div>');
+    expect(blockOf(html, 'kid-owned')).not.toContain('class="proj"');
+  });
+
   it('пустой проект родителя не совпадает ни с чем', () => {
     const html = page([node(sess({ id: 'h', title: 'nocwd', cwd: '' }), [
       node(sess({ id: 'k', title: 'kid-dot', cwd: '/p/.hidden' })),

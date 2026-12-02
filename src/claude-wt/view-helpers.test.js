@@ -265,6 +265,15 @@ describe('работа потомков в списке сессий', () => {
     expect(rowsWith({ heads: null }).map((r) => r.agentChildrenActive)).toEqual([false, false, false]);
   });
 
+  it('projectCwd берётся из owners, без записи — null', () => {
+    const rows = buildSessionList({
+      slots: { a: { titles: ['a'], cwd: '/p/x.wt' }, b: { titles: ['b'], cwd: '/p/y' } },
+      openMap: new Map(), mons: [], owners: { a: '/p/x' },
+    });
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.projectCwd]))).toEqual({ a: '/p/x', b: null });
+    expect(buildSessionList({ slots: { a: { titles: ['a'] } }, openMap: new Map(), mons: [] })[0].projectCwd).toBe(null);
+  });
+
   it('headId берётся из heads, без записи — null', () => {
     const byId = Object.fromEntries(rowsWith().map((r) => [r.id, r.headId]));
     expect(byId).toEqual({ head: null, coord: 'head', exec: 'coord' });

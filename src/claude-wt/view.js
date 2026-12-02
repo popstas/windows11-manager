@@ -68,7 +68,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   // замершей на том, что сказала перед уходом в фон.
   //
   // Всё из дампов — одним проходом: каждый проход — сетевой stat.
-  const { index, agents, shells, heads } = loadSessionSourcesFor(cfg);
+  const { index, agents, shells, heads, owners } = loadSessionSourcesFor(cfg);
   const openMap = openSessionMap(index, state);
   mark('sessions:openMap');
   // Прогресс и мета читаются только здесь — то есть пока открыт пикер. Каталог
@@ -87,7 +87,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   const meta = brief ? {} : loadMeta(cfg.progressDir, metaIds, Date.now(), { oneOff });
   mark('sessions:meta');
   const list = buildSessionList({
-    slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells, heads,
+    slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells, heads, owners,
   });
   mark('sessions:build');
   return { ok: true, sessions: list };

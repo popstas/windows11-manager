@@ -294,13 +294,14 @@ function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir
 
 /**
  * Всё, что нужно списку сессий (`claudeWtSessions`): индекс заголовков, фоновые
- * агенты, сессии с фоновой командой и дерево head-сессий. Тоже за один проход.
+ * агенты, сессии с фоновой командой, дерево head-сессий и проекты-владельцы
+ * worktree. Тоже за один проход.
  */
 function loadSessionSourcesFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   const all = loadAll(cfg, nowMs, false, home);
   return {
     index: mergeField(all, 'index'), agents: mergeField(all, 'agents'), shells: mergeShells(all),
-    heads: mergeField(all, 'heads'),
+    heads: mergeField(all, 'heads'), owners: mergeField(all, 'owners'),
   };
 }
 
