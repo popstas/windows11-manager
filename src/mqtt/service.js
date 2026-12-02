@@ -96,9 +96,12 @@ function startService({
   // Блока `streamdock` в конфиге нет — доски нет, и роутов у сервера тоже.
   // Погашенных сессий на ней нет; кто погашен, знает служба кнопок панели
   // задач — она заводится ниже, отсюда замыкание.
+  // Кто ребёнок — один экземпляр на доску и кнопки панели задач (те гасят
+  // детей в тихих режимах звонка): одно правило и одно чтение каталога.
+  const childIds = createChildIds({ winMan, log });
   const dock = createDock({
     winMan, config: withBase, log,
-    childIds: createChildIds({ winMan, log }),
+    childIds,
     dimmedIds: () => taskbarHide.dimmedSessions(),
   });
   // Кнопки ответов на вопросы агента — на той же доске и под тем же блоком
@@ -110,7 +113,7 @@ function startService({
   // до роутера: команда `claude-session-seen` гасит подсветку через него.
   // Тот же тик пишет и список тихих окон для звонка WezTerm
   // (%USERPROFILE%\.wezterm-bell-quiet): состояние агентов окон у него уже есть.
-  const taskbar = startTaskbarState({ winMan, log, bellQuiet: createBellQuietWriter({ log }) });
+  const taskbar = startTaskbarState({ winMan, log, bellQuiet: createBellQuietWriter({ log }), childIds });
 
   // Явные иконки и значки окон сессий (claude-wt window icon|badge): одно
   // хранилище на маршруты и службу иконок. Маршрут пишет его сам, а службу

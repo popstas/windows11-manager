@@ -18,6 +18,12 @@
  * Свой таймер на BLINK_MS заводится, только пока мигает хотя бы одно окно.
  * Фокус окна и «Mark seen» снимают мигание до следующей метки кеша.
  *
+ * В режимах звонка `no children` и `off` (флаги в профиле) кнопка дочерней
+ * сессии не мигает концом хода (`childHidesButton`, спека
+ * docs/superpowers/specs/2026-12-02-taskbar-children-quiet-design.md). Кто
+ * ребёнок — общий с доской `createChildIds` (`childIds`), спрашивается только в
+ * подавленном режиме. Флаги — два локальных `existsSync` на тик.
+ *
  * Про бюджет опроса (AGENTS.md, «claude-wt polling budget»). Таймер раз в
  * TASKBAR_INTERVAL_MS зовёт только getVisibleWindowIds() (~1-3 мс). Путь к exe
  * читается один раз на hwnd (getWindowById), getWindows() не зовётся вовсе,
@@ -31,9 +37,12 @@
  */
 import {
   TBPF, taskbarLook, isWeztermPath, planTaskbar, resetOps, markHolds, pruneMarks,
-  isQuietAgent, quietHidesButton, BLINK_MS, cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, newTurnSince,
+  isQuietAgent, quietHidesButton, childHidesButton, BLINK_MS, cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, newTurnSince,
 } from '../claude-wt/taskbar-helpers.js';
-import { bellQuietKeys } from '../claude-wt/bell-children-helpers.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { bellQuietKeys, bellMutesChildren } from '../claude-wt/bell-children-helpers.js';
 import { NO_BELL_QUIET } from './bell-quiet.js';
 
 // Вопрос агента должен загореться быстро: wt рисует его сразу, а HA-экспорт
@@ -44,6 +53,8 @@ function startTaskbarState({
   winMan, log, intervalMs = TASKBAR_INTERVAL_MS,
   setIntervalFn = setInterval, clearIntervalFn = clearInterval,
   blinkMs = BLINK_MS, nowSec = () => Math.floor(Date.now() / 1000), bellQuiet = NO_BELL_QUIET,
+  childIds = () => new Set(),
+  childrenMuted = () => bellMutesChildren(name => fs.existsSync(path.join(os.homedir(), name))),
 }) {
   const off = {
     tick() {}, dismiss() {}, markUnread() {}, cacheWarn() {}, resync() {}, isBlinking: () => false, stop() {},
@@ -68,6 +79,8 @@ function startTaskbarState({
   // sessionId → {kind: 'seen'|'unread', at} — отметка человека из пикера.
   let marks = new Map();
   let lastError = '';
+  // Режим звонка с прошлого тика — для строки в лог на смене.
+  let mutedBefore = false;
   // Мигание перед остыванием кеша: набор от пикера, снятые фокусом или
   // «Mark seen» пары (id, cacheAt), окна сессий с последнего тика и те, что
   // мигают сейчас (hwnd → sessionId).
@@ -206,11 +219,17 @@ function startTaskbarState({
         bellQuiet.update([]);
         return;
       }
+      const muted = childrenMuted() === true;
+      if (muted !== mutedBefore) log(`taskbar: дети ${muted ? 'не мигают' : 'мигают'} (режим звонка)`);
+      mutedBefore = muted;
+      // Список детей нужен только в подавленном режиме.
+      const children = muted ? childIds() : new Set();
       const agents = windows.length ? winMan.claudeWtWindowAgents(windows) : [];
       marks = pruneMarks(marks, agents);
       const markOf = a => (markHolds(marks.get(a.sessionId), a.agentUpdated) ? marks.get(a.sessionId).kind : null);
+      const quiet = a => quietHidesButton(a) || childHidesButton(a, children, muted);
       const wanted = new Map(agents.map(a => [
-        a.id, taskbarLook(a.agentState, Boolean(a.agentSeen), markOf(a), a.shell === true, quietHidesButton(a)),
+        a.id, taskbarLook(a.agentState, Boolean(a.agentSeen), markOf(a), a.shell === true, quiet(a)),
       ]));
       bellQuiet.update(bellQuietKeys({ windows, quiet: new Set(agents.filter(isQuietAgent).map(a => a.id)) }));
       listed = true;
