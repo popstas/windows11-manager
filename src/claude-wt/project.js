@@ -10,7 +10,10 @@ import { loadSessionIndexFor, loadProjectOwnersFor } from './sessions.js';
 import { isLocalCwd } from './restore-helpers.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
-import { pickOpenProjectSession, planLaunchNew, planWtLaunch, profileForTerminal, promptLaunch, sessionNameFor } from './project-helpers.js';
+import {
+  pickOpenProjectSession, planLaunchNew, planWtLaunch, profileForTerminal, promptLaunch, sessionNameFor,
+  codexLaunch, codexCwdProblem,
+} from './project-helpers.js';
 import { chooseTerminal } from './terminal-helpers.js';
 import { waitForNewWindow } from './restore.js';
 import { cursorRule, placeByCursor } from './cursor-place.js';
@@ -348,6 +351,61 @@ async function resumeClaudeSession({ id, cwd = '', terminal, cursor = null } = {
 }
 
 /**
+ * Новый codex в каталоге — «Открыть в codex» пикера (просьба
+ * `claude-codex-new`, план «Codex в связке claude-wt», Task 6).
+ *
+ * Окно открывается шаблоном `codexLaunch` (`ccfzf --codex-new '{cwd}'
+ * --kiosk` на ssh-стороне): имя `<dir>-codex` и сам запуск
+ * `claude-wt agent codex` решает ccfzf, заголовок окна — имя в шине, по нему
+ * демон и привяжет окно. Дальше — как у `resumeClaudeSession`: профиль по
+ * каталогу, новое окно ловится как «терминал, чьего hwnd не было до запуска»,
+ * геометрии нет.
+ *
+ * Обёртки переподключения нет: шаблон не передаёт `{id}`, а id нового codex
+ * менеджер не знает (`planWtLaunch`, `passesId`).
+ */
+async function openCodexInDir({ cwd, terminal, cursor = null } = {}, deps = {}) {
+  const {
+    cfg = getClaudeWtConfig(),
+    spawnProcess = spawn,
+    listWindows = terminalWindows,
+    focusNew = focusNewTerminalWindow,
+  } = deps;
+  const problem = codexCwdProblem(cwd);
+  if (problem) return { ok: false, reason: problem };
+  const dir = cwd.trim();
+  const launch = codexLaunch(cfg);
+  if (!launch) {
+    return { ok: false, reason: 'claudeWt.launch has no `ccfzf --session {id}` to derive codex-new from; set claudeWt.launchCodex' };
+  }
+  const mark = deps.mark ?? startTiming(`codex-new ${dir}`);
+  const block = Array.isArray(cfg.launchCodex?.args) && cfg.launchCodex.args.length ? 'launchCodex' : 'launch';
+  const { chosen, message } = chooseTerminal(terminal, cfg, block);
+  if (message) console.error(message);
+  const { command, args } = planWtLaunch({
+    launch,
+    vars: { cwd: dir },
+    profile: profileForTerminal(dir, chosen.name, cfg),
+    terminal: chosen.entry,
+  });
+  if (!command) {
+    return { ok: false, reason: 'claudeWt: no terminal named by the request or the config' };
+  }
+  const known = new Set(listWindows().map(w => w.id));
+  mark('windows-list');
+  try {
+    spawnProcess(command, args, { detached: true, stdio: 'ignore' }).unref();
+  } catch (e) {
+    return { ok: false, action: 'spawn', reason: e.message };
+  }
+  mark('spawn');
+  focusNew(known, { ...deps, mark, cursor }).catch((e) => {
+    console.error(`[claude-wt] failed to focus codex in ${dir}: ${e.message}`);
+  });
+  return { ok: true, action: 'codex-new' };
+}
+
+/**
  * Focus the last open Claude session for a project cwd, or spawn a fresh
  * `claude -n <name>` there when none is on screen — `<name>` defaults to
  * `basename(cwd)`, but at `reuseOpen: false` it comes straight from the
@@ -494,4 +552,4 @@ async function openClaudeProject({ cwd, name, profile, reuseOpen = true, termina
 // `placeSpawnedWindow` — в экспорте ради сторожа, по той же причине, что и
 // постановка по курсору: назначенный слотом рабочий стол виден только глазами
 // и только на машине, где столов больше одного.
-export { openClaudeProject, resumeClaudeSession, focusSpawnedWindow, focusNewTerminalWindow, focusTerminalWindow, placeSpawnedWindow };
+export { openClaudeProject, resumeClaudeSession, openCodexInDir, focusSpawnedWindow, focusNewTerminalWindow, focusTerminalWindow, placeSpawnedWindow };

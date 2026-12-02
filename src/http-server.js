@@ -29,6 +29,7 @@ const ROUTES = {
   '/claude-wt/focus': 'claude-focus',
   '/claude-wt/session-open': 'claude-session-open',
   '/claude-wt/session-new': 'claude-session-new',
+  '/claude-wt/codex-new': 'claude-codex-new',
   '/claude-wt/session-unread': 'claude-session-unread',
   '/claude-wt/session-seen': 'claude-session-seen',
   '/claude-wt/cache-warn': 'claude-cache-warn',

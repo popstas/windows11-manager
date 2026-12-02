@@ -296,6 +296,55 @@ function promptLaunch(cfg) {
   return { ...base, args: derived };
 }
 
+// Удалённая команда возобновления в `claudeWt.launch`: `ccfzf --session {id}`.
+// Её же меняет `codexLaunch` на открытие нового codex в каталоге.
+const SESSION_RESUME = /\bccfzf\s+--session\s+\{id\}/;
+
+/**
+ * Шаблон окна нового codex в каталоге («Открыть в codex» пикера, просьба
+ * `claude-codex-new`).
+ *
+ * Свой `claudeWt.launchCodex` главнее. Нет его — шаблон выводится из уже
+ * настроенного `launch` (`ccfzf --session {id} --kiosk`): `--session {id}`
+ * меняется на `--codex-new '{cwd}'`, остальное (ssh, хост, `--kiosk`)
+ * остаётся. Так живой конфиг править не нужно, как у `promptLaunch`. В
+ * `launch` нет `ccfzf --session {id}` — `null`: догадываться, куда вставить
+ * каталог, нельзя.
+ *
+ * `{cwd}` в одинарных кавычках: `planWtLaunch` экранирует его под них.
+ *
+ * @returns {{ args: string[], command?: string } | null}
+ */
+function codexLaunch(cfg) {
+  const own = cfg?.launchCodex;
+  if (Array.isArray(own?.args) && own.args.length) return own;
+  const base = cfg?.launch;
+  const args = Array.isArray(base?.args) ? base.args : [];
+  const at = args.findIndex(a => SESSION_RESUME.test(String(a)));
+  if (at === -1) return null;
+  return { ...base, args: args.map((a, i) => (i === at ? String(a).replace(SESSION_RESUME, "ccfzf --codex-new '{cwd}'") : a)) };
+}
+
+/**
+ * Что не так с каталогом для нового codex, или пустая строка.
+ *
+ * Каталог приходит в теле просьбы с чужой машины (слушатель без авторизации)
+ * и уезжает в командную строку WT → ssh → шелл. Экранирование одинарных
+ * кавычек делает `planWtLaunch`; здесь отсекается то, что оно не спасает:
+ * `;` — разделитель панелей у wt.exe, управляющие символы (перевод строки)
+ * рвут командную строку. Путь — абсолютный путь стороны ssh (pc-virt):
+ * у местных каталогов Windows codex-шины нет.
+ */
+function codexCwdProblem(cwd) {
+  if (typeof cwd !== 'string' || !cwd.trim()) return 'нужен cwd';
+  const dir = cwd.trim();
+  if (!dir.startsWith('/')) return `cwd должен быть абсолютным путём на ssh-стороне: ${dir}`;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f;]/.test(dir)) return 'cwd содержит ; или управляющие символы';
+  if (dir.length > 1024) return 'cwd длиннее 1024 знаков';
+  return '';
+}
+
 /**
  * Точка курсора из тела просьбы — или `null`.
  *
@@ -345,6 +394,8 @@ export {
   PROMPT_MAX_BYTES,
   promptFromRequest,
   promptLaunch,
+  codexLaunch,
+  codexCwdProblem,
   basenameOfCwd,
   parseCursorPoint,
   centerOnMonitor,

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { focusSpawnedWindow, focusNewTerminalWindow, openClaudeProject, resumeClaudeSession } from './project.js';
+import { focusSpawnedWindow, focusNewTerminalWindow, openClaudeProject, resumeClaudeSession, openCodexInDir } from './project.js';
 import { cursorRule } from './cursor-place.js';
 
 /**
@@ -484,5 +484,59 @@ describe('openClaudeProject: первый промпт', () => {
     expect(res.ok).toBe(false);
     expect(res.reason).toMatch(/launchPrompt/);
     expect(spawned).toEqual([]);
+  });
+});
+
+describe('openCodexInDir', () => {
+  it('открывает окно launch-шаблоном с ccfzf --codex-new <cwd> --kiosk и профилем каталога', async () => {
+    const h = resumeHarness();
+    const res = await openCodexInDir({ cwd: '/home/popstas/projects/ExpertizeMe' }, h.deps);
+    expect(res).toEqual({ ok: true, action: 'codex-new' });
+    expect(h.spawned).toEqual([{
+      command: 'wt.exe',
+      args: ['-w', '-1', '-p', 'Work', 'ssh', '-t', 'pc-virt', "ccfzf --codex-new '/home/popstas/projects/ExpertizeMe' --kiosk"],
+    }]);
+  });
+
+  it("каталог экранируется под одинарные кавычки, как {cwd} у launchNew", async () => {
+    const h = resumeHarness();
+    await openCodexInDir({ cwd: "/p/it's here" }, h.deps);
+    expect(h.spawned[0].args.at(-1)).toBe("ccfzf --codex-new '/p/it'\\''s here' --kiosk");
+  });
+
+  it('свой launchCodex главнее выведенного из launch', async () => {
+    const h = resumeHarness({ cfg: { launchCodex: { args: ['ssh', 'other', "codex-here '{cwd}'"] } } });
+    await openCodexInDir({ cwd: '/p/x' }, h.deps);
+    expect(h.spawned[0].args.slice(-3)).toEqual(['ssh', 'other', "codex-here '/p/x'"]);
+  });
+
+  it('launch без ccfzf --session {id} и без launchCodex — отказ, окно не открывается', async () => {
+    const h = resumeHarness({ cfg: { launch: { args: ['ssh', 'pc-virt', 'claude --resume {id}'] } } });
+    const res = await openCodexInDir({ cwd: '/p/x' }, h.deps);
+    expect(res.ok).toBe(false);
+    expect(res.reason).toMatch(/launchCodex/);
+    expect(h.spawned).toEqual([]);
+  });
+
+  it.each([
+    ['', /нужен cwd/],
+    ['C:\\projects\\x', /абсолютным/],
+    ['relative/dir', /абсолютным/],
+    ['/p/a;calc', /управляющие/],
+    ['/p/a\nb', /управляющие/],
+  ])('кривой каталог %j — отказ без запуска', async (cwd, reason) => {
+    const h = resumeHarness();
+    const res = await openCodexInDir({ cwd }, h.deps);
+    expect(res.ok).toBe(false);
+    expect(res.reason).toMatch(reason);
+    expect(h.spawned).toEqual([]);
+  });
+
+  it('поднимает окно, которого не было среди терминалов до запуска; обёртки переподключения нет', async () => {
+    const h = resumeHarness({ cfg: { terminals: { wt: { reconnect: true } } } });
+    await openCodexInDir({ cwd: '/p/x' }, h.deps);
+    await vi.waitFor(() => expect(h.focused).toEqual([33]));
+    expect(h.seen).toEqual([[11, 22]]);
+    expect(h.spawned[0].args.join(' ')).not.toMatch(/--retry/);
   });
 });

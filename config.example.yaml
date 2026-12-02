@@ -375,6 +375,15 @@ claudeWt:
   # Set it only when launchNew has no such script.
   # launchPrompt:
   #   args: [...same as launchNew, with {promptB64}...]
+  # New codex in a folder ("Open in codex" in ccfzf-picker): POST
+  # /claude-wt/codex-new or MQTT <base>/claude-codex-new, body {cwd, cursor?,
+  # noAutoplace?}. cwd is an absolute path on the ssh side; `;` and control
+  # characters are refused. Usually left unset: it is derived from launch by
+  # replacing `ccfzf --session {id}` with `ccfzf --codex-new '{cwd}'`, so the
+  # remote side runs `ccfzf --codex-new '<dir>' --kiosk` (name `<dir>-codex`,
+  # rights from the codex config). Set it only when launch has no such command.
+  # launchCodex:
+  #   args: ['ssh', '-A', 'popstas@pc-virt.popstas.pro', '-t', "ccfzf --codex-new '{cwd}' --kiosk"]
   # Session per incoming file (telegramInbox and inboxes below). Same shape as
   # launchNew, but the remote side runs a vault script, which in turn calls
   # `claude -n <name> ...`. {cwd}, {script}, {file}, {name} are positional

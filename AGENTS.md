@@ -181,6 +181,15 @@ turnAt, contextPct}`, `indexVendors` собирает его в `vendors` кэш
 ключа нет. В HA атрибут `vendor` — `claude` или `codex`, у пустого слота пусто.
 На плате перед заголовком codex стоит метка `cx:` (`VENDOR_LABEL` в
 `ha/entities.js`): `> cx:bus-smoke-codex`.
+«Открыть в codex» пикера — своя команда `claude-codex-new` (http
+`/claude-wt/codex-new`, MQTT `<base>/claude-codex-new`), тело `{cwd, cursor?,
+noAutoplace?}`; тело и поведение `claude-session-open` не менялись. Окно
+открывает `openCodexInDir` (`project.js`) шаблоном `codexLaunch`: свой
+`claudeWt.launchCodex`, иначе `launch` с `ccfzf --session {id}` →
+`ccfzf --codex-new '{cwd}'`. `cwd` — абсолютный путь ssh-стороны, без `;` и
+управляющих символов (`codexCwdProblem`). Повтор той же просьбы в 10 с —
+`pending`. Обёртки переподключения у такого окна нет: id нового codex менеджер
+не знает.
 
 **Доска StreamDock висит на том же слушателе.** `GET /claude-wt/slot/<n>.svg`
 отдаёт картинку кнопки 128×128 (`src/claude-wt/dock/`), `POST
