@@ -95,10 +95,21 @@ function markOf(session) {
   return (session.agentAsks === true && MARK_ASKS) || (session.agentShell === true && MARK_SHELL) || null;
 }
 
+/**
+ * Тот же проект, что у родителя: basename совпадает или это его worktree
+ * (`windows11-manager.agents-dashboard` под `windows11-manager`) — так живёт
+ * большинство исполнителей. Нужна именно точка: `windows11-manager-old` — уже
+ * другой проект. Пустой проект родителя не совпадает ни с чем.
+ */
+function sameProject(child, parent) {
+  if (!parent) return false;
+  return child === parent || child.startsWith(`${parent}.`);
+}
+
 function block({ session, children }, depth, parentProject) {
   const project = basenameOfCwd(session.cwd);
   const { status, fill } = fillOf(session);
-  const proj = project && project !== parentProject ? `<div class="proj">${esc(project)}</div>` : '';
+  const proj = project && !sameProject(project, parentProject) ? `<div class="proj">${esc(project)}</div>` : '';
   const title = `<div class="title">${esc(shortTitle(session.title))}</div>`;
   const size = RING_SIZES[Math.min(depth, RING_SIZES.length - 1)];
   const kids = children.length

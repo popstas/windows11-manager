@@ -90,6 +90,28 @@ describe('dashboardHtml', () => {
     expect(blockOf(html, 'head-x')).toContain('<div class="proj">smi-parser</div>');
   });
 
+  it('worktree ребёнка не повторяет проект родителя, -old повторяет', () => {
+    const html = page([node(sess({ id: 'h', title: 'wm-head', cwd: '/p/windows11-manager' }), [
+      node(sess({ id: 'w', title: 'kid-wt', cwd: '/p/windows11-manager.agents-dashboard' }), [
+        node(sess({ id: 'g', title: 'grand-wt', cwd: '/p/windows11-manager.agents-dashboard.x' })),
+        node(sess({ id: 'g2', title: 'grand-base', cwd: '/p/windows11-manager' })),
+      ]),
+      node(sess({ id: 'o', title: 'kid-old', cwd: '/p/windows11-manager-old' })),
+    ])]);
+    expect(blockOf(html, 'kid-wt')).not.toContain('class="proj"');
+    expect(blockOf(html, 'grand-wt')).not.toContain('class="proj"');
+    // Внуку сравнение идёт с проектом родителя как есть (worktree), base не начинается с него.
+    expect(blockOf(html, 'grand-base')).toContain('<div class="proj">windows11-manager</div>');
+    expect(blockOf(html, 'kid-old')).toContain('<div class="proj">windows11-manager-old</div>');
+  });
+
+  it('пустой проект родителя не совпадает ни с чем', () => {
+    const html = page([node(sess({ id: 'h', title: 'nocwd', cwd: '' }), [
+      node(sess({ id: 'k', title: 'kid-dot', cwd: '/p/.hidden' })),
+    ])]);
+    expect(blockOf(html, 'kid-dot')).toContain('<div class="proj">.hidden</div>');
+  });
+
   it('кольца 76/52/42 по глубине', () => {
     const html = page([node(sess({ title: 'l0' }), [node(sess({ title: 'l1' }), [
       node(sess({ title: 'l2' }), [node(sess({ title: 'l3' }))]),
