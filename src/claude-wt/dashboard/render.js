@@ -4,8 +4,9 @@
  * вид — демо, одобренное Стасом (4a, 02.12).
  *
  * Страницу смотрят издалека и редко: цвет говорит всё, текст вторичен. JS на
- * странице нет, браузер перечитывает её сам (`meta refresh` раз в 10 с, решение Стаса 02.12), так что упавший
- * менеджер виден ошибкой браузера, а не застывшей картинкой.
+ * странице только для Wake Lock (`WAKE_LOCK_JS`). Перечитывает её браузер сам
+ * (`meta refresh` раз в 10 с, решение Стаса 02.12), так что упавший менеджер
+ * виден ошибкой браузера, а не застывшей картинкой.
  *
  * Статус, цвета, пороги кольца и метки — с доски StreamDock (dock/render.js,
  * dock/slots.js): дашборд и кнопки обязаны говорить одним цветом.
@@ -125,6 +126,18 @@ function block({ session, children }, depth, parentProject) {
     + `${kids}</div>`;
 }
 
+// Единственный JS на странице (решение Стаса 02.12): не дать экрану смотрящей
+// машины уснуть. Wake Lock есть только в безопасном контексте, а дашборд — на
+// http://, поэтому на смотрящем Chrome нужен флаг
+// chrome://flags/#unsafely-treat-insecure-origin-as-secure с адресом страницы.
+// Без него в подвале остаётся «экран погаснет» — видно, что флаг не встал.
+// Обновление от скрипта не зависит, его делает meta refresh; блокировка
+// снимается при каждой перезагрузке и берётся заново.
+const WAKE_LOCK_JS = "(function(){var w=document.getElementById('wl');"
+  + "function lock(){if(!navigator.wakeLock)return;"
+  + "navigator.wakeLock.request('screen').then(function(){w.textContent=' · экран держится';},function(){});}"
+  + "lock();document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')lock();});})();";
+
 const pad2 = (n) => String(n).padStart(2, '0');
 const clock = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 
@@ -149,7 +162,8 @@ function dashboardHtml(roots, { now = new Date(), host = '', error = '' } = {}) 
     '</head>',
     '<body>',
     body,
-    `<div class="foot">${esc(host)} · обновлено ${clock(now)}</div>`,
+    `<div class="foot">${esc(host)} · обновлено ${clock(now)}<span id="wl"> · экран погаснет</span></div>`,
+    `<script>${WAKE_LOCK_JS}</script>`,
     '</body>',
     '</html>',
   ].join('\n');
