@@ -318,6 +318,14 @@ c2, c3 — в свободные зоны
       <h3 class="group">Telegram inbox</h3>
       <p class="tab-note">Keys of the <code>claudeWt.telegramInbox</code> block. The block itself (<code>dir</code>, <code>cwd</code>, <code>script</code>) is written in the YAML config by hand — without it these fields refuse to save.</p>
 
+      <div class="field checkbox">
+        <label>
+          <input type="checkbox" id="inbox_pause">
+          Pause all inboxes (until the service restarts)
+        </label>
+        <small id="inbox_pause_note"></small>
+      </div>
+
       <div class="field">
         <label for="cfg_tg_inbox_gap_ms">claudeWt.telegramInbox.gapMs (ms)</label>
         <input type="number" id="cfg_tg_inbox_gap_ms" data-cfg="claudeWt.telegramInbox.gapMs" data-cfg-default="1000" data-cfg-type="number" min="0" placeholder="1000">

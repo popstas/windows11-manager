@@ -515,6 +515,57 @@ document.getElementById('tabs').addEventListener('click', (event) => {
 
 loadSettings();
 
+// Пауза входящих живёт в памяти службы, а не в конфиге: галочка применяется
+// сразу по клику, без «Save», и намеренно без data-cfg — ни save_settings, ни
+// collectClaudeConfigPatch её не видят. Истина приходит событием от трея.
+const inboxPauseBox = document.getElementById('inbox_pause');
+const inboxPauseNote = document.getElementById('inbox_pause_note');
+// Растёт с каждым событием: ответ get_inbox_pause, ушедший раньше события,
+// не должен перетереть более свежее состояние.
+let inboxPauseEvents = 0;
+
+function renderInboxPause(view) {
+  inboxPauseBox.checked = view.paused;
+  inboxPauseBox.disabled = !view.running;
+  if (!view.running) inboxPauseNote.textContent = 'service is not running';
+  else if (view.paused && view.label) inboxPauseNote.textContent = `paused until ${view.label}`;
+  else if (view.paused) inboxPauseNote.textContent = 'paused';
+  else inboxPauseNote.textContent = '';
+}
+
+async function loadInboxPause() {
+  const seen = inboxPauseEvents;
+  try {
+    const view = await invoke('get_inbox_pause');
+    if (seen === inboxPauseEvents) renderInboxPause(view);
+  } catch (e) {
+    inboxPauseNote.textContent = String(e);
+  }
+}
+
+window.__TAURI__.event.listen('inbox-pause-changed', (event) => {
+  inboxPauseEvents += 1;
+  renderInboxPause(event.payload);
+});
+
+inboxPauseBox.addEventListener('change', async () => {
+  const paused = inboxPauseBox.checked;
+  // Пока команда идёт, галочку не дёргаем: итог всё равно придёт событием.
+  inboxPauseBox.disabled = true;
+  try {
+    await invoke('set_inbox_pause', { paused });
+  } catch (e) {
+    await loadInboxPause();
+    inboxPauseNote.textContent = String(e);
+    return;
+  }
+  // Успех: истину принесло событие, но галочку разблокирует только свежее
+  // чтение — слепое `disabled = false` включило бы её у остановленной службы.
+  await loadInboxPause();
+});
+
+loadInboxPause();
+
 // Описание и схема режима childPlacement — под селектом, по выбранному значению.
 const childPlacementSelect = document.getElementById('cfg_claude_wt_child_placement');
 childPlacementSelect.addEventListener('change', () => syncPlacementHelp(document, childPlacementSelect.value));
