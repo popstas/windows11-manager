@@ -1,0 +1,42 @@
+import { describe, it, expect } from 'vitest';
+import { INBOX_MARKER, clockLabel, parsePauseMinutes, pauseLine } from './inbox-pause-helpers.js';
+
+describe('parsePauseMinutes', () => {
+  it('нет значения — пауза до resume', () => {
+    for (const empty of [undefined, null, '', '  ', {}, { minutes: null }, '{}']) {
+      expect(parsePauseMinutes(empty)).toEqual({ minutes: null });
+    }
+  });
+
+  it('число, числовая строка и тело http дают минуты', () => {
+    expect(parsePauseMinutes(30)).toEqual({ minutes: 30 });
+    expect(parsePauseMinutes('240')).toEqual({ minutes: 240 });
+    expect(parsePauseMinutes({ minutes: 30 })).toEqual({ minutes: 30 });
+    expect(parsePauseMinutes({ minutes: '15' })).toEqual({ minutes: 15 });
+    expect(parsePauseMinutes('{"minutes":5}')).toEqual({ minutes: 5 });
+  });
+
+  it('всё остальное — ошибка с одним и тем же текстом', () => {
+    for (const bad of [0, -5, 'abc', { minutes: 'x' }, { minutes: 0 }, { minutes: '' }, NaN, Infinity, true, [], '{oops']) {
+      expect(parsePauseMinutes(bad)).toEqual({ error: 'minutes must be a positive number' });
+    }
+  });
+});
+
+describe('pauseLine', () => {
+  it('без паузы и бессрочная — только флаг', () => {
+    expect(pauseLine({ paused: false, until: null })).toBe('@@w11m-inbox {"paused":false}');
+    expect(pauseLine({ paused: true, until: null })).toBe('@@w11m-inbox {"paused":true}');
+  });
+
+  it('с концом — ещё until и метка времени', () => {
+    expect(pauseLine({ paused: true, until: 1000 }, () => '14:30'))
+      .toBe('@@w11m-inbox {"paused":true,"until":1000,"label":"14:30"}');
+  });
+
+  it('метка по умолчанию — локальное HH:MM', () => {
+    const until = new Date(2026, 11, 2, 9, 5).getTime();
+    expect(clockLabel(until)).toBe('09:05');
+    expect(pauseLine({ paused: true, until })).toBe(`${INBOX_MARKER}{"paused":true,"until":${until},"label":"09:05"}`);
+  });
+});

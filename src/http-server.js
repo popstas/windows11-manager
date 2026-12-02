@@ -43,7 +43,16 @@ const ROUTES = {
   '/claude-wt/window-taskbar': 'claude-window-taskbar',
   '/claude-wt/taskbar-show-all': 'claude-taskbar-show-all',
   '/claude-wt/taskbar-release': 'claude-taskbar-release',
+  '/inbox/pause': 'inbox-pause',
+  '/inbox/resume': 'inbox-resume',
+  '/inbox/status': 'inbox-status',
 };
+
+/**
+ * Команды, открытые только этой машине (`isLocalRequest`): пауза входящих
+ * меняет поведение службы, а порт открыт в сеть без авторизации.
+ */
+const LOCAL_ONLY_COMMANDS = new Set(['inbox-pause', 'inbox-resume', 'inbox-status']);
 
 function routeToCommand(url) {
   const clean = String(url ?? '').replace(/\/+$/, '') || '/';
@@ -275,6 +284,13 @@ function startHttpServer({ router, port = 9722, log, dock = null, answers = null
     const command = routeToCommand(req.url);
     if (!command) {
       notFound();
+      return;
+    }
+    // До чтения тела: чужому запросу не достаётся даже разбор.
+    if (LOCAL_ONLY_COMMANDS.has(command)
+      && !isLocalRequest({ remoteAddress: req.socket.remoteAddress, host: req.headers.host })) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Forbidden' }));
       return;
     }
     let body;

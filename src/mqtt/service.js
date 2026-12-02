@@ -29,6 +29,7 @@ import { createSessionIconStore } from '../claude-wt/session-icons.js';
 import { createTaskbarHideStore } from '../claude-wt/taskbar-hide-store.js';
 import { startDaemonWatchdog } from './daemon-watchdog.js';
 import { startInboxes } from './telegram-inbox.js';
+import { pauseLine } from '../claude-wt/inbox-pause-helpers.js';
 import { startHttpServer } from '../http-server.js';
 import { createDock } from '../claude-wt/dock/slots.js';
 import { createChildIds } from '../claude-wt/child-ids.js';
@@ -50,7 +51,12 @@ const FOREIGN_COMMANDS = new Set(['sleep', 'restart', 'restart_restore', 'shutdo
 // Команды только для http: release выключает прятание кнопок до перезапуска
 // службы, и публикация в `<base>/claude-taskbar-release` (retained — на каждом
 // старте) делала бы это молча. Зовёт его трей через CLI, по http.
-const HTTP_ONLY_COMMANDS = new Set(['claude-taskbar-release']);
+// Пауза входящих — по той же причине: retained-сообщение на `<base>/#`
+// повторяло бы её на каждом старте службы, а пауза обязана не переживать
+// перезапуск.
+const HTTP_ONLY_COMMANDS = new Set([
+  'claude-taskbar-release', 'inbox-pause', 'inbox-resume', 'inbox-status',
+]);
 
 function startService({
   winMan, config, log, env = process.env,
@@ -129,10 +135,20 @@ function startService({
     isBlinking: (id) => taskbar.isBlinking(id),
   });
 
+  // Входящие (Telegram, почта): брокер не нужен и им. Заводится всегда, а включается
+  // ключом `enabled` у элемента `claudeWt.inboxes` (или старого
+  // `claudeWt.telegramInbox`) — конфиг читается на каждом проходе. Заводится до
+  // роутера: команды паузы (`inbox-pause|resume|status`) зовут его. Строка
+  // состояния для трея пишется при каждой смене паузы и один раз на старте:
+  // трей, переживший службу, иначе показал бы старую паузу.
+  const inboxes = startInboxes({ winMan, log, deps: { onPause: (state) => writeLink(pauseLine(state)) } });
+  writeLink(pauseLine({ paused: false, until: null }));
+
   const router = createRouter(buildCommandMap({
     winMan, config: withBase, log, notify, haExport, publishDone, dock, taskbar,
     sessionIcons: { store: sessionIconStore, icons: () => windowIcons },
     taskbarHide: { store: taskbarHideStore, service: taskbarHide },
+    inboxes,
   }));
 
   // Брокер этим троим не нужен, и ждать подключения они не должны: расстановка
@@ -142,10 +158,6 @@ function startService({
   const httpServer = startHttpServer({ router, port: config?.httpPort ?? 9722, log, dock, answers });
   const autoplacer = startAutoplacer({ winMan, config: withBase, log });
   const daemonWatchdog = startDaemonWatchdog({ winMan, log, notify });
-  // Входящие (Telegram, почта): брокер не нужен и им. Заводится всегда, а включается
-  // ключом `enabled` у элемента `claudeWt.inboxes` (или старого
-  // `claudeWt.telegramInbox`) — конфиг читается на каждом проходе.
-  const inboxes = startInboxes({ winMan, log });
   // Иконки окон claude: сессия — иконка проекта, head — она же и значок head
   // на кнопке панели задач (или вместо иконки, headMode: icon). Окнам и wt, и
   // WezTerm; держит их этот процесс.

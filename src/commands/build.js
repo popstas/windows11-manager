@@ -10,6 +10,7 @@ import { throttlePress } from './press-throttle.js';
 import { createDelayedSlotOff } from './delayed-slot-off.js';
 import { sessionIconCommands } from './session-icon-commands.js';
 import { taskbarHideCommands } from './taskbar-hide-commands.js';
+import { inboxCommands } from './inbox-commands.js';
 
 const SLOT_COUNT_DEFAULT = 10;
 
@@ -23,7 +24,7 @@ const SLOT_COUNT_DEFAULT = 10;
  * списке пикера, дребезжать нечему.
  */
 function buildCommandMap({
-  winMan, config, log, notify, haExport, publishDone = () => {}, dock = null, taskbar = null, sessionIcons = null, taskbarHide = null,
+  winMan, config, log, notify, haExport, publishDone = () => {}, dock = null, taskbar = null, sessionIcons = null, taskbarHide = null, inboxes = null,
 }) {
   const windows = windowCommands({ winMan, config, log, notify });
   const claude = claudeCommands({ winMan, log, notify, slots: () => haExport.slots() });
@@ -159,6 +160,8 @@ function buildCommandMap({
     }) : {}),
     // Прятание кнопок погашенных сессий (служба и хранилище — у service.js).
     ...(taskbarHide ? taskbarHideCommands({ store: taskbarHide.store, service: taskbarHide.service, log }) : {}),
+    // Пауза входящих (наблюдатель — у service.js; без него команд нет).
+    ...(inboxes ? inboxCommands({ inboxes }) : {}),
     'claude-session-open': withRefresh(claude['claude-session-open']),
     'claude-session-new': claude['claude-session-new'],
     'claude-terminal': claude['claude-terminal'],

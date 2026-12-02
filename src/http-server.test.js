@@ -530,3 +530,94 @@ describe('кнопки ответов', () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 });
+
+describe('пауза входящих: /inbox/*', () => {
+  const COMMANDS = { pause: 'inbox-pause', resume: 'inbox-resume', status: 'inbox-status' };
+  let dispatch;
+  let servers;
+
+  beforeEach(() => {
+    dispatch = vi.fn(async () => ({ ok: true, result: { paused: false, until: null } }));
+    servers = [];
+  });
+  afterEach(() => servers.forEach((server) => server.close()));
+
+  async function listen() {
+    const server = startHttpServer({ router: { dispatch }, port: 0, log: () => {} });
+    servers.push(server);
+    await new Promise((resolve) => server.once('listening', resolve));
+    return { server, base: `http://127.0.0.1:${server.address().port}` };
+  }
+
+  const withHost = (base, path, host) => new Promise((resolve, reject) => {
+    const req = http.request(`${base}${path}`, { method: 'POST', headers: { Host: host } }, (res) => {
+      let text = '';
+      res.on('data', (chunk) => { text += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, text }));
+    });
+    req.on('error', reject);
+    req.end('{"minutes":5}');
+  });
+
+  const fromAddress = (server, url, remoteAddress) => new Promise((resolve) => {
+    const res = {
+      writeHead(status) { this.status = status; },
+      end(text) { resolve({ status: this.status, text }); },
+    };
+    server.emit('request', { method: 'POST', url, headers: { host: '127.0.0.1:9722' }, socket: { remoteAddress } }, res);
+  });
+
+  it('пути ведут в команды', () => {
+    for (const [name, command] of Object.entries(COMMANDS)) {
+      expect(routeToCommand(`/inbox/${name}`)).toBe(command);
+      expect(routeToCommand(`/inbox/${name}/`)).toBe(command);
+    }
+  });
+
+  it.each(Object.keys(COMMANDS))('POST /inbox/%s с этой машины доходит до роутера с телом', async (name) => {
+    const { base } = await listen();
+    const res = await fetch(`${base}/inbox/${name}`, { method: 'POST', body: '{"minutes":30}' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, paused: false, until: null });
+    expect(dispatch).toHaveBeenCalledWith(COMMANDS[name], { minutes: 30 });
+  });
+
+  it.each(Object.keys(COMMANDS))('POST /inbox/%s с чужим Host — 403, роутер не вызван', async (name) => {
+    const { base } = await listen();
+    for (const host of ['evil.test', '127.0.0.1.evil.test:9722']) {
+      const res = await withHost(base, `/inbox/${name}`, host);
+      expect(res.status).toBe(403);
+      expect(JSON.parse(res.text)).toEqual({ error: 'Forbidden' });
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each(Object.keys(COMMANDS))('POST /inbox/%s с чужого адреса — 403, роутер не вызван', async (name) => {
+    const { server } = await listen();
+    const res = await fromAddress(server, `/inbox/${name}`, '192.168.1.5');
+    expect(res.status).toBe(403);
+    expect(JSON.parse(res.text)).toEqual({ error: 'Forbidden' });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('чужому запросу отказ приходит до разбора тела', async () => {
+    const { base } = await listen();
+    const res = await new Promise((resolve, reject) => {
+      const req = http.request(`${base}/inbox/pause`, { method: 'POST', headers: { Host: 'evil.test' } }, (r) => {
+        r.resume();
+        r.on('end', () => resolve(r.statusCode));
+      });
+      req.on('error', reject);
+      req.end('не json');
+    });
+    expect(res).toBe(403);
+  });
+
+  it('отказ с кодом 400 доходит до клиента с текстом ошибки', async () => {
+    dispatch.mockResolvedValueOnce({ ok: true, result: { httpStatus: 400, error: 'minutes must be a positive number' } });
+    const { base } = await listen();
+    const res = await fetch(`${base}/inbox/pause`, { method: 'POST', body: '{"minutes":-1}' });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'minutes must be a positive number' });
+  });
+});

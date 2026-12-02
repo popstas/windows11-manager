@@ -8,7 +8,7 @@ vi.mock('./client.js', async (importOriginal) => {
   return { ...actual, connectMqtt };
 });
 
-const { startService } = await import('./service.js');
+const { startService, HTTP_ONLY_COMMANDS } = await import('./service.js');
 const { netReads } = await import('../claude-wt/net-reads.js');
 
 const ENV = { W11M_MQTT_HOST: 'mqtt.lan', W11M_MQTT_BASE: 'home/room/pc/windows' };
@@ -26,7 +26,7 @@ function fakeWinMan() {
 // (любой свободный), а закрывает его общий afterEach ниже.
 let startedServices = [];
 
-function setup({ env = ENV, config = {}, ...overrides } = {}) {
+function setup({ env = ENV, config = {}, writeLink = () => {}, ...overrides } = {}) {
   const published = [];
   const logged = [];
   const handlers = {};
@@ -55,6 +55,7 @@ function setup({ env = ENV, config = {}, ...overrides } = {}) {
     config: { homeassistant: { enabled: false }, httpPort: 0, ...config },
     log: (message, level = 'info') => logged.push(`${level}: ${message}`),
     env,
+    writeLink,
   });
   startedServices.push(service);
   return { service, published, logged, handlers, client, winMan, args: () => args };
@@ -144,6 +145,42 @@ describe('startService', () => {
     await args().onCommand('claude-taskbar-release', '{"startedAt":9e15}', 'home/room/pc/windows/claude-taskbar-release');
     expect(logged).toContain('warn: MQTT claude-taskbar-release: только по http — пропущено');
     expect(logged.filter(l => l.startsWith('warn:') || l.startsWith('error:'))).toHaveLength(1);
+  });
+
+  it('команды паузы входящих только по http: набор и MQTT-отказ', async () => {
+    // Retained-сообщение на <base>/# повторяло бы паузу на каждом старте.
+    for (const command of ['inbox-pause', 'inbox-resume', 'inbox-status']) {
+      expect(HTTP_ONLY_COMMANDS.has(command)).toBe(true);
+    }
+    const lines = [];
+    const { service, logged, args } = setup({ writeLink: (line) => lines.push(line) });
+    const before = lines.length;
+    await args().onCommand('inbox-pause', '{"minutes":5}', 'home/room/pc/windows/inbox-pause');
+    expect(logged).toContain('warn: MQTT inbox-pause: только по http — пропущено');
+    expect(lines).toHaveLength(before);
+    // Пауза не поставилась: состояние по http прежнее.
+    const status = await (await fetch(`http://127.0.0.1:${service.httpPort()}/inbox/status`, { method: 'POST', body: '{}' })).json();
+    expect(status).toEqual({ ok: true, paused: false, until: null });
+  });
+
+  it('на старте трею уходит строка «пауза снята»', () => {
+    const lines = [];
+    setup({ writeLink: (line) => lines.push(line) });
+    expect(lines).toContain('@@w11m-inbox {"paused":false}');
+  });
+
+  it('пауза по http меняет состояние и пишет строку трею; resume — снимает', async () => {
+    const lines = [];
+    const { service } = setup({ writeLink: (line) => lines.push(line) });
+    const base = `http://127.0.0.1:${service.httpPort()}/inbox`;
+    const paused = await (await fetch(`${base}/pause`, { method: 'POST', body: '{}' })).json();
+    expect(paused).toEqual({ ok: true, paused: true, until: null });
+    expect(lines).toContain('@@w11m-inbox {"paused":true}');
+    const resumed = await (await fetch(`${base}/resume`, { method: 'POST', body: '{}' })).json();
+    expect(resumed).toEqual({ ok: true, paused: false, until: null });
+    expect(lines.filter((l) => l === '@@w11m-inbox {"paused":false}').length).toBeGreaterThanOrEqual(2);
+    const bad = await fetch(`${base}/pause`, { method: 'POST', body: '{"minutes":0}' });
+    expect(bad.status).toBe(400);
   });
 
   it('провалившийся вызов виден в логе', async () => {
