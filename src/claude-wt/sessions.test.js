@@ -26,6 +26,7 @@ import {
   loadSessionIndex, loadShellSessions, invalidateSessionIndex,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
   loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor,
+  loadCodexChildIdsFor,
 } from './sessions.js';
 
 // loadSessionIndex keeps its cache at module scope, keyed by path. Every test
@@ -526,5 +527,22 @@ describe('codex-строки дампа', () => {
     });
     expect(loadVendorsFor(cfg, 1, dir)).toEqual(got.vendors);
     expect(loadSessionIndexAndOwnersFor(cfg, 1, dir).vendors).toEqual(got.vendors);
+  });
+});
+
+describe('loadCodexChildIdsFor', () => {
+  it('codex-строки с headId из обоих дампов; Claude-дети не добавляются', () => {
+    const p = freshPath();
+    const local = localDumpPath(dir);
+    writeDump(p, { sessions: [
+      { id: 'c-kid', title: 'kid', cwd: '/p', live: true, headId: 'h' },
+      { id: 'x-kid', title: 'bus-smoke-codex', cwd: '/p', live: true, vendor: 'codex', headId: 'h' },
+      { id: 'x-free', title: 'free-codex', cwd: '/p', live: true, vendor: 'codex' },
+    ] }, T0);
+    writeDump(local, { sessions: [
+      { id: 'x-local', title: 'local-codex', cwd: '/q', live: true, vendor: 'codex', headId: 'h2' },
+    ] }, T0);
+    const cfg = { sessionsFile: p, progressDir: '', features: { localSource: true } };
+    expect(loadCodexChildIdsFor(cfg, 1, dir)).toEqual(new Set(['x-kid', 'x-local']));
   });
 });

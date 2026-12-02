@@ -1,7 +1,9 @@
 import { getWindows } from '../windows.js';
 import { getMons } from '../monitors.js';
 import { readState } from './state.js';
-import { loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor } from './sessions.js';
+import {
+  loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadCodexChildIdsFor,
+} from './sessions.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
@@ -215,6 +217,17 @@ function claudeWtHeadIds(dir) {
 }
 
 /**
+ * Id codex-детей head (строки дампа `vendor: "codex"` с `headId`). Каталог
+ * `children` их не называет: файл ребёнка назван spawn-id, а окно codex
+ * привязано к `agentId`. Без дампа или при выключенном claude-wt — пусто.
+ */
+function claudeWtCodexChildIds() {
+  const cfg = getClaudeWtConfig();
+  if (!cfg.enabled) return new Set();
+  return loadCodexChildIdsFor(cfg);
+}
+
+/**
  * Remembered layouts for the picker / MQTT menu.
  *
  * Reads the snapshots file directly so this works even when the daemon is not
@@ -232,5 +245,5 @@ function claudeWtSnapshots() {
 
 export {
   openSessionMap, claudeWtSessions, claudeWtWindowSessions, claudeWtWindowAgents, claudeWtWindowChoices,
-  claudeWtHeadIds, claudeWtSnapshots,
+  claudeWtHeadIds, claudeWtCodexChildIds, claudeWtSnapshots,
 };

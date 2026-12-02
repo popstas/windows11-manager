@@ -32,6 +32,7 @@ function createChildIds({
   winMan, log, readDir = listDir, readRegistry = readChildren, now = Date.now,
 }) {
   let dirIds = new Set();
+  let codexIds = new Set();
   let readAt = -Infinity;
   const reported = new Set();
 
@@ -43,6 +44,13 @@ function createChildIds({
       reported.add(e.message);
       return fallback;
     }
+  }
+
+  // Codex-дети — из дампа (строки `vendor: "codex"` с `headId`): их файлы в
+  // каталоге названы spawn-id, а окно codex привязано к agentId. Читаются
+  // вместе с каталогом и с тем же правилом сбоя: остаётся прежний список.
+  function readCodexIds() {
+    return typeof winMan.claudeWtCodexChildIds === 'function' ? winMan.claudeWtCodexChildIds() : new Set();
   }
 
   function readDirIds() {
@@ -59,8 +67,9 @@ function createChildIds({
       // Отметка ставится и за неудачу, как у снимка слотов.
       readAt = t;
       dirIds = attempt(readDirIds, dirIds);
+      codexIds = attempt(readCodexIds, codexIds);
     }
-    return childSessionIds(dirIds, attempt(readRegistry, []), t);
+    return childSessionIds([...dirIds, ...codexIds], attempt(readRegistry, []), t);
   };
 }
 

@@ -181,6 +181,11 @@ turnAt, contextPct}`, `indexVendors` собирает его в `vendors` кэш
 ключа нет. В HA атрибут `vendor` — `claude` или `codex`, у пустого слота пусто.
 На плате перед заголовком codex стоит метка `cx:` (`VENDOR_LABEL` в
 `ha/entities.js`): `> cx:bus-smoke-codex`.
+Codex-ребёнок head опознаётся по дампу: строка `vendor: "codex"` с `headId`
+(`codexChildIds`, `claudeWtCodexChildIds`). Файл в каталоге `children` назван
+spawn-id, а окно codex привязано к `agentId`, поэтому по именам файлов его не
+найти. Эти id дополняют каталог в `child-ids.js` (доска `hideChildren`, кнопки
+панели задач) и в `bell-children.js` (звонок детей); набор детей Claude прежний.
 «Открыть в codex» пикера — своя команда `claude-codex-new` (http
 `/claude-wt/codex-new`, MQTT `<base>/claude-codex-new`), тело `{cwd, cursor?,
 noAutoplace?}`; тело и поведение `claude-session-open` не менялись. Окно

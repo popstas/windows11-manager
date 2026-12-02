@@ -258,6 +258,19 @@ function indexVendors(dump) {
 }
 
 /**
+ * Id codex-детей head: строки дампа чужого вендора (`vendors`) с родителем в
+ * `heads` (`headId` дампа). Файл ребёнка в каталоге `children` назван id
+ * запуска (spawn-id), а у строки codex и её окна id — `agentId`, поэтому по
+ * именам файлов codex-ребёнок не опознаётся. Строки Claude сюда не попадают:
+ * их набор детей — по-прежнему каталог и местный реестр.
+ */
+function codexChildIds(vendors, heads) {
+  const out = new Set();
+  for (const id of Object.keys(vendors ?? {})) if (heads?.[id]) out.add(id);
+  return out;
+}
+
+/**
  * Слить индексы двух источников: сначала местные, поверх — удалённые, то есть
  * на совпадающем ключе выигрывает удалённый (см. `loadSessionIndexFor`).
  */
@@ -267,5 +280,5 @@ function mergeIndexes(local = [], remote = []) {
 
 export {
   compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
-  indexShellSessions, indexProjectOwners, indexHeads, indexVendors, mergeIndexes,
+  indexShellSessions, indexProjectOwners, indexHeads, indexVendors, codexChildIds, mergeIndexes,
 };

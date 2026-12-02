@@ -80,7 +80,12 @@ function startBellChildren({
 
   function recompute(cfg, windows, registry, t) {
     const sessions = windows.length ? winMan.claudeWtWindowSessions(windows) : [];
-    const children = windows.length ? winMan.claudeWtHeadIds(childrenDirFor(cfg)) : new Set();
+    if (!windows.length) return bellChildKeys({ windows, sessions, children: new Set(), registry, now: t });
+    // Codex-дети — из дампа: их файлы в каталоге названы spawn-id, а окно
+    // привязано к agentId (`claudeWtCodexChildIds`). Новый набор: ответ
+    // `claudeWtHeadIds` не трогаем.
+    const codex = typeof winMan.claudeWtCodexChildIds === 'function' ? winMan.claudeWtCodexChildIds() : [];
+    const children = new Set([...winMan.claudeWtHeadIds(childrenDirFor(cfg)), ...codex]);
     return bellChildKeys({ windows, sessions, children, registry, now: t });
   }
 

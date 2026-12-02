@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexHeads, indexVendors, compareSessions, hasHookStamp } from './sessions-helpers.js';
+import { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexHeads, indexVendors, codexChildIds, compareSessions, hasHookStamp } from './sessions-helpers.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 
@@ -392,5 +392,24 @@ describe('codex в дампе', () => {
       ...indexSessions({ sessions: claude }),
       'bus-smoke-codex': { id: 'x1', cwd: '/p/a', title: 'bus-smoke-codex', ambiguous: false },
     });
+  });
+});
+
+describe('codexChildIds', () => {
+  const dump = { sessions: [
+    session({ id: 'claude-kid', headId: 'h1' }),
+    session({ id: 'claude-head' }),
+    session({ id: 'x-kid', title: 'bus-smoke-codex', vendor: 'codex', headId: 'h1' }),
+    session({ id: 'x-free', title: 'ccfzf-codex', vendor: 'codex' }),
+    session({ id: 'x-self', title: 'self-codex', vendor: 'codex', headId: 'x-self' }),
+  ] };
+
+  it('только codex-строки с headId; Claude-ребёнок с headId сюда не попадает', () => {
+    expect(codexChildIds(indexVendors(dump), indexHeads(dump))).toEqual(new Set(['x-kid']));
+  });
+
+  it('пустые и отсутствующие индексы — пусто', () => {
+    expect(codexChildIds(undefined, undefined)).toEqual(new Set());
+    expect(codexChildIds({ x: { vendor: 'codex' } }, {})).toEqual(new Set());
   });
 });

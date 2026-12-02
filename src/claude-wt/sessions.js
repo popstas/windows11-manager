@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexHeads, indexVendors, hasHookStamp,
-  mergeIndexes,
+  mergeIndexes, codexChildIds,
 } from './sessions-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
 import { fileOps, netReads, runSync } from './net-reads.js';
@@ -303,6 +303,15 @@ function loadVendorsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
 }
 
 /**
+ * Id codex-детей head из всех источников (`codexChildIds`): строки codex с
+ * `headId`. Дополняют каталог `children` у доски, панели задач и звонка детей.
+ */
+function loadCodexChildIdsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
+  const all = loadAll(cfg, nowMs, false, home);
+  return codexChildIds(mergeField(all, 'vendors'), mergeField(all, 'heads'));
+}
+
+/**
  * Всё, что нужно списку сессий (`claudeWtSessions`): индекс заголовков, фоновые
  * агенты, сессии с фоновой командой, дерево head-сессий, проекты-владельцы
  * worktree и вендоры (codex) с их состоянием из дампа. Тоже за один проход.
@@ -343,5 +352,5 @@ export { mergeIndexes } from './sessions-helpers.js';
 export {
   loadSessionIndex, loadBackgroundAgents, loadShellSessions, invalidateSessionIndex,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
-  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor,
+  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor, loadCodexChildIdsFor,
 };
