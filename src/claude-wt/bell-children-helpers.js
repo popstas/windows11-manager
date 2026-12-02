@@ -144,6 +144,16 @@ function bellQuietKeys({ windows, quiet }) {
   return [...hush].filter(k => !other.has(k)).sort();
 }
 
+/**
+ * Подавлен ли свет кнопок детей на панели задач: режим звонка `off` или
+ * `no children` (флаги в профиле). `exists(name)` — есть ли флаг-файл; в
+ * службе это `existsSync` в домашнем каталоге, в тестах — подмена. Спека
+ * docs/superpowers/specs/2026-12-02-taskbar-children-quiet-design.md.
+ */
+function bellMutesChildren(exists) {
+  return exists(BELL_FLAG_OFF) || exists(BELL_FLAG_CHILDREN_OFF);
+}
+
 /** Текст файла списка; `header` — заголовок списка детей или тихих. */
 function bellChildrenText(keys, nowSec, header = BELL_HEADER) {
   return [`${header} ${nowSec}`, ...keys].join('\n') + '\n';
@@ -164,5 +174,5 @@ function childrenDirFor(cfg) {
 export {
   BELL_FLAG_OFF, BELL_FLAG_CHILDREN_OFF, BELL_CHILDREN_FILE, BELL_HEADER, BELL_QUIET_FILE, BELL_QUIET_HEADER,
   BELL_CHILDREN_TTL_S, BELL_HEARTBEAT_MS, REGISTRY_HWND_TTL_MS, GLYPH_RANGES,
-  bellTitleKey, childSessionIds, bellChildKeys, bellQuietKeys, bellChildrenText, childrenDirFor,
+  bellTitleKey, childSessionIds, bellChildKeys, bellQuietKeys, bellChildrenText, childrenDirFor, bellMutesChildren,
 };

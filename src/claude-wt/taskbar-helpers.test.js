@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  TBPF, taskbarLook, isQuietAgent, quietHidesButton, isWeztermPath, planTaskbar, resetOps, markHolds, pruneMarks,
+  TBPF, taskbarLook, isQuietAgent, quietHidesButton, childHidesButton, isWeztermPath, planTaskbar, resetOps, markHolds, pruneMarks,
   cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn,
 } from './taskbar-helpers.js';
 
@@ -270,5 +270,20 @@ describe('parseCacheWarn', () => {
   it('warnMin вне 0…59 — выключено', () => {
     expect(parseCacheWarn({ warnMin: 60, sessions: [] }).warnSec).toBe(0);
     expect(parseCacheWarn({ warnMin: -1, sessions: [] }).warnSec).toBe(0);
+  });
+});
+
+describe('childHidesButton', () => {
+  const kids = new Set(['c']);
+  it('ребёнок в тихом режиме гасится', () => {
+    expect(childHidesButton({ sessionId: 'c' }, kids, true)).toBe(true);
+  });
+  it('не ребёнок, режим all, «непросмотрено» в слоте — не гасится', () => {
+    expect(childHidesButton({ sessionId: 'h' }, kids, true)).toBe(false);
+    expect(childHidesButton({ sessionId: 'c' }, kids, false)).toBe(false);
+    expect(childHidesButton({ sessionId: 'c', agentUnread: true }, kids, true)).toBe(false);
+  });
+  it('нет агента (окно не кандидат) — не гасится и не падает', () => {
+    expect(childHidesButton(undefined, kids, true)).toBe(false);
   });
 });
