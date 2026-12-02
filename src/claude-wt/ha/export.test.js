@@ -280,6 +280,27 @@ describe('createHaExport', () => {
     expect(Object.keys(body).length).toBeGreaterThan(1);
   });
 
+  it('слот публикуется с vendor: claude у строки без поля, codex и метка cx: у codex', () => {
+    const { exporter, publish } = make({
+      winMan: {
+        claudeWtSessions: vi.fn().mockReturnValue({
+          ok: true,
+          sessions: [
+            { id: 'a', title: 'alpha', open: true, agentState: 'review' },
+            { id: 'x', title: 'bus-smoke-codex', open: true, agentState: 'active', vendor: 'codex' },
+          ],
+        }),
+      },
+    });
+    exporter.start();
+    const bodies = publish.mock.calls
+      .filter(([t, payload]) => /\/claude\/slot\/\d+$/.test(t) && payload)
+      .map(([, payload]) => JSON.parse(payload));
+    const byId = Object.fromEntries(bodies.map(b => [b.session_id, b]));
+    expect(byId.a).toMatchObject({ vendor: 'claude', text: '! alpha' });
+    expect(byId.x).toMatchObject({ vendor: 'codex', text: '> cx:bus-smoke-codex' });
+  });
+
   it('slotOff по неизвестному номеру слота ничего не публикует', () => {
     const { exporter, publish } = make();
     exporter.start();
