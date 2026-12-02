@@ -77,7 +77,7 @@ function isWorking(id, progress, agents) {
 }
 
 function buildSessionList({
-  slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(), heads = {},
+  slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(), heads = {}, owners = {},
 }) {
   const working = Object.keys(slots ?? {}).filter((id) => openMap.has(id) && isWorking(id, progress, agents));
   const waiting = ancestorsOf(working, heads);
@@ -171,6 +171,12 @@ function buildSessionList({
       // Работает хоть один потомок в дереве head-сессий. Сырой признак: что
       // важнее — своё состояние или потомки — решает доска (dock/slots.js).
       agentChildrenActive: waiting.has(id),
+      // Родитель в дереве head-сессий (`heads`), null — корень или дерева нет.
+      // Нужен дашборду (dashboard/tree.js), чтобы вложить блоки детей.
+      headId: heads?.[id] ?? null,
+      // Каталог проекта-владельца (`projectCwd` дампа), только у worktree, чей
+      // cwd от него отличается. Дашборд подписывает им проект, как иконки окон.
+      projectCwd: owners?.[id] ?? null,
       // Открыт вопрос агента (AskUserQuestion). Отдельно от состояния: оно при
       // этом бывает и `active`, а через 30 минут — `idle` (settleStale). Только
       // признак, без текста вопроса.

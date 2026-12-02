@@ -1,0 +1,164 @@
+import { describe, it, expect } from 'vitest';
+import { dashboardHtml } from './render.js';
+import { BG, BG_CHILDREN, MARK_ASKS, MARK_SHELL } from '../dock/render.js';
+
+const NOW = new Date(2026, 11, 2, 14, 32, 5);
+const sess = (over = {}) => ({
+  id: 'a', title: 'smi-parser', cwd: '/p/smi-parser', open: true, agentState: 'idle', ...over,
+});
+const node = (session, children = []) => ({ session, children });
+const page = (roots, opts = {}) => dashboardHtml(roots, { now: NOW, host: 'nb', ...opts });
+// Блок сессии от открывающего тега до заголовка.
+const blockOf = (html, title) => {
+  const at = html.indexOf(`>${title}</div>`);
+  return html.slice(html.lastIndexOf('<div class="s ', at), at);
+};
+
+describe('dashboardHtml', () => {
+  it('фон блока — цвет статуса доски', () => {
+    for (const state of ['active', 'question', 'review']) {
+      expect(blockOf(page([node(sess({ agentState: state }))]), 'smi-parser'), state).toContain(`background:${BG[state]}`);
+    }
+    expect(blockOf(page([node(sess({ agentState: 'idle' }))]), 'smi-parser')).toContain(`background:${BG.idle}`);
+  });
+
+  it('просмотренный вопрос — серый (решение 1b)', () => {
+    const html = page([node(sess({ agentState: 'question', agentSeen: true }))]);
+    expect(blockOf(html, 'smi-parser')).toContain(`background:${BG.idle}`);
+  });
+
+  it('тихий ход считается просмотренным, как на доске', () => {
+    const html = page([node(sess({ agentState: 'review', agentQuiet: true }))]);
+    expect(blockOf(html, 'smi-parser')).toContain(`background:${BG.idle}`);
+  });
+
+  it('idle-родитель с работающими потомками — BG_CHILDREN', () => {
+    const html = page([node(sess({ agentChildrenActive: true }))]);
+    expect(blockOf(html, 'smi-parser')).toContain(`background:${BG_CHILDREN}`);
+    const asking = page([node(sess({ agentChildrenActive: true, agentAsks: true }))]);
+    expect(blockOf(asking, 'smi-parser')).toContain(`background:${BG.idle}`);
+  });
+
+  it('метка ? важнее >', () => {
+    const both = page([node(sess({ agentAsks: true, agentShell: true }))]);
+    expect(both).toContain(`fill="${MARK_ASKS.color}"`);
+    expect(both).toMatch(/>\?<\/text>/);
+    expect(both).not.toContain(MARK_SHELL.color);
+    expect(both).not.toContain('&gt;</text>');
+
+    const shell = page([node(sess({ agentShell: true }))]);
+    expect(shell).toContain(`fill="${MARK_SHELL.color}"`);
+    expect(shell).toContain('&gt;</text>');
+    expect(shell).not.toContain(MARK_ASKS.color);
+  });
+
+  it('без меток — ни круга метки, ни знака', () => {
+    const html = page([node(sess())]);
+    expect(html).not.toContain('</text>');
+  });
+
+  it('имя без -head', () => {
+    const html = page([node(sess({ title: 'agents-dashboard-head' }))]);
+    expect(html).toContain('>agents-dashboard</div>');
+    expect(html).not.toContain('-head');
+  });
+
+  it('имя и проект экранированы', () => {
+    const html = page([node(sess({ title: '<b>x&y', cwd: '/p/"a&<i>' }))]);
+    expect(html).toContain('&lt;b&gt;x&amp;y');
+    expect(html).toContain('&quot;a&amp;&lt;i&gt;');
+    expect(html).not.toContain('<b>');
+    expect(html).not.toContain('<i>');
+  });
+
+  it('пустой cwd — без строки проекта, разметка цела', () => {
+    const html = page([node(sess({ cwd: '' }))]);
+    expect(html).not.toContain('class="proj"');
+    expect(html).toContain('>smi-parser</div>');
+  });
+
+  it('ребёнок внутри блока родителя, проект скрыт при совпадении', () => {
+    const html = page([node(sess({ id: 'h', title: 'head-x' }), [
+      node(sess({ id: 'c', title: 'kid-same' })),
+      node(sess({ id: 'd', title: 'kid-other', cwd: '/p/other' })),
+    ])]);
+    const kids = html.indexOf('<div class="kids">');
+    expect(kids).toBeGreaterThan(html.indexOf('>head-x</div>'));
+    expect(html.indexOf('>kid-same</div>')).toBeGreaterThan(kids);
+    expect(blockOf(html, 'kid-same')).not.toContain('class="proj"');
+    expect(blockOf(html, 'kid-other')).toContain('<div class="proj">other</div>');
+    expect(blockOf(html, 'head-x')).toContain('<div class="proj">smi-parser</div>');
+  });
+
+  it('worktree ребёнка не повторяет проект родителя, -old повторяет', () => {
+    const html = page([node(sess({ id: 'h', title: 'wm-head', cwd: '/p/windows11-manager' }), [
+      node(sess({ id: 'w', title: 'kid-wt', cwd: '/p/windows11-manager.agents-dashboard' }), [
+        node(sess({ id: 'g', title: 'grand-wt', cwd: '/p/windows11-manager.agents-dashboard.x' })),
+        node(sess({ id: 'g2', title: 'grand-base', cwd: '/p/windows11-manager' })),
+      ]),
+      node(sess({ id: 'o', title: 'kid-old', cwd: '/p/windows11-manager-old' })),
+    ])]);
+    expect(blockOf(html, 'kid-wt')).not.toContain('class="proj"');
+    expect(blockOf(html, 'grand-wt')).not.toContain('class="proj"');
+    // Внуку сравнение идёт с проектом родителя как есть (worktree), base не начинается с него.
+    expect(blockOf(html, 'grand-base')).toContain('<div class="proj">windows11-manager</div>');
+    expect(blockOf(html, 'kid-old')).toContain('<div class="proj">windows11-manager-old</div>');
+  });
+
+  it('проект — по projectCwd, а не по cwd worktree', () => {
+    const html = page([node(sess({
+      id: 'h', title: 'root-wt', cwd: '/p/windows11-manager.agents-dashboard', projectCwd: '/p/windows11-manager',
+    }), [
+      node(sess({ id: 'k', title: 'kid-owned', cwd: '/p/other-wt-name', projectCwd: '/p/windows11-manager' })),
+    ])]);
+    expect(blockOf(html, 'root-wt')).toContain('<div class="proj">windows11-manager</div>');
+    expect(html).not.toContain('agents-dashboard</div>');
+    expect(blockOf(html, 'kid-owned')).not.toContain('class="proj"');
+  });
+
+  it('пустой проект родителя не совпадает ни с чем', () => {
+    const html = page([node(sess({ id: 'h', title: 'nocwd', cwd: '' }), [
+      node(sess({ id: 'k', title: 'kid-dot', cwd: '/p/.hidden' })),
+    ])]);
+    expect(blockOf(html, 'kid-dot')).toContain('<div class="proj">.hidden</div>');
+  });
+
+  it('кольца 76/52/42 по глубине', () => {
+    const html = page([node(sess({ title: 'l0' }), [node(sess({ title: 'l1' }), [
+      node(sess({ title: 'l2' }), [node(sess({ title: 'l3' }))]),
+    ])])]);
+    const sizes = [...html.matchAll(/<svg width="(\d+)"/g)].map((m) => m[1]);
+    expect(sizes).toEqual(['76', '52', '42', '42']);
+  });
+
+  it('контекст 0/100/150/нет — без NaN, 100% — целый круг', () => {
+    for (const pct of [0, 100, 150, undefined, 'x', -5, 37]) {
+      expect(page([node(sess({ agentContextPct: pct }))]), String(pct)).not.toContain('NaN');
+    }
+    const empty = page([node(sess({ agentContextPct: 0 }))]);
+    expect(empty).not.toContain('<path');
+    const full = page([node(sess({ agentContextPct: 100 }))]);
+    expect(full).not.toContain('<path');
+    expect(full).toMatch(/<circle[^>]*stroke=/);
+    const part = page([node(sess({ agentContextPct: 37 }))]);
+    expect(part).toContain('<path');
+  });
+
+  it('пустой список — «нет живых сессий»', () => {
+    expect(page([])).toContain('нет живых сессий');
+  });
+
+  it('ошибка — текст причины экранирован', () => {
+    const html = page([], { error: 'claudeWt <off>' });
+    expect(html).toContain('claudeWt &lt;off&gt;');
+    expect(html).not.toContain('<off>');
+  });
+
+  it('meta refresh 3 с, без JS, подвал с хостом и временем', () => {
+    const html = page([node(sess())], { host: 'n<b' });
+    expect(html).toContain('<meta http-equiv="refresh" content="3">');
+    expect(html).not.toContain('<script');
+    expect(html).toContain('n&lt;b · обновлено 14:32:05');
+    expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
+  });
+});

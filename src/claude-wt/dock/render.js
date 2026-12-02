@@ -306,4 +306,9 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
 }
 
 // Остальное — для клавиш ответов (render-answers.js): шрифт, поля и разметка общие.
-export { slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W };
+// Цвета, пороги кольца, метки и `shortTitle` — для HTTP-дашборда
+// (dashboard/render.js): он красит блоки теми же цветами, что и доска.
+export {
+  slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W,
+  BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_SHELL, contextLevel, shortTitle,
+};

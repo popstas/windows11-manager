@@ -99,9 +99,8 @@ function makeFrame(snapshot, { contextLevels }) {
 }
 
 /**
- * Слоты с признаками меток и работы потомков. Они добавляются здесь, а не в
- * `buildSlots`: тот общий с панелью openHASP и Home Assistant, а метки и цвет
- * потомков есть только на доске.
+ * Красить ли сессию цветом работающих потомков (`BG_CHILDREN`). Одно правило
+ * на доску и HTTP-дашборд (dashboard/render.js).
  *
  * О потомках карточка говорит, только когда о самой сессии сказать нечего.
  * Статус `idle` бывает и у просмотренного вопроса, и у сессии с меткой `?`, и
@@ -109,14 +108,27 @@ function makeFrame(snapshot, { contextLevels }) {
  * делает из него `idle`, а вопрос остаётся. Все они ждут человека и остаются
  * серыми.
  */
+function childrenActiveFor(session, status) {
+  return status === 'idle' && session?.agentState !== 'question'
+    && session?.agentQuestionOpen !== true && session?.agentAsks !== true
+    && session?.agentChildrenActive === true;
+}
+
+/**
+ * Слоты с признаками меток и работы потомков. Они добавляются здесь, а не в
+ * `buildSlots`: тот общий с панелью openHASP и Home Assistant, а метки и цвет
+ * потомков есть только на доске.
+ */
 function markedSlots(sessions, cfg) {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return buildSlots(sessions, cfg.slots, cfg.sort).map((slot) => {
     const s = byId.get(slot.id);
-    const asks = s?.agentAsks === true;
-    const childrenActive = slot.status === 'idle' && s?.agentState !== 'question'
-      && s?.agentQuestionOpen !== true && !asks && s?.agentChildrenActive === true;
-    return { ...slot, asks, shell: s?.agentShell === true, childrenActive };
+    return {
+      ...slot,
+      asks: s?.agentAsks === true,
+      shell: s?.agentShell === true,
+      childrenActive: childrenActiveFor(s, slot.status),
+    };
   });
 }
 
@@ -237,4 +249,4 @@ function createDock({
 // Наружу — только `createDock`. `DEFAULT_SLOTS` не экспортируется нарочно: имя
 // занято и в `ha/session-slots.js`, где оно значит другое число (9 против 5), и
 // два одноимённых экспорта рано или поздно импортируют не тот.
-export { createDock };
+export { createDock, childrenActiveFor };
