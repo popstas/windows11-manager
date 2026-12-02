@@ -69,6 +69,13 @@ const SLOTS = /^\/claude-wt\/slots$/;
 const SLOT_PRESS = /^\/claude-wt\/slot\/(\d+)\/press$/;
 
 /**
+ * Дашборд агентов: готовая HTML-страница дерева сессий для браузера в локалке.
+ * Открыт всем, как и картинки слотов: имена сессий в них уже видны, нового
+ * наружу страница не отдаёт (спека 2026-12-02-agents-dashboard-design.md).
+ */
+const DASHBOARD = '/claude-wt/dashboard';
+
+/**
  * Кнопки ответов доски: печатают в терминал и нажимают Enter, поэтому
  * открыты только этой машине (`isLocalRequest`). Доступ проверяется по
  * префиксу, раньше разбора пути: новый путь под ним закрыт сразу.
@@ -217,7 +224,7 @@ function replyResult(res, log, url, result) {
   res.end(JSON.stringify({ ok: true, ...(result.result ?? {}) }));
 }
 
-function startHttpServer({ router, port = 9722, log, dock = null, answers = null }) {
+function startHttpServer({ router, port = 9722, log, dock = null, answers = null, dashboard = null }) {
   const inDockRange = (n) => Boolean(dock) && Number.isInteger(n) && n >= 1 && n <= dock.count;
   const isAnswers = (url) => url === ANSWERS || url.startsWith(`${ANSWERS}/`);
   const server = http.createServer(async (req, res) => {
@@ -229,10 +236,31 @@ function startHttpServer({ router, port = 9722, log, dock = null, answers = null
       res.end(JSON.stringify({ error: 'Not found' }));
     };
 
-    // Кроме кнопок ответов (выше), GET здесь — только картинки слотов: роутер
-    // команд по ним не открывается — путь, не совпавший со SLOTS и SLOT_IMAGE, падает ниже на
-    // прежнюю проверку метода и получает 405, как и раньше.
+    // Кроме кнопок ответов (выше), GET здесь — только картинки слотов и
+    // дашборд: роутер команд по ним не открывается — путь, не совпавший со
+    // SLOTS, SLOT_IMAGE и DASHBOARD, падает ниже на прежнюю проверку метода и
+    // получает 405, как и раньше.
     if (req.method === 'GET') {
+      if (cleanPath(req.url) === DASHBOARD) {
+        if (!dashboard) {
+          notFound();
+          return;
+        }
+        let html;
+        try {
+          html = dashboard.html();
+        } catch (e) {
+          log(`dashboard: страница не собрана — ${e.message}`, 'error');
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end('dashboard error');
+          return;
+        }
+        // Страница перечитывает себя сама (`meta refresh`), и закэшированная
+        // застыла бы на прошлом состоянии сессий.
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(html);
+        return;
+      }
       if (SLOTS.test(cleanPath(req.url))) {
         if (!dock) {
           notFound();

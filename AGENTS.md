@@ -163,6 +163,11 @@ openHASP — на shome (`R:`). Состояние течёт в одну сто
 (вранье `mtime` по SMB, обрезка шаблонов в Home Assistant, отсутствие отступов у
 кнопок openHASP).
 
+**Дашборд агентов — там же.** `GET /claude-wt/dashboard` отдаёт готовый HTML
+(`src/claude-wt/dashboard/`): живые сессии деревом по `headId`, блоки цвета статуса
+доски, кольцо контекста с `?`/`>`; JS нет, `meta refresh` 3 с. Подключается всегда,
+от блока `streamdock` не зависит; цвета, метки и правило `childrenActiveFor` — с доски.
+
 **Доска StreamDock висит на том же слушателе.** `GET /claude-wt/slot/<n>.svg`
 отдаёт картинку кнопки 128×128 (`src/claude-wt/dock/`), `POST
 /claude-wt/slot/<n>/press` поднимает окно сессии этого слота. Слоты строит тот

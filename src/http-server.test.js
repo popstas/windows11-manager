@@ -621,3 +621,57 @@ describe('пауза входящих: /inbox/*', () => {
     expect(await res.json()).toEqual({ error: 'minutes must be a positive number up to 10080' });
   });
 });
+
+describe('дашборд агентов: GET /claude-wt/dashboard', () => {
+  let servers;
+  beforeEach(() => { servers = []; });
+  afterEach(() => servers.forEach((server) => server.close()));
+
+  const dispatch = vi.fn(async () => ({ ok: true }));
+  async function listen(opts) {
+    const server = startHttpServer({ router: { dispatch }, port: 0, log: () => {}, ...opts });
+    servers.push(server);
+    await new Promise((resolve) => server.once('listening', resolve));
+    return `http://127.0.0.1:${server.address().port}/claude-wt/dashboard`;
+  }
+  const dashboard = { html: () => '<!DOCTYPE html><meta http-equiv="refresh" content="3">дерево' };
+
+  it('отдаёт HTML без кэша', async () => {
+    const url = await listen({ dashboard });
+    const res = await fetch(url);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.text()).toContain('<meta http-equiv="refresh" content="3">');
+  });
+
+  it('терпит запрос и хвостовую косую черту', async () => {
+    const url = await listen({ dashboard });
+    expect((await fetch(`${url}?x=1`)).status).toBe(200);
+    expect((await fetch(`${url}/`)).status).toBe(200);
+  });
+
+  it('без dashboard — 404, остальное как раньше', async () => {
+    const url = await listen({});
+    expect((await fetch(url)).status).toBe(404);
+    expect((await fetch(url.replace('dashboard', 'nothing'))).status).toBe(405);
+  });
+
+  it('POST на путь — как и без дашборда', async () => {
+    const withIt = await listen({ dashboard });
+    const without = await listen({});
+    const a = await fetch(withIt, { method: 'POST', body: '{}' });
+    const b = await fetch(without, { method: 'POST', body: '{}' });
+    expect(a.status).toBe(b.status);
+    expect(await a.text()).toBe(await b.text());
+  });
+
+  it('html() бросил — 500 и сервер жив', async () => {
+    const logged = [];
+    const broken = { html: () => { throw new Error('сбой'); } };
+    const url = await listen({ dashboard: broken, log: (msg) => logged.push(msg) });
+    expect((await fetch(url)).status).toBe(500);
+    expect(logged.some((l) => l.includes('сбой'))).toBe(true);
+    expect((await fetch(url)).status).toBe(500);
+  });
+});

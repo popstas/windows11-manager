@@ -1,0 +1,31 @@
+/**
+ * HTTP-дашборд агентов: живые сессии claude-wt -> дерево -> HTML.
+ *
+ * Сессии читаются на каждый запрос, без своего кэша: браузер приходит раз в
+ * 3 с, а сборка списка — та же, что у доски (там 132–240 мс на nb). Ошибку
+ * чтения страница показывает текстом и продолжает перечитываться: дамп на
+ * сетевом диске чаще не читается разово, чем ломается насовсем.
+ */
+import os from 'node:os';
+import { buildTree } from './tree.js';
+import { dashboardHtml } from './render.js';
+
+function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = () => new Date() }) {
+  return {
+    html() {
+      let roots = [];
+      let error = '';
+      try {
+        const res = winMan.claudeWtSessions({ openOnly: true });
+        if (!res?.ok) throw new Error(res?.reason || 'сессии недоступны');
+        roots = buildTree(res.sessions);
+      } catch (e) {
+        error = e.message;
+        log(`dashboard: сессии не прочитаны — ${error}`, 'error');
+      }
+      return dashboardHtml(roots, { now: now(), host, error });
+    },
+  };
+}
+
+export { createDashboard };

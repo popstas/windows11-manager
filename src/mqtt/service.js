@@ -34,6 +34,7 @@ import { startHttpServer } from '../http-server.js';
 import { createDock } from '../claude-wt/dock/slots.js';
 import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
+import { createDashboard } from '../claude-wt/dashboard/index.js';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
 import { startNetReads, keepMsFor } from '../claude-wt/net-reads.js';
 
@@ -107,6 +108,9 @@ function startService({
   // Кнопки ответов на вопросы агента — на той же доске и под тем же блоком
   // конфига. Печатают в терминал, поэтому их пути открыты только этой машине.
   const answers = dock ? createAnswers({ winMan, wezterm: createWezterm(), log }) : null;
+  // Дашборд агентов в браузере (GET /claude-wt/dashboard). От блока
+  // `streamdock` не зависит: страница нужна и без доски.
+  const dashboard = createDashboard({ winMan, log });
 
   // Кнопки окон WezTerm на панели задач (прогресс и подсветка по состоянию
   // агента) — wt рисует их сам, WezTerm не умеет. Брокер не нужен. Заводится
@@ -158,7 +162,7 @@ function startService({
   // окон при открытии работает и с лежащим брокером, сторож демона тем более —
   // он про поломку, которая случается сама по себе, — а http-транспорт и есть
   // причина, по которой служба теперь поднимается без брокера вовсе.
-  const httpServer = startHttpServer({ router, port: config?.httpPort ?? 9722, log, dock, answers });
+  const httpServer = startHttpServer({ router, port: config?.httpPort ?? 9722, log, dock, answers, dashboard });
   const autoplacer = startAutoplacer({ winMan, config: withBase, log });
   const daemonWatchdog = startDaemonWatchdog({ winMan, log, notify });
   // Иконки окон claude: сессия — иконка проекта, head — она же и значок head
