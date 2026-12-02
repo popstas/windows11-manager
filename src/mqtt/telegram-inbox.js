@@ -26,6 +26,13 @@
  * `processed/`, так что лежащий файл никто ещё не забрал. Открываются они по
  * одному, с паузой `gapMs` после того, как окно предыдущего нашлось. Окна по
  * умолчанию в фоне (`background`): ставятся на место, но фокус не берут.
+ *
+ * Пауза (`pause()` / `resume()`) — на время звонка. Живёт только в памяти
+ * службы и не переживает перезапуск: после него наблюдатель снова работает.
+ * На паузе проход не читает ни конфиг, ни каталоги, а очередь не открывает
+ * новых окон (окно, которое уже открывается, доводится до конца). Файлы,
+ * пришедшие на паузе, в состояние не попадают: с `resume()` они открываются
+ * как обычные новые, ничего не теряется.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,6 +48,7 @@ import {
   serializeInboxState,
   uniqueSessionName,
 } from '../claude-wt/telegram-inbox-helpers.js';
+import { clockLabel } from '../claude-wt/inbox-pause-helpers.js';
 import { renameWithRetry } from '../rename-retry.js';
 
 const tagOf = name => `[inbox:${name}]`;
@@ -83,7 +91,8 @@ const defaultFs = {
 };
 
 /**
- * Завести наблюдатель всех inbox'ов. Возвращает `{ stop(), tick(), idle() }`
+ * Завести наблюдатель всех inbox'ов. Возвращает
+ * `{ stop(), tick(), idle(), pause(), resume(), pauseState() }`
  * всегда — без включённых inbox'ов он просто ничего не делает на проходе.
  *
  * Список перечитывается на каждом проходе: inbox, появившийся в конфиге,
@@ -101,6 +110,7 @@ function startInboxes({ winMan, log, deps = {} }) {
     schedule = (fn, ms) => setTimeout(fn, ms),
     cancel = clearTimeout,
     autostart = true,
+    onPause = () => {},
   } = deps;
 
   let stopped = false;
@@ -109,6 +119,8 @@ function startInboxes({ winMan, log, deps = {} }) {
   const queue = [];
   let draining = null;
   let lastErrors = '';
+  // Пауза: null — нет, Infinity — до resume(), иначе epoch ms конца.
+  let pausedUntil = null;
 
   const recordOf = (name) => {
     let r = records.get(name);
@@ -187,7 +199,9 @@ function startInboxes({ winMan, log, deps = {} }) {
   }
 
   async function drain() {
-    while (queue.length && !stopped) {
+    // Пауза проверяется и перед очередным файлом, и после gapMs: уже
+    // открывающееся окно доводится до конца, остальные ждут resume().
+    while (queue.length && !stopped && pausedUntil === null) {
       const { r, name, cfg } = queue.shift();
       await openOne(r, name, cfg);
       r.busy.delete(name);
@@ -195,6 +209,15 @@ function startInboxes({ winMan, log, deps = {} }) {
     }
     draining = null;
   }
+
+  // Не на паузе и не пусто: иначе drain() вернулся бы синхронно, до присваивания.
+  const kick = () => {
+    if (draining || !queue.length || stopped || pausedUntil !== null) return;
+    draining = drain().catch((e) => {
+      draining = null;
+      log(`[inbox] queue failed: ${e.message}`, 'error');
+    });
+  };
 
   const disable = (r) => {
     if (r.wasEnabled) log(`${r.tag} disabled`);
@@ -255,17 +278,49 @@ function startInboxes({ winMan, log, deps = {} }) {
         r.busy.add(name);
         queue.push({ r, name, cfg });
       }
-      if (!draining) {
-        draining = drain().catch((e) => {
-          draining = null;
-          log(`${r.tag} queue failed: ${e.message}`, 'error');
-        });
-      }
+      kick();
     }
     return cfg.pollMs;
   }
 
+  const pauseState = () => ({
+    paused: pausedUntil !== null,
+    until: Number.isFinite(pausedUntil) ? pausedUntil : null,
+  });
+
+  // Снять паузу (по resume() или по сроку): журнал, onPause, очередь дальше.
+  function lift() {
+    pausedUntil = null;
+    log(`[inbox] resumed, ${queue.length} files queued`);
+    onPause(pauseState());
+    kick();
+  }
+
+  function pause(minutes = null) {
+    pausedUntil = minutes == null ? Infinity : now() + minutes * 60000;
+    log(minutes == null
+      ? '[inbox] paused until resumed'
+      : `[inbox] paused for ${minutes} min (until ${clockLabel(pausedUntil)})`);
+    onPause(pauseState());
+    return pauseState();
+  }
+
+  function resume() {
+    if (pausedUntil === null) return pauseState();
+    lift();
+    tick();
+    return pauseState();
+  }
+
   function tick() {
+    // Срок сверяется с часами на каждом проходе: проспанная пауза кончается
+    // на ближайшем, а не «через оставшиеся минуты».
+    if (pausedUntil !== null && now() >= pausedUntil) {
+      log('[inbox] pause expired');
+      lift();
+    }
+    if (pausedUntil !== null) return 3000;
+
     let claude;
     try {
       claude = winMan.getClaudeWtConfig();
@@ -316,6 +371,9 @@ function startInboxes({ winMan, log, deps = {} }) {
 
   return {
     tick,
+    pause,
+    resume,
+    pauseState,
     idle: () => draining ?? Promise.resolve(),
     stop() {
       stopped = true;

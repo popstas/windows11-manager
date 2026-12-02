@@ -19,7 +19,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-function setup({ inbox = {}, clock = { t: 0 }, extra = {}, legacy = undefined } = {}) {
+function setup({ inbox = {}, clock = { t: 0 }, extra = {}, legacy = undefined, deps = {} } = {}) {
   const logged = [];
   const opened = [];
   const winMan = {
@@ -48,7 +48,7 @@ function setup({ inbox = {}, clock = { t: 0 }, extra = {}, legacy = undefined } 
   const watcher = startInboxes({
     winMan,
     log: (msg, level) => logged.push(level ? `${level}: ${msg}` : msg),
-    deps: { autostart: false, now: () => clock.t, sleep: async () => {} },
+    deps: { autostart: false, now: () => clock.t, sleep: async () => {}, ...deps },
   });
   // Проход и дождаться очереди: файл открывается на втором проходе (первый
   // только запоминает размер).
@@ -357,5 +357,137 @@ describe('startInboxes: несколько inbox', () => {
     await pass(); await pass(); await pass();
     expect(opened).toEqual([]);
     expect(logged).toContain('[inbox:email] disabled');
+  });
+});
+
+describe('startInboxes: пауза', () => {
+  const stateFile = () => path.join(root, 'state', 'telegram-inbox.json');
+
+  it('does not open files while paused and opens them after resume', async () => {
+    const { watcher, opened, pass } = setup();
+    watcher.pause();
+    put('a.md');
+    await pass(); await pass(); await pass();
+    expect(opened).toHaveLength(0);
+    // Файл, пришедший на паузе, не помечен выданным: потерять его нельзя.
+    if (fs.existsSync(stateFile())) expect(JSON.parse(fs.readFileSync(stateFile(), 'utf8')).processed).not.toHaveProperty('a.md');
+    watcher.resume();
+    await pass(); await pass();
+    expect(opened.map(r => r.file)).toEqual(['files/incoming-telegram/a.md']);
+    expect(Object.keys(JSON.parse(fs.readFileSync(stateFile(), 'utf8')).processed)).toEqual(['a.md']);
+  });
+
+  it('does not read config or directories while paused', async () => {
+    const { watcher, winMan, pass } = setup();
+    winMan.getClaudeWtConfig = vi.fn(winMan.getClaudeWtConfig);
+    watcher.pause();
+    await pass(); await pass();
+    expect(winMan.getClaudeWtConfig).not.toHaveBeenCalled();
+    expect(watcher.tick()).toBe(3000);
+  });
+
+  it('holds the queue: the window being opened finishes, the rest wait', async () => {
+    const { watcher, winMan, opened, pass } = setup();
+    winMan.openInboxSession.mockImplementation(async (req) => {
+      opened.push(req);
+      if (opened.length === 1) watcher.pause();
+      return { ok: true, focused: true };
+    });
+    put('a.md'); put('b.md');
+    await pass(); await pass();
+    expect(opened.map(r => r.name)).toEqual(['tg-a']);
+    // Ждущий b.md не помечен: его не выдавали.
+    expect(Object.keys(JSON.parse(fs.readFileSync(stateFile(), 'utf8')).processed)).toEqual(['a.md']);
+    await pass(); await pass();
+    expect(opened).toHaveLength(1);
+    watcher.resume();
+    await watcher.idle();
+    expect(opened.map(r => r.name)).toEqual(['tg-a', 'tg-b']);
+  });
+
+  it('timed pause expires on the next tick, even after a clock jump (sleep)', async () => {
+    const clock = { t: 0 };
+    const { watcher, logged, pass } = setup({ clock });
+    watcher.pause(10);
+    expect(watcher.pauseState()).toEqual({ paused: true, until: 600000 });
+    clock.t = 5 * 3600 * 1000; // проспали
+    await pass();
+    expect(watcher.pauseState()).toEqual({ paused: false, until: null });
+    expect(logged).toContain('[inbox] pause expired');
+    expect(logged).toContain('[inbox] resumed, 0 files queued');
+  });
+
+  it('a timed pause still holds before its deadline', async () => {
+    const clock = { t: 0 };
+    const { watcher, opened, pass } = setup({ clock });
+    watcher.pause(10);
+    put('a.md');
+    await pass(); await pass(); await pass();
+    expect(watcher.pauseState().paused).toBe(true);
+    expect(opened).toHaveLength(0);
+  });
+
+  it('a new pause replaces the old one; indefinite wins', () => {
+    const clock = { t: 0 };
+    const { watcher } = setup({ clock });
+    watcher.pause(10);
+    expect(watcher.pauseState()).toEqual({ paused: true, until: 600000 });
+    clock.t = 60000;
+    expect(watcher.pause(30)).toEqual({ paused: true, until: 60000 + 1800000 });
+    expect(watcher.pauseState().until).toBe(60000 + 1800000);
+    expect(watcher.pause()).toEqual({ paused: true, until: null });
+    expect(watcher.pauseState()).toEqual({ paused: true, until: null });
+    // Срочная пауза поверх бессрочной снова ставит срок.
+    expect(watcher.pause(5)).toEqual({ paused: true, until: 60000 + 300000 });
+  });
+
+  it('file arriving during pause with settleMs>0 settles and opens after resume', async () => {
+    const { watcher, opened, pass } = setup({ inbox: { settleMs: 2000 } });
+    watcher.pause();
+    put('a.md');
+    await pass(); await pass();
+    watcher.resume();
+    await pass(); await pass(); await pass(); // clock += 1000 на проход
+    expect(opened).toHaveLength(1);
+  });
+
+  it('reports every change through onPause, resume when not paused is silent', () => {
+    const calls = [];
+    const clock = { t: 0 };
+    const { watcher, logged } = setup({ clock, deps: { onPause: s => calls.push(s) } });
+    expect(watcher.resume()).toEqual({ paused: false, until: null });
+    expect(calls).toEqual([]);
+    expect(logged).toEqual([]);
+    watcher.pause();
+    expect(watcher.resume()).toEqual({ paused: false, until: null });
+    expect(watcher.resume()).toEqual({ paused: false, until: null });
+    expect(calls).toEqual([{ paused: true, until: null }, { paused: false, until: null }]);
+  });
+
+  it('reports an expiry through onPause', () => {
+    const calls = [];
+    const clock = { t: 0 };
+    const { watcher } = setup({ clock, deps: { onPause: s => calls.push(s) } });
+    watcher.pause(1);
+    clock.t = 60000;
+    watcher.tick();
+    expect(calls).toEqual([{ paused: true, until: 60000 }, { paused: false, until: null }]);
+  });
+
+  it('logs pause and resume lines', () => {
+    const { watcher, logged } = setup();
+    watcher.pause();
+    expect(logged).toContain('[inbox] paused until resumed');
+    watcher.pause(30);
+    expect(logged.some(l => /^\[inbox\] paused for 30 min \(until \d\d:\d\d\)$/.test(l))).toBe(true);
+    watcher.resume();
+    expect(logged).toContain('[inbox] resumed, 0 files queued');
+  });
+
+  it('the pause is not in the config or state: a fresh watcher starts unpaused', () => {
+    const first = setup();
+    first.watcher.pause();
+    first.watcher.stop();
+    expect(setup().watcher.pauseState()).toEqual({ paused: false, until: null });
   });
 });
