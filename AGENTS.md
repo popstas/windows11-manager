@@ -348,6 +348,30 @@ openHASP они есть); выключает это `streamdock.hideChildren: f
 `[inbox:<name>]`. На вкладке Claude по-прежнему только два поля
 `telegramInbox`; список правится в YAML.
 
+**Пауза входящих — в памяти службы, на все inbox'ы сразу.** `startInboxes`
+(`src/mqtt/telegram-inbox.js`) держит флаг паузы (чистая часть —
+`src/claude-wt/inbox-pause-helpers.js`); на диск он не пишется, так что
+перезапуск службы или трея паузу снимает — так задумано, забытая пауза иначе
+молча глотала бы входящие. Файлы, пришедшие за паузу, **не** помечаются
+обработанными: после снятия они открываются по одному через общую очередь
+(`gapMs`). Срок проверяется на следующем тике опроса, а не таймером, поэтому
+сон ноутбука его не пересиживает. Повторная пауза заменяет срок отсчётом от
+«сейчас», бессрочная побеждает. Команды службы `inbox-pause` (тело
+`{"minutes":30}` или `{}`), `inbox-resume`, `inbox-status` — только http
+(`POST /inbox/pause|resume|status`, `HTTP_ONLY_COMMANDS` в `service.js`: ретейн по
+MQTT повторял бы паузу на каждом старте) и только с локального адреса (иначе
+403, кривые `minutes` — 400; `LOCAL_ONLY_COMMANDS` в `http-server.js`). CLI:
+`node src/index.js inbox pause [minutes]`, `inbox resume`, `inbox status`. В журнале
+`[inbox] paused for N min (until HH:MM)`, `[inbox] paused until resumed`,
+`[inbox] pause expired`, `[inbox] resumed, N files queued`. Трею состояние
+уходит второй маркерной строкой в stdout рядом с `@@w11m-link`:
+`@@w11m-inbox {"paused":…,"until":…,"label":"HH:MM"}` (формат — `pauseLine`, разбор —
+`tauri-app/src-tauri/src/inbox_pause.rs`; меняется в обоих местах сразу).
+Подменю трея `Pause inbox` / `Inbox: paused` / `Inbox: paused until HH:MM`
+(пункты `Paused` с галочкой и `10 min`…`240 min`) неактивно при остановленной
+службе; галочка «Pause all inboxes (until the service restarts)» в группе
+Telegram inbox окна настроек применяется сразу и в YAML не пишется.
+
 **Окно новой сессии для head-session — единственная просьба с ответом.**
 `POST /claude-wt/session-new` → `claude-session-new` → `openNewSession`
 (`src/claude-wt/session-new.js`, разбор тела — `session-new-helpers.js`). Тело

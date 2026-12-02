@@ -229,6 +229,26 @@ same `telegram-inbox.json` as before. A repeated name, or two enabled inboxes on
 folder or one state file, is an `[inbox]` error in the log and the later one is
 skipped. Windows of all inboxes open one at a time through a single queue.
 
+#### Pausing the inboxes
+
+All inboxes (`telegramInbox` and `inboxes`) can be paused at once: tray menu
+`Pause inbox` (`Paused` checkbox, or `10 min` ... `240 min`), the "Pause all inboxes
+(until the service restarts)" checkbox in the settings window, or the CLI:
+
+```
+node src/index.js inbox pause [minutes]   # no minutes: until resume
+node src/index.js inbox resume
+node src/index.js inbox status
+```
+
+The pause lives in the service's memory only: restarting the service or the tray ends
+it, and it is never written to the YAML config. Files that arrive meanwhile are not
+marked as processed; after the pause ends they open one by one, `gapMs` apart. A timed
+pause ends on the next poll after its deadline, so laptop sleep does not extend it.
+The same commands are `POST /inbox/pause` (body `{"minutes":30}` or `{}`),
+`/inbox/resume` and `/inbox/status` on the local HTTP port; they answer 403 to
+non-local clients, 400 to a bad `minutes`, and are not available over MQTT.
+
 ### Known limits
 
 - Position is bound to a session, not a project: a new session in the same project is
