@@ -45,11 +45,29 @@ function setup({ inbox = {}, clock = { t: 0 }, extra = {}, legacy = undefined, d
       return { ok: true, action: 'spawn', sessionName: req.name, focused: true };
     }),
   };
+  // Таймер цикла — ручной: тест сам решает, когда отработает отложенный loop.
+  const timers = new Map();
+  let timerId = 0;
   const watcher = startInboxes({
     winMan,
     log: (msg, level) => logged.push(level ? `${level}: ${msg}` : msg),
-    deps: { autostart: false, now: () => clock.t, sleep: async () => {}, ...deps },
+    deps: {
+      autostart: false,
+      now: () => clock.t,
+      sleep: async () => {},
+      schedule: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
+      cancel: id => timers.delete(id),
+      ...deps,
+    },
   });
+  // Выполнить отложенный проход цикла (как это сделал бы setTimeout).
+  const runScheduled = async () => {
+    const [id, { fn }] = [...timers.entries()].pop();
+    timers.delete(id);
+    fn();
+    clock.t += 1000;
+    await watcher.idle();
+  };
   // Проход и дождаться очереди: файл открывается на втором проходе (первый
   // только запоминает размер).
   const pass = async () => {
@@ -57,7 +75,7 @@ function setup({ inbox = {}, clock = { t: 0 }, extra = {}, legacy = undefined, d
     clock.t += 1000;
     await watcher.idle();
   };
-  return { watcher, winMan, opened, logged, pass };
+  return { watcher, winMan, opened, logged, pass, timers, runScheduled };
 }
 
 const put = (name, text = 'hello') => fs.writeFileSync(path.join(dir, name), text);
@@ -513,6 +531,62 @@ describe('startInboxes: пауза', () => {
     expect(logged).toEqual([]);
     expect(watcher.pause(null)).toEqual({ paused: true, until: null });
     expect(watcher.pause(undefined)).toEqual({ paused: true, until: null });
+  });
+
+  it('pause rejects more than a week and rounds a fractional deadline to whole ms', () => {
+    const clock = { t: 1000 };
+    const { watcher, logged } = setup({ clock });
+    expect(() => watcher.pause(10081)).toThrow(TypeError);
+    expect(() => watcher.pause(1e15)).toThrow(TypeError);
+    expect(watcher.pauseState()).toEqual({ paused: false, until: null });
+    expect(logged).toEqual([]);
+    expect(watcher.pause(10080)).toEqual({ paused: true, until: 1000 + 10080 * 60000 });
+    const { until } = watcher.pause(0.00001);
+    expect(Number.isInteger(until)).toBe(true);
+    expect(until).toBe(1001);
+    clock.t = 1000.4;
+    expect(Number.isInteger(watcher.pause(1.5 / 60000).until)).toBe(true);
+  });
+
+  it('resume does not tick inline: it schedules the pass on the loop with delay 0', async () => {
+    const { watcher, winMan, timers, opened, pass, runScheduled } = setup();
+    watcher.pause();
+    put('a.md');
+    await pass(); await pass();
+    winMan.getClaudeWtConfig = vi.fn(winMan.getClaudeWtConfig);
+    watcher.resume();
+    expect(winMan.getClaudeWtConfig).not.toHaveBeenCalled();
+    expect([...timers.values()].pop().ms).toBe(0);
+    await runScheduled(); await runScheduled(); await runScheduled();
+    expect(winMan.getClaudeWtConfig).toHaveBeenCalled();
+    expect(opened.map(r => r.name)).toEqual(['tg-a']);
+  });
+
+  it('resume cancels the pending loop timer before scheduling its own', () => {
+    const { watcher, timers } = setup();
+    watcher.pause();
+    watcher.resume();
+    expect(timers.size).toBe(1);
+  });
+
+  it('a throwing config read after resume does not make resume throw: the loop catches it', async () => {
+    const { watcher, winMan, logged, runScheduled } = setup();
+    watcher.pause();
+    winMan.getClaudeWtConfig = () => { throw new Error('config gone'); };
+    expect(watcher.resume()).toEqual({ paused: false, until: null });
+    await expect(runScheduled()).resolves.toBeUndefined();
+    expect(watcher.pauseState()).toEqual({ paused: false, until: null });
+    expect(logged.some(l => l.startsWith('error:'))).toBe(false);
+  });
+
+  it('a throwing readdir after resume is logged by the loop, resume itself does not throw', async () => {
+    const { watcher, logged, runScheduled } = setup({
+      deps: { io: { ...defaultFs, listDir: () => { throw new Error('dir gone'); } } },
+    });
+    watcher.pause();
+    expect(() => watcher.resume()).not.toThrow();
+    await runScheduled();
+    expect(logged.some(l => l.includes('cannot read') && l.includes('dir gone'))).toBe(true);
   });
 
   it('logs pause and resume lines', () => {

@@ -16,9 +16,17 @@ describe('parsePauseMinutes', () => {
     expect(parsePauseMinutes('{"minutes":5}')).toEqual({ minutes: 5 });
   });
 
+  it('потолок — неделя: 10080 проходит, 10081 и больше — ошибка', () => {
+    expect(parsePauseMinutes(10080)).toEqual({ minutes: 10080 });
+    expect(parsePauseMinutes('10080')).toEqual({ minutes: 10080 });
+    for (const big of [10081, 1e15, '1e15', { minutes: 10081 }]) {
+      expect(parsePauseMinutes(big)).toEqual({ error: 'minutes must be a positive number up to 10080' });
+    }
+  });
+
   it('всё остальное — ошибка с одним и тем же текстом', () => {
     for (const bad of [0, -5, 'abc', { minutes: 'x' }, { minutes: 0 }, { minutes: '' }, NaN, Infinity, true, [], '{oops']) {
-      expect(parsePauseMinutes(bad)).toEqual({ error: 'minutes must be a positive number' });
+      expect(parsePauseMinutes(bad)).toEqual({ error: 'minutes must be a positive number up to 10080' });
     }
   });
 });
@@ -55,7 +63,7 @@ describe('pauseRequestBody', () => {
     for (const bad of ['abc', 'Infinity', '1e999']) {
       const body = pauseRequestBody(bad);
       expect(body).toEqual({ minutes: bad });
-      expect(parsePauseMinutes(body)).toEqual({ error: 'minutes must be a positive number' });
+      expect(parsePauseMinutes(body)).toEqual({ error: 'minutes must be a positive number up to 10080' });
     }
   });
 });

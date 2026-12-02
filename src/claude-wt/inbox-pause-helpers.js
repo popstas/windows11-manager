@@ -6,19 +6,22 @@
  */
 const INBOX_MARKER = '@@w11m-inbox ';
 
-const BAD_MINUTES = 'minutes must be a positive number';
+/** Потолок срока паузы: неделя. Больше — бессрочная пауза, `inbox pause` без числа. */
+const MAX_PAUSE_MINUTES = 10080;
+
+const BAD_MINUTES = `minutes must be a positive number up to ${MAX_PAUSE_MINUTES}`;
 
 /** Время суток для журнала: локальное `HH:MM`. */
 function clockLabel(ms) {
   return new Date(ms).toTimeString().slice(0, 5);
 }
 
-/** Один показатель минут: положительное конечное число или числовая строка. */
+/** Один показатель минут: число или числовая строка в (0, неделя]. */
 function toMinutes(value) {
   if (typeof value !== 'number' && typeof value !== 'string') return null;
   if (typeof value === 'string' && value.trim() === '') return null;
   const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? n : null;
+  return Number.isFinite(n) && n > 0 && n <= MAX_PAUSE_MINUTES ? n : null;
 }
 
 /**
@@ -69,4 +72,4 @@ function pauseLine(state, label = clockLabel) {
   return INBOX_MARKER + JSON.stringify(body);
 }
 
-export { INBOX_MARKER, clockLabel, parsePauseMinutes, pauseLine, pauseRequestBody };
+export { INBOX_MARKER, MAX_PAUSE_MINUTES, clockLabel, parsePauseMinutes, pauseLine, pauseRequestBody };

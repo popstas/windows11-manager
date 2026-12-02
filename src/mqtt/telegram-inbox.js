@@ -48,7 +48,7 @@ import {
   serializeInboxState,
   uniqueSessionName,
 } from '../claude-wt/telegram-inbox-helpers.js';
-import { clockLabel } from '../claude-wt/inbox-pause-helpers.js';
+import { clockLabel, MAX_PAUSE_MINUTES } from '../claude-wt/inbox-pause-helpers.js';
 import { renameWithRetry } from '../rename-retry.js';
 
 const tagOf = name => `[inbox:${name}]`;
@@ -306,10 +306,11 @@ function startInboxes({ winMan, log, deps = {} }) {
   }
 
   function pause(minutes = null) {
-    if (minutes != null && !(Number.isFinite(minutes) && minutes > 0)) {
-      throw new TypeError(`pause: minutes must be a positive finite number, got ${minutes}`);
+    if (minutes != null && !(Number.isFinite(minutes) && minutes > 0 && minutes <= MAX_PAUSE_MINUTES)) {
+      throw new TypeError(`pause: minutes must be a positive number up to ${MAX_PAUSE_MINUTES}, got ${minutes}`);
     }
-    pausedUntil = minutes == null ? Infinity : now() + minutes * 60000;
+    // Целое: трей читает until как i64, дробное он не разберёт.
+    pausedUntil = minutes == null ? Infinity : Math.round(now() + minutes * 60000);
     log(minutes == null
       ? '[inbox] paused until resumed'
       : `[inbox] paused for ${minutes} min (until ${clockLabel(pausedUntil)})`);
@@ -320,7 +321,12 @@ function startInboxes({ winMan, log, deps = {} }) {
   function resume() {
     if (pausedUntil === null) return pauseState();
     lift();
-    tick();
+    // Проход — на следующем обороте цикла, а не в запросе: сбой чтения конфига
+    // или каталога уйдёт в try/catch цикла, а не в ответ на resume.
+    if (!stopped) {
+      if (timer) cancel(timer);
+      timer = schedule(loop, 0);
+    }
     return pauseState();
   }
 

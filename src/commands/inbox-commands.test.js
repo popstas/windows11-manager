@@ -25,7 +25,7 @@ describe('inboxCommands', () => {
   it('плохие минуты — 400, пауза не ставится', async () => {
     const inboxes = fakeInboxes();
     const cmds = inboxCommands({ inboxes });
-    expect(await cmds['inbox-pause']({ minutes: -1 })).toEqual({ httpStatus: 400, error: 'minutes must be a positive number' });
+    expect(await cmds['inbox-pause']({ minutes: -1 })).toEqual({ httpStatus: 400, error: 'minutes must be a positive number up to 10080' });
     expect(inboxes.pause).not.toHaveBeenCalled();
   });
 
@@ -41,7 +41,7 @@ describe('inboxCommands', () => {
   it('через роутер отказ доходит с httpStatus, успех — состоянием', async () => {
     const router = createRouter(inboxCommands({ inboxes: fakeInboxes() }));
     expect(await router.dispatch('inbox-pause', { minutes: 'x' }))
-      .toEqual({ ok: true, result: { httpStatus: 400, error: 'minutes must be a positive number' } });
+      .toEqual({ ok: true, result: { httpStatus: 400, error: 'minutes must be a positive number up to 10080' } });
     expect(await router.dispatch('inbox-status', {})).toEqual({ ok: true, result: { paused: false, until: null } });
   });
 });

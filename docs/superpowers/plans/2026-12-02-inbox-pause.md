@@ -151,7 +151,7 @@ git commit -m "feat(inbox): пауза наблюдателя входящих �
 - Produces (`inbox-pause-helpers.js`):
   - `INBOX_MARKER = '@@w11m-inbox '`
   - `clockLabel(ms: number): string` — локальное `HH:MM` (уже есть с Task 1).
-  - `parsePauseMinutes(payload: unknown): { minutes: number | null } | { error: string }` — `undefined`/`null`/`''`/`{}` → `{ minutes: null }`; положительное конечное число, числовая строка или `{ minutes: n }` → `{ minutes: n }`; иначе `{ error: 'minutes must be a positive number' }`.
+  - `parsePauseMinutes(payload: unknown): { minutes: number | null } | { error: string }` — `undefined`/`null`/`''`/`{}` → `{ minutes: null }`; положительное конечное число, числовая строка или `{ minutes: n }` → `{ minutes: n }`; иначе `{ error: 'minutes must be a positive number up to 10080' }`.
   - `pauseLine(state: PauseState, label = clockLabel): string` — строка по формату из Global Constraints.
 - Produces (`inbox-commands.js`): `inboxCommands({ inboxes })` → `{ 'inbox-pause', 'inbox-resume', 'inbox-status' }`; ответ — `PauseState`; ошибка разбора — `{ httpStatus: 400, error }`.
 - Produces (http): `POST /inbox/pause` (тело `{ "minutes": 30 }` или `{}`), `POST /inbox/resume`, `POST /inbox/status`; с не-локального адреса — 403 `{ "error": "Forbidden" }`.
@@ -172,7 +172,7 @@ expect(pauseLine({ paused: true, until: 1000 }, () => '14:30')).toBe('@@w11m-inb
 // inbox-commands.test.js — с поддельным inboxes
 await cmds['inbox-pause']({ minutes: 10 }); expect(inboxes.pause).toHaveBeenCalledWith(10);
 await cmds['inbox-pause']({});              expect(inboxes.pause).toHaveBeenCalledWith(null);
-expect(await cmds['inbox-pause']({ minutes: -1 })).toEqual({ httpStatus: 400, error: 'minutes must be a positive number' });
+expect(await cmds['inbox-pause']({ minutes: -1 })).toEqual({ httpStatus: 400, error: 'minutes must be a positive number up to 10080' });
 expect(await cmds['inbox-status']()).toEqual({ paused: false, until: null });
 
 // http-server.test.js
@@ -342,7 +342,7 @@ git commit -m "feat(settings): галочка паузы входящих"
   - `ssh nb.popstas.pro` → в `C:\projects\js\windows11-manager`: `node src/index.js inbox status` → `{"ok":true,"paused":false,"until":null}`.
   - `inbox pause 10` → `paused:true`, `until` ≈ +10 мин; лог `data\windows11-manager.log` содержит `[inbox] paused for 10 min (until HH:MM)`.
   - `inbox pause` → `until:null`; `inbox resume` → `[inbox] resumed, 0 files queued`.
-  - `inbox pause -1` → код 1, `minutes must be a positive number`.
+  - `inbox pause -1` → код 1, `minutes must be a positive number up to 10080`.
   - `curl -X POST http://<ip nb в сети>:9722/inbox/status` с другого хоста → 403.
   - Пробный файл в папку inbox'а **не** класть без согласия Стаса: он откроет настоящую сессию.
 

@@ -614,10 +614,10 @@ describe('пауза входящих: /inbox/*', () => {
   });
 
   it('отказ с кодом 400 доходит до клиента с текстом ошибки', async () => {
-    dispatch.mockResolvedValueOnce({ ok: true, result: { httpStatus: 400, error: 'minutes must be a positive number' } });
+    dispatch.mockResolvedValueOnce({ ok: true, result: { httpStatus: 400, error: 'minutes must be a positive number up to 10080' } });
     const { base } = await listen();
     const res = await fetch(`${base}/inbox/pause`, { method: 'POST', body: '{"minutes":-1}' });
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'minutes must be a positive number' });
+    expect(await res.json()).toEqual({ error: 'minutes must be a positive number up to 10080' });
   });
 });
