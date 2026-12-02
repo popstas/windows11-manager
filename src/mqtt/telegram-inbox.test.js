@@ -370,7 +370,8 @@ describe('startInboxes: пауза', () => {
     await pass(); await pass(); await pass();
     expect(opened).toHaveLength(0);
     // Файл, пришедший на паузе, не помечен выданным: потерять его нельзя.
-    if (fs.existsSync(stateFile())) expect(JSON.parse(fs.readFileSync(stateFile(), 'utf8')).processed).not.toHaveProperty('a.md');
+    const processed = fs.existsSync(stateFile()) ? JSON.parse(fs.readFileSync(stateFile(), 'utf8')).processed : {};
+    expect(processed).not.toHaveProperty('a.md');
     watcher.resume();
     await pass(); await pass();
     expect(opened.map(r => r.file)).toEqual(['files/incoming-telegram/a.md']);
@@ -472,6 +473,46 @@ describe('startInboxes: пауза', () => {
     clock.t = 60000;
     watcher.tick();
     expect(calls).toEqual([{ paused: true, until: 60000 }, { paused: false, until: null }]);
+  });
+
+  it('a throwing onPause does not stop the queue or the pause itself', async () => {
+    const { watcher, opened, logged, pass } = setup({ deps: { onPause: () => { throw new Error('boom'); } } });
+    expect(watcher.pause()).toEqual({ paused: true, until: null });
+    put('a.md');
+    await pass(); await pass();
+    expect(opened).toHaveLength(0);
+    expect(watcher.resume()).toEqual({ paused: false, until: null });
+    await pass(); await pass();
+    expect(opened.map(r => r.name)).toEqual(['tg-a']);
+    expect(logged.filter(l => l === 'error: [inbox] onPause failed: boom')).toHaveLength(2);
+  });
+
+  it('a throwing onPause on resume still starts the held queue', async () => {
+    let boom = false;
+    const { watcher, winMan, opened, pass } = setup({ deps: { onPause: () => { if (boom) throw new Error('boom'); } } });
+    winMan.openInboxSession.mockImplementation(async (req) => {
+      opened.push(req);
+      if (opened.length === 1) watcher.pause();
+      return { ok: true, focused: true };
+    });
+    put('a.md'); put('b.md');
+    await pass(); await pass();
+    expect(opened).toHaveLength(1);
+    boom = true;
+    watcher.resume();
+    await watcher.idle();
+    expect(opened.map(r => r.name)).toEqual(['tg-a', 'tg-b']);
+  });
+
+  it('pause rejects a non-positive or non-finite number and changes nothing', () => {
+    const { watcher, logged } = setup();
+    for (const bad of [0, -5, NaN, Infinity, '5']) {
+      expect(() => watcher.pause(bad)).toThrow(TypeError);
+    }
+    expect(watcher.pauseState()).toEqual({ paused: false, until: null });
+    expect(logged).toEqual([]);
+    expect(watcher.pause(null)).toEqual({ paused: true, until: null });
+    expect(watcher.pause(undefined)).toEqual({ paused: true, until: null });
   });
 
   it('logs pause and resume lines', () => {

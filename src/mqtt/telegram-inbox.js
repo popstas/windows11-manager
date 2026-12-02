@@ -288,20 +288,32 @@ function startInboxes({ winMan, log, deps = {} }) {
     until: Number.isFinite(pausedUntil) ? pausedUntil : null,
   });
 
-  // Снять паузу (по resume() или по сроку): журнал, onPause, очередь дальше.
+  // Подписчик не должен ломать паузу: его падение только в журнал.
+  const notify = () => {
+    try {
+      onPause(pauseState());
+    } catch (e) {
+      log(`[inbox] onPause failed: ${e.message}`, 'error');
+    }
+  };
+
+  // Снять паузу (по resume() или по сроку): журнал, очередь дальше, onPause.
   function lift() {
     pausedUntil = null;
     log(`[inbox] resumed, ${queue.length} files queued`);
-    onPause(pauseState());
     kick();
+    notify();
   }
 
   function pause(minutes = null) {
+    if (minutes != null && !(Number.isFinite(minutes) && minutes > 0)) {
+      throw new TypeError(`pause: minutes must be a positive finite number, got ${minutes}`);
+    }
     pausedUntil = minutes == null ? Infinity : now() + minutes * 60000;
     log(minutes == null
       ? '[inbox] paused until resumed'
       : `[inbox] paused for ${minutes} min (until ${clockLabel(pausedUntil)})`);
-    onPause(pauseState());
+    notify();
     return pauseState();
   }
 
