@@ -182,12 +182,14 @@ describe('createHaExport', () => {
 
   it('openOnly: false — закрытые идут в слоты, и состояние читается у всех', () => {
     const claudeWtSessions = vi.fn().mockReturnValue({ ok: true, sessions: SESSIONS });
-    const { exporter } = make({
+    const { exporter, publish } = make({
       winMan: { claudeWtSessions },
       config: { homeassistant: { slots: 2, interval: 15, openOnly: false } },
     });
     exporter.start();
     expect(claudeWtSessions).toHaveBeenCalledWith({ openOnly: false });
+    // Закрытая `beta` попала в слоты — её имя ушло в публикации.
+    expect(publish.mock.calls.some(([, payload]) => String(payload).includes('beta'))).toBe(true);
   });
 
   it('сбой чтения сессий не роняет таймер', () => {

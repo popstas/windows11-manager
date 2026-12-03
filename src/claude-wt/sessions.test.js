@@ -221,7 +221,13 @@ describe('loadSessionIndex against a lying read cache', () => {
   it('reads the dump after asking the OS to drop what it cached', () => {
     const p = freshPath();
     writeDump(p, dumpWith('ccfzf'), T0);
-    expect(loadSessionIndex(p).ccfzf.id).toBe('s0');
+    const open = vi.spyOn(fs, 'openSync');
+    try {
+      expect(loadSessionIndex(p).ccfzf.id).toBe('s0');
+      expect(open).toHaveBeenCalledWith(p, 'r+');
+    } finally {
+      open.mockRestore();
+    }
   });
 
   it('leaves the file it opened untouched', () => {

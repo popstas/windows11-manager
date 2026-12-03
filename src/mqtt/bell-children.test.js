@@ -171,12 +171,13 @@ describe('startBellChildren: codex-дети', () => {
   it('окно codex-ребёнка (agentId из дампа) звонит как ребёнок', () => {
     const t = setup({ windows, sessions, children: ['k', 'spawn-x'], codexChildren: ['agent-x'] });
     expect(t.last()).toBe(`${BELL_HEADER} 1000000\nbus-smoke-codex\nkid\n`);
+    // Новый набор, а не дописанный ответ: claudeWtHeadIds codex-детей не получает.
+    expect(t.world.children).toEqual(new Set(['k', 'spawn-x']));
   });
 
   it('без codex-детей набор ключей Claude прежний, ответ claudeWtHeadIds не меняется', () => {
     const before = setup({ windows, sessions, children: ['k', 'spawn-x'] });
     const after = setup({ windows, sessions, children: ['k', 'spawn-x'], codexChildren: [] });
     expect(after.last()).toBe(before.last());
-    expect(after.world.children).toEqual(new Set(['k', 'spawn-x']));
   });
 });

@@ -241,11 +241,13 @@ describe('toWindowSpace', () => {
 
 describe('arrange', () => {
   const WORK = { x: 0, y: 0, width: 1920, height: 1040 };
-  const ZONES = [{ x: 0, y: 0, width: 960, height: 1040 }];
+  // Зона нарочно не совпадает ни с колонкой сетки, ни с каскадом: одно окно в
+  // обоих дало бы { 0, 0, 960, 1040 }, и перепутанную ветку было бы не видно.
+  const ZONES = [{ x: 100, y: 0, width: 700, height: 1040 }];
 
   it('плитка идёт по зонам, когда они есть', () => {
     expect(arrange({ mode: 'tile', zones: ZONES, work: WORK, n: 1 }))
-      .toEqual([{ x: 0, y: 0, width: 960, height: 1040 }]);
+      .toEqual([{ x: 100, y: 0, width: 700, height: 1040 }]);
   });
 
   it('без зон плитка считается своей сеткой', () => {
