@@ -1,12 +1,19 @@
 // src/claude-wt/dock/answers.js
 /**
- * Кнопки ответов на вопросы агента: что показать на четырёх клавишах и печать
+ * Кнопки ответов на вопросы агента: что показать на пяти клавишах и печать
  * ответа в терминал.
  *
  * Показывается вопрос из последнего ответа сессии активного окна WezTerm
  * (`choices` в state.json). Шаги: вопросы по очереди → Enter → пусто. Enter — на
  * клавише последнего ответа. Шаги живут в памяти и привязаны к `choices.id`:
  * новый ответ начинает с первого вопроса.
+ *
+ * Вопросов нет, а сессия в review или idle — клавиши показывают команды её
+ * проекта и общие (`commands` из `claudeWtWindowChoices`). Нажатие вставляет
+ * `<текст>\n` в позицию курсора и ничего не отправляет: перевод строки внутри
+ * вставки Claude Code не отправляет (замер на nb 03.12), а `/команда` в первой
+ * строке остаётся командой. Поле может быть непустым: команды набираются
+ * подряд в один промпт (решение Стаса 03.12).
  *
  * Нажатие принимается сразу, а печатается позже, по очереди. Поэтому шагов два:
  * подтверждённый (в памяти, растёт, только когда текст ушёл) и показанный —
@@ -37,14 +44,24 @@ import { pickPane, inputBox, hasMark } from '../wezterm-screen.js';
 import { createPressQueue } from './press-queue.js';
 import { answerSvg } from './render-answers.js';
 
-const KEYS = [1, 2, 3, 4];
+const KEYS = [1, 2, 3, 4, 5];
 
 // Пауза, пока новый шаг только показан; нажатие в это время отбрасывается, а не
 // откладывается. `option` и `enter` — что показано: дребезг не должен нажать
 // Enter, а ошибку в ответе до него ещё видно. У пустых клавиш пауза как у
-// Enter: следующий опрос может показать его. `rollback` — после отката: иначе
-// следующее нажатие серии ответило бы на прежний вопрос.
-const PAUSE_MS = { option: 100, enter: 100, rollback: 1000 };
+// Enter: следующий опрос может показать его. У команд паузы нет: разные
+// клавиши жмут подряд (`log`, `close`, `brs`), а от дребезга защищает
+// `COMMAND_REPEAT_MS`. `rollback` — после отката: иначе следующее нажатие
+// серии ответило бы на прежний вопрос.
+const PAUSE_MS = { option: 100, enter: 100, command: 0, rollback: 1000 };
+
+// Состояния, в которых вместо пустых клавиш показываются команды, — те же, что
+// у ответа (`canAnswer`): ход закончен.
+const COMMAND_STATES = ['review', 'idle'];
+
+// Повтор той же клавиши команды в той же сессии раньше этого срока после
+// принятого нажатия — дребезг: отбрасывается, а не вставляется второй раз.
+const COMMAND_REPEAT_MS = 500;
 
 // С какой длительности синхронный кусок печати продлевает паузу (см.
 // `keepPause`). Более короткие в неё входят: обычная проверка сессии
@@ -104,6 +121,14 @@ function actionsAt(choices, step, enterKey = 1) {
   return [];
 }
 
+/** Показать команды: ход закончен, вопросов нет, список не пуст. */
+const canCommand = (found) => (
+  COMMAND_STATES.includes(found?.state) && !found.choices && Boolean(found.commands?.length));
+
+/** Команды на клавишах: первые пять, вставка с переводом строки. */
+const commandActions = (commands) => commands.slice(0, KEYS.length)
+  .map(({ label, text }) => ({ kind: 'command', label, text: `${text}\n`, paste: true }));
+
 /** То же окно, сессия и ответ? Показанный шаг и очередь действуют только для них. */
 const sameAnswer = (a, b) => a.hwnd === b.hwnd && a.sessionId === b.sessionId && a.choicesId === b.choicesId;
 
@@ -112,7 +137,10 @@ const isSame = (a, b) => Boolean(a && b) && a.kind === b.kind && a.text === b.te
 /** Поле заканчивается этим текстом? Пробелы не считаются: длинный ввод переносится на новую строку. */
 const endsWithText = (box, text) => squash(box).endsWith(squash(text));
 
-/** Дошёл ли текст, судя по полю ввода после неясной отправки. */
+/**
+ * Дошёл ли текст, судя по полю ввода после неясной отправки. Команда — как
+ * ответ: поле заканчивается ею (курсор обычно в конце набранного).
+ */
 function arrived(box, action) {
   if (box === null) return false;
   return action.kind === 'enter' ? box === '' : endsWithText(box, action.text);
@@ -131,6 +159,8 @@ function createAnswers({
   let current = null;
   let pausedUntil = -Infinity;
   let lastError = '';
+  // Последнее принятое нажатие команды: { sessionId, key, at } — для дребезга.
+  let lastCommandPress = null;
 
   /** Подтверждённый шаг сессии и его `key`. Новый `choices.id` начинает с первого вопроса. */
   function stepOf(sessionId, choices) {
@@ -164,8 +194,9 @@ function createAnswers({
     const confirmed = stepOf(sessionId, choices);
     const last = queue.last();
     const { step, key } = last && sameAnswer(last, answer) ? { step: last.step + 1, key: last.key } : confirmed;
-    const actions = canAnswer(found) ? actionsAt(choices, step, key) : [];
-    return { ...answer, state, step, actions };
+    if (canAnswer(found)) return { ...answer, state, step, actions: actionsAt(choices, step, key) };
+    if (canCommand(found)) return { ...answer, state, step, mode: 'commands', actions: commandActions(found.commands) };
+    return { ...answer, state, step, actions: [] };
   }
 
   function frame() {
@@ -231,6 +262,7 @@ function createAnswers({
 
   /** Всё то же, что при приёме нажатия? Читает state.json мимо кеша. */
   function checkSession({ hwnd, sessionId, choicesId, step, key, action }) {
+    const isCommand = action.kind === 'command';
     refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
     const win = readWindow(hwnd, { fresh: true });
     refuseIf(!win, 'окно закрыто или это не WezTerm');
@@ -238,6 +270,12 @@ function createAnswers({
     refuseIf(!found, 'состояние сессии не прочитано');
     refuseIf(found.sessionId !== sessionId, 'в окне другая сессия');
     refuseIf(found.choices?.id !== choicesId, 'пришёл новый ответ');
+    if (isCommand) {
+      refuseIf(!canCommand(found), 'агент не ждёт команды');
+      refuseIf(!isSame(commandActions(found.commands)[key - 1], action), 'список команд изменился');
+      // Меток нет: у сессии без вопросов сверять на экране нечего.
+      return { pid, title: found.title, marks: null };
+    }
     refuseIf(!canAnswer(found), 'агент не ждёт ответа');
     // Место Enter проверено при приёме, здесь важно только, что шаг — всё ещё он.
     refuseIf(!isSame(actionsAt(found.choices, step, key)[key - 1], action), 'вопрос изменился');
@@ -251,6 +289,9 @@ function createAnswers({
   function checkScreen(raw, marks, action, awaited) {
     const box = inputBox(raw);
     refuseIf(box === null, 'на экране нет поля ввода');
+    // Команда вставляется в любое поле, лишь бы оно было: диалог разрешения
+    // поля не показывает.
+    if (action.kind === 'command') return true;
     refuseIf(action.kind === 'enter' && awaited === null && box === '', 'поле ввода пустое');
     refuseIf(!hasMark(raw, marks), 'на экране не видно этого ответа');
     return awaited === null || endsWithText(box, awaited);
@@ -280,6 +321,7 @@ function createAnswers({
    */
   function advance(target) {
     const { sessionId, choicesId, step, key, action, first } = target;
+    if (action.kind === 'command') return;
     const known = memory.get(sessionId);
     if (!known || (known.choicesId === choicesId && known.step === step)) {
       memory.set(sessionId, { choicesId, step: step + 1, key });
@@ -294,12 +336,13 @@ function createAnswers({
   async function type(target, loop) {
     const { hwnd, action, acceptedAt } = target;
     const shown = action.kind === 'enter' ? 'Enter' : JSON.stringify(action.text);
+    const what = action.kind === 'command' ? 'команда' : 'ответ';
     const times = [`queue ${now() - acceptedAt} мс`];
     const note = (text, level) => {
       // `loop` — задержка цикла событий: по ней видно, медленный `wezterm cli`
       // или сама служба была занята.
       const spent = [...times, `loop ${loop.maxMs()} мс`].join(', ');
-      log(`streamdock: ответ, сессия ${target.sessionId}, клавиша ${target.key}, ${shown}: ${text} (${spent})`, level);
+      log(`streamdock: ${what}, сессия ${target.sessionId}, клавиша ${target.key}, ${shown}: ${text} (${spent})`, level);
     };
     const took = (name, startedAt) => times.push(`${name} ${now() - startedAt} мс`);
     const timed = async (name, start) => {
@@ -421,6 +464,9 @@ function createAnswers({
    * Память только читается. Нет записи об этом ответе — шаг неизвестен.
    */
   function isStepCurrent(view, last) {
+    // У команд шага нет: серия разных команд встаёт в очередь, если она того же
+    // окна и сессии.
+    if (view.mode === 'commands') return !last || sameAnswer(last, view);
     if (last) return sameAnswer(last, view) && view.step === last.step + 1;
     const known = memory.get(view.sessionId);
     return known?.choicesId === view.choicesId && known?.step === view.step;
@@ -464,6 +510,12 @@ function createAnswers({
       return { status: 409, body: pressFrame(version) };
     }
     const { hwnd, sessionId, choicesId, step } = current.view;
+    if (action.kind === 'command') {
+      const bounce = lastCommandPress?.sessionId === sessionId && lastCommandPress.key === key
+        && now() - lastCommandPress.at < COMMAND_REPEAT_MS;
+      if (bounce) return { status: 409, body: pressFrame(version) };
+      lastCommandPress = { sessionId, key, at: now() };
+    }
     const target = { hwnd, sessionId, choicesId, step, key, action, acceptedAt: now(), first: !last };
     current = { ...current, version: randomId() };
     queue.add(version, target);

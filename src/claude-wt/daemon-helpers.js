@@ -1,6 +1,6 @@
 /** Pure helper functions for the claude-wt daemon. No external I/O. */
 
-import { normalizeProjects, normalizeBadges, normalizeVendorBadges } from './project-helpers.js';
+import { normalizeProjects, normalizeBadges, normalizeVendorBadges, normalizeCommands } from './project-helpers.js';
 import { upsertSlot } from './state-helpers.js';
 import { normalizeTerminals } from './terminal-helpers.js';
 import { normalizeHeadZones, normalizeChildPlacement } from './head-zones-helpers.js';
@@ -114,6 +114,10 @@ const CLAUDE_WT_DEFAULTS = {
   // поэтому выключатель один. Умолчание — выключено: включение меняет живую
   // картину машины (местные сессии получают слоты).
   features: { localSource: false },
+  // Команды на клавишах ответов доски StreamDock, когда у сессии нет вопросов
+  // (src/claude-wt/dock/answers.js): `[{label, text}]`. `projects[].commands`
+  // идут перед ними. Пусто — команд нет.
+  dockCommands: [],
   windowIcons: {
     enabled: true,
     headsDir: '',
@@ -166,6 +170,7 @@ function mergeClaudeWtConfig(raw) {
     restore: { ...CLAUDE_WT_DEFAULTS.restore, ...(cfg.restore ?? {}) },
     snapshots: { ...CLAUDE_WT_DEFAULTS.snapshots, ...(cfg.snapshots ?? {}) },
     features: { localSource: cfg.features?.localSource === true },
+    dockCommands: normalizeCommands(cfg.dockCommands),
     windowIcons: {
       ...CLAUDE_WT_DEFAULTS.windowIcons,
       ...(cfg.windowIcons ?? {}),

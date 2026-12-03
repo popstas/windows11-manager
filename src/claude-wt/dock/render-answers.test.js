@@ -42,4 +42,29 @@ describe('answerSvg', () => {
     expect(answerSvg('1a', 'option')).toContain('<text');
     expect(answerSvg('Enter', 'enter')).toContain('<text');
   });
+
+  it('у команды свой фон: не ответ, не Enter и не слот', () => {
+    const slots = ['active', 'question', 'review', 'idle', 'closed', 'empty']
+      .map((status) => bg(slotSvg({ slot: 1, title: 'x', cwd: '/x', status })));
+    const command = bg(answerSvg('log', 'command'));
+    expect(command).not.toBe(bg(answerSvg('1a', 'option')));
+    expect(command).not.toBe(bg(answerSvg('Enter', 'enter')));
+    expect(command).not.toBe(bg(answerSvg('', 'blank')));
+    expect(slots).not.toContain(command);
+  });
+
+  it('надпись команды ужимается и влезает', () => {
+    for (const label of ['log', 'brs', 'head', 'close', 'compact', 'worklog']) {
+      const [, size, text] = answerSvg(label, 'command').match(/font-size="(\d+)"[^>]*>([^<]*)</);
+      expect(text).toBe(label);
+      expect(textW(label, Number(size))).toBeLessThanOrEqual(112);
+    }
+  });
+
+  it('слишком длинная надпись обрезается с … и всё равно влезает', () => {
+    const [, size, text] = answerSvg('очень-длинная-надпись-команды', 'command').match(/font-size="(\d+)"[^>]*>([^<]*)</);
+    expect(text.endsWith('…')).toBe(true);
+    expect('очень-длинная-надпись-команды'.startsWith(text.slice(0, -1))).toBe(true);
+    expect(textW(text, Number(size))).toBeLessThanOrEqual(112);
+  });
 });
