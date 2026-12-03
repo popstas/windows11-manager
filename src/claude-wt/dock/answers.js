@@ -374,9 +374,15 @@ function createAnswers({
     return { version: current.version, keys: current.keys, ...(view.mode === 'menu' ? { mode: 'menu' } : {}) };
   }
 
-  /** Поля сессии для пунктов меню: каталог, PR, вендор. Читается один раз, при открытии. */
+  /**
+   * Поля сессии для пунктов меню: каталог, PR, вендор. Читается один раз, при
+   * открытии. Только открытые сессии и разово (`oneOff`): полный список читал
+   * бы состояние сотен закрытых по SMB и завёл бы им фоновый опрос. У
+   * закрытой сессии (слот доски с `openOnly: false`) PR не найдётся — каталог
+   * тогда берётся из окна.
+   */
   function menuSession(id, fallbackCwd = '') {
-    const res = winMan.claudeWtSessions();
+    const res = winMan.claudeWtSessions({ openOnly: true, oneOff: true });
     const s = res?.ok ? res.sessions.find((x) => x.id === id) : null;
     return { id, cwd: s?.cwd || fallbackCwd || '', pr_url: s?.pr_url ?? '', vendor: s?.vendor ?? '' };
   }
@@ -400,6 +406,8 @@ function createAnswers({
     }, cfg.timeoutMs);
     timer?.unref?.();
     menu = { nonce, session, items: menuItems(session, withZed), cfg: withZed, timer };
+    // Пункты диалога, прочитанные до меню, после него уже не те.
+    dropScreen();
     menuChanged();
     log(`streamdock: меню «ещё» открыто, сессия ${session?.id ?? 'нет'}`);
   }

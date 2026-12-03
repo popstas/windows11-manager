@@ -113,6 +113,12 @@ describe('меню «ещё…»: открыть и закрыть', () => {
     expect(new Set(versions).size).toBe(versions.length);
   });
 
+  it('сессии читаются один раз и только открытые, разово: без опроса закрытых по SMB', () => {
+    const { answers, winMan } = setup();
+    answers.more();
+    expect(winMan.claudeWtSessions.mock.calls).toEqual([[{ openOnly: true, oneOff: true }]]);
+  });
+
   it('пока меню открыто, окна и сессии не читаются на каждый кадр', () => {
     const { answers, winMan } = setup();
     answers.more();
