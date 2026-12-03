@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   basenameOfCwd,
+  codexLaunch,
+  codexCwdProblem,
   sessionNameFor,
   pickOpenProjectSession,
   parseCursorPoint,
@@ -484,4 +486,40 @@ describe('centerOnMonitor', () => {
     expect(centerOnMonitor({ x: 0, y: 0, width: 1920, height: 1080 }, { width: 2400, height: 1200 }))
       .toEqual({ x: 0, y: 0 });
   });
+});
+
+describe('codexLaunch', () => {
+  it('выводит шаблон из launch: --session {id} → --codex-new \'{cwd}\', остальное как было', () => {
+    const cfg = { launch: { args: ['ssh', '-A', 'popstas@pc-virt.popstas.pro', '-t', 'ccfzf --session {id} --kiosk'] } };
+    expect(codexLaunch(cfg)).toEqual({
+      args: ['ssh', '-A', 'popstas@pc-virt.popstas.pro', '-t', "ccfzf --codex-new '{cwd}' --kiosk"],
+    });
+    // Исходный launch не тронут.
+    expect(cfg.launch.args.at(-1)).toBe('ccfzf --session {id} --kiosk');
+  });
+
+  it('свой launchCodex главнее, пустой — не считается', () => {
+    const own = { args: ['x', '{cwd}'] };
+    expect(codexLaunch({ launchCodex: own, launch: { args: ['ccfzf --session {id}'] } })).toBe(own);
+    expect(codexLaunch({ launchCodex: { args: [] }, launch: { args: ['ccfzf --session {id}'] } }).args)
+      .toEqual(["ccfzf --codex-new '{cwd}'"]);
+  });
+
+  it('вывести не из чего — null', () => {
+    expect(codexLaunch({ launch: { args: ['ssh', 'claude --resume {id}'] } })).toBe(null);
+    expect(codexLaunch({})).toBe(null);
+  });
+});
+
+describe('codexCwdProblem', () => {
+  it('абсолютный путь ssh-стороны проходит', () => {
+    expect(codexCwdProblem('/home/popstas/projects/js/windows11-manager')).toBe('');
+    expect(codexCwdProblem("/p/it's here")).toBe('');
+  });
+
+  it.each([[undefined], [42], [''], ['  '], ['C:\\x'], ['rel'], ['/a;b'], ['/a\nb'], ['/a\u0007'], ['/' + 'a'.repeat(1100)]])(
+    '%j — отказ', (cwd) => {
+      expect(codexCwdProblem(cwd)).not.toBe('');
+    },
+  );
 });

@@ -34,6 +34,14 @@ const STATUS_GLYPH = {
   empty: '',
 };
 
+// Метка вендора перед заголовком: строка codex на плате отличается от строки
+// Claude. ASCII по той же причине, что и STATUS_GLYPH. Двоеточие отделяет
+// метку от имени: без него `cx bus-smoke` читается как часть заголовка. У
+// Claude метки нет — его строка остаётся прежней.
+const VENDOR_LABEL = {
+  codex: 'cx:',
+};
+
 /**
  * Текст, который увидит панель.
  *
@@ -46,7 +54,8 @@ function slotText(slot) {
   const glyph = STATUS_GLYPH[slot.status] ?? '';
   const title = typeof slot.title === 'string' ? slot.title.trim() : '';
   if (!title) return '-';
-  return `${glyph} ${title}`.trim();
+  const label = VENDOR_LABEL[slot.vendor] ?? '';
+  return `${glyph} ${label}${title}`.trim();
 }
 
 /**
@@ -137,6 +146,8 @@ function sessionEntity(slot, nowSec = Math.floor(Date.now() / 1000)) {
       // внимания, поэтому текст живёт в атрибуте.
       text: slotText(slot),
       title: slot.title,
+      // Кто агент: `claude` или `codex`. Рядом с `title`, как в спеке.
+      vendor: slot.vendor,
       cwd: slot.cwd,
       status: slot.status,
       open: slot.open,
@@ -202,6 +213,6 @@ function buildSummaryEntity(sessions) {
 }
 
 export {
-  SLOT_PREFIX, STATUS_GLYPH, slotText, slotUsage, slotTime, slotDescription,
+  SLOT_PREFIX, STATUS_GLYPH, VENDOR_LABEL, slotText, slotUsage, slotTime, slotDescription,
   sessionEntity, buildSessionEntities, buildSummaryEntity,
 };

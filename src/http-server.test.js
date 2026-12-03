@@ -23,6 +23,11 @@ describe('routeToCommand', () => {
     expect(routeToCommand('/claude-wt/cache-warn')).toBe('claude-cache-warn');
   });
 
+  it('«Открыть в codex» — свой маршрут codex-new, session-open прежний', () => {
+    expect(routeToCommand('/claude-wt/codex-new')).toBe('claude-codex-new');
+    expect(routeToCommand('/claude-wt/session-open')).toBe('claude-session-open');
+  });
+
   it('новая сессия для head-session — свой маршрут, не session-open', () => {
     expect(routeToCommand('/claude-wt/session-new')).toBe('claude-session-new');
   });

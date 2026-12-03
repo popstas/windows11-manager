@@ -5,7 +5,7 @@ import { BELL_HEADER } from '../claude-wt/bell-children-helpers.js';
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
 const CHROME = 'C:\\chrome.exe';
 
-function setup({ windows = [], sessions = {}, children = [], registry = [], enabled = true } = {}) {
+function setup({ windows = [], sessions = {}, children = [], registry = [], enabled = true, codexChildren } = {}) {
   let clock = 1_000_000_000;
   const writes = [];
   const removed = [];
@@ -24,6 +24,7 @@ function setup({ windows = [], sessions = {}, children = [], registry = [], enab
       .filter(w => world.sessions[w.id])
       .map(w => ({ id: w.id, sessionId: world.sessions[w.id] }))),
     claudeWtHeadIds: vi.fn(() => world.children),
+    ...(codexChildren ? { claudeWtCodexChildIds: vi.fn(() => new Set(codexChildren)) } : {}),
   };
   const svc = startBellChildren({
     winMan,
@@ -160,5 +161,22 @@ describe('startBellChildren', () => {
   it('без getVisibleWindowIds служба не заводится', () => {
     const svc = startBellChildren({ winMan: {}, log: () => {} });
     expect(() => { svc.tick(); svc.stop(); }).not.toThrow();
+  });
+});
+
+describe('startBellChildren: codex-дети', () => {
+  const windows = [{ id: 1, title: '✳ kid' }, { id: 2, title: 'bus-smoke-codex' }, { id: 3, title: '✳ boss' }];
+  const sessions = { 1: 'k', 2: 'agent-x', 3: 'b' };
+
+  it('окно codex-ребёнка (agentId из дампа) звонит как ребёнок', () => {
+    const t = setup({ windows, sessions, children: ['k', 'spawn-x'], codexChildren: ['agent-x'] });
+    expect(t.last()).toBe(`${BELL_HEADER} 1000000\nbus-smoke-codex\nkid\n`);
+  });
+
+  it('без codex-детей набор ключей Claude прежний, ответ claudeWtHeadIds не меняется', () => {
+    const before = setup({ windows, sessions, children: ['k', 'spawn-x'] });
+    const after = setup({ windows, sessions, children: ['k', 'spawn-x'], codexChildren: [] });
+    expect(after.last()).toBe(before.last());
+    expect(after.world.children).toEqual(new Set(['k', 'spawn-x']));
   });
 });

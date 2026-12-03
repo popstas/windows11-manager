@@ -164,6 +164,8 @@ function buildCommandMap({
     ...(inboxes ? inboxCommands({ inboxes }) : {}),
     'claude-session-open': withRefresh(claude['claude-session-open']),
     'claude-session-new': claude['claude-session-new'],
+    // «Открыть в codex» из пикера: http /claude-wt/codex-new, MQTT <base>/claude-codex-new.
+    'claude-codex-new': claude['claude-codex-new'],
     'claude-terminal': claude['claude-terminal'],
     'claude-project-type': claude['claude-project-type'],
     'claude-snapshot-restore': throttlePress(claude['claude-snapshot-restore'], {

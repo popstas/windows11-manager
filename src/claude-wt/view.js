@@ -1,13 +1,15 @@
 import { getWindows } from '../windows.js';
 import { getMons } from '../monitors.js';
 import { readState } from './state.js';
-import { loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor } from './sessions.js';
+import {
+  loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadCodexChildIdsFor,
+} from './sessions.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
 import { buildSessionList, agentIds } from './view-helpers.js';
 import { loadProgress, createProgressReader } from './progress.js';
-import { quietFlags, seenSinceUpdate } from './progress-helpers.js';
+import { quietFlags, seenSinceUpdate, withVendorAgents } from './progress-helpers.js';
 import { loadMeta } from './meta.js';
 import { listSnapshots } from './snapshotter.js';
 import { noTiming } from './timing.js';
@@ -68,7 +70,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   // замершей на том, что сказала перед уходом в фон.
   //
   // Всё из дампов — одним проходом: каждый проход — сетевой stat.
-  const { index, agents, shells, heads, owners } = loadSessionSourcesFor(cfg);
+  const { index, agents, shells, heads, owners, vendors } = loadSessionSourcesFor(cfg);
   const openMap = openSessionMap(index, state);
   mark('sessions:openMap');
   // Прогресс и мета читаются только здесь — то есть пока открыт пикер. Каталог
@@ -81,13 +83,15 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   const openIds = openOnly ? new Set(openMap.keys()) : null;
   const ids = agentIds({ slotIds, agents, openIds });
   mark('sessions:agents');
-  const progress = brief ? {} : loadProgress(cfg.progressDir, ids, Date.now(), { oneOff });
+  // У codex файла хука нет: его состояние приезжает в дампе (`vendors`) и
+  // встаёт только туда, где записи хука нет.
+  const progress = brief ? {} : withVendorAgents(loadProgress(cfg.progressDir, ids, Date.now(), { oneOff }), ids, vendors);
   mark('sessions:progress');
   const metaIds = openIds ? slotIds.filter(id => openIds.has(id)) : slotIds;
   const meta = brief ? {} : loadMeta(cfg.progressDir, metaIds, Date.now(), { oneOff });
   mark('sessions:meta');
   const list = buildSessionList({
-    slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells, heads, owners,
+    slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells, heads, owners, vendors,
   });
   mark('sessions:build');
   return { ok: true, sessions: list };
@@ -105,13 +109,22 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
  * Окно без сессии в ответ не попадает.
  */
 function claudeWtWindowSessions(windows) {
+  return windowSessions(windows).out;
+}
+
+/**
+ * `claudeWtWindowSessions` и заодно вендоры (codex) того же прохода по дампам:
+ * `claudeWtWindowAgents` берёт из них состояние codex, не платя за второй
+ * сетевой stat.
+ */
+function windowSessions(windows) {
   const cfg = getClaudeWtConfig();
-  if (!cfg.enabled || !cfg.statePath || !windows?.length) return [];
+  if (!cfg.enabled || !cfg.statePath || !windows?.length) return { out: [], vendors: {} };
   const state = readState(cfg.statePath);
   // Владелец сессии (projectCwd дампа) — по id, поэтому и у окна, найденного
   // по своей истории заголовков, а не по дампу: иконка и значки worktree —
   // основного проекта. Один проход по дампам на оба: каждый — сетевой stat.
-  const { index, owners } = loadSessionIndexAndOwnersFor(cfg);
+  const { index, owners, vendors } = loadSessionIndexAndOwnersFor(cfg);
   const out = [];
   for (const w of windows) {
     // Заголовок без префиксов zellij/WezTerm: по нему ищется сессия и по нему
@@ -123,9 +136,12 @@ function claudeWtWindowSessions(windows) {
     out.push({
       id: w.id, sessionId: hit.id, cwd: hit.cwd || slot?.cwd || '', projectCwd: owners[hit.id] ?? '',
       focusedAt: slot?.focusedAt ?? 0, unreadAt: slot?.unreadAt ?? 0, title,
+      // Вендор агента — только у чужого (codex): по нему служба иконок ставит
+      // значок `windowIcons.vendorBadges`. У окна Claude ключа нет.
+      ...(vendors?.[hit.id]?.vendor ? { vendor: vendors[hit.id].vendor } : {}),
     });
   }
-  return out;
+  return { out, vendors: vendors ?? {} };
 }
 
 /**
@@ -144,10 +160,12 @@ function claudeWtWindowSessions(windows) {
  * тихий ход кнопку не гасит. Без `loudAt` (старый хук) — false.
  */
 function claudeWtWindowAgents(windows) {
-  const resolved = claudeWtWindowSessions(windows);
+  const { out: resolved, vendors } = windowSessions(windows);
   if (!resolved.length) return [];
   const cfg = getClaudeWtConfig();
-  const progress = loadProgress(cfg.progressDir, resolved.map(r => r.sessionId));
+  const ids = resolved.map(r => r.sessionId);
+  // Состояние codex — из дампа, где файла хука нет (`withVendorAgents`).
+  const progress = withVendorAgents(loadProgress(cfg.progressDir, ids), ids, vendors);
   const shells = loadShellSessionsFor(cfg);
   return resolved.map(r => ({
     ...r,
@@ -202,6 +220,17 @@ function claudeWtHeadIds(dir) {
 }
 
 /**
+ * Id codex-детей head (строки дампа `vendor: "codex"` с `headId`). Каталог
+ * `children` их не называет: файл ребёнка назван spawn-id, а окно codex
+ * привязано к `agentId`. Без дампа или при выключенном claude-wt — пусто.
+ */
+function claudeWtCodexChildIds() {
+  const cfg = getClaudeWtConfig();
+  if (!cfg.enabled) return new Set();
+  return loadCodexChildIdsFor(cfg);
+}
+
+/**
  * Remembered layouts for the picker / MQTT menu.
  *
  * Reads the snapshots file directly so this works even when the daemon is not
@@ -219,5 +248,5 @@ function claudeWtSnapshots() {
 
 export {
   openSessionMap, claudeWtSessions, claudeWtWindowSessions, claudeWtWindowAgents, claudeWtWindowChoices,
-  claudeWtHeadIds, claudeWtSnapshots,
+  claudeWtHeadIds, claudeWtCodexChildIds, claudeWtSnapshots,
 };

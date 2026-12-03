@@ -21,6 +21,7 @@ function deps(overrides = {}) {
       arrangeClaudeWindows: vi.fn().mockResolvedValue({ ok: true, placed: 2 }),
       openClaudeProject: vi.fn().mockResolvedValue({ ok: true, action: 'focus' }),
       resumeClaudeSession: vi.fn().mockResolvedValue({ ok: true, action: 'resume', sessionId: 'zzz' }),
+      openCodexInDir: vi.fn().mockResolvedValue({ ok: true, action: 'codex-new' }),
       openNewSession: vi.fn().mockResolvedValue({ ok: true, action: 'spawn', sessionId: 'u-1', name: 'task-a' }),
       virtualDesktop: {
         GetWindowDesktopNumber: vi.fn().mockResolvedValue(1),
@@ -1043,5 +1044,62 @@ describe('claude-terminal', () => {
     expect(await cmd({})).toEqual({ name: 'wezterm', command: 'wezterm-gui.exe', args: ['start', '--'] });
     cfg = { terminal: 'wt' };
     expect(await cmd({})).toEqual({ name: 'wt', command: 'wt.exe', args: ['-w', '-1'] });
+  });
+});
+
+describe('claude-codex-new', () => {
+  it('открывает codex в каталоге из тела', async () => {
+    const d = deps();
+    const res = await claudeCommands(d)['claude-codex-new']({ cwd: '/home/popstas/projects/js/ccfzf-picker' });
+    expect(res).toEqual({ action: 'codex-new' });
+    expect(d.winMan.openCodexInDir).toHaveBeenCalledWith({ cwd: '/home/popstas/projects/js/ccfzf-picker' });
+    // Ни одна дорога Claude не тронута.
+    expect(d.winMan.openClaudeProject).not.toHaveBeenCalled();
+    expect(d.winMan.resumeClaudeSession).not.toHaveBeenCalled();
+    expect(d.winMan.restoreClaudeSessions).not.toHaveBeenCalled();
+  });
+
+  it('принимает тело JSON-строкой (MQTT) и размещение ключами верхнего уровня', async () => {
+    const d = deps();
+    await claudeCommands(d)['claude-codex-new'](JSON.stringify({ cwd: ' /p/x ', cursor: { x: -100, y: 5 }, noAutoplace: true }));
+    expect(d.winMan.openCodexInDir).toHaveBeenCalledWith({ cwd: '/p/x', cursor: { x: -100, y: 5, noAutoplace: true } });
+  });
+
+  it('кривая точка курсора не доезжает', async () => {
+    const d = deps();
+    await claudeCommands(d)['claude-codex-new']({ cwd: '/p/x', cursor: { x: 'a', y: 1 }, noAutoplace: true });
+    expect(d.winMan.openCodexInDir).toHaveBeenCalledWith({ cwd: '/p/x' });
+  });
+
+  it.each([[{}], [{ cwd: 'C:\\x' }], [{ cwd: '/p;calc' }], ['']])('кривое тело %j — 400, в журнал и человеку, без запуска', async (body) => {
+    const d = deps();
+    const res = await claudeCommands(d)['claude-codex-new'](body);
+    expect(res.httpStatus).toBe(400);
+    expect(d.notify).toHaveBeenCalled();
+    expect(d.winMan.openCodexInDir).not.toHaveBeenCalled();
+  });
+
+  it('отказ менеджера — 500 с причиной', async () => {
+    const d = deps({ winMan: { openCodexInDir: vi.fn().mockResolvedValue({ ok: false, reason: 'no launch' }) } });
+    expect(await claudeCommands(d)['claude-codex-new']({ cwd: '/p/x' })).toEqual({ httpStatus: 500, error: 'no launch' });
+  });
+
+  it('повтор той же просьбы сразу второе окно не открывает', async () => {
+    const d = deps();
+    const cmds = claudeCommands(d);
+    await cmds['claude-codex-new']({ cwd: '/p/x' });
+    expect(await cmds['claude-codex-new']({ cwd: '/p/x' })).toEqual({ action: 'pending' });
+    await cmds['claude-codex-new']({ cwd: '/p/y' });
+    expect(d.winMan.openCodexInDir).toHaveBeenCalledTimes(2);
+  });
+
+  it('claude-session-open с теми же полями — прежняя дорога Claude, codex не открывается', async () => {
+    const d = deps();
+    const cmds = claudeCommands(d);
+    await cmds['claude-session-open']({ action: 'terminal', cwd: '/p/x' });
+    expect(d.winMan.openClaudeProject).toHaveBeenCalledWith({ cwd: '/p/x', name: 'x' });
+    await cmds['claude-session-open']({ id: 'zzz', action: 'terminal', cwd: '/p/x' });
+    expect(d.winMan.resumeClaudeSession).toHaveBeenCalledWith({ id: 'zzz', cwd: '/p/x' });
+    expect(d.winMan.openCodexInDir).not.toHaveBeenCalled();
   });
 });

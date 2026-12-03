@@ -9,7 +9,9 @@
  */
 import { chooseAction } from '../claude-wt/ha/session-groups.js';
 import { sessionIdForSlot } from '../claude-wt/ha/session-slots.js';
-import { basenameOfCwd, parseCursorPoint, promptFromRequest } from '../claude-wt/project-helpers.js';
+import {
+  basenameOfCwd, parseCursorPoint, promptFromRequest, codexCwdProblem,
+} from '../claude-wt/project-helpers.js';
 import { parseRestorePayload } from './restore-payload.js';
 import { parseArrangePayload } from '../claude-layout-helpers.js';
 import { startTiming, noTiming } from '../claude-wt/timing.js';
@@ -613,6 +615,48 @@ function claudeCommands({
       if (want) return answer(await guardOpen(want, () => resumeSession(want, dir, wantedTerminal, at)));
       if (dir) return answer(await openProject(dir, asked, { terminal: wantedTerminal, cursor: at }));
       return refuse('session-open: нужен id сессии или cwd проекта');
+    },
+
+    /**
+     * «Открыть в codex» из пикера: `{cwd, cursor?, noAutoplace?}` — новый
+     * codex в каталоге проекта или сессии (план «Codex в связке claude-wt»,
+     * Task 6). Отдельная команда, а не действие `claude-session-open`: тело
+     * и поведение команд Claude не меняются, а менеджер прежней версии
+     * незнакомый маршрут отвергнет вслух (404), а не откроет вместо codex
+     * сессию Claude.
+     *
+     * Размещение — ключами верхнего уровня, как у `claude-session-open`
+     * (`parseCursorPoint`). Окно открывает `openCodexInDir` шаблоном
+     * `ccfzf --codex-new '{cwd}' --kiosk`. Повтор той же просьбы в
+     * `OPEN_GUARD_MS` второе окно не открывает (`guardOpen`, ключ по каталогу).
+     *
+     * Ответ — как у session-open: `{action}` или `{httpStatus, error}`; отказ
+     * ещё и в журнал и человеку — у публикации в MQTT ответа нет.
+     */
+    async 'claude-codex-new'(payload) {
+      const { cwd, cursor, noAutoplace } = parseIdPayload(payload);
+      const refuse = (reason, status = 400) => {
+        log(`claude-wt codex-new: ${reason}`, 'warn');
+        notify(`claude-wt: codex-new — ${reason}`);
+        return { httpStatus: status, error: reason };
+      };
+      const problem = codexCwdProblem(cwd);
+      if (problem) return refuse(problem);
+      const dir = cwd.trim();
+      const at = parseCursorPoint(cursor, { noAutoplace: noAutoplace === true });
+      const res = await guardOpen(`codex-new:${dir}`, async () => {
+        const opts = { cwd: dir };
+        if (at) opts.cursor = at;
+        try {
+          return await winMan.openCodexInDir(opts);
+        } catch (e) {
+          log(`claude-wt codex-new ${dir}: ${e.message}`, 'error');
+          return { ok: false, reason: e.message };
+        }
+      });
+      if (!res?.ok) return refuse(res?.reason ?? 'не удалось открыть codex', 500);
+      log(`claude-wt codex-new ${dir}: ${res.action}`);
+      return { action: res.action };
     },
 
     /**

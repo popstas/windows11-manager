@@ -454,6 +454,25 @@ describe('startWindowIcons', () => {
       expect(calls).toContainEqual([1, TG]);
     });
 
+    it('окно codex получает значок вендора, явный значок от агента его перебивает', () => {
+      const GPT = 'C:\\images\\ico\\chatgpt.ico';
+      const config = { windowIcons: { vendorBadges: { codex: GPT }, profiles: { home: 'C:/ico/me.ico', ExpertizeMe: 'C:/ico/exp.ico' } } };
+      const sessions = {
+        1: { sessionId: 'x1', cwd: '/p/home', vendor: 'codex' },
+        2: { sessionId: 'x2', cwd: '/p/home', vendor: 'codex' },
+        3: { sessionId: 'c', cwd: '/p/exp' },
+      };
+      const windows = [{ id: 1, path: WEZ, title: 'bus-smoke-codex' }, { id: 2, path: WEZ, title: 'other-codex' }, { id: 3, path: WT, title: 'c' }];
+      const store = tmpStore();
+      store.set('x2', 'badge', PF);
+      const { overlays, calls, logs } = setup({ windows, sessions, config, store });
+      // Окну Claude значка нет: первый проход снимает его (уборка после старта).
+      expect(overlays).toEqual([[1, GPT, 'chatgpt'], [2, PF, 'planfix'], [3, '', '']]);
+      // Иконка окна codex — иконка проекта, значок её не меняет.
+      expect(calls).toEqual([[1, 'C:/ico/me.ico'], [2, 'C:/ico/me.ico'], [3, 'C:/ico/exp.ico']]);
+      expect(logs).toContain(`info: window icons: 1 значок ${GPT}`);
+    });
+
     it('явный значок перебивает значок head и правило badges', () => {
       const store = tmpStore();
       store.set('h', 'badge', PF);

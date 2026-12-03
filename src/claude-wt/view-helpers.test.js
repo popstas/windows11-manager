@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { monitorNumberForBounds, ancestorsOf, buildSessionList, agentIds } from './view-helpers.js';
-import { normalizeProgress, settleStale } from './progress-helpers.js';
+import { normalizeProgress, settleStale, withVendorAgents } from './progress-helpers.js';
 
 const mons = [
   {},
@@ -354,5 +354,35 @@ describe('agentIds', () => {
 
   it('повторы схлопываются', () => {
     expect(agentIds({ slotIds: ['a', 'a-bg'], agents })).toEqual(['a', 'a-bg']);
+  });
+});
+
+describe('buildSessionList: codex', () => {
+  const slots = {
+    c1: { titles: ['ccfzf'], cwd: '/p/ccfzf' },
+    x1: { titles: ['bus-smoke-codex'], cwd: '/p/ccfzf' },
+  };
+  const NOW = 1_800_000_000;
+  const vendors = { x1: { vendor: 'codex', agent: { state: 'review', summary: 'Готово', turnAt: NOW - 100, contextPct: 31, updated: NOW - 10 } } };
+
+  it('строка codex несёт vendor, у Claude ключа нет и строка та же, что без vendors', () => {
+    const openMap = new Map([['c1', 1], ['x1', 2]]);
+    const progress = { c1: normalizeProgress({ state: 'active', updated: NOW, summary: '' }) };
+    const before = buildSessionList({ slots, openMap, mons, progress });
+    const after = buildSessionList({ slots, openMap, mons, progress, vendors });
+    const c1 = after.find(s => s.id === 'c1');
+    expect('vendor' in c1).toBe(false);
+    expect(c1).toEqual(before.find(s => s.id === 'c1'));
+    expect(after.find(s => s.id === 'x1').vendor).toBe('codex');
+  });
+
+  it('состояние codex из дампа даёт те же поля, что запись хука', () => {
+    const openMap = new Map([['x1', 2]]);
+    const progress = withVendorAgents({}, ['x1'], vendors, NOW);
+    const x1 = buildSessionList({ slots, openMap, mons, progress, vendors }).find(s => s.id === 'x1');
+    expect(x1).toMatchObject({
+      agentState: 'review', agentDescription: 'Готово', agentContextPct: 31, agentTurnAt: NOW - 100,
+      lastActivity: NOW - 10, agentSeen: false,
+    });
   });
 });

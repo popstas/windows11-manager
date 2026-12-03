@@ -6,18 +6,19 @@ import { createChildIds, CHILD_IDS_REFRESH_MS } from './child-ids.js';
 
 const MIN = 60_000;
 
-function setup({ dirIds = [], registry = [] } = {}) {
+function setup({ dirIds = [], registry = [], codexIds } = {}) {
   const t = { now: 1_000_000 };
-  const state = { dirIds, registry };
+  const state = { dirIds, registry, codexIds: codexIds ?? [] };
   const winMan = {
     getClaudeWtConfig: () => ({ sessionsFile: 'V:/.ccfzf.sessions.json' }),
+    ...(codexIds ? { claudeWtCodexChildIds: vi.fn(() => new Set(state.codexIds)) } : {}),
   };
   const readDir = vi.fn(() => state.dirIds.map(id => `${id}.json`));
   const log = vi.fn();
   const childIds = createChildIds({
     winMan, log, readDir, readRegistry: () => state.registry, now: () => t.now,
   });
-  return { t, state, readDir, log, childIds };
+  return { t, state, readDir, log, childIds, winMan };
 }
 
 describe('createChildIds', () => {
@@ -118,5 +119,42 @@ describe('createChildIds', () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('createChildIds: codex-дети из дампа', () => {
+  it('codex-ребёнок (agentId из дампа) добавляется к каталогу, набор детей Claude прежний', () => {
+    const claude = setup({ dirIds: ['kid', 'spawn-of-codex'] }).childIds();
+    const { childIds } = setup({ dirIds: ['kid', 'spawn-of-codex'], codexIds: ['agent-x'] });
+    const got = childIds();
+    expect(got).toEqual(new Set(['kid', 'spawn-of-codex', 'agent-x']));
+    // Всё, что было в наборе Claude, на месте; добавлен только codex.
+    expect([...got].filter(id => !claude.has(id))).toEqual(['agent-x']);
+  });
+
+  it('дамп читается с той же частотой, что каталог', () => {
+    const { t, state, childIds, winMan } = setup({ codexIds: ['a'] });
+    childIds();
+    state.codexIds = ['a', 'b'];
+    t.now += CHILD_IDS_REFRESH_MS - 1;
+    expect(childIds()).toEqual(new Set(['a']));
+    t.now += 1;
+    expect(childIds()).toEqual(new Set(['a', 'b']));
+    expect(winMan.claudeWtCodexChildIds).toHaveBeenCalledTimes(2);
+  });
+
+  it('сбой чтения дампа: остаётся прежний список codex, каталог работает, в логе одна строка', () => {
+    const { t, childIds, winMan, log } = setup({ dirIds: ['kid'], codexIds: ['a'] });
+    childIds();
+    winMan.claudeWtCodexChildIds.mockImplementation(() => { throw new Error('dump gone'); });
+    t.now += CHILD_IDS_REFRESH_MS;
+    expect(childIds()).toEqual(new Set(['kid', 'a']));
+    t.now += CHILD_IDS_REFRESH_MS;
+    childIds();
+    expect(log.mock.calls.filter(([m]) => m.includes('dump gone'))).toHaveLength(1);
+  });
+
+  it('winMan без claudeWtCodexChildIds — как раньше', () => {
+    expect(setup({ dirIds: ['kid'] }).childIds()).toEqual(new Set(['kid']));
   });
 });

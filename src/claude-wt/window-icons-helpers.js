@@ -28,6 +28,11 @@
  * session-icons.json) → общее правило → значок head (режим `badge`) →
  * проектные `badges`. Главную иконку общее правило не трогает.
  *
+ * Значок по вендору агента (решение head 03.12): `windowIcons.vendorBadges`
+ * — `{codex: '<путь .ico>'}` по полю `vendor` строки дампа, не по заголовку.
+ * Стоит выше общих правил: явный от агента → вендор → общее правило → значок
+ * head → проектные `badges`. Главную иконку окна он тоже не трогает.
+ *
  * Каталог проекта сессии — `projectCwd || cwd` (решение head 26.11): владельца
  * у сессии из git worktree, подкаталога или подмодуля называет ccfzf полем
  * `projectCwd` дампа, и иконка со значками идут за ним так же, как уже идёт
@@ -127,14 +132,17 @@ function badCommonPatterns(cfg) {
 /**
  * Что поставить окну сессии: `{icon, overlay}` — главная иконка (WM_SETICON)
  * и значок на кнопке панели задач; пустая строка — не трогать / без значка.
- * Значок — первое совпавшее общее правило `windowIcons.badges`, иначе значок
+ * Значок — значок вендора (`windowIcons.vendorBadges[vendor]`), иначе первое
+ * совпавшее общее правило `windowIcons.badges`, иначе значок
  * head в режиме `badge`, иначе первое совпавшее правило `badges` проекта по
  * заголовку окна. Явный значок от агента кладёт поверх служба.
  */
-function iconFor({ sessionId, cwd, projectCwd, title }, { heads, cfg }) {
+function iconFor({ sessionId, cwd, projectCwd, title, vendor }, { heads, cfg }) {
   const isHead = Boolean(sessionId && heads?.has(sessionId));
   const owner = projectCwd || cwd;
-  const common = firstBadge(title, cfg.windowIcons?.badges);
+  // Вендор (codex) выше общих правил по заголовку; у Claude поля нет.
+  const byVendor = vendor ? (cfg.windowIcons?.vendorBadges?.[vendor] ?? '') : '';
+  const common = byVendor || firstBadge(title, cfg.windowIcons?.badges);
   const badge = () => common || badgeFor(title, projectFor(owner, cfg));
   if (!isHead) return { icon: projectIconFor(owner, cfg), overlay: badge() };
   const headBadge = cfg.windowIcons?.head || BUILTIN_HEAD_ICON;

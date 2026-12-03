@@ -1,6 +1,6 @@
 /** Pure helper functions for the claude-wt daemon. No external I/O. */
 
-import { normalizeProjects, normalizeBadges } from './project-helpers.js';
+import { normalizeProjects, normalizeBadges, normalizeVendorBadges } from './project-helpers.js';
 import { upsertSlot } from './state-helpers.js';
 import { normalizeTerminals } from './terminal-helpers.js';
 import { normalizeHeadZones, normalizeChildPlacement } from './head-zones-helpers.js';
@@ -47,6 +47,10 @@ const CLAUDE_WT_DEFAULTS = {
   // Пусто — шаблон выводится из `launchNew` (`promptLaunch` в
   // project-helpers.js). Placeholders: те же, что у launchNew, и {promptB64}.
   launchPrompt: { args: [] },
+  // Новый codex в каталоге («Открыть в codex» пикера, просьба
+  // `claude-codex-new`). Пусто — шаблон выводится из `launch`
+  // (`codexLaunch` в project-helpers.js). Placeholder: {cwd}.
+  launchCodex: { args: [] },
   // Сессия на входящий файл из Telegram (`telegramInbox`). Свой шаблон рядом с
   // launchNew, а не он сам: удалённая команда другая — скрипт vault вместо
   // голого `claude -n`. Placeholders: {cwd}, {script}, {file}, {name}.
@@ -119,10 +123,12 @@ const CLAUDE_WT_DEFAULTS = {
     dir: '',
     profiles: {},
     badges: [],
+    // Значок по вендору агента (`vendor` дампа): {codex: '<путь .ico>'}.
+    vendorBadges: {},
   },
 };
 
-/** Deep-ish merge: launch / launchNew / launchPrompt / launchInbox / launchSession / telegramInbox / restore / snapshots / features / windowIcons merged key by key. */
+/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchInbox / launchSession / telegramInbox / restore / snapshots / features / windowIcons merged key by key. */
 function mergeClaudeWtConfig(raw) {
   const cfg = raw ?? {};
   return {
@@ -140,6 +146,11 @@ function mergeClaudeWtConfig(raw) {
       ...CLAUDE_WT_DEFAULTS.launchPrompt,
       args: [...CLAUDE_WT_DEFAULTS.launchPrompt.args],
       ...(cfg.launchPrompt ?? {}),
+    },
+    launchCodex: {
+      ...CLAUDE_WT_DEFAULTS.launchCodex,
+      args: [...CLAUDE_WT_DEFAULTS.launchCodex.args],
+      ...(cfg.launchCodex ?? {}),
     },
     launchInbox: {
       ...CLAUDE_WT_DEFAULTS.launchInbox,
@@ -164,6 +175,8 @@ function mergeClaudeWtConfig(raw) {
       // Общие значки по заголовку окна для всех сессий (решение Стаса 26.11):
       // `^co-` — значок coord поверх значка head.
       badges: normalizeBadges(cfg.windowIcons?.badges),
+      // Значок по вендору агента (решение head 03.12), выше общих правил.
+      vendorBadges: normalizeVendorBadges(cfg.windowIcons?.vendorBadges),
     },
     terminalExecutables: normalizeTerminalExecutables(cfg.terminalExecutables),
     ...headZonesFrom(cfg),

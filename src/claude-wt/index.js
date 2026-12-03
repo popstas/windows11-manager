@@ -8,7 +8,7 @@ import { movedDesktop } from '../placement-helpers.js';
 import { noAutoplaceIds } from '../no-autoplace.js';
 import { getWindowsMonitors } from '../monitors.js';
 import { virtualDesktop } from '../virtual-desktop.js';
-import { loadSessionIndexFor, loadBackgroundAgentsFor } from './sessions.js';
+import { loadSessionIndexFor, loadBackgroundAgentsFor, loadVendorsFor } from './sessions.js';
 import { readState, writeState, upsertSlot } from './state.js';
 import {
   buildWindowsFile,
@@ -43,7 +43,7 @@ import {
   applyFocusSuppression,
   applyPendingUnread,
 } from './daemon-helpers.js';
-import { loadProgress } from './progress.js';
+import { loadProgress, withVendorAgents } from './progress.js';
 import { activeAgent } from './view-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import { snapshotTick, resetSnapshotter, currentSnapshots } from './snapshotter.js';
@@ -749,7 +749,9 @@ function markSession(id, kind) {
 function agentUpdatedFor(cfg, id) {
   const agents = loadBackgroundAgentsFor(cfg);
   const childIds = (agents[id] ?? []).map(child => child.id);
-  const progress = loadProgress(cfg.progressDir, [id, ...childIds]);
+  const ids = [id, ...childIds];
+  // У codex файла хука нет — запись из дампа (`withVendorAgents`).
+  const progress = withVendorAgents(loadProgress(cfg.progressDir, ids), ids, loadVendorsFor(cfg));
   return activeAgent(id, progress, agents).agent?.updated ?? 0;
 }
 

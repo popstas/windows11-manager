@@ -54,6 +54,7 @@ function emptySlot(index) {
     id: '',
     title: '',
     cwd: '',
+    vendor: '',
     status: 'empty',
     open: false,
     desktop: null,
@@ -79,6 +80,8 @@ function buildSlots(sessions, count = DEFAULT_SLOTS, sort = DEFAULT_SORT) {
       id: s.id,
       title: s.label || s.title || '',
       cwd: s.cwd ?? '',
+      // Кто агент: `codex` из дампа ccfzf, у строк без поля — Claude.
+      vendor: s.vendor || 'claude',
       status: slotStatus(s),
       open: Boolean(s.open),
       desktop: s.desktop ?? null,

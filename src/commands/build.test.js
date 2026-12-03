@@ -1,5 +1,6 @@
 import { createDock } from '../claude-wt/dock/slots.js';
-import { startHttpServer } from '../http-server.js';
+import { startHttpServer, ROUTES } from '../http-server.js';
+import { claudeCommands } from './claude-commands.js';
 import { describe, it, expect, vi } from 'vitest';
 import { buildCommandMap } from './build.js';
 import { createRouter } from './router.js';
@@ -158,6 +159,37 @@ describe('buildCommandMap', () => {
     expect(inboxes.pause).toHaveBeenCalledWith(null);
     expect(Object.keys(m)).toEqual(expect.arrayContaining(['inbox-resume', 'inbox-status']));
     expect(Object.keys(makeMap({}))).not.toContain('inbox-pause');
+  });
+
+  // Карта с каждой необязательной службой: без них часть команд не заводится
+  // намеренно (иконки, прятание кнопок, пауза входящих).
+  const full = () => makeMap({
+    sessionIcons: { store: { get: vi.fn(), set: vi.fn(), touch: vi.fn(), version: 0 }, icons: () => null },
+    taskbarHide: { store: { set: vi.fn() }, service: { tick: vi.fn() } },
+    inboxes: { pause: vi.fn(), resume: vi.fn(), pauseState: vi.fn() },
+  });
+
+  // Маршрут без команды в карте отвечает 500 «unknown command» уже на живой
+  // машине (claude-codex-new, 03.12): тесты маршрута и обработчика порознь
+  // этого не видят.
+  it('каждая команда из ROUTES http-сервера есть в карте', () => {
+    const m = full();
+    const missing = Object.values(ROUTES).filter(c => typeof m[c] !== 'function');
+    expect(missing).toEqual([]);
+  });
+
+  it('каждая команда, которую пикер шлёт в MQTT, есть в карте', () => {
+    const m = full();
+    for (const c of ['claude-focus', 'claude-focus-slot', 'claude-place', 'claude-session-open', 'claude-session-seen',
+      'claude-session-unread', 'claude-snapshot-restore', 'claude-project-type', 'claude-codex-new']) {
+      expect(typeof m[c], c).toBe('function');
+    }
+  });
+
+  it('каждая команда claudeCommands проведена в карту', () => {
+    const m = full();
+    const own = Object.keys(claudeCommands({ winMan: winManStub(), log: vi.fn(), notify: vi.fn(), slots: () => [] }));
+    expect(own.filter(c => typeof m[c] !== 'function')).toEqual([]);
   });
 
   it('содержит claude-place', () => {
