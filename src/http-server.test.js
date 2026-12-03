@@ -467,16 +467,24 @@ describe('кнопки ответов', () => {
   it('клиент ушёл, не дождавшись результата: ошибок нет, служба работает дальше', async () => {
     let finish;
     answers.result.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    const { base } = await listen();
+    const { server, base } = await listen();
+    // Служба должна заметить обрыв до того, как результат станет известен:
+    // ответ на стороне сервера закрывается, когда рвётся его соединение.
+    // (getConnections на Node 20 после обрыва ещё считает соединение.)
+    const responseClosed = new Promise((resolve) => {
+      server.once('request', (req, res) => res.once('close', resolve));
+    });
     const abort = new AbortController();
     const waiting = fetch(`${base}/result?v=v1`, { signal: abort.signal });
     await vi.waitFor(() => expect(answers.result).toHaveBeenCalledOnce());
     abort.abort();
     await expect(waiting).rejects.toThrow();
-    // Служба должна заметить обрыв до того, как результат станет известен.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await responseClosed;
     finish({ status: 200, body: { result: 'sent' } });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Ответ пишется после микрозадач, ошибка записи пришла бы через nextTick:
+    // два оборота цикла событий покрывают и то и другое.
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     // В журнале только строка запуска: ни ошибки записи, ни отказа.
     expect(logged.filter((line) => !line.includes('listening'))).toEqual([]);
     expect((await fetch(base)).status).toBe(200);

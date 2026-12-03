@@ -38,6 +38,27 @@ describe('согласие умолчания httpPort между службой
     // httpPort — готовит index.js::publishWindows.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'http-port-agreement-'));
     const windowsFile = path.join(dir, 'windows.json');
+    // Сторож: publishWindows пишет не только файл окон, но и сигнал пикеру в
+    // `~/.config/ccfzf-picker/` (signalPath). Запись вне каталога теста
+    // перехватывается, а не выполняется: живой пикер на машине разработчика
+    // получал бы ложный сигнал трекера при каждом `npm test`.
+    const outside = [];
+    const guard = (real) => (file, ...rest) => {
+      if (!String(file).startsWith(dir)) {
+        outside.push(String(file));
+        throw new Error(`запись вне каталога теста: ${file}`);
+      }
+      return real(file, ...rest);
+    };
+    const { mkdirSync, writeFileSync } = fs;
+    vi.spyOn(fs, 'mkdirSync').mockImplementation(guard(mkdirSync));
+    vi.spyOn(fs, 'writeFileSync').mockImplementation(guard(writeFileSync));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Дом — внутри каталога теста. signalPath берёт HOME, потом USERPROFILE
+    // (как пикер), поэтому подменены оба.
+    const home = path.join(dir, 'home');
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     vi.resetModules();
     vi.doMock('../config.js', () => ({
       getConfig: () => ({
@@ -53,7 +74,12 @@ describe('согласие умолчания httpPort между службой
     const { publishWindows, getClaudeWtConfig } = await import('./index.js');
     publishWindows(getClaudeWtConfig(), [], {});
     const written = JSON.parse(fs.readFileSync(windowsFile, 'utf8'));
+    const signalWritten = fs.existsSync(path.join(home, '.config', 'ccfzf-picker', 'tracker-signal.json'));
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
     fs.rmSync(dir, { recursive: true, force: true });
+    expect(outside).toEqual([]);
+    expect(signalWritten, 'сигнал пикеру лёг в подменённый дом').toBe(true);
     vi.doUnmock('../config.js');
     vi.resetModules();
 

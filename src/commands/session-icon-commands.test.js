@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { createSessionIconStore } from '../claude-wt/session-icons.js';
 const S1 = 'aaaaaaaa-0000-4000-8000-000000000001';
 
 describe('sessionIconCommands', () => {
+  let root;
   let dir;
   let store;
   let service;
@@ -16,7 +17,7 @@ describe('sessionIconCommands', () => {
   let cmds;
 
   beforeEach(() => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-sic-'));
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-sic-'));
     dir = path.join(root, 'ico');
     fs.mkdirSync(dir);
     for (const f of ['telegram.ico', 'Planfix.ico', 'home assistant.png']) fs.writeFileSync(path.join(dir, f), '');
@@ -27,6 +28,9 @@ describe('sessionIconCommands', () => {
     cmds = sessionIconCommands({
       store, icons: () => service, getCfg: () => cfg, log: (m, level = 'info') => logs.push(`${level}: ${m}`),
     });
+  });
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
   });
 
   it('ставит по имени, путь из папки, statusOf в ответе', async () => {

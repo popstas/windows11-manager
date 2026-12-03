@@ -19,6 +19,9 @@ vi.mock('./index.js', () => ({ getClaudeWtConfig: () => ({}), isTerminalWindow: 
 
 const SYNC = ['statSync', 'readFileSync', 'openSync', 'readdirSync', 'existsSync'];
 const T = 1_700_000_000;
+// Мест для одновременных чтений у хранилища. Задано явно: барьер в refresh()
+// занимает их все, и число у них должно быть одно.
+const LIMIT = 3;
 
 let dir;
 let net;
@@ -30,7 +33,7 @@ beforeEach(() => {
   clock = T * 1000;
   vi.spyOn(Date, 'now').mockImplementation(() => clock);
   net = startNetReads({
-    log: () => {}, now: () => clock, clearIntervalFn: () => {},
+    log: () => {}, now: () => clock, clearIntervalFn: () => {}, limit: LIMIT,
     setIntervalFn: (fn) => { pass = fn; },
   });
 });
@@ -41,12 +44,24 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-/** Проход фона и ожидание всех его чтений (разовое встаёт в очередь последним). */
+/**
+ * Проход фона и ожидание всех его чтений. Барьер — LIMIT разовых чтений,
+ * которые держат свои места, пока не займут все разом. Очередь общая и идёт
+ * по порядку, а место освобождается только с концом чтения, так что в этот
+ * момент всё, что встало в очередь раньше, уже дочитано и применено. Без
+ * настоящих часов: прежнее «подождать 20 мс» под нагрузкой не успевало.
+ */
 async function refresh(ms = 1000) {
   clock += ms;
   pass();
-  await Promise.all(Array.from({ length: 3 }, () => netReads().once('конец', async () => {})));
-  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  let started = 0;
+  let allIn;
+  const full = new Promise((resolve) => { allIn = resolve; });
+  await Promise.all(Array.from({ length: LIMIT }, () => netReads().once('конец', async () => {
+    started += 1;
+    if (started === LIMIT) allIn();
+    await full;
+  })));
 }
 
 /** Проходы до чтения меты (раз в 3 с) и каталогов (раз в 5 с). */

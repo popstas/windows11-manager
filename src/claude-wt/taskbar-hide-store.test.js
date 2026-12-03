@@ -1,16 +1,21 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createTaskbarHideStore, KEEP_MS } from './taskbar-hide-store.js';
 
 describe('createTaskbarHideStore', () => {
+  let root;
   let file;
   let clock;
   const make = () => createTaskbarHideStore({ file, now: () => clock });
   beforeEach(() => {
-    file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-th-')), 'data', 'session-taskbar.json');
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-th-'));
+    file = path.join(root, 'data', 'session-taskbar.json');
     clock = 1_000_000;
+  });
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
   });
 
   it('set/get, set(null) удаляет', () => {
