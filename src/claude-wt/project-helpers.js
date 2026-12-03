@@ -80,6 +80,20 @@ function normalizeBadges(raw) {
     .map(b => ({ match: b.match, icon: b.icon.trim() }));
 }
 
+/**
+ * Значки окон по вендору агента (`windowIcons.vendorBadges`, решение head
+ * 03.12): `{codex: 'C:\\images\\ico\\chatgpt.ico'}`. Остаются только
+ * непустые строки; не объект — пусто. Путей в коде нет: ключа нет — значка нет.
+ */
+function normalizeVendorBadges(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [vendor, icon] of Object.entries(raw)) {
+    if (typeof icon === 'string' && icon.trim()) out[vendor] = icon.trim();
+  }
+  return out;
+}
+
 function normalizeProjects(raw) {
   if (!Array.isArray(raw)) return [];
   const out = [];
@@ -404,6 +418,7 @@ export {
   escapeForSingleQuoted,
   normalizeProjects,
   normalizeBadges,
+  normalizeVendorBadges,
   normalizeProjectType,
   profileForTerminal,
   planWtLaunch,

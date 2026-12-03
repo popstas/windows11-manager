@@ -136,6 +136,9 @@ function windowSessions(windows) {
     out.push({
       id: w.id, sessionId: hit.id, cwd: hit.cwd || slot?.cwd || '', projectCwd: owners[hit.id] ?? '',
       focusedAt: slot?.focusedAt ?? 0, unreadAt: slot?.unreadAt ?? 0, title,
+      // Вендор агента — только у чужого (codex): по нему служба иконок ставит
+      // значок `windowIcons.vendorBadges`. У окна Claude ключа нет.
+      ...(vendors?.[hit.id]?.vendor ? { vendor: vendors[hit.id].vendor } : {}),
     });
   }
   return { out, vendors: vendors ?? {} };

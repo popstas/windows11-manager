@@ -456,3 +456,55 @@ describe('владелец сессии из дампа (projectCwd)', () => {
       .toEqual({ icon: '', overlay: '' });
   });
 });
+
+describe('iconFor: значок вендора (windowIcons.vendorBadges)', () => {
+  const GPT = 'C:\\images\\ico\\chatgpt.ico';
+  const CO = 'C:\\images\\ico\\coord-badge.ico';
+  const PF = 'C:\\images\\ico\\planfix.ico';
+  const withVendor = mergeClaudeWtConfig({
+    ...cfg,
+    windowIcons: { ...cfg.windowIcons, vendorBadges: { codex: GPT }, badges: [{ match: '-codex$', icon: CO }] },
+    projects: [...cfg.projects, { name: 'tg', cwd: '/p/tg', badges: [{ match: '.', icon: PF }] }],
+  });
+
+  it('строка codex получает значок вендора, иконка окна — прежняя (проекта)', () => {
+    expect(iconFor({ sessionId: 'x', cwd: '/p/own', title: 'bus-smoke', vendor: 'codex' }, { heads: new Set(), cfg: withVendor }))
+      .toEqual({ icon: 'D:\\pics\\own.png', overlay: GPT });
+  });
+
+  it('вендор выше общих правил, значка head и проектных badges', () => {
+    const heads = new Set(['x']);
+    expect(iconFor({ sessionId: 'x', cwd: '/p/tg', title: 'bus-smoke-codex', vendor: 'codex' }, { heads, cfg: withVendor }).overlay).toBe(GPT);
+    expect(iconFor({ sessionId: 'y', cwd: '/p/tg', title: 'tg-codex', vendor: 'codex' }, { heads: new Set(), cfg: withVendor }).overlay).toBe(GPT);
+    const iconHead = mergeClaudeWtConfig({ ...withVendor, windowIcons: { ...withVendor.windowIcons, headMode: 'icon' } });
+    expect(iconFor({ sessionId: 'x', cwd: '/p/tg', title: 'a', vendor: 'codex' }, { heads, cfg: iconHead }))
+      .toEqual({ icon: BUILTIN_HEAD_ICON, overlay: GPT });
+  });
+
+  it('без ключа vendorBadges или без записи вендора — как раньше, путь в коде не зашит', () => {
+    expect(iconFor({ sessionId: 'x', cwd: '/p/own', title: 'a', vendor: 'codex' }, { heads: new Set(), cfg }))
+      .toEqual({ icon: 'D:\\pics\\own.png', overlay: '' });
+    const other = mergeClaudeWtConfig({ windowIcons: { vendorBadges: { gemini: GPT } } });
+    expect(iconFor({ sessionId: 'x', cwd: '', title: 'a', vendor: 'codex' }, { heads: new Set(), cfg: other }).overlay).toBe('');
+  });
+
+  it('строки Claude (без vendor) не меняются: общее правило, head, проект — как без ключа', () => {
+    const without = mergeClaudeWtConfig({ ...withVendor, windowIcons: { ...withVendor.windowIcons, vendorBadges: {} } });
+    const cases = [
+      [{ sessionId: 's', cwd: '/p/own', title: 'x-codex' }, new Set()],
+      [{ sessionId: 'h', cwd: '/p/own', title: 'boss' }, new Set(['h'])],
+      [{ sessionId: 's', cwd: '/p/tg', title: 'tg-1' }, new Set()],
+      [{ sessionId: 's', cwd: '/p/home', title: 'plain' }, new Set()],
+    ];
+    for (const [s, heads] of cases) {
+      expect(iconFor(s, { heads, cfg: withVendor })).toEqual(iconFor(s, { heads, cfg: without }));
+    }
+  });
+
+  it('mergeClaudeWtConfig: vendorBadges — только непустые строки, не объект — пусто', () => {
+    expect(mergeClaudeWtConfig({ windowIcons: { vendorBadges: { codex: ' C:\\a.ico ', x: '', y: 3 } } }).windowIcons.vendorBadges)
+      .toEqual({ codex: 'C:\\a.ico' });
+    expect(mergeClaudeWtConfig({ windowIcons: { vendorBadges: ['a'] } }).windowIcons.vendorBadges).toEqual({});
+    expect(mergeClaudeWtConfig({}).windowIcons.vendorBadges).toEqual({});
+  });
+});

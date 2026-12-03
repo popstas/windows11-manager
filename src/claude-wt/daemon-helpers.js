@@ -1,6 +1,6 @@
 /** Pure helper functions for the claude-wt daemon. No external I/O. */
 
-import { normalizeProjects, normalizeBadges } from './project-helpers.js';
+import { normalizeProjects, normalizeBadges, normalizeVendorBadges } from './project-helpers.js';
 import { upsertSlot } from './state-helpers.js';
 import { normalizeTerminals } from './terminal-helpers.js';
 import { normalizeHeadZones, normalizeChildPlacement } from './head-zones-helpers.js';
@@ -123,6 +123,8 @@ const CLAUDE_WT_DEFAULTS = {
     dir: '',
     profiles: {},
     badges: [],
+    // Значок по вендору агента (`vendor` дампа): {codex: '<путь .ico>'}.
+    vendorBadges: {},
   },
 };
 
@@ -173,6 +175,8 @@ function mergeClaudeWtConfig(raw) {
       // Общие значки по заголовку окна для всех сессий (решение Стаса 26.11):
       // `^co-` — значок coord поверх значка head.
       badges: normalizeBadges(cfg.windowIcons?.badges),
+      // Значок по вендору агента (решение head 03.12), выше общих правил.
+      vendorBadges: normalizeVendorBadges(cfg.windowIcons?.vendorBadges),
     },
     terminalExecutables: normalizeTerminalExecutables(cfg.terminalExecutables),
     ...headZonesFrom(cfg),
