@@ -15,6 +15,7 @@ import { listSnapshots } from './snapshotter.js';
 import { noTiming } from './timing.js';
 import { listDir } from './net-reads.js';
 import { dockCommandsFor } from './project-helpers.js';
+import { loadDockSkills, learnedFor } from './dock-skills.js';
 
 /**
  * Session id -> hwnd for every claude terminal on screen right now.
@@ -125,7 +126,7 @@ function windowSessions(windows) {
   // Владелец сессии (projectCwd дампа) — по id, поэтому и у окна, найденного
   // по своей истории заголовков, а не по дампу: иконка и значки worktree —
   // основного проекта. Один проход по дампам на оба: каждый — сетевой stat.
-  const { index, owners, vendors } = loadSessionIndexAndOwnersFor(cfg);
+  const { index, owners, vendors, tasks } = loadSessionIndexAndOwnersFor(cfg);
   const out = [];
   for (const w of windows) {
     // Заголовок без префиксов zellij/WezTerm: по нему ищется сессия и по нему
@@ -137,6 +138,8 @@ function windowSessions(windows) {
     out.push({
       id: w.id, sessionId: hit.id, cwd: hit.cwd || slot?.cwd || '', projectCwd: owners[hit.id] ?? '',
       focusedAt: slot?.focusedAt ?? 0, unreadAt: slot?.unreadAt ?? 0, title,
+      // Задача вольта (`task` дампа ccfzf) — по ней доска прячет `/sess2task`.
+      task: Boolean(tasks?.[hit.id]),
       // Вендор агента — только у чужого (codex): по нему служба иконок ставит
       // значок `windowIcons.vendorBadges`. У окна Claude ключа нет.
       ...(vendors?.[hit.id]?.vendor ? { vendor: vendors[hit.id].vendor } : {}),
@@ -178,17 +181,29 @@ function claudeWtWindowAgents(windows) {
   }));
 }
 
+// Клавиш верхнего ряда доски (`KEYS` в dock/answers.js).
+const DOCK_KEYS = 5;
+
 let choicesReader = null;
 
 /**
- * Вопросы последнего ответа в одном окне: {id, title} →
- * {sessionId, title, state, choices} или `null` (нет сессии или записи хука).
+ * Вопросы последнего ответа и состояние верхнего ряда доски в одном окне:
+ * {id, title} → {sessionId, title, state, choices, question, freeQuestion,
+ * apiError, fresh, contextPct, task, cwd, projectCwd, commands} или `null` (нет
+ * сессии или записи хука).
  *
  * Для кнопок ответов доски (src/claude-wt/dock/answers.js). Сессия ищется как
  * у остальных служб, а state.json читается своим кешем на один файл:
  * `loadProgress` с одним id вытеснил бы из общего кеша сессии панели задач.
- * `fresh` — прочитать файл мимо всех кешей (перед печатью). `title` — уже без
- * приставок zellij/WezTerm.
+ * `fresh` в опциях — прочитать файл мимо всех кешей (перед печатью); `fresh`
+ * в ответе — поле хука «сессия чистая». `title` — уже без приставок
+ * zellij/WezTerm.
+ *
+ * `commands` — ряд команд для фазы сессии (`fresh` → `start`, иначе `done`):
+ * закреплённые команды проекта, выученные скиллы (`dock-skills.json`), общие
+ * `dockCommands`; порог контекста и задача уже учтены (`dockCommandsFor`).
+ * `question` — открыт ли вопрос AskUserQuestion (хук держит его текст, пока
+ * вызов не закрыт); сам текст доске не нужен.
  */
 function claudeWtWindowChoices(win, { fresh = false } = {}) {
   if (!win) return null;
@@ -198,12 +213,24 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
   const cfg = getClaudeWtConfig();
   const progress = choicesReader.read(cfg.progressDir, found.sessionId, { fresh });
   if (!progress) return null;
-  const { cwd, projectCwd } = found;
+  const { cwd, projectCwd, task } = found;
+  const owner = projectCwd || cwd;
+  const isFresh = progress.fresh === true;
+  const phase = isFresh ? 'start' : 'done';
+  const contextPct = progress.contextPct ?? 0;
   return {
     sessionId: found.sessionId, title: found.title, state: progress.state, choices: progress.choices,
+    question: Boolean(progress.question),
+    freeQuestion: progress.freeQuestion === true, apiError: progress.apiError === true, fresh: isFresh,
+    contextPct, task: Boolean(task),
     cwd, projectCwd,
     // Команды доски — по проекту-владельцу, как иконки окон (projectFor).
-    commands: dockCommandsFor(projectCwd || cwd, cfg),
+    // Клавиш под команды пять, при свободном вопросе — три (две заняты
+    // `да` и `делай сам`): выученные получают только оставшиеся места.
+    commands: dockCommandsFor(owner, cfg, {
+      phase, learned: learnedFor(loadDockSkills(cfg.progressDir), owner, phase), contextPct, hasTask: Boolean(task),
+      slots: progress.freeQuestion === true ? DOCK_KEYS - 2 : DOCK_KEYS,
+    }),
   };
 }
 

@@ -137,7 +137,9 @@ function setup() {
 }
 
 /** Надписи клавиш; у пустой — ''. */
-const labels = (frame) => frame.keys.map(({ svg }) => svg.match(/<text[^>]*>([^<]*)</)?.[1] ?? '');
+// Пункт диалога рисуется несколькими <text> (номер и строки текста): они
+// склеиваются пробелом.
+const labels = (frame) => frame.keys.map(({ svg }) => [...svg.matchAll(/<text[^>]*>([^<]*)</g)].map((m) => m[1]).join(' '));
 const BLANK = ['', '', '', '', ''];
 
 const SENT = { result: 'sent' };
@@ -2208,6 +2210,319 @@ describe('команды: сессия без вопросов в review или 
       expect((await pressNow(1)).outcome).toEqual(SENT);
       world.sessions.demo = idle({ state: 'review', choices: choices('c9') });
       expect(labels(answers.frame())).toEqual(['1a', '1b', '', '', '']);
+    });
+  });
+});
+
+describe('верхний ряд по состоянию сессии (решение Стаса 03.12)', () => {
+  const cmd = (label, text) => ({ label, text });
+  const CMDS = [cmd('log', '/worklog'), cmd('close', '/close-task'), cmd('brs', '/brainstorming'), cmd('head', '/head')];
+  const idle = (over = {}) => session('sess-demo', 'demo', { state: 'review', choices: null, commands: CMDS, ...over });
+  const withSession = (over) => {
+    const ctx = setup();
+    ctx.world.sessions.demo = idle(over);
+    return ctx;
+  };
+  /** Кадр после фонового чтения экрана: первый запускает чтение, второй видит его итог. */
+  const frameAfterRead = async (answers) => {
+    answers.frame();
+    await new Promise((resolve) => setImmediate(resolve));
+    return answers.frame();
+  };
+  // Диалог разрешения Claude Code, как на экране 2.1.336 (замер 03.12), тексты придуманы.
+  const dialogScreen = (question = 'Do you want to proceed?', options = ['Yes', 'Yes, and always allow', 'No'], {
+    command = 'touch x', cursor = 0,
+  } = {}) => [
+    '● Придуманный вызов команды', RULE, ' Bash command', '', `   ${command}`, '', ` ${question}`,
+    ...options.map((o, i) => `${i === cursor ? ' ❯' : '  '} ${i + 1}. ${o}`), '', ' Esc to cancel · Tab to amend', '',
+  ].join('\n');
+
+  describe('кадр', () => {
+    it('ошибка API — только continue', () => {
+      const { answers } = withSession({ apiError: true });
+      expect(labels(answers.frame())).toEqual(['continue', '', '', '', '']);
+    });
+
+    it('ошибка API главнее свободного вопроса', () => {
+      const { answers } = withSession({ apiError: true, freeQuestion: true });
+      expect(labels(answers.frame())).toEqual(['continue', '', '', '', '']);
+    });
+
+    it('свободный вопрос — да, делай сам, за ними команды', () => {
+      const { answers } = withSession({ freeQuestion: true });
+      expect(labels(answers.frame())).toEqual(['да', 'делай сам', 'log', 'close', 'brs']);
+    });
+
+    it('свободный вопрос без команд — только да и делай сам', () => {
+      const { answers } = withSession({ freeQuestion: true, commands: [] });
+      expect(labels(answers.frame())).toEqual(['да', 'делай сам', '', '', '']);
+    });
+
+    it('вопросы с буквами главнее свободного вопроса и ошибки', () => {
+      const { answers } = withSession({ freeQuestion: true, apiError: true, choices: choices() });
+      expect(labels(answers.frame())).toEqual(['1a', '1b', '', '', '']);
+    });
+
+    it.each([['active'], [null]])('агент работает (%s) — пусто, экран не читается', (state) => {
+      const { answers, calls } = withSession({ state, freeQuestion: true, apiError: true });
+      expect(labels(answers.frame())).toEqual(BLANK);
+      expect(calls).toEqual([]);
+    });
+
+    it('без новых полей (старый хук) — команды, как раньше', () => {
+      const { answers } = withSession();
+      expect(labels(answers.frame())).toEqual(['log', 'close', 'brs', 'head', '']);
+    });
+  });
+
+  describe('диалог Claude Code', () => {
+    it.each([
+      ['разрешение (question)', { state: 'question' }],
+      ['AskUserQuestion (active + question)', { state: 'active', question: true }],
+    ])('%s — пункты с экрана на клавишах после чтения', async (_name, over) => {
+      const { answers, world } = withSession(over);
+      world.raw = dialogScreen();
+      expect(labels(answers.frame())).toEqual(BLANK);
+      expect(labels(await frameAfterRead(answers))).toEqual(['1 Yes', '2 Yes, and always allow', '3 No', '', '']);
+    });
+
+    it('курсор на пункте со своим полем ввода — пусто: цифра напечаталась бы в поле', async () => {
+      const { answers, world } = withSession({ state: 'active', question: true });
+      world.raw = dialogScreen('Which?', ['Red', 'Green', 'Type something.'], { cursor: 2 });
+      expect(labels(await frameAfterRead(answers))).toEqual(BLANK);
+    });
+
+    it('шестой пункт не виден', async () => {
+      const { answers, world } = withSession({ state: 'question' });
+      world.raw = dialogScreen('Q?', ['a', 'b', 'c', 'd', 'e', 'f']);
+      expect(labels(await frameAfterRead(answers))).toEqual(['1 a', '2 b', '3 c', '4 d', '5 e']);
+    });
+
+    it('на экране поле ввода, а не диалог — пусто', async () => {
+      const { answers, world } = withSession({ state: 'question' });
+      world.box = '';
+      expect(labels(await frameAfterRead(answers))).toEqual(BLANK);
+    });
+
+    it('экран не прочитан — пусто, в журнале один раз', async () => {
+      const { answers, world, logs } = withSession({ state: 'question' });
+      world.textFails = { ok: false, reason: 'нет ответа' };
+      expect(labels(await frameAfterRead(answers))).toEqual(BLANK);
+      world.time += 2000;
+      await frameAfterRead(answers);
+      expect(logs.filter((l) => /экран диалога не прочитан/.test(l))).toHaveLength(1);
+    });
+
+    it('ушла из «ждёт человека» — кеш сброшен: пункты прошлого диалога не возвращаются', async () => {
+      const { answers, world } = withSession({ state: 'question' });
+      world.raw = dialogScreen();
+      expect(labels(await frameAfterRead(answers))).toEqual(['1 Yes', '2 Yes, and always allow', '3 No', '', '']);
+      world.sessions.demo = idle({ state: 'active' });
+      expect(labels(answers.frame())).toEqual(BLANK);
+      world.sessions.demo = idle({ state: 'question' });
+      world.raw = dialogScreen('Other?', ['x', 'y']);
+      expect(labels(answers.frame())).toEqual(BLANK);
+      expect(labels(await frameAfterRead(answers))).toEqual(['1 x', '2 y', '', '', '']);
+    });
+
+    it('другое окно — кеш сброшен', async () => {
+      const { answers, world } = withSession({ state: 'question' });
+      world.sessions.other = session('sess-other', 'other', { state: 'question', choices: null });
+      world.raw = dialogScreen();
+      await frameAfterRead(answers);
+      world.active = 20;
+      expect(labels(answers.frame())).toEqual(BLANK);
+    });
+
+    it('чтение, начатое до сброса, не возвращает старые пункты', async () => {
+      const { answers, world } = withSession({ state: 'question' });
+      world.raw = dialogScreen();
+      answers.frame(); // чтение пошло
+      world.sessions.demo = idle({ state: 'active' });
+      answers.frame(); // сброс, пока чтение висит
+      await new Promise((resolve) => setImmediate(resolve));
+      world.sessions.demo = idle({ state: 'question' });
+      expect(labels(answers.frame())).toEqual(BLANK);
+    });
+
+    it('нажатие печатает цифру без вставки и без Enter, в журнале пункт и диалог', async () => {
+      const { answers, world, sends, logs, pressNow } = withSession({ state: 'question' });
+      world.raw = dialogScreen();
+      await frameAfterRead(answers);
+      const { accepted, outcome } = await pressNow(2);
+      expect(accepted.status).toBe(200);
+      expect(outcome).toEqual(SENT);
+      expect(sends()).toEqual([['send', 42, 0, '2', { paste: false }]]);
+      expect(logs.some((l) => l.includes('streamdock: диалог, сессия sess-demo, клавиша 2, пункт 2 "Yes, and always allow" диалога "Do you want to proceed?" ("Bash command / touch x / Do you want to proceed?"): отправлено'))).toBe(true);
+    });
+
+    it('после нажатия пункты пустые, пока экран не перечитан', async () => {
+      const { answers, world, pressNow } = withSession({ state: 'question' });
+      world.raw = dialogScreen();
+      await frameAfterRead(answers);
+      world.raw = dialogScreen('Next?', ['p', 'q']);
+      const { frame } = await pressNow(1);
+      expect(labels(frame)).toEqual(BLANK);
+      expect(labels(await frameAfterRead(answers))).toEqual(['1 p', '2 q', '', '', '']);
+    });
+
+    const cases = {
+      'на экране уже другой вопрос': ({ world }) => { world.raw = dialogScreen('Other?'); },
+      'тот же вопрос, но другая команда': ({ world }) => { world.raw = dialogScreen(undefined, undefined, { command: 'rm y' }); },
+      'курсор ушёл на пункт с полем ввода': ({ world }) => {
+        world.raw = dialogScreen(undefined, ['Yes', 'Yes, and always allow', 'Type something.'], { cursor: 2 });
+      },
+      'пункты на экране другие': ({ world }) => { world.raw = dialogScreen(undefined, ['Yes', 'No']); },
+      'диалог закрыт, на экране поле': ({ world }) => { world.raw = undefined; world.box = ''; },
+      'агент больше не ждёт': ({ world }) => { world.fresh = idle({ state: 'active' }); },
+      'в окне другая сессия': ({ world }) => { world.fresh = idle({ state: 'question', sessionId: 'sess-new' }); },
+      'активно другое окно': ({ world }) => { world.active = 20; },
+    };
+
+    it.each(Object.entries(cases))('отказ без печати: %s', async (_name, change) => {
+      const ctx = withSession({ state: 'question' });
+      ctx.world.raw = dialogScreen();
+      const { version } = await frameAfterRead(ctx.answers);
+      change(ctx);
+      const { accepted, outcome } = await ctx.pressDone(1, version);
+      expect(accepted.status).toBe(200);
+      expect(outcome).toEqual(REFUSED);
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('второе нажатие, пока первое в очереди, — 409', async () => {
+      const { answers, world } = withSession({ state: 'question' });
+      world.raw = dialogScreen();
+      const { version } = await frameAfterRead(answers);
+      const first = await answers.press(1, version);
+      expect(first.status).toBe(200);
+      world.time += 1000;
+      expect((await answers.press(2, first.body.version)).status).toBe(409);
+    });
+
+    it('неясная отправка цифры — unclear: по полю её не проверить', async () => {
+      const { answers, world, pressNow } = withSession({ state: 'question' });
+      world.raw = dialogScreen();
+      await frameAfterRead(answers);
+      world.send = () => ({ ok: false, unknown: true, reason: 'таймаут' });
+      expect((await pressNow(1)).outcome).toEqual(UNCLEAR);
+    });
+  });
+
+  describe('ответ с Enter', () => {
+    const typing = (world) => (text) => {
+      world.box = text === '\r' ? '' : `${world.box}${text}`;
+      return { ok: true };
+    };
+
+    it.each([
+      ['да', { freeQuestion: true }, 1],
+      ['делай сам', { freeQuestion: true }, 2],
+      ['continue', { apiError: true }, 1],
+    ])('%s: текст вставкой, потом Enter без вставки', async (text, over, key) => {
+      const { world, sends, logs, pressNow } = withSession(over);
+      world.send = typing(world);
+      const { outcome } = await pressNow(key);
+      expect(outcome).toEqual(SENT);
+      expect(sends()).toEqual([['send', 42, 0, text, { paste: true }], ['send', 42, 0, '\r', { paste: false }]]);
+      expect(logs.some((l) => /ответ с Enter, сессия sess-demo.*отправлено с Enter/.test(l))).toBe(true);
+    });
+
+    it('Enter ждёт, пока текст появится в поле', async () => {
+      const { world, sends, sleep, pressNow } = withSession({ freeQuestion: true });
+      let reads = 0;
+      world.send = (text) => {
+        if (text === '\r') world.box = '';
+        return { ok: true };
+      };
+      world.on.getText = () => {
+        reads += 1;
+        if (reads === 3) world.box = 'да';
+      };
+      expect((await pressNow(1)).outcome).toEqual(SENT);
+      expect(sleep).toHaveBeenCalled();
+      expect(sends().map(([, , , t]) => t)).toEqual(['да', '\r']);
+    });
+
+    it('поле не пустое — отказ без печати', async () => {
+      const { world, sends, pressNow } = withSession({ freeQuestion: true });
+      world.box = 'свой текст';
+      expect((await pressNow(1)).outcome).toEqual(REFUSED);
+      expect(sends()).toEqual([]);
+    });
+
+    it('текст так и не появился в поле — unclear, Enter не нажат', async () => {
+      const { world, sends, pressNow } = withSession({ freeQuestion: true });
+      world.send = () => ({ ok: true });
+      expect((await pressNow(1)).outcome).toEqual(UNCLEAR);
+      expect(sends().map(([, , , t]) => t)).toEqual(['да']);
+    });
+
+    it('в поле не только ответ — unclear, Enter не нажат', async () => {
+      const { world, sends, pressNow } = withSession({ freeQuestion: true });
+      world.send = (text) => {
+        world.box = `чужое${text}`;
+        return { ok: true };
+      };
+      expect((await pressNow(1)).outcome).toEqual(UNCLEAR);
+      expect(sends()).toHaveLength(1);
+    });
+
+    it('окно сменилось после текста — unclear, Enter не нажат', async () => {
+      const { world, sends, pressNow } = withSession({ freeQuestion: true });
+      world.send = (text) => {
+        world.box = text;
+        world.active = 20;
+        return { ok: true };
+      };
+      expect((await pressNow(1)).outcome).toEqual(UNCLEAR);
+      expect(sends()).toHaveLength(1);
+    });
+
+    const cases = {
+      'вопроса больше нет': ({ world }) => { world.fresh = idle(); },
+      'агент начал работу': ({ world }) => { world.fresh = idle({ state: 'active', freeQuestion: true }); },
+      'пришли вопросы с буквами': ({ world }) => { world.fresh = idle({ freeQuestion: true, choices: choices() }); },
+      'вместо поля диалог': ({ world }) => { world.box = null; },
+      'активно другое окно': ({ world }) => { world.active = 20; },
+    };
+
+    it.each(Object.entries(cases))('отказ без печати: %s', async (_name, change) => {
+      const ctx = withSession({ freeQuestion: true });
+      const { version } = ctx.answers.frame();
+      change(ctx);
+      const { outcome } = await ctx.pressDone(1, version);
+      expect(outcome).toEqual(REFUSED);
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('второй ответ подряд — 409; клавиши пустые, пока агент не начал работу', async () => {
+      const { answers, world, sends, settle } = withSession({ freeQuestion: true });
+      world.send = typing(world);
+      const first = await answers.press(1, answers.frame().version);
+      expect(first.status).toBe(200);
+      expect(labels(first.body)).toEqual(BLANK);
+      await settle();
+      world.time += 2000;
+      expect((await answers.press(2, answers.frame().version)).status).toBe(409);
+      world.time += 1000;
+      expect(labels(answers.frame())).toEqual(['да', 'делай сам', 'log', 'close', 'brs']);
+      expect(sends().map(([, , , t]) => t)).toEqual(['да', '\r']);
+    });
+
+    it('ответ после команды в очереди — 409', async () => {
+      const { answers, world } = withSession({ freeQuestion: true });
+      const first = await answers.press(3, answers.frame().version);
+      expect(first.status).toBe(200);
+      world.time += 10;
+      expect((await answers.press(1, first.body.version)).status).toBe(409);
+    });
+
+    it('отказ возвращает клавиши сразу, без ожидания срока', async () => {
+      const { answers, world, pressNow } = withSession({ freeQuestion: true });
+      world.box = 'набрано';
+      expect((await pressNow(1)).outcome).toEqual(REFUSED);
+      expect(labels(answers.frame())).toEqual(['да', 'делай сам', 'log', 'close', 'brs']);
     });
   });
 });

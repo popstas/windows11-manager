@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normTitle, pickPane, plainScreen, inputBox, hasMark } from './wezterm-screen.js';
+import { normTitle, pickPane, plainScreen, inputBox, hasMark, dialogOptions } from './wezterm-screen.js';
 
 // Тесты скопированных функций перенесены из ccfzf/tests/cli/session-type.test.mjs,
 // заголовки и тексты придуманы.
@@ -95,5 +95,157 @@ describe('hasMark', () => {
 
   it('бледный текст (подсказка в поле) меткой не считается', () => {
     expect(hasMark(`${E}[2mВыкатываем придуманный сервис №7 сегодня вечером?${E}[22m`, [MARK])).toBe(false);
+  });
+});
+
+// Экраны диалогов Claude Code 2.1.336 (замер 03.12, спека dock-context): разметка
+// и отступы как на экране, тексты команд и путей заменены.
+const R = '─'.repeat(60);
+const D = '╌'.repeat(60);
+const PERMISSION = [
+  '❯ Run the bash command: touch probe.txt', '', '● Creating empty file probe.txt', '  ⎿  $ touch probe.txt', '',
+  R, ' Bash command', '', ' Create empty file probe.txt', '', D, ' touch probe.txt', D, '',
+  ' Do you want to proceed?', ' \u001b[38;5;153m❯\u001b[39m \u001b[38;5;246m1. \u001b[38;5;153mYes\u001b[39m',
+  '   2. Yes, and always allow access to /tmp/x from this project',
+  '   3. Yes, and switch to auto mode · auto mode handles these prompts for you', '   4. No', '',
+  ' Esc to cancel · Tab to amend · ctrl+x r to report unwanted prompt', '',
+].join('\n');
+const ASK = [
+  '❯ Use the AskUserQuestion tool', '', R, ' ☐ Color', '', 'Which color do you prefer?', '',
+  '❯ 1. Red', '     Choose red', '  2. Green', '     Choose green', '  3. Type something.', R,
+  '  4. Chat about this', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel', '',
+].join('\n');
+const SUBMIT = [
+  R, '←  ☒ Color  ☒ Size  ✔ Submit  →', '', 'Review your answers', '', ' ● Which color do you prefer?', '   → Red', '',
+  '❯ 1. Submit answers', '  2. Cancel', '', '',
+].join('\n');
+const PLAN = [
+  '  ' + R, '   Ready to code?', '   Here is Claude\'s plan:', '  ' + D,
+  '   1. Create hello.txt in the working directory.', '   2. Write the text hi into it.', '  ' + D, '  ' + R,
+  '   Claude has written up a plan and is ready to execute. Would you like to proceed?', '',
+  '   ❯ 1. Yes, clear context (5% used) and use auto mode', '     2. Yes, and use auto mode',
+  '     3. Yes, manually approve edits', '     4. Tell Claude what to change',
+  '        shift+tab to approve with this feedback', '',
+  '   ctrl+g to edit in Vim · ~/.claude/plans/plan.md', '',
+].join('\n');
+
+// Живой экран AskUserQuestion в WezTerm на nb (04.12, Claude Code 2.1.336):
+// разметка 1:1, включая хвостовые пробелы и `ESC(B`, тексты пунктов заменены.
+// Под подвалом — закрывающая линия, которой нет в tmux: из-за неё диалог не
+// распознавался, и клавиши доски были пустыми.
+const PAD = (line) => line.padEnd(78, ' ');
+const NB_ASK = [
+  '', '', PAD('✻ Sautéed for 7s · done 00:13'), '', PAD('\u001b[38;5;246m❯\u001b[39m Use the AskUserQuestion tool'),
+  R.repeat(2), ' ☐ Topic ', '', '\u001b(BWhich command should run next?', '',
+  PAD('\u001b[38;5;153m❯\u001b[39m 1. /alpha'), '     Show the alpha list', '  2. /beta', '     Take the first item',
+  '  3. /gamma', '     Review the snoozed items', '  4. Nothing', '     End the test', PAD('  5. Type something.'),
+  R.repeat(2), '  6. Chat about this', '', PAD('Enter to select · ↑/↓ to navigate · Esc to cancel'), R.repeat(2), '', '',
+].join('\r\n');
+
+describe('dialogOptions: диалог выбора Claude Code внизу экрана', () => {
+  const texts = (d) => d.options.map((o) => `${o.n}. ${o.text}`);
+
+  it('запрос разрешения', () => {
+    const d = dialogOptions(PERMISSION);
+    expect(d.question).toBe('Do you want to proceed?');
+    expect(texts(d)).toEqual([
+      '1. Yes', '2. Yes, and always allow access to /tmp/x from this project',
+      '3. Yes, and switch to auto mode · auto mode handles these prompts for you', '4. No',
+    ]);
+  });
+
+  it('AskUserQuestion: описания не в подписи, пункт после линии входит', () => {
+    const d = dialogOptions(ASK);
+    expect(d.question).toBe('Which color do you prefer?');
+    expect(texts(d)).toEqual(['1. Red', '2. Green', '3. Type something.', '4. Chat about this']);
+  });
+
+  it('живой экран nb: AskUserQuestion с линией под подвалом', () => {
+    const d = dialogOptions(NB_ASK);
+    expect(d.question).toBe('Which command should run next?');
+    expect(texts(d)).toEqual(['1. /alpha', '2. /beta', '3. /gamma', '4. Nothing', '5. Type something.', '6. Chat about this']);
+    expect(d.typing).toBe(false);
+    expect(d.body).toBe('☐ Topic\nWhich command should run next?');
+  });
+
+  it('разрешение с линией под подвалом (как в WezTerm) тоже диалог', () => {
+    const d = dialogOptions(`${PERMISSION}${R}\n\n`);
+    expect(d.question).toBe('Do you want to proceed?');
+    expect(d.options).toHaveLength(4);
+  });
+
+  it('под линией — статуслайн до трёх строк; больше, вторая линия или пункт — не диалог', () => {
+    expect(dialogOptions(`${PERMISSION}${R}\n ☑ 2/2 next │ 3 backlog\n 🟢 59m\n`)).not.toBe(null);
+    expect(dialogOptions(`${PERMISSION}${R}\na\nb\nc\nd\n`)).toBe(null);
+    expect(dialogOptions(`${PERMISSION}${R}\nx\n${R}\n`)).toBe(null);
+    expect(dialogOptions(`${PERMISSION}${R}\n  5. Other\n`)).toBe(null);
+  });
+
+  it('больше двух строк подвала до линии — не диалог', () => {
+    expect(dialogOptions(`${PERMISSION}one\ntwo\n${R}\n`)).toBe(null);
+  });
+
+  it('экран Submit без подвала', () => {
+    expect(texts(dialogOptions(SUBMIT))).toEqual(['1. Submit answers', '2. Cancel']);
+  });
+
+  it('план: нумерованные строки плана выше не входят, строка под пунктом — описание', () => {
+    const d = dialogOptions(PLAN);
+    expect(d.question).toMatch(/Would you like to proceed\?$/);
+    expect(texts(d)).toEqual([
+      '1. Yes, clear context (5% used) and use auto mode', '2. Yes, and use auto mode',
+      '3. Yes, manually approve edits', '4. Tell Claude what to change',
+    ]);
+  });
+
+  it('курсор на третьем пункте — блок тот же', () => {
+    const moved = ASK.replace('❯ 1. Red', '  1. Red').replace('  3. Type something.', '❯ 3. Type something.');
+    expect(texts(dialogOptions(moved))).toEqual(['1. Red', '2. Green', '3. Type something.', '4. Chat about this']);
+  });
+
+  it('обычный экран с полем ввода — не диалог, даже если в истории «❯ 1. …»', () => {
+    const screen = ['❯ 1. сделай это', '  2. и это', '', '● Готово.', '', R, '❯\u00a0', R, '  status', ''].join('\n');
+    expect(dialogOptions(screen)).toBe(null);
+  });
+
+  it('без курсора, номера не подряд, один пункт, много строк ниже — не диалог', () => {
+    expect(dialogOptions(ASK.replace('❯ 1. Red', '  1. Red'))).toBe(null);
+    expect(dialogOptions(SUBMIT.replace('  2. Cancel', '  3. Cancel'))).toBe(null);
+    expect(dialogOptions(SUBMIT.replace('  2. Cancel', ''))).toBe(null);
+    expect(dialogOptions(`${SUBMIT}\nещё\nи ещё\nи ещё строка вывода\n`)).toBe(null);
+  });
+
+  it('typing: курсор на «Type something.» и после набора в нём; на обычном пункте — нет', () => {
+    expect(dialogOptions(ASK).typing).toBe(false);
+    const onFree = ASK.replace('❯ 1. Red', '  1. Red').replace('  3. Type something.', '❯ 3. Type something.');
+    expect(dialogOptions(onFree).typing).toBe(true);
+    // Набранная цифра заменяет подпись, место перед линией остаётся.
+    expect(dialogOptions(onFree.replace('❯ 3. Type something.', '❯ 3. 1')).typing).toBe(true);
+    const multi = ASK.replace('  3. Type something.', '  3. [ ] Type something\n     Submit')
+      .replace('❯ 1. Red', '  1. Red').replace('  3. [ ]', '❯ 3. [ ]');
+    expect(dialogOptions(multi).typing).toBe(true);
+  });
+
+  it('typing: курсор на «Tell Claude what to change» плана и после набора', () => {
+    const onFree = PLAN.replace('   ❯ 1. Yes', '     1. Yes').replace('     4. Tell', '   ❯ 4. Tell');
+    expect(dialogOptions(onFree).typing).toBe(true);
+    expect(dialogOptions(onFree.replace('❯ 4. Tell Claude what to change', '❯ 4. 2')).typing).toBe(true);
+  });
+
+  it('typing: «No» последним в разрешении — обычный пункт (цифра выбирает, замер 03.12)', () => {
+    const onNo = PERMISSION.replace(' \u001b[38;5;153m❯\u001b[39m ', '   ').replace('   4. No', ' ❯ 4. No');
+    expect(dialogOptions(onNo).typing).toBe(false);
+  });
+
+  it('body — от сплошной линии над диалогом: команда разрешения различает одинаковые вопросы', () => {
+    const d = dialogOptions(PERMISSION);
+    expect(d.body).toBe('Bash command\nCreate empty file probe.txt\n' + '╌'.repeat(60) + '\ntouch probe.txt\n' + '╌'.repeat(60) + '\nDo you want to proceed?');
+    expect(dialogOptions(PERMISSION.replaceAll('probe.txt', 'other.txt')).body).not.toBe(d.body);
+    expect(dialogOptions(ASK).body).toBe('☐ Color\nWhich color do you prefer?');
+  });
+
+  it('пустой экран — null', () => {
+    expect(dialogOptions('')).toBe(null);
+    expect(dialogOptions(undefined)).toBe(null);
   });
 });

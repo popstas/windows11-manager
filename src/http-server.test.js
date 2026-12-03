@@ -326,6 +326,7 @@ describe('кнопки ответов', () => {
       frame: vi.fn(() => FRAME),
       press: vi.fn(async () => ({ status: 200, body: FRAME })),
       result: vi.fn(async () => ({ status: 200, body: { result: 'sent' } })),
+      more: vi.fn(() => ({ status: 200, body: { ...FRAME, mode: 'menu' } })),
     };
     dispatch = vi.fn(async () => ({ ok: true }));
     logged = [];
@@ -339,6 +340,27 @@ describe('кнопки ответов', () => {
     await new Promise((resolve) => server.once('listening', resolve));
     return { server, base: `http://127.0.0.1:${server.address().port}/claude-wt/answers` };
   }
+
+  it('POST /more без запроса — переключить меню; со slot и v — меню слота', async () => {
+    const { base } = await listen();
+    let res = await fetch(`${base}/more`, { method: 'POST' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ...FRAME, mode: 'menu' });
+    await fetch(`${base}/more?slot=3&v=abc`, { method: 'POST' });
+    expect(answers.more.mock.calls).toEqual([[{ slot: undefined, version: undefined }], [{ slot: 3, version: 'abc' }]]);
+    answers.more.mockReturnValueOnce({ status: 409, body: FRAME });
+    res = await fetch(`${base}/more?slot=3&v=old`, { method: 'POST' });
+    expect(res.status).toBe(409);
+  });
+
+  it('POST /more с кривым slot — 400; GET /more — не наш путь', async () => {
+    const { base } = await listen();
+    for (const q of ['?slot=x', '?slot=0', '?slot=1.5', '?slot=']) {
+      expect((await fetch(`${base}/more${q}`, { method: 'POST' })).status).toBe(400);
+    }
+    expect(answers.more).not.toHaveBeenCalled();
+    expect((await fetch(`${base}/more`)).status).not.toBe(200);
+  });
 
   /** Запрос со своим Host: fetch его подменяет. */
   const withHost = (base, method, path, host) => new Promise((resolve, reject) => {

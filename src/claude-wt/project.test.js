@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { focusSpawnedWindow, focusNewTerminalWindow, openClaudeProject, resumeClaudeSession, openCodexInDir } from './project.js';
+import { focusSpawnedWindow, focusNewTerminalWindow, openClaudeProject, resumeClaudeSession, openCodexInDir, openShellInDir } from './project.js';
 import { cursorRule } from './cursor-place.js';
 
 /**
@@ -472,6 +472,22 @@ describe('openClaudeProject: первый промпт', () => {
     expect(res.ok).toBe(false);
     expect(res.reason).toMatch(/launchPrompt/);
     expect(spawned).toEqual([]);
+  });
+});
+
+describe('openShellInDir', () => {
+  it('открывает шелл в каталоге шаблоном из launch, каталог экранирован', async () => {
+    const h = resumeHarness();
+    const res = await openShellInDir({ cwd: "/p/it's here" }, h.deps);
+    expect(res).toEqual({ ok: true, action: 'shell' });
+    expect(h.spawned[0].args.at(-1)).toBe(`exec $SHELL -ic 'cd -- "$1" && exec $SHELL -i' claude-wt '/p/it'\\''s here'`);
+  });
+
+  it('каталог не ssh-стороны — отказ без запуска', async () => {
+    const h = resumeHarness();
+    const res = await openShellInDir({ cwd: 'C:\\x' }, h.deps);
+    expect(res.ok).toBe(false);
+    expect(h.spawned).toEqual([]);
   });
 });
 

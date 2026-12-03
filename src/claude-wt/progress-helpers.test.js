@@ -13,6 +13,7 @@ describe('normalizeProgress', () => {
       state: 'active', updated: 100, event: '', message: 'hi', summary: '', lastSummary: 'Закоммитил',
       prompt: 'добавь тесты', question: '', costUsd: 12, contextPct: 47, turnAt: 0, branch: '', pr_url: '',
       quiet: false, turnFrom: '', loudAt: 0, choices: null,
+      freeQuestion: false, apiError: false, fresh: false,
     });
   });
 
@@ -24,6 +25,15 @@ describe('normalizeProgress', () => {
     expect(normalizeProgress({ state: 'review', updated: 1, quiet: 'true' }).quiet).toBe(false);
     // Старый хук без поля — как раньше.
     expect(normalizeProgress({ state: 'review', updated: 1 }).quiet).toBe(false);
+  });
+
+  it('freeQuestion, apiError, fresh — только true, без поля false (контракт хука ccfzf)', () => {
+    for (const field of ['freeQuestion', 'apiError', 'fresh']) {
+      expect(normalizeProgress({ state: 'review', updated: 1, [field]: true })[field]).toBe(true);
+      expect(normalizeProgress({ state: 'review', updated: 1, [field]: 'true' })[field]).toBe(false);
+      expect(normalizeProgress({ state: 'review', updated: 1, [field]: 1 })[field]).toBe(false);
+      expect(normalizeProgress({ state: 'review', updated: 1 })[field]).toBe(false);
+    }
   });
 
   it('loudAt — положительное число, иначе ноль (старый хук)', () => {
@@ -86,6 +96,7 @@ describe('normalizeProgress', () => {
         state: null, updated: 42, event: '', message: '', summary: '', lastSummary: '',
         prompt: '', question: '', costUsd: 0, contextPct: 0, turnAt: 0, branch: '', pr_url: '',
         quiet: false, turnFrom: '', loudAt: 0, choices: null,
+        freeQuestion: false, apiError: false, fresh: false,
       });
   });
 
@@ -102,6 +113,7 @@ describe('normalizeProgress', () => {
         state: 'idle', updated: 0, event: '', message: '', summary: '', lastSummary: '',
         prompt: '', question: '', costUsd: 0, contextPct: 0, turnAt: 0, branch: '', pr_url: '',
         quiet: false, turnFrom: '', loudAt: 0, choices: null,
+        freeQuestion: false, apiError: false, fresh: false,
       });
   });
 

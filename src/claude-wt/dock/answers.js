@@ -15,6 +15,19 @@
  * строке остаётся командой. Поле может быть непустым: команды набираются
  * подряд в один промпт (решение Стаса 03.12).
  *
+ * Состояния верхнего ряда по приоритету (решение Стаса 03.12, спека
+ * `2026-12-03-dock-context-design.md`): вопросы (`choices`) → диалог выбора
+ * Claude Code → ошибка API (`continue`) → свободный вопрос (`да`, `делай сам`
+ * и команды) → команды фазы (`start` у чистой сессии, иначе `done`) → пусто,
+ * пока агент работает.
+ * - Ответ с Enter (`reply`: `да`, `делай сам`, `continue`) печатается в пустое
+ *   поле, а когда текст появится в поле — Enter. Один за раз: пока ответ в
+ *   очереди или недавно ушёл (`REPLY_HOLD_MS`), второй не принимается.
+ * - Пункт диалога (`dialog`) — цифра без вставки и без Enter: Claude Code
+ *   выбирает пункт по цифре сразу (замер 03.12). Пункты читаются с экрана
+ *   (`dialogOptions`) асинхронно, в кеш, только пока сессия активного окна
+ *   ждёт человека; перед нажатием экран читается снова и сверяется.
+ *
  * Нажатие принимается сразу, а печатается позже, по очереди. Поэтому шагов два:
  * подтверждённый (в памяти, растёт, только когда текст ушёл) и показанный —
  * после последнего нажатия в очереди. Не дошло одно нажатие — следующие не
@@ -32,17 +45,28 @@
  * - последняя проверка срока и активного окна и `send` идут подряд, без `await`;
  * - неясная отправка не повторяется.
  *
+ * Меню «ещё…» (`more`, этап 2): пять клавиш становятся пунктами
+ * `terminal zed explorer codex pr` для одной сессии — активного окна или слота
+ * доски (долгое нажатие). Сессия и пункты берутся один раз, при открытии;
+ * пока меню открыто, кадр строится только из них, окна не читаются. Пункт
+ * открывает окно (menu-open.js) и ничего не печатает в терминал. Нажатие
+ * пункта, вторая «ещё» или `dockMenu.timeoutMs` без нажатий возвращают
+ * главный экран. Каждое открытие и закрытие меняет версию, поэтому нажатие
+ * по кадру до перехода — 409: ответ не попадёт в пункт меню, пункт — в ответ.
+ *
  * Фонового опроса нет: окно читается, только когда плагин просит кнопки или
- * нажимает их и пока печатаются нажатия. Единственный таймер — короткое
- * ожидание перед Enter.
+ * нажимает их и пока печатаются нажатия. Таймеров два: короткое ожидание
+ * перед Enter и возврат из открытого меню.
  */
 import { randomUUID } from 'node:crypto';
 import { startLoopWatch } from '../../loop-watch.js';
 import { canAnswer } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
-import { pickPane, inputBox, hasMark } from '../wezterm-screen.js';
+import { pickPane, inputBox, hasMark, dialogOptions } from '../wezterm-screen.js';
 import { createPressQueue } from './press-queue.js';
 import { answerSvg } from './render-answers.js';
+import { menuItems, normalizeDockMenu } from './menu.js';
+import { createMenuOpeners, findZed } from './menu-open.js';
 
 const KEYS = [1, 2, 3, 4, 5];
 
@@ -53,7 +77,8 @@ const KEYS = [1, 2, 3, 4, 5];
 // клавиши жмут подряд (`log`, `close`, `brs`), а от дребезга защищает
 // `COMMAND_REPEAT_MS`. `rollback` — после отката: иначе следующее нажатие
 // серии ответило бы на прежний вопрос.
-const PAUSE_MS = { option: 100, enter: 100, command: 0, rollback: 1000 };
+// Ответ с Enter и пункт диалога отправляют сразу — пауза как у Enter.
+const PAUSE_MS = { option: 100, enter: 100, command: 0, reply: 100, dialog: 100, menu: 500, rollback: 1000 };
 
 // Состояния, в которых вместо пустых клавиш показываются команды, — те же, что
 // у ответа (`canAnswer`): ход закончен.
@@ -62,6 +87,23 @@ const COMMAND_STATES = ['review', 'idle'];
 // Повтор той же клавиши команды в той же сессии раньше этого срока после
 // принятого нажатия — дребезг: отбрасывается, а не вставляется второй раз.
 const COMMAND_REPEAT_MS = 500;
+
+// Ответ с Enter в той же сессии раньше этого срока после принятого — отказ:
+// хук переводит сессию в active с задержкой (запись state.json, кеш SMB), и
+// проверка перед печатью второго «да» ещё увидела бы review.
+const REPLY_HOLD_MS = 3000;
+
+// Ответы с Enter (решение Стаса 03.12). Это ответы, а не команды: печатаются в
+// пустое поле и отправляются.
+const REPLY = {
+  yes: { label: 'да', text: 'да' },
+  self: { label: 'делай сам', text: 'делай сам' },
+  cont: { label: 'continue', text: 'continue' },
+};
+
+// Как часто перечитывать экран, пока у сессии активного окна открыт диалог.
+// Плагин просит кадр раз в 2 с, так что чтение — не чаще одного на кадр.
+const DIALOG_REREAD_MS = 1000;
 
 // С какой длительности синхронный кусок печати продлевает паузу (см.
 // `keepPause`). Более короткие в неё входят: обычная проверка сессии
@@ -121,18 +163,52 @@ function actionsAt(choices, step, enterKey = 1) {
   return [];
 }
 
-/** Показать команды: ход закончен, вопросов нет, список не пуст. */
-const canCommand = (found) => (
-  COMMAND_STATES.includes(found?.state) && !found.choices && Boolean(found.commands?.length));
-
 /** Команды на клавишах: первые пять, вставка с переводом строки. */
-const commandActions = (commands) => commands.slice(0, KEYS.length)
+const commandActions = (commands) => (commands ?? []).slice(0, KEYS.length)
   .map(({ label, text }) => ({ kind: 'command', label, text: `${text}\n`, paste: true }));
+
+const replyAction = ({ label, text }) => ({ kind: 'reply', label, text, paste: true });
+
+/**
+ * Клавиши законченного хода без вопросов: ошибка API — только `continue`;
+ * свободный вопрос — `да`, `делай сам`, за ними команды; иначе команды фазы.
+ */
+function idleActions(found) {
+  if (found.apiError) return [replyAction(REPLY.cont)];
+  const commands = commandActions(found.commands);
+  if (found.freeQuestion) return [replyAction(REPLY.yes), replyAction(REPLY.self), ...commands].slice(0, KEYS.length);
+  return commands;
+}
+
+/** Ход закончен, вопросов нет, и на клавишах есть что показать. */
+const canCommand = (found) => (
+  COMMAND_STATES.includes(found?.state) && !found.choices && idleActions(found).length > 0);
+
+/**
+ * Сессия ждёт человека в диалоге: запрос разрешения или плана (`question` от
+ * уведомления) или AskUserQuestion (`active`, хук держит текст вопроса).
+ */
+const awaitsDialog = (found) => found?.state === 'question' || (found?.state === 'active' && Boolean(found.question));
+
+/**
+ * Пункты диалога на клавишах: первые пять. Курсор на пункте со своим полем
+ * ввода (`typing`) — пусто: цифра напечаталась бы в это поле.
+ */
+const dialogActions = (dialog) => (dialog.typing ? [] : dialog.options.slice(0, KEYS.length).map(({ n, text }) => ({
+  kind: 'dialog', label: `${n} ${text}`, text: String(n), paste: false,
+  question: dialog.question, body: dialog.body, option: text, options: dialog.options.map((o) => o.text).join('\n'),
+})));
+
+/** На экране тот же диалог (тело, вопрос, пункты), курсор не в поле ввода, под цифрой тот же пункт? */
+const sameDialog = (dialog, action) => Boolean(dialog) && !dialog.typing
+  && dialog.body === action.body && dialog.question === action.question
+  && dialog.options.map((o) => o.text).join('\n') === action.options
+  && dialog.options[Number(action.text) - 1]?.text === action.option;
 
 /** То же окно, сессия и ответ? Показанный шаг и очередь действуют только для них. */
 const sameAnswer = (a, b) => a.hwnd === b.hwnd && a.sessionId === b.sessionId && a.choicesId === b.choicesId;
 
-const isSame = (a, b) => Boolean(a && b) && a.kind === b.kind && a.text === b.text;
+const isSame = (a, b) => Boolean(a && b) && a.kind === b.kind && a.text === b.text && a.label === b.label;
 
 /** Поле заканчивается этим текстом? Пробелы не считаются: длинный ввод переносится на новую строку. */
 const endsWithText = (box, text) => squash(box).endsWith(squash(text));
@@ -142,13 +218,19 @@ const endsWithText = (box, text) => squash(box).endsWith(squash(text));
  * ответ: поле заканчивается ею (курсор обычно в конце набранного).
  */
 function arrived(box, action) {
-  if (box === null) return false;
+  // Поля у диалога нет: дошла ли цифра, по нему не узнать.
+  if (box === null || action.kind === 'dialog') return false;
   return action.kind === 'enter' ? box === '' : endsWithText(box, action.text);
 }
+
+// Сколько результатов нажатий пунктов меню помнить для `result`.
+const KEEP_MENU_RESULTS = 20;
 
 function createAnswers({
   winMan, wezterm, log, now = Date.now, randomId = randomUUID, watchLoop = startLoopWatch,
   defer = setImmediate, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  dock = null, openers = createMenuOpeners({ winMan }), findZedExe = findZed,
+  setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
   // sessionId → { choicesId, step, key }; дольше всех не активная — первая.
   // `key` — клавиша последнего напечатанного нажатия, на первом шаге её нет.
@@ -161,6 +243,20 @@ function createAnswers({
   let lastError = '';
   // Последнее принятое нажатие команды: { sessionId, key, at } — для дребезга.
   let lastCommandPress = null;
+  // Последний принятый ответ с Enter: { sessionId, at }.
+  let lastReplyPress = null;
+  // Экран окна с диалогом: { hwnd, sessionId, gen, readAt, dialog }. Живёт,
+  // пока активно то же окно, та же сессия и она ждёт человека.
+  let screen = null;
+  let screenGen = 0;
+  let screenReading = false;
+  let screenError = '';
+  // Открытое меню «ещё…»: { nonce, session, items, cfg, timer }. `nonce` — в
+  // виде кадра: повторно открытое меню той же сессии получает новую версию.
+  let menu = null;
+  let menuNonce = 0;
+  // Версия нажатия пункта → обещание результата (`sent | refused`).
+  const menuResults = new Map();
 
   /** Подтверждённый шаг сессии и его `key`. Новый `choices.id` начинает с первого вопроса. */
   function stepOf(sessionId, choices) {
@@ -183,9 +279,56 @@ function createAnswers({
     };
   }
 
+  /** Забыть экран: следующий кадр с диалогом прочитает его заново. */
+  function dropScreen() {
+    screen = null;
+  }
+
+  /**
+   * Прочитать экран окна с диалогом в кеш. Результат принимается, только если
+   * кеш за это время не сбросили (`gen`): иначе вернулись бы пункты прошлого
+   * диалога или чужого окна.
+   */
+  async function readDialog(entry, pid, title) {
+    screenReading = true;
+    let dialog = null;
+    let error = '';
+    try {
+      const list = await wezterm.list(pid);
+      if (!list.ok) throw new Error(list.reason);
+      const picked = pickPane(list.out, [title]);
+      if (picked.error) throw new Error(picked.error);
+      const shown = await wezterm.getText(pid, picked.pane);
+      if (!shown.ok) throw new Error(shown.reason);
+      dialog = dialogOptions(shown.out);
+    } catch (e) {
+      error = e.message;
+    } finally {
+      screenReading = false;
+    }
+    if (error && error !== screenError) log(`streamdock: экран диалога не прочитан — ${error}`, 'warn');
+    screenError = error;
+    if (screen?.gen === entry.gen) screen = { ...entry, readAt: now(), dialog };
+  }
+
+  /** Диалог на экране окна из кеша; кеш старше `DIALOG_REREAD_MS` — перечитать в фоне. */
+  function dialogOf(hwnd, pid, { sessionId, title }) {
+    if (screen?.hwnd !== hwnd || screen.sessionId !== sessionId) {
+      screen = { hwnd, sessionId, gen: ++screenGen, readAt: -Infinity, dialog: null };
+    }
+    if (!screenReading && now() - screen.readAt >= DIALOG_REREAD_MS) readDialog(screen, pid, title);
+    return screen.dialog;
+  }
+
   function look() {
+    if (menu) {
+      const actions = menu.items.map((item) => (item ? { kind: 'menu', label: item.label, item } : null));
+      return { mode: 'menu', nonce: menu.nonce, sessionId: menu.session?.id ?? null, actions };
+    }
     const hwnd = winMan.getActiveWindowId();
-    const found = readWindow(hwnd)?.found;
+    const win = readWindow(hwnd);
+    const found = win?.found;
+    if (!awaitsDialog(found)) dropScreen();
     if (!found) return { hwnd, actions: [] };
     const { sessionId, state, choices } = found;
     const answer = { hwnd, sessionId, choicesId: choices?.id };
@@ -195,7 +338,14 @@ function createAnswers({
     const last = queue.last();
     const { step, key } = last && sameAnswer(last, answer) ? { step: last.step + 1, key: last.key } : confirmed;
     if (canAnswer(found)) return { ...answer, state, step, actions: actionsAt(choices, step, key) };
-    if (canCommand(found)) return { ...answer, state, step, mode: 'commands', actions: commandActions(found.commands) };
+    if (awaitsDialog(found)) {
+      const dialog = dialogOf(hwnd, win.pid, found);
+      return { ...answer, state, step, mode: 'dialog', actions: dialog ? dialogActions(dialog) : [] };
+    }
+    // Ответ с Enter ушёл или уходит: агент вот-вот начнёт работу, а state.json
+    // ещё говорит review. Клавиши пустые, пока срок не выйдет.
+    const replied = lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
+    if (canCommand(found) && !replied) return { ...answer, state, step, mode: 'commands', actions: idleActions(found) };
     return { ...answer, state, step, actions: [] };
   }
 
@@ -219,7 +369,108 @@ function createAnswers({
       });
       current = { id, view, keys, version: randomId() };
     }
-    return { version: current.version, keys: current.keys };
+    // `mode` — только у меню: прежний плагин о нём не знает, новый без него
+    // считает меню закрытым.
+    return { version: current.version, keys: current.keys, ...(view.mode === 'menu' ? { mode: 'menu' } : {}) };
+  }
+
+  /**
+   * Поля сессии для пунктов меню: каталог, PR, вендор. Читается один раз, при
+   * открытии. Только открытые сессии и разово (`oneOff`): полный список читал
+   * бы состояние сотен закрытых по SMB и завёл бы им фоновый опрос. У
+   * закрытой сессии (слот доски с `openOnly: false`) PR не найдётся — каталог
+   * тогда берётся из окна.
+   */
+  function menuSession(id, fallbackCwd = '') {
+    const res = winMan.claudeWtSessions({ openOnly: true, oneOff: true });
+    const s = res?.ok ? res.sessions.find((x) => x.id === id) : null;
+    return { id, cwd: s?.cwd || fallbackCwd || '', pr_url: s?.pr_url ?? '', vendor: s?.vendor ?? '' };
+  }
+
+  /**
+   * Переход меню: новая версия при следующем кадре и пауза, за которую
+   * дребезг нажатия не попадёт в то, что встало на клавишу после перехода.
+   */
+  function menuChanged() {
+    current = null;
+    pausedUntil = Math.max(pausedUntil, now() + PAUSE_MS.menu);
+  }
+
+  function openMenu(session) {
+    if (menu) clearTimer(menu.timer);
+    const cfg = winMan.getClaudeWtConfig?.()?.dockMenu ?? normalizeDockMenu();
+    const withZed = { ...cfg, zedExe: findZedExe(cfg) };
+    const nonce = ++menuNonce;
+    const timer = setTimer(() => {
+      if (menu?.nonce === nonce) closeMenu(`${Math.round(cfg.timeoutMs / 1000)} с без нажатий`);
+    }, cfg.timeoutMs);
+    timer?.unref?.();
+    menu = { nonce, session, items: menuItems(session, withZed), cfg: withZed, timer };
+    // Пункты диалога, прочитанные до меню, после него уже не те.
+    dropScreen();
+    menuChanged();
+    log(`streamdock: меню «ещё» открыто, сессия ${session?.id ?? 'нет'}`);
+  }
+
+  function closeMenu(why) {
+    if (!menu) return;
+    clearTimer(menu.timer);
+    menu = null;
+    menuChanged();
+    log(`streamdock: меню «ещё» закрыто — ${why}`);
+  }
+
+  /**
+   * «Ещё…»: без `slot` — открыть меню для сессии активного окна или закрыть
+   * открытое. Со `slot` — долгое нажатие на слоте доски: меню для сессии этого
+   * слота в снимке версии `version`, окна не переключаются; открытое меню
+   * заменяется. Снимок устарел — 409, ничего не открывается.
+   */
+  function more({ slot, version } = {}) {
+    if (slot === undefined) {
+      if (menu) {
+        closeMenu('нажата «ещё»');
+        return { status: 200, body: frame() };
+      }
+      const found = readWindow(winMan.getActiveWindowId())?.found;
+      openMenu(found?.sessionId ? menuSession(found.sessionId, found.cwd) : null);
+      return { status: 200, body: frame() };
+    }
+    const hit = dock?.resolveAt(slot, version);
+    if (!hit) return { status: 400, body: { error: 'Unknown slot' } };
+    if (hit.stale) return { status: 409, body: frame() };
+    openMenu(hit.id ? menuSession(hit.id) : null);
+    return { status: 200, body: frame() };
+  }
+
+  /** Пункт меню: открыть окно. Текст исключения — только в журнал. */
+  async function runMenuItem(item, session, cfg) {
+    const what = `меню «ещё», ${item.id} для сессии ${session?.id}`;
+    try {
+      const res = await openers[item.id](item, cfg);
+      if (res?.ok) {
+        log(`streamdock: ${what}: ${res.action ?? 'открыто'}`);
+        return { result: 'sent' };
+      }
+      log(`streamdock: ${what} не открылся — ${res?.reason ?? 'нет ответа'}`, 'warn');
+      return { result: 'refused', reason: res?.reason ?? 'не открылось' };
+    } catch (e) {
+      log(`streamdock: ${what} сорвался — ${e.message}`, 'error');
+      return { result: 'refused', reason: 'не открылось' };
+    }
+  }
+
+  /** Нажатие пункта по версии меню: меню закрывается, окно открывается в фоне. */
+  function pressMenu(key, version) {
+    const action = KEYS.includes(key) ? current.view.actions[key - 1] : null;
+    if (!action || version !== current.version || now() < pausedUntil) {
+      return { status: 409, body: pressFrame(version) };
+    }
+    const { session, cfg } = menu;
+    closeMenu(`нажат пункт ${action.item.id}`);
+    menuResults.set(version, runMenuItem(action.item, session, cfg));
+    if (menuResults.size > KEEP_MENU_RESULTS) menuResults.delete(menuResults.keys().next().value);
+    return { status: 200, body: { ...frame(), queued: true } };
   }
 
   /**
@@ -262,17 +513,21 @@ function createAnswers({
 
   /** Всё то же, что при приёме нажатия? Читает state.json мимо кеша. */
   function checkSession({ hwnd, sessionId, choicesId, step, key, action }) {
-    const isCommand = action.kind === 'command';
     refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
     const win = readWindow(hwnd, { fresh: true });
     refuseIf(!win, 'окно закрыто или это не WezTerm');
     const { pid, found } = win;
     refuseIf(!found, 'состояние сессии не прочитано');
     refuseIf(found.sessionId !== sessionId, 'в окне другая сессия');
+    if (action.kind === 'dialog') {
+      // Пункт сверяется с экраном (`checkScreen`), здесь — что сессия всё ещё ждёт.
+      refuseIf(!awaitsDialog(found), 'агент не ждёт выбора в диалоге');
+      return { pid, title: found.title, marks: null };
+    }
     refuseIf(found.choices?.id !== choicesId, 'пришёл новый ответ');
-    if (isCommand) {
-      refuseIf(!canCommand(found), 'агент не ждёт команды');
-      refuseIf(!isSame(commandActions(found.commands)[key - 1], action), 'список команд изменился');
+    if (action.kind === 'command' || action.kind === 'reply') {
+      refuseIf(!canCommand(found), action.kind === 'reply' ? 'агент не ждёт ответа' : 'агент не ждёт команды');
+      refuseIf(!isSame(idleActions(found)[key - 1], action), 'список команд изменился');
       // Меток нет: у сессии без вопросов сверять на экране нечего.
       return { pid, title: found.title, marks: null };
     }
@@ -287,11 +542,20 @@ function createAnswers({
    * (`awaited`) и их надо подождать. Тогда и пустое поле — не отказ.
    */
   function checkScreen(raw, marks, action, awaited) {
+    if (action.kind === 'dialog') {
+      refuseIf(!sameDialog(dialogOptions(raw), action), 'на экране не тот диалог');
+      return true;
+    }
     const box = inputBox(raw);
     refuseIf(box === null, 'на экране нет поля ввода');
     // Команда вставляется в любое поле, лишь бы оно было: диалог разрешения
     // поля не показывает.
     if (action.kind === 'command') return true;
+    // Ответ с Enter отправит всё поле, поэтому только в пустое.
+    if (action.kind === 'reply') {
+      refuseIf(box !== '', 'поле ввода не пустое');
+      return true;
+    }
     refuseIf(action.kind === 'enter' && awaited === null && box === '', 'поле ввода пустое');
     refuseIf(!hasMark(raw, marks), 'на экране не видно этого ответа');
     return awaited === null || endsWithText(box, awaited);
@@ -321,7 +585,7 @@ function createAnswers({
    */
   function advance(target) {
     const { sessionId, choicesId, step, key, action, first } = target;
-    if (action.kind === 'command') return;
+    if (action.kind !== 'option' && action.kind !== 'enter') return;
     const known = memory.get(sessionId);
     if (!known || (known.choicesId === choicesId && known.step === step)) {
       memory.set(sessionId, { choicesId, step: step + 1, key });
@@ -335,8 +599,12 @@ function createAnswers({
   /** Проверить и отправить одно нажатие. Возвращает его результат. */
   async function type(target, loop) {
     const { hwnd, action, acceptedAt } = target;
-    const shown = action.kind === 'enter' ? 'Enter' : JSON.stringify(action.text);
-    const what = action.kind === 'command' ? 'команда' : 'ответ';
+    const dialogText = () => `пункт ${action.text} ${JSON.stringify(action.option)} диалога ${JSON.stringify(action.question)}`
+      + ` (${JSON.stringify(String(action.body ?? '').replace(/\n/g, ' / ').slice(0, 200))})`;
+    // Какой пункт какого диалога — для разбора, если нажмётся не то.
+    const shown = action.kind === 'enter' ? 'Enter'
+      : action.kind === 'dialog' ? dialogText() : JSON.stringify(action.text);
+    const what = { command: 'команда', reply: 'ответ с Enter', dialog: 'диалог' }[action.kind] ?? 'ответ';
     const times = [`queue ${now() - acceptedAt} мс`];
     const note = (text, level) => {
       // `loop` — задержка цикла событий: по ней видно, медленный `wezterm cli`
@@ -413,6 +681,9 @@ function createAnswers({
     } catch (e) {
       sent = { ok: false, unknown: true, reason: e.message };
     }
+    // Цифра могла выбрать пункт: экран прошлого диалога больше не показывать.
+    if (action.kind === 'dialog') dropScreen();
+    if (sent.ok && action.kind === 'reply') return sendEnter(target, pid, pane, { note, timed, check });
     if (sent.ok) {
       advance(target);
       note('отправлено');
@@ -442,11 +713,55 @@ function createAnswers({
     return { result: 'unclear', reason: 'неясно, отправлено ли: посмотрите на поле ввода' };
   }
 
+  /**
+   * Вторая половина ответа с Enter: текст уже ушёл. Ждём его в поле (не
+   * дольше `WAIT_MS`), перепроверяем сессию и окно и жмём Enter. Не вышло —
+   * текст остаётся в поле, решает человек: результат `unclear`.
+   */
+  async function sendEnter(target, pid, pane, { note, timed, check }) {
+    const { hwnd, action } = target;
+    let sending;
+    try {
+      const startedAt = now();
+      for (;;) {
+        const shown = await keepPause(() => wezterm.getText(pid, pane));
+        refuseIf(!shown.ok, 'экран не прочитан', shown.reason);
+        const box = inputBox(shown.out);
+        refuseIf(box === null, 'на экране нет поля ввода');
+        if (squash(box) === squash(action.text)) break;
+        refuseIf(now() - startedAt >= WAIT_MS, 'в поле ввода не тот текст');
+        await sleep(WAIT_STEP_MS);
+      }
+      check();
+      refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+      sending = timed('send', () => wezterm.send(pid, pane, '\r', { paste: false }));
+    } catch (e) {
+      const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('проверка сорвалась', e.message);
+      note(`текст в поле, Enter не нажат — ${reason}${detail ? `: ${detail}` : ''}`, 'warn');
+      return { result: 'unclear', reason: 'ответ напечатан, Enter не нажат: посмотрите на поле ввода' };
+    }
+    let sent;
+    try {
+      sent = await sending;
+    } catch (e) {
+      sent = { ok: false, unknown: true, reason: e.message };
+    }
+    if (sent.ok) {
+      note('отправлено с Enter');
+      return { result: 'sent' };
+    }
+    note(`текст в поле, Enter ${sent.unknown ? 'неясно, ушёл ли' : 'не ушёл'} — ${sent.reason}`, 'error');
+    return { result: 'unclear', reason: 'ответ напечатан, Enter неясен: посмотрите на поле ввода' };
+  }
+
   /** Печать нажатия из очереди. Её исключение очередь считает неясной отправкой. */
   async function run(target) {
     const loop = watchLoop();
     try {
-      return await type(target, loop);
+      const outcome = await type(target, loop);
+      // Ответ не ушёл — клавиши не должны стоять пустыми весь `REPLY_HOLD_MS`.
+      if (target.action.kind === 'reply' && outcome.result === 'refused') lastReplyPress = null;
+      return outcome;
     } catch (e) {
       // Текст исключения очередь наружу не отдаёт, а откат должен быть виден в логе.
       log(`streamdock: печать сорвалась, сессия ${target.sessionId} — ${e.message}`, 'error');
@@ -465,7 +780,9 @@ function createAnswers({
    */
   function isStepCurrent(view, last) {
     // У команд шага нет: серия разных команд встаёт в очередь, если она того же
-    // окна и сессии.
+    // окна и сессии. Пункт диалога — только при пустой очереди: следующий
+    // пункт будет виден, когда экран перечитают после цифры.
+    if (view.mode === 'dialog') return !last;
     if (view.mode === 'commands') return !last || sameAnswer(last, view);
     if (last) return sameAnswer(last, view) && view.step === last.step + 1;
     const known = memory.get(view.sessionId);
@@ -504,6 +821,9 @@ function createAnswers({
    * сверяет с подтверждённым, поэтому он сверяется здесь, без чтения с диска.
    */
   async function press(key, version) {
+    // Пока меню открыто, на клавишах его пункты: ответ и команда по своей
+    // версии сюда не попадут — версия у кадра меню другая.
+    if (current?.view.mode === 'menu') return pressMenu(key, version);
     const action = KEYS.includes(key) ? current?.view.actions[key - 1] : undefined;
     const last = queue.last();
     if (!action || version !== current.version || now() < pausedUntil || !isStepCurrent(current.view, last)) {
@@ -516,6 +836,13 @@ function createAnswers({
       if (bounce) return { status: 409, body: pressFrame(version) };
       lastCommandPress = { sessionId, key, at: now() };
     }
+    if (action.kind === 'reply') {
+      // Ответ отправляет поле целиком: ни после команд в очереди, ни вторым подряд.
+      const held = lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
+      if (last || held) return { status: 409, body: pressFrame(version) };
+      lastReplyPress = { sessionId, at: now() };
+    }
+    if (action.kind === 'dialog') dropScreen();
     const target = { hwnd, sessionId, choicesId, step, key, action, acceptedAt: now(), first: !last };
     current = { ...current, version: randomId() };
     queue.add(version, target);
@@ -524,11 +851,13 @@ function createAnswers({
 
   /** Результат нажатия по версии, с которой оно пришло. Ждёт конца печати. */
   async function result(version) {
+    const fromMenu = menuResults.get(version);
+    if (fromMenu) return { status: 200, body: await fromMenu };
     const outcome = await queue.result(version);
     return outcome ? { status: 200, body: outcome } : { status: 404, body: { error: 'Unknown press' } };
   }
 
-  return { count: KEYS.length, frame, press, result };
+  return { count: KEYS.length, frame, press, result, more };
 }
 
 export { createAnswers };

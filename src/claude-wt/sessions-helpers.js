@@ -212,6 +212,25 @@ function indexProjectOwners(dump) {
 }
 
 /**
+ * Id сессий с задачей вольта (`task` дампа: строка задачи, под которой сессию
+ * записал sess2task). По нему доска прячет `/sess2task` (решение Стаса 03.12).
+ * Задача считается, если значение непустое; дамп без поля (ccfzf старше) —
+ * пусто, и `/sess2task` виден всегда.
+ */
+function indexTasks(dump) {
+  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const tasks = {};
+  for (const s of sessions) {
+    if (!s?.id) continue;
+    const task = s.task;
+    const has = typeof task === 'string' ? task.trim() !== ''
+      : Boolean(task && typeof task === 'object' ? task.text : task);
+    if (has) tasks[s.id] = true;
+  }
+  return tasks;
+}
+
+/**
  * id → id родителя (`headId` дампа): кто чей потомок в дереве head-сессий.
  * Хранит дерево ccfzf, здесь только индекс. Ссылка на саму себя — не родитель.
  * Дамп без поля (старый ccfzf) даёт пусто.
@@ -280,5 +299,5 @@ function mergeIndexes(local = [], remote = []) {
 
 export {
   compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
-  indexShellSessions, indexProjectOwners, indexHeads, indexVendors, codexChildIds, mergeIndexes,
+  indexShellSessions, indexProjectOwners, indexTasks, indexHeads, indexVendors, codexChildIds, mergeIndexes,
 };

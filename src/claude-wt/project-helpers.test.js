@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   basenameOfCwd,
-  codexLaunch,
+  codexLaunch, shellLaunch,
   codexCwdProblem,
   sessionNameFor,
   pickOpenProjectSession,
@@ -15,6 +15,7 @@ import {
   profileForTerminal,
   normalizeCommands,
   dockCommandsFor,
+  normalizeDockSkills,
 } from './project-helpers.js';
 import { TERMINAL_DEFAULTS } from './terminal-helpers.js';
 
@@ -513,6 +514,27 @@ describe('codexLaunch', () => {
   });
 });
 
+describe('shellLaunch', () => {
+  const SHELL = `exec $SHELL -ic 'cd -- "$1" && exec $SHELL -i' claude-wt '{cwd}'`;
+
+  it('выводит шаблон из launch: ccfzf --session {id} --kiosk → шелл в {cwd}, профиль и ssh как были', () => {
+    const cfg = { launch: { args: ['ssh', '-A', 'h', '-t', "printf '%s' '{profileB64}' && ccfzf --session {id} --kiosk"] } };
+    expect(shellLaunch(cfg)).toEqual({ args: ['ssh', '-A', 'h', '-t', `printf '%s' '{profileB64}' && ${SHELL}`] });
+    expect(cfg.launch.args.at(-1)).toContain('ccfzf --session {id}');
+  });
+
+  it('без --kiosk тоже; $1 и $SHELL не съедены заменой', () => {
+    expect(shellLaunch({ launch: { args: ['ccfzf --session {id}'] } }).args).toEqual([SHELL]);
+  });
+
+  it('свой launchShell главнее, пустой не считается; вывести не из чего — null', () => {
+    const own = { args: ['x', '{cwd}'] };
+    expect(shellLaunch({ launchShell: own, launch: { args: ['ccfzf --session {id}'] } })).toBe(own);
+    expect(shellLaunch({ launchShell: { args: [] }, launch: { args: ['ccfzf --session {id}'] } }).args).toEqual([SHELL]);
+    expect(shellLaunch({ launch: { args: ['claude --resume {id}'] } })).toBe(null);
+  });
+});
+
 describe('codexCwdProblem', () => {
   it('абсолютный путь ssh-стороны проходит', () => {
     expect(codexCwdProblem('/home/popstas/projects/js/windows11-manager')).toBe('');
@@ -563,7 +585,7 @@ describe('normalizeProjects: commands', () => {
 });
 
 describe('dockCommandsFor: список доски для проекта сессии', () => {
-  const cmd = (label, text) => ({ label, text });
+  const cmd = (label, text, extra = {}) => ({ label, text, ...extra });
   const common = [cmd('brs', '/brainstorming'), cmd('head', '/head-session auto coord'), cmd('compact', '/compact')];
   const cfg = {
     dockCommands: common,
@@ -573,23 +595,184 @@ describe('dockCommandsFor: список доски для проекта сес�
     ],
   };
   const labels = (list) => list.map((c) => c.label).join(' ');
+  const full = { contextPct: 50 };
 
   it('команды проекта первыми, общие за ними', () => {
-    expect(labels(dockCommandsFor('/home', cfg))).toBe('log close brs head compact');
+    expect(labels(dockCommandsFor('/home', cfg, full))).toBe('log close brs head compact');
   });
 
   it('проект без commands и чужой каталог — только общие', () => {
-    expect(dockCommandsFor('/plain', cfg)).toEqual(common);
-    expect(dockCommandsFor('/home/sub', cfg)).toEqual(common);
-    expect(dockCommandsFor('', cfg)).toEqual(common);
+    expect(dockCommandsFor('/plain', cfg, full)).toEqual(common);
+    expect(dockCommandsFor('/home/sub', cfg, full)).toEqual(common);
+    expect(dockCommandsFor('', cfg, full)).toEqual(common);
   });
 
   it('дубль по text убирается, остаётся первое вхождение', () => {
     const dup = { ...cfg, projects: [{ name: 'h', cwd: '/h', commands: [cmd('c', '/compact'), cmd('log', '/worklog')] }] };
-    expect(labels(dockCommandsFor('/h', dup))).toBe('c log brs head');
+    expect(labels(dockCommandsFor('/h', dup, full))).toBe('c log brs head');
   });
 
   it('без настроек — пусто', () => {
     expect(dockCommandsFor('/home', {})).toEqual([]);
+  });
+
+  it('элемент без новых полей виден в обеих фазах и без фазы', () => {
+    for (const phase of ['start', 'done', undefined]) {
+      expect(labels(dockCommandsFor('/home', cfg, { ...full, phase }))).toBe('log close brs head compact');
+    }
+  });
+
+  it('when: start и done — только в своей фазе', () => {
+    const phased = {
+      dockCommands: [cmd('brs', '/brainstorming', { when: 'start' }), cmd('log', '/worklog', { when: 'done' }), cmd('x', '/x')],
+    };
+    expect(labels(dockCommandsFor('', phased, { phase: 'start' }))).toBe('brs x');
+    expect(labels(dockCommandsFor('', phased, { phase: 'done' }))).toBe('log x');
+  });
+
+  it('/compact — только при контексте от 15%, ноль (нет данных) прячет', () => {
+    expect(labels(dockCommandsFor('/plain', cfg, { contextPct: 14 }))).toBe('brs head');
+    expect(labels(dockCommandsFor('/plain', cfg, { contextPct: 15 }))).toBe('brs head compact');
+    expect(labels(dockCommandsFor('/plain', cfg, {}))).toBe('brs head');
+  });
+
+  it('minContext в элементе главнее правила /compact и работает для любой команды', () => {
+    const own = { dockCommands: [cmd('compact', '/compact', { minContext: 0 }), cmd('big', '/big', { minContext: 40 })] };
+    expect(labels(dockCommandsFor('', own, { contextPct: 5 }))).toBe('compact');
+    expect(labels(dockCommandsFor('', own, { contextPct: 40 }))).toBe('compact big');
+  });
+
+  it('/sess2task прячется при задаче; hideWithTask: false в элементе — нет', () => {
+    const s2t = { dockCommands: [cmd('s2t', '/sess2task'), cmd('x', '/x', { hideWithTask: true })] };
+    expect(labels(dockCommandsFor('', s2t, { hasTask: false }))).toBe('s2t x');
+    expect(labels(dockCommandsFor('', s2t, { hasTask: true }))).toBe('');
+    const keep = { dockCommands: [cmd('s2t', '/sess2task', { hideWithTask: false })] };
+    expect(labels(dockCommandsFor('', keep, { hasTask: true }))).toBe('s2t');
+  });
+
+  it('выученные — между закреплёнными и общими; подпись из конфига побеждает', () => {
+    const learned = [cmd('worklog', '/worklog'), cmd('new-task', '/new-task'), cmd('brainstorming', '/brainstorming')];
+    expect(labels(dockCommandsFor('/home', cfg, { ...full, learned }))).toBe('log close new-task brs head compact');
+  });
+
+  describe('slots: выученные — только на свободные места (вариант a)', () => {
+    const phased = {
+      dockCommands: [
+        cmd('brs', '/brainstorming', { when: 'start' }), cmd('head', '/head', { when: 'start' }),
+        cmd('compact', '/compact', { when: 'done' }),
+      ],
+      projects: [{
+        name: 'home', cwd: '/h',
+        commands: [cmd('log', '/worklog', { when: 'done' }), cmd('close', '/close-task', { when: 'done' }), cmd('s2t', '/sess2task', { when: 'done' })],
+      }],
+    };
+    const ten = (prefix) => Array.from({ length: 10 }, (_, i) => cmd(`${prefix}${i}`, `/${prefix}${i}`));
+
+    it('done: закреплённые, один выученный, compact', () => {
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'done', learned: ten('d'), contextPct: 40, slots: 5 })))
+        .toBe('log close s2t d0 compact');
+    });
+
+    it('compact скрыт — его место у выученного; задача прячет s2t — ещё одно', () => {
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'done', learned: ten('d'), contextPct: 5, slots: 5 })))
+        .toBe('log close s2t d0 d1');
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'done', learned: ten('d'), contextPct: 5, hasTask: true, slots: 5 })))
+        .toBe('log close d0 d1 d2');
+    });
+
+    it('start: три выученных и общие brs head', () => {
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'start', learned: ten('s'), slots: 5 }))).toBe('s0 s1 s2 brs head');
+    });
+
+    it('мест меньше, чем закреплённых и общих, — выученных нет, лишнее режет доска', () => {
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'done', learned: ten('d'), contextPct: 40, slots: 3 })))
+        .toBe('log close s2t compact');
+    });
+
+    it('выученный дубль видимой закреплённой отбрасывается и места не занимает', () => {
+      const learned = [cmd('worklog', '/worklog'), cmd('d0', '/d0'), cmd('d1', '/d1')];
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'done', learned, contextPct: 40, slots: 5 })))
+        .toBe('log close s2t d0 compact');
+    });
+
+    it('выученный дубль общей не занимает место', () => {
+      const learned = [cmd('brainstorming', '/brainstorming'), cmd('x', '/x')];
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'start', learned, slots: 5 }))).toBe('x brs head');
+    });
+  });
+
+  it('спрятанная закреплённая не уступает место выученной копии', () => {
+    const pinned = { projects: [{ name: 'h', cwd: '/h', commands: [cmd('s2t', '/sess2task')] }] };
+    const learned = [cmd('sess2task', '/sess2task')];
+    expect(labels(dockCommandsFor('/h', pinned, { learned, hasTask: true }))).toBe('');
+  });
+
+  it('в выдаче только label и text', () => {
+    const own = { dockCommands: [cmd('log', '/worklog', { when: 'done', minContext: 1, hideWithTask: true })] };
+    expect(dockCommandsFor('', own, { phase: 'done', contextPct: 9 })).toEqual([{ label: 'log', text: '/worklog' }]);
+  });
+});
+
+describe('normalizeCommands: when, minContext, hideWithTask', () => {
+  it('старый {label, text} — как раньше, без новых ключей', () => {
+    expect(normalizeCommands([{ label: 'log', text: '/worklog' }])).toEqual([{ label: 'log', text: '/worklog' }]);
+  });
+
+  it('when: start/done остаются, always и пусто — без ключа, чужое — элемент отброшен', () => {
+    expect(normalizeCommands([
+      { label: 'a', text: '/a', when: 'start' }, { label: 'b', text: '/b', when: 'done' },
+      { label: 'c', text: '/c', when: 'always' }, { label: 'd', text: '/d', when: '' },
+      { label: 'e', text: '/e', when: 'later' }, { label: 'f', text: '/f', when: 5 },
+    ])).toEqual([
+      { label: 'a', text: '/a', when: 'start' }, { label: 'b', text: '/b', when: 'done' },
+      { label: 'c', text: '/c' }, { label: 'd', text: '/d' },
+    ]);
+  });
+
+  it('minContext — число 0..100, hideWithTask — boolean, иначе ключа нет', () => {
+    expect(normalizeCommands([
+      { label: 'a', text: '/a', minContext: 15, hideWithTask: true },
+      { label: 'b', text: '/b', minContext: '15', hideWithTask: 'yes' },
+      { label: 'c', text: '/c', minContext: 101 },
+      { label: 'd', text: '/d', minContext: -1, hideWithTask: false },
+    ])).toEqual([
+      { label: 'a', text: '/a', minContext: 15, hideWithTask: true },
+      { label: 'b', text: '/b' }, { label: 'c', text: '/c' }, { label: 'd', text: '/d', hideWithTask: false },
+    ]);
+  });
+});
+
+describe('normalizeDockSkills: выученные скиллы из ccfzf', () => {
+  const file = (projects, extra = {}) => ({ version: 1, generated: 1, projects, ...extra });
+
+  it('проект → start/done, label и text, порядок как в файле', () => {
+    expect(normalizeDockSkills(file({
+      '/home': {
+        start: [{ text: '/new-task', label: 'new-task', score: 3.2 }],
+        done: [{ text: '/worklog', label: 'log', score: 5 }, { text: '/close-task', label: 'close', score: 1 }],
+      },
+    }))).toEqual({
+      '/home': { start: [{ label: 'new-task', text: '/new-task' }], done: [{ label: 'log', text: '/worklog' }, { label: 'close', text: '/close-task' }] },
+    });
+  });
+
+  it('чужая версия, не объект, без projects — пусто', () => {
+    for (const raw of [null, 'x', [], {}, { version: 2, projects: {} }, file([])]) {
+      expect(normalizeDockSkills(raw)).toEqual({});
+    }
+  });
+
+  it('мусор в элементах отбрасывается, label по умолчанию — текст без /', () => {
+    expect(normalizeDockSkills(file({
+      '/p': {
+        start: [{ text: '/a' }, { text: '' }, null, { text: '/b\r', label: 'b' }, { text: '/a', label: 'dup' }, { text: '/c', label: 'c\u0007' }],
+        done: 'x',
+      },
+    }))).toEqual({ '/p': { start: [{ label: 'a', text: '/a' }, { label: 'c', text: '/c' }], done: [] } });
+  });
+
+  it('не больше 10 на фазу', () => {
+    const many = Array.from({ length: 14 }, (_, i) => ({ text: `/s${i}`, label: `s${i}` }));
+    expect(normalizeDockSkills(file({ '/p': { start: many } }))['/p'].start).toHaveLength(10);
   });
 });

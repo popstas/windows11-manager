@@ -8,7 +8,11 @@ vi.mock('./index.js', () => ({
   getClaudeWtConfig: () => ({
     enabled: true, statePath: 's', progressDir: 'p',
     projects: [{ name: 'home', cwd: '/home', commands: [{ label: 'log', text: '/worklog' }] }],
-    dockCommands: [{ label: 'brs', text: '/brainstorming' }],
+    dockCommands: [
+      { label: 'brs', text: '/brainstorming' },
+      { label: 's2t', text: '/sess2task', when: 'done' },
+      { label: 'compact', text: '/compact', when: 'done' },
+    ],
   }),
   isTerminalWindow: () => true,
 }));
@@ -35,6 +39,8 @@ vi.mock('./sessions.js', () => ({
       'loud-head': { id: 'l1' }, 'loud-seen': { id: 'l2' },
     },
     owners: { q1: '/home' },
+    // У сессии loud-seen есть задача вольта (`task` дампа ccfzf).
+    tasks: { l2: true },
   }),
   loadShellSessionsFor: () => new Set(),
 }));
@@ -47,6 +53,13 @@ vi.mock('./progress.js', () => ({
     f1: { state: 'idle', updated: 40, quiet: false },
     l1: { state: 'review', updated: 50, quiet: true, loudAt: 45 },
     l2: { state: 'review', updated: 50, quiet: true, loudAt: 45 },
+  }),
+}));
+
+vi.mock('./dock-skills.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  loadDockSkills: () => ({
+    '/home': { start: [{ label: 'new-task', text: '/new-task' }], done: [{ label: 'close', text: '/close-task' }] },
   }),
 }));
 
@@ -74,30 +87,60 @@ describe('claudeWtWindowAgents — тихий ход', () => {
 
 describe('claudeWtWindowChoices', () => {
   const choices = { id: 'c1', questions: [{ n: 1, options: ['a', 'b'] }], marks: ['придуманнаястрокаответа'] };
+  const labels = (found) => found.commands.map((c) => c.label).join(' ');
   beforeEach(() => readOne.mockReset());
 
-  it('сессия окна, её заголовок без приставок, состояние и вопросы', () => {
+  it('сессия окна, её заголовок без приставок, состояние, вопросы и поля ряда', () => {
     readOne.mockReturnValue({ state: 'review', updated: 40, choices });
     expect(claudeWtWindowChoices({ id: 1, title: 'work | ✳ quiet-head' })).toEqual({
       sessionId: 'q1', title: 'quiet-head', state: 'review', choices, cwd: '/home-wt', projectCwd: '/home',
-      commands: [{ label: 'log', text: '/worklog' }, { label: 'brs', text: '/brainstorming' }],
+      question: false, freeQuestion: false, apiError: false, fresh: false, contextPct: 0, task: false,
+      commands: [
+        { label: 'log', text: '/worklog' }, { label: 'close', text: '/close-task' },
+        { label: 'brs', text: '/brainstorming' }, { label: 's2t', text: '/sess2task' },
+      ],
     });
     expect(readOne).toHaveBeenCalledWith('p', 'q1', { fresh: false });
   });
 
-  it('fresh доходит до чтения файла', () => {
+  it('fresh в опциях доходит до чтения файла', () => {
     readOne.mockReturnValue({ state: 'idle', updated: 40, choices: null });
-    expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' }, { fresh: true })).toEqual({
-      sessionId: 'q1', title: 'quiet-head', state: 'idle', choices: null, cwd: '/home-wt', projectCwd: '/home',
-      commands: [{ label: 'log', text: '/worklog' }, { label: 'brs', text: '/brainstorming' }],
-    });
+    claudeWtWindowChoices({ id: 1, title: 'quiet-head' }, { fresh: true });
     expect(readOne).toHaveBeenCalledWith('p', 'q1', { fresh: true });
+  });
+
+  it('поля хука доходят до доски; question — только признак', () => {
+    readOne.mockReturnValue({
+      state: 'active', updated: 40, choices: null, question: 'Какой цвет?', freeQuestion: true, apiError: true, contextPct: 30,
+    });
+    expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' })).toMatchObject({
+      question: true, freeQuestion: true, apiError: true, contextPct: 30,
+    });
+  });
+
+  it('чистая сессия — фаза start: выученные start, без команд when: done', () => {
+    readOne.mockReturnValue({ state: 'idle', updated: 40, choices: null, fresh: true, contextPct: 50 });
+    const found = claudeWtWindowChoices({ id: 1, title: 'quiet-head' });
+    expect(found.fresh).toBe(true);
+    expect(labels(found)).toBe('log new-task brs');
+  });
+
+  it('фаза done: выученные done, /compact с контекста 15%', () => {
+    readOne.mockReturnValue({ state: 'review', updated: 40, choices: null, contextPct: 15 });
+    expect(labels(claudeWtWindowChoices({ id: 1, title: 'quiet-head' }))).toBe('log close brs s2t compact');
+  });
+
+  it('задача в дампе прячет /sess2task', () => {
+    readOne.mockReturnValue({ state: 'review', updated: 50, choices: null });
+    const found = claudeWtWindowChoices({ id: 1, title: 'loud-seen' });
+    expect(found.task).toBe(true);
+    expect(labels(found)).toBe('brs');
   });
 
   it('без владельца команды — по cwd сессии: чужой каталог получает только общие', () => {
     readOne.mockReturnValue({ state: 'idle', updated: 40, choices: null });
     expect(claudeWtWindowChoices({ id: 1, title: 'unread-head' })).toMatchObject({
-      cwd: '/plain', projectCwd: '', commands: [{ label: 'brs', text: '/brainstorming' }],
+      cwd: '/plain', projectCwd: '', commands: [{ label: 'brs', text: '/brainstorming' }, { label: 's2t', text: '/sess2task' }],
     });
   });
 

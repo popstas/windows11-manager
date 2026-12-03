@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexHeads, indexVendors, codexChildIds, compareSessions, hasHookStamp } from './sessions-helpers.js';
+import { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexTasks, indexHeads, indexVendors, codexChildIds, compareSessions, hasHookStamp } from './sessions-helpers.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 
@@ -411,5 +411,19 @@ describe('codexChildIds', () => {
   it('пустые и отсутствующие индексы — пусто', () => {
     expect(codexChildIds(undefined, undefined)).toEqual(new Set());
     expect(codexChildIds({ x: { vendor: 'codex' } }, {})).toEqual(new Set());
+  });
+});
+
+describe('indexTasks', () => {
+  it('id сессий с непустой задачей вольта; без поля и с пустым — нет', () => {
+    expect(indexTasks({ sessions: [
+      { id: 'a', task: 'Сделать доску' }, { id: 'b', task: '' }, { id: 'c', task: '   ' }, { id: 'd' },
+      { id: 'e', task: { text: 'Задача', done: false } }, { id: 'f', task: { text: '' } }, { task: 'без id' },
+    ] })).toEqual({ a: true, e: true });
+  });
+
+  it('дамп без sessions — пусто', () => {
+    expect(indexTasks(null)).toEqual({});
+    expect(indexTasks({})).toEqual({});
   });
 });

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexHeads, indexVendors, hasHookStamp,
+  indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexTasks, indexHeads, indexVendors, hasHookStamp,
   mergeIndexes, codexChildIds,
 } from './sessions-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
@@ -12,7 +12,7 @@ import { fileOps, netReads, runSync } from './net-reads.js';
 // `features.localSource`), и общий слот на двоих вытеснял бы один другим —
 // каждый тик перечитывался бы дамп в двести килобайт по сетевому диску.
 const caches = new Map();
-const EMPTY = Object.freeze({ index: {}, agents: {}, shells: new Set(), owners: {}, heads: {}, vendors: {} });
+const EMPTY = Object.freeze({ index: {}, agents: {}, shells: new Set(), owners: {}, tasks: {}, heads: {}, vendors: {} });
 let lastWarnedAt = 0;
 const WARN_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -197,14 +197,14 @@ function* dumpRules(cache, {
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump),
-      owners: indexProjectOwners(dump), heads: indexHeads(dump), vendors: indexVendors(dump),
+      owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), vendors: indexVendors(dump),
       usesHookStamps: dumpNeedsHookStamps(dump),
     };
   } catch (e) {
     warnThrottled(`session dump unreadable (${filePath}): ${e.message}`);
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, index: {}, agents: {},
-      shells: new Set(), owners: {}, heads: {}, vendors: {}, usesHookStamps: true,
+      shells: new Set(), owners: {}, tasks: {}, heads: {}, vendors: {}, usesHookStamps: true,
     };
   }
 }
@@ -290,7 +290,10 @@ function mergeField(all, field) {
  */
 function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   const all = loadAll(cfg, nowMs, false, home);
-  return { index: mergeField(all, 'index'), owners: mergeField(all, 'owners'), vendors: mergeField(all, 'vendors') };
+  return {
+    index: mergeField(all, 'index'), owners: mergeField(all, 'owners'), vendors: mergeField(all, 'vendors'),
+    tasks: mergeField(all, 'tasks'),
+  };
 }
 
 /**

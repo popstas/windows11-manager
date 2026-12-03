@@ -255,21 +255,54 @@ claudeWt:
   #       - { match: '^planfix_bot-tg-', icon: 'C:\\images\\ico\\planfix.ico' }
   #       - { match: '-tg-', icon: 'C:\\images\\ico\\telegram.ico' }
   #     # Команды на клавишах ответов доски StreamDock для сессий проекта
-  #     # (по projectCwd || cwd, как иконка). Идут перед общими dockCommands,
-  #     # дубль по text убирается; [] — то же, что ключа нет.
+  #     # (по projectCwd || cwd, как иконка). Идут первыми, за ними выученные
+  #     # скиллы проекта, потом общие dockCommands; дубль по text убирается
+  #     # (подпись закреплённой побеждает); [] — то же, что ключа нет. Поля
+  #     # элемента — как у dockCommands ниже.
   #     commands:
-  #       - { label: log, text: /worklog }
-  #       - { label: close, text: /close-task }
+  #       - { label: log, text: /worklog, when: done }
+  #       - { label: close, text: /close-task, when: done }
+  #       - { label: s2t, text: /sess2task, when: done }
   # Команды на клавишах ответов доски StreamDock (блок streamdock): у сессии
   # активного окна WezTerm нет вопросов, а сама она в review или idle — на
-  # клавишах 1–5 сначала projects[].commands её проекта, за ними этот список,
-  # шестая и дальше не видны. Нажатие вставляет `text` и перевод строки в
-  # пустое поле ввода и ничего не отправляет. Элементы без label/text и с
-  # управляющими символами отбрасываются. Пусто — команд нет.
+  # клавишах 1–5 сначала projects[].commands её проекта, за ними выученные
+  # скиллы проекта (<progressDir>/dock-skills.json, пишет ccfzf), потом этот
+  # список; шестая и дальше не видны. Нажатие вставляет `text` и перевод
+  # строки в позицию курсора и ничего не отправляет. Элементы без label/text,
+  # с управляющими символами и с незнакомым when отбрасываются. Пусто —
+  # команд нет. Поля элемента, кроме label и text, необязательны:
+  #   when: start | done | always — в какой фазе сессии видна: start — сессия
+  #     чистая (ходов человека не было после старта, /clear или compact; поле
+  #     fresh хука), done — работа сделана. По умолчанию always — в обеих.
+  #   minContext: 15 — только при заполненном контексте сессии от 15%.
+  #     У /compact это правило действует и без поля (порог 15).
+  #   hideWithTask: true — прятать, если у сессии есть задача вольта (task в
+  #     дампе ccfzf). У /sess2task действует и без поля.
+  # Состояния ряда по приоритету: вопросы с буквами → диалог Claude Code
+  # (пункты с экрана, нажатие — цифра) → ошибка API (continue с Enter) →
+  # свободный вопрос (да, делай сам с Enter, дальше команды) → команды фазы →
+  # пусто, пока агент работает.
   # dockCommands:
-  #   - { label: brs, text: /brainstorming }
-  #   - { label: head, text: /head-session auto coord }
-  #   - { label: compact, text: /compact }
+  #   - { label: brs, text: /brainstorming, when: start }
+  #   - { label: head, text: /head-session auto coord, when: start }
+  #   - { label: compact, text: /compact, when: done }
+  # Меню «ещё…» доски (клавиша «Claude more» плагина и долгое нажатие на
+  # слоте): пять клавиш ответов становятся пунктами terminal zed explorer codex
+  # pr для сессии активного окна или слота. Пункт открывает окно и ничего не
+  # печатает в терминал; пункт, которому нечем работать, — пустая клавиша.
+  #   terminal — шелл в каталоге на pc-virt (launchShell ниже);
+  #   zed      — папка в Zed: по ssh, если задан zedSshHost, иначе на диске
+  #              по pathMap; zed пусто — Zed.exe там, где его ставит установщик;
+  #   explorer — папка в Проводнике по pathMap;
+  #   codex    — новый codex в каталоге (как launchCodex), у codex-сессии нет;
+  #   pr       — pr_url сессии в браузере.
+  # Без pathMap клавиши explorer и zed (без ssh) пустые. Главный экран
+  # возвращают пункт, вторая «ещё» или timeoutMs без нажатий.
+  # dockMenu:
+  #   timeoutMs: 10000
+  #   pathMap: { remote: /home/popstas, local: 'V:' }
+  #   zed: ''
+  #   zedSshHost: ''
   # Иконки окон claude (wt и WezTerm), ставит служба снаружи (WM_SETICON):
   # окно сессии — projects[].icon, иначе иконка профиля wt проекта из
   # `profiles` (встроенной карты профилей нет: пути к своим картинкам задаются
@@ -406,6 +439,12 @@ claudeWt:
   # rights from the codex config). Set it only when launch has no such command.
   # launchCodex:
   #   args: ['ssh', '-A', 'popstas@pc-virt.popstas.pro', '-t', "ccfzf --codex-new '{cwd}' --kiosk"]
+  # Shell in a folder (the `terminal` item of the dock "more" menu, same as
+  # "Open terminal" in ccfzf-picker). Usually left unset: derived from launch by
+  # replacing `ccfzf --session {id} [--kiosk]` with
+  # `exec $SHELL -ic 'cd -- "$1" && exec $SHELL -i' claude-wt '{cwd}'`.
+  # launchShell:
+  #   args: ['ssh', '-A', 'popstas@pc-virt.popstas.pro', '-t', "exec $SHELL -ic 'cd -- \"$1\" && exec $SHELL -i' claude-wt '{cwd}'"]
   # Session per incoming file (telegramInbox and inboxes below). Same shape as
   # launchNew, but the remote side runs a vault script, which in turn calls
   # `claude -n <name> ...`. {cwd}, {script}, {file}, {name} are positional

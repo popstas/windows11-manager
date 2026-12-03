@@ -84,6 +84,9 @@ const DASHBOARD = '/claude-wt/dashboard';
 const ANSWERS = '/claude-wt/answers';
 const ANSWER_PRESS = /^\/claude-wt\/answers\/(\d+)\/press$/;
 const ANSWER_RESULT = `${ANSWERS}/result`;
+// Меню «ещё…»: без `slot` — открыть или закрыть для активного окна, со
+// `slot=N&v=<версия слотов>` — открыть для сессии слота (долгое нажатие).
+const ANSWER_MORE = `${ANSWERS}/more`;
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
@@ -156,6 +159,19 @@ async function handleAnswers(req, res, answers, log) {
       // запрос. Ушёл клиент — ничего не отменяется, печать идёт как шла, а
       // запись в закрытое соединение ошибкой не считается.
       const { status, body } = await answers.result(pressVersion(req.url));
+      json(status, body);
+      return true;
+    }
+    if (req.method === 'POST' && url === ANSWER_MORE) {
+      const query = new URLSearchParams(String(req.url ?? '').split('?').slice(1).join('?'));
+      const raw = query.get('slot');
+      const slot = raw === null ? undefined : Number(raw);
+      if (slot !== undefined && !(Number.isInteger(slot) && slot >= 1)) {
+        json(400, { error: 'Bad slot' });
+        return true;
+      }
+      // Тело не читается, как и у нажатия.
+      const { status, body } = answers.more({ slot, version: pressVersion(req.url) });
       json(status, body);
       return true;
     }
