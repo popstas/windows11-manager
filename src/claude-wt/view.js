@@ -181,6 +181,9 @@ function claudeWtWindowAgents(windows) {
   }));
 }
 
+// Клавиш верхнего ряда доски (`KEYS` в dock/answers.js).
+const DOCK_KEYS = 5;
+
 let choicesReader = null;
 
 /**
@@ -222,8 +225,11 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
     contextPct, task: Boolean(task),
     cwd, projectCwd,
     // Команды доски — по проекту-владельцу, как иконки окон (projectFor).
+    // Клавиш под команды пять, при свободном вопросе — три (две заняты
+    // `да` и `делай сам`): выученные получают только оставшиеся места.
     commands: dockCommandsFor(owner, cfg, {
       phase, learned: learnedFor(loadDockSkills(cfg.progressDir), owner, phase), contextPct, hasTask: Boolean(task),
+      slots: progress.freeQuestion === true ? DOCK_KEYS - 2 : DOCK_KEYS,
     }),
   };
 }

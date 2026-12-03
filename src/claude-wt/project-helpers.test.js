@@ -629,9 +629,49 @@ describe('dockCommandsFor: список доски для проекта сес�
     expect(labels(dockCommandsFor('', keep, { hasTask: true }))).toBe('s2t');
   });
 
-  it('выученные — между закреплёнными и общими; закреплённая подпись побеждает', () => {
+  it('выученные — между закреплёнными и общими; подпись из конфига побеждает', () => {
     const learned = [cmd('worklog', '/worklog'), cmd('new-task', '/new-task'), cmd('brainstorming', '/brainstorming')];
-    expect(labels(dockCommandsFor('/home', cfg, { ...full, learned }))).toBe('log close new-task brainstorming head compact');
+    expect(labels(dockCommandsFor('/home', cfg, { ...full, learned }))).toBe('log close new-task brs head compact');
+  });
+
+  describe('slots: выученные — только на свободные места (вариант a)', () => {
+    const phased = {
+      dockCommands: [
+        cmd('brs', '/brainstorming', { when: 'start' }), cmd('head', '/head', { when: 'start' }),
+        cmd('compact', '/compact', { when: 'done' }),
+      ],
+      projects: [{
+        name: 'home', cwd: '/h',
+        commands: [cmd('log', '/worklog', { when: 'done' }), cmd('close', '/close-task', { when: 'done' }), cmd('s2t', '/sess2task', { when: 'done' })],
+      }],
+    };
+    const ten = (prefix) => Array.from({ length: 10 }, (_, i) => cmd(`${prefix}${i}`, `/${prefix}${i}`));
+
+    it('done: закреплённые, один выученный, compact', () => {
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'done', learned: ten('d'), contextPct: 40, slots: 5 })))
+        .toBe('log close s2t d0 compact');
+    });
+
+    it('compact скрыт — его место у выученного; задача прячет s2t — ещё одно', () => {
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'done', learned: ten('d'), contextPct: 5, slots: 5 })))
+        .toBe('log close s2t d0 d1');
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'done', learned: ten('d'), contextPct: 5, hasTask: true, slots: 5 })))
+        .toBe('log close d0 d1 d2');
+    });
+
+    it('start: три выученных и общие brs head', () => {
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'start', learned: ten('s'), slots: 5 }))).toBe('s0 s1 s2 brs head');
+    });
+
+    it('мест меньше, чем закреплённых и общих, — выученных нет, лишнее режет доска', () => {
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'done', learned: ten('d'), contextPct: 40, slots: 3 })))
+        .toBe('log close s2t compact');
+    });
+
+    it('выученный дубль общей не занимает место', () => {
+      const learned = [cmd('brainstorming', '/brainstorming'), cmd('x', '/x')];
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'start', learned, slots: 5 }))).toBe('x brs head');
+    });
   });
 
   it('спрятанная закреплённая не уступает место выученной копии', () => {

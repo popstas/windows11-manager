@@ -163,25 +163,38 @@ function commandVisible(c, { phase, contextPct = 0, hasTask = false }) {
  * `dockCommands`. Проект — точным совпадением каталога владельца
  * (`projectCwd || cwd`), как у иконок окон.
  *
- * Сначала отбрасываются команды чужой фазы, потом дубли по `text` (остаётся
- * первая: подпись закреплённой побеждает выученную), потом команды, которым
- * не хватает контекста или которые прячет задача. Так спрятанная закреплённая
- * команда не уступает место своей выученной копии.
+ * Сначала отбрасываются команды чужой фазы, потом дубли по `text`: закреплённые
+ * главнее общих, общие — выученных, так что подпись из конфига побеждает.
+ * Потом — команды, которым не хватает контекста или которые прячет задача.
+ * Так спрятанная команда из конфига не уступает место своей выученной копии.
  *
- * `phase` — `start | done`; без него фаза не проверяется. До пяти обрезает доска.
+ * `slots` — сколько клавиш под команды. Выученные получают только места,
+ * оставшиеся после видимых закреплённых и общих (вариант a coord 03.12): иначе
+ * десяток выученных вытеснил бы `compact`, `brs`, `head` с доски навсегда.
+ * Скрытая общая команда (`/compact` ниже порога) своё место отдаёт выученной.
+ * Без `slots` — все. Порядок на доске: закреплённые, выученные, общие.
+ *
+ * `phase` — `start | done`; без него фаза не проверяется.
  */
-function dockCommandsFor(owner, cfg, { phase, learned = [], contextPct = 0, hasTask = false } = {}) {
+function dockCommandsFor(owner, cfg, {
+  phase, learned = [], contextPct = 0, hasTask = false, slots,
+} = {}) {
   const project = owner ? (cfg?.projects ?? []).find(p => p.cwd === owner) : null;
   const seen = new Set();
-  return [...(project?.commands ?? []), ...learned, ...(cfg?.dockCommands ?? [])]
+  const take = (list) => list
     .filter((c) => !phase || !c.when || c.when === phase)
     .filter((c) => {
       if (seen.has(c.text)) return false;
       seen.add(c.text);
       return true;
-    })
-    .filter((c) => commandVisible(c, { phase, contextPct, hasTask }))
-    .map(({ label, text }) => ({ label, text }));
+    });
+  const pinned = take(project?.commands ?? []);
+  const common = take(cfg?.dockCommands ?? []);
+  const known = take(learned);
+  const shown = (list) => list.filter((c) => commandVisible(c, { phase, contextPct, hasTask }));
+  const [p, c, l] = [shown(pinned), shown(common), shown(known)];
+  const room = slots === undefined ? l.length : Math.max(0, slots - p.length - c.length);
+  return [...p, ...l.slice(0, room), ...c].map(({ label, text }) => ({ label, text }));
 }
 
 // Выученные скиллы (`dock-skills.json`, пишет ccfzf): до стольких на фазу.
