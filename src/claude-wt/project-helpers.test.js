@@ -13,6 +13,8 @@ import {
   normalizeProjects,
   normalizeProjectType,
   profileForTerminal,
+  normalizeCommands,
+  dockCommandsFor,
 } from './project-helpers.js';
 import { TERMINAL_DEFAULTS } from './terminal-helpers.js';
 
@@ -522,4 +524,72 @@ describe('codexCwdProblem', () => {
       expect(codexCwdProblem(cwd)).not.toBe('');
     },
   );
+});
+
+describe('normalizeCommands: команды на клавишах ответов доски', () => {
+  it('не массив — пусто', () => {
+    for (const raw of [undefined, null, 'x', {}, 5]) expect(normalizeCommands(raw)).toEqual([]);
+  });
+
+  it('обрезает пробелы и отбрасывает мусор', () => {
+    expect(normalizeCommands([
+      { label: ' log ', text: ' /worklog ' },
+      null, 'brs', [], { label: '', text: '/x' }, { label: 'x', text: '   ' },
+      { label: 5, text: '/x' }, { label: 'x' }, { text: '/x' },
+    ])).toEqual([{ label: 'log', text: '/worklog' }]);
+  });
+
+  it('управляющие символы отбрасывают элемент: внутри вставки они отправили бы ввод', () => {
+    const bad = ['/a\r', '/a\nb', '/a\u001b[201~\r', '/a\u007f', '/a\tb', '\u0003'];
+    expect(normalizeCommands(bad.map((text) => ({ label: 'x', text })))).toEqual([]);
+    expect(normalizeCommands([{ label: 'a\rb', text: '/ok' }])).toEqual([]);
+  });
+});
+
+describe('normalizeProjects: commands', () => {
+  const base = { name: 'home', cwd: '/home' };
+
+  it('чистит commands проекта', () => {
+    const [p] = normalizeProjects([{ ...base, commands: [{ label: 'log', text: '/worklog' }, { label: '', text: '/x' }] }]);
+    expect(p.commands).toEqual([{ label: 'log', text: '/worklog' }]);
+  });
+
+  it('пустой или сплошь мусорный список — ключа нет', () => {
+    for (const commands of [[], [{ label: '', text: '' }], 'x']) {
+      const [p] = normalizeProjects([{ ...base, commands }]);
+      expect(p).not.toHaveProperty('commands');
+    }
+  });
+});
+
+describe('dockCommandsFor: список доски для проекта сессии', () => {
+  const cmd = (label, text) => ({ label, text });
+  const common = [cmd('brs', '/brainstorming'), cmd('head', '/head-session auto coord'), cmd('compact', '/compact')];
+  const cfg = {
+    dockCommands: common,
+    projects: [
+      { name: 'home', cwd: '/home', commands: [cmd('log', '/worklog'), cmd('close', '/close-task')] },
+      { name: 'plain', cwd: '/plain' },
+    ],
+  };
+  const labels = (list) => list.map((c) => c.label).join(' ');
+
+  it('команды проекта первыми, общие за ними', () => {
+    expect(labels(dockCommandsFor('/home', cfg))).toBe('log close brs head compact');
+  });
+
+  it('проект без commands и чужой каталог — только общие', () => {
+    expect(dockCommandsFor('/plain', cfg)).toEqual(common);
+    expect(dockCommandsFor('/home/sub', cfg)).toEqual(common);
+    expect(dockCommandsFor('', cfg)).toEqual(common);
+  });
+
+  it('дубль по text убирается, остаётся первое вхождение', () => {
+    const dup = { ...cfg, projects: [{ name: 'h', cwd: '/h', commands: [cmd('c', '/compact'), cmd('log', '/worklog')] }] };
+    expect(labels(dockCommandsFor('/h', dup))).toBe('c log brs head');
+  });
+
+  it('без настроек — пусто', () => {
+    expect(dockCommandsFor('/home', {})).toEqual([]);
+  });
 });

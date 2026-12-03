@@ -14,6 +14,7 @@ import { loadMeta } from './meta.js';
 import { listSnapshots } from './snapshotter.js';
 import { noTiming } from './timing.js';
 import { listDir } from './net-reads.js';
+import { dockCommandsFor } from './project-helpers.js';
 
 /**
  * Session id -> hwnd for every claude terminal on screen right now.
@@ -194,10 +195,15 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
   const [found] = claudeWtWindowSessions([win]);
   if (!found) return null;
   choicesReader ??= createProgressReader();
-  const progress = choicesReader.read(getClaudeWtConfig().progressDir, found.sessionId, { fresh });
+  const cfg = getClaudeWtConfig();
+  const progress = choicesReader.read(cfg.progressDir, found.sessionId, { fresh });
   if (!progress) return null;
+  const { cwd, projectCwd } = found;
   return {
     sessionId: found.sessionId, title: found.title, state: progress.state, choices: progress.choices,
+    cwd, projectCwd,
+    // Команды доски — по проекту-владельцу, как иконки окон (projectFor).
+    commands: dockCommandsFor(projectCwd || cwd, cfg),
   };
 }
 

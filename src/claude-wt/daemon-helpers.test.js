@@ -29,6 +29,14 @@ import {
 import { TERMINAL_DEFAULTS, isLegacyLaunch } from './terminal-helpers.js';
 
 describe('mergeClaudeWtConfig', () => {
+  it('dockCommands: умолчание пусто, мусор отбрасывается', () => {
+    expect(mergeClaudeWtConfig({}).dockCommands).toEqual([]);
+    expect(mergeClaudeWtConfig({ dockCommands: 'x' }).dockCommands).toEqual([]);
+    expect(mergeClaudeWtConfig({
+      dockCommands: [{ label: 'brs', text: '/brainstorming' }, { label: '', text: '/x' }, null],
+    }).dockCommands).toEqual([{ label: 'brs', text: '/brainstorming' }]);
+  });
+
   it('returns the defaults for a missing block', () => {
     // terminals и terminalExecutables в CLAUDE_WT_DEFAULTS пусты намеренно
     // (умолчания живут в terminal-helpers.js и в TERMINAL_EXECUTABLES

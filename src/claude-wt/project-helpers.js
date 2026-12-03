@@ -94,6 +94,44 @@ function normalizeVendorBadges(raw) {
   return out;
 }
 
+// Управляющие символы (C0 и DEL). Текст команды вставляется в поле ввода
+// Claude Code: `\r` или `\x1b[201~` (конец вставки) внутри отправили бы ввод.
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+const commandField = (value) => (
+  typeof value === 'string' && value.trim() && !CONTROL_CHARS.test(value) ? value.trim() : '');
+
+/**
+ * Команды на клавишах ответов доски StreamDock (`claudeWt.dockCommands`,
+ * `projects[].commands`, решение Стаса 03.12): `[{label, text}]`. Элемент без
+ * надписи или текста, не объект и с управляющими символами отбрасывается.
+ */
+function normalizeCommands(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const c of raw) {
+    const label = commandField(c?.label);
+    const text = commandField(c?.text);
+    if (label && text) out.push({ label, text });
+  }
+  return out;
+}
+
+/**
+ * Команды доски для сессии: сначала команды её проекта, за ними общие, дубль
+ * по `text` убирается (остаётся первое). Проект — точным совпадением каталога
+ * владельца (`projectCwd || cwd`), как у иконок окон. До пяти обрезает доска.
+ */
+function dockCommandsFor(owner, cfg) {
+  const project = owner ? (cfg?.projects ?? []).find(p => p.cwd === owner) : null;
+  const seen = new Set();
+  return [...(project?.commands ?? []), ...(cfg?.dockCommands ?? [])].filter((c) => {
+    if (seen.has(c.text)) return false;
+    seen.add(c.text);
+    return true;
+  });
+}
+
 function normalizeProjects(raw) {
   if (!Array.isArray(raw)) return [];
   const out = [];
@@ -120,6 +158,9 @@ function normalizeProjects(raw) {
     }
     const badges = normalizeBadges(p.badges);
     if (badges.length) entry.badges = badges;
+    // Пустой список — то же, что ключа нет: на доске только общие команды.
+    const commands = normalizeCommands(p.commands);
+    if (commands.length) entry.commands = commands;
     out.push(entry);
   }
   return out;
@@ -419,6 +460,8 @@ export {
   normalizeProjects,
   normalizeBadges,
   normalizeVendorBadges,
+  normalizeCommands,
+  dockCommandsFor,
   normalizeProjectType,
   profileForTerminal,
   planWtLaunch,
