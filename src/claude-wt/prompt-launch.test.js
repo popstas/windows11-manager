@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, onTestFinished } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { planLaunchNew, promptFromRequest, promptLaunch, PROMPT_MAX_BYTES } from './project-helpers.js';
@@ -88,6 +88,7 @@ describe('промпт доезжает до claude целиком', () => {
     // вторым. Оба здесь настоящие (sh), claude — подставной: пишет свои
     // аргументы через \0, чтобы перевод строки в промпте не путал счёт.
     const dir = mkdtempSync(join(tmpdir(), 'w11m-prompt-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const bin = join(dir, 'bin');
     spawnSync('mkdir', [bin]);
     const out = join(dir, 'argv');

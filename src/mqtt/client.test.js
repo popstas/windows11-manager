@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   commandFromTopic, readMqttSettings, notifyTopicFor, connectMqtt, parseMqttHost,
 } from './client.js';
@@ -9,6 +9,18 @@ import { createLinkReporter } from './link.js';
 
 const connect = vi.hoisted(() => vi.fn());
 vi.mock('mqtt', () => ({ default: { connect } }));
+
+// Каталоги с ca.pem убираются после каждого теста: иначе каждый прогон
+// оставлял бы их в системном tmp.
+const tmpDirs = [];
+const caDir = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-ca-'));
+  tmpDirs.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 const BASE = 'home/room/pc/windows';
 
@@ -144,7 +156,7 @@ describe('readMqttSettings', () => {
 
   describe('W11M_MQTT_CA', () => {
     function pemFile(text = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n') {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-ca-'));
+      const dir = caDir();
       const file = path.join(dir, 'ca.pem');
       fs.writeFileSync(file, text);
       return file;
@@ -240,7 +252,7 @@ describe('connectMqtt', () => {
   });
 
   it('ca из файла доезжает до mqtt.connect массивом из одного буфера', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-ca-'));
+    const dir = caDir();
     const file = path.join(dir, 'ca.pem');
     fs.writeFileSync(file, 'PEM');
     const { options } = connectWith({ W11M_MQTT_HOST: 'mqtts://broker.example', W11M_MQTT_CA: file });

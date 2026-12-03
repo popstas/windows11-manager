@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +13,9 @@ describe('listIcons / resolveIcon', () => {
     for (const f of ['telegram.ico', 'Planfix.ICO', 'home assistant.png']) fs.writeFileSync(path.join(dir, f), '');
     fs.mkdirSync(path.join(dir, 'sub'));
     fs.writeFileSync(path.join(dir, 'sub', 'deep.ico'), '');
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it('listIcons — только .ico, без расширения, по алфавиту', () => {
@@ -36,15 +39,19 @@ describe('listIcons / resolveIcon', () => {
 });
 
 describe('createSessionIconStore', () => {
+  let root;
   let file;
   let clock;
   const now = () => clock;
   const onDisk = () => JSON.parse(fs.readFileSync(file, 'utf8'));
 
   beforeEach(() => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-store-'));
-    file = path.join(dir, 'data', 'session-icons.json');
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-store-'));
+    file = path.join(root, 'data', 'session-icons.json');
     clock = 1000;
+  });
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
   });
 
   it('set и get, снятие поля, пустая запись удаляется', () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { startWindowIcons } from './window-icons.js';
 import { mergeClaudeWtConfig } from '../claude-wt/daemon-helpers.js';
 import { createSessionIconStore } from '../claude-wt/session-icons.js';
@@ -411,9 +411,15 @@ describe('startWindowIcons', () => {
   });
 
   describe('явная иконка и значок из claude-wt CLI', () => {
-    const tmpStore = () => createSessionIconStore({
-      file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-wi-')), 'session-icons.json'),
+    const tmpDirs = [];
+    afterEach(() => {
+      for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
     });
+    const tmpStore = () => {
+      const d = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-wi-'));
+      tmpDirs.push(d);
+      return createSessionIconStore({ file: path.join(d, 'session-icons.json') });
+    };
     const TG = 'C:\\images\\ico\\telegram.ico';
     const PF = 'C:\\images\\ico\\planfix.ico';
     const two = {
