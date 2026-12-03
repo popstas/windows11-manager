@@ -2040,7 +2040,6 @@ describe('команды: сессия без вопросов в review или 
     cmd('head', '/head-session auto coord'), cmd('compact', '/compact'),
   ];
   const LABELS = ['log', 'close', 'brs', 'head', 'compact'];
-  const E = '\u001b';
   /** Сессия demo без вопросов, с командами. */
   const idle = (over = {}) => session('sess-demo', 'demo', { state: 'idle', choices: null, commands: CMDS, ...over });
   const withCommands = (over) => {
@@ -2115,22 +2114,33 @@ describe('команды: сессия без вопросов в review или 
       expect(logs.some((l) => /streamdock: команда, сессия sess-demo, клавиша 2/.test(l))).toBe(true);
     });
 
-    it('бледная подсказка в поле — поле пустое; тот же текст не бледным — набранное', async () => {
-      const ghost = (sgr) => [
-        `${E}[38;5;244m${RULE}`, `${E}[39m❯\u00a0${E}(B${E}[${sgr}mTry "refactor x.js"${E}(B${E}[0m     \r`,
-        `${E}[38;5;244m${RULE}`, '  status',
-      ].join('\n');
-      const faint = withCommands();
-      faint.world.raw = ghost('0;2');
-      expect((await faint.pressNow(1)).outcome).toEqual(SENT);
-      const typed = withCommands();
-      typed.world.raw = ghost('0');
-      expect((await typed.pressNow(1)).outcome).toEqual(REFUSED);
-      expect(typed.sends()).toEqual([]);
+    it('в поле уже набран текст — вставка всё равно идёт (решение Стаса 03.12)', async () => {
+      const { world, sends, pressNow } = withCommands();
+      world.box = '/worklog\nсвой текст';
+      expect((await pressNow(2)).outcome).toEqual(SENT);
+      expect(sends()).toEqual([['send', 42, 0, '/close-task\n', { paste: true }]]);
+    });
+
+    it('серия из трёх разных команд подряд — три вставки по порядку', async () => {
+      const { world, sends, pressSeries, finish } = withCommands();
+      world.send = (text) => {
+        world.box = `${world.box}${text}`;
+        return { ok: true };
+      };
+      const { versions } = await pressSeries([1, 2, 3], 50);
+      expect(await finish(versions)).toEqual([SENT, SENT, SENT]);
+      expect(sends().map(([, , , text]) => text)).toEqual(['/worklog\n', '/close-task\n', '/brainstorming\n']);
+    });
+
+    it('другая клавиша сразу после нажатия принимается', async () => {
+      const { answers, world } = withCommands();
+      const first = await answers.press(1, answers.frame().version);
+      expect(first.status).toBe(200);
+      world.time += 1;
+      expect((await answers.press(2, first.body.version)).status).toBe(200);
     });
 
     const cases = {
-      'в поле уже есть текст': ({ world }) => { world.box = 'набрано руками'; },
       'вместо поля ввода диалог разрешения': ({ world }) => { world.box = null; },
       'агент начал работу': ({ world }) => { world.fresh = idle({ state: 'active' }); },
       'агент спрашивает разрешения': ({ world }) => { world.fresh = idle({ state: 'question' }); },
@@ -2153,48 +2163,44 @@ describe('команды: сессия без вопросов в review или 
       expect(ctx.sends()).toEqual([]);
     });
 
-    it('неясная отправка: поле начинается с команды — дошла; пустое — неясно', async () => {
-      const arrivedCtx = withCommands();
-      arrivedCtx.world.send = () => {
-        arrivedCtx.world.box = '/worklog\n';
+    it.each([
+      ['поле заканчивается командой', 'свой текст\n/worklog\n', SENT],
+      ['команда после набранного без переноса', 'текст/worklog', SENT],
+      ['поле пустое', '', UNCLEAR],
+      ['команда не в конце', '/worklog\nпотом текст', UNCLEAR],
+    ])('неясная отправка: %s', async (_name, box, expected) => {
+      const ctx = withCommands();
+      ctx.world.send = () => {
+        ctx.world.box = box;
         return { ok: false, unknown: true, reason: 'таймаут' };
       };
-      expect((await arrivedCtx.pressNow(1)).outcome).toEqual(SENT);
-
-      const lost = withCommands();
-      lost.world.send = () => ({ ok: false, unknown: true, reason: 'таймаут' });
-      expect((await lost.pressNow(1)).outcome).toEqual(UNCLEAR);
-      expect(lost.sends()).toHaveLength(1);
+      expect((await ctx.pressNow(1)).outcome).toEqual(expected);
+      expect(ctx.sends()).toHaveLength(1);
     });
 
-    it('вторая команда, пока первая в очереди, не принимается: один send', async () => {
+    it('дребезг той же клавиши: до 500 мс — 409 и одна вставка, с 500 мс — снова вставка', async () => {
       const { answers, world, sends, settle } = withCommands();
       const first = await answers.press(1, answers.frame().version);
       expect(first.status).toBe(200);
-      world.time += 600;
-      expect((await answers.press(2, first.body.version)).status).toBe(409);
-      await settle();
-      expect(sends()).toEqual([['send', 42, 0, '/worklog\n', { paste: true }]]);
-    });
-
-    it('вторая команда сразу после первой — отказ, даже если экран ещё не показал вставку', async () => {
-      const { world, sends, pressDone } = withCommands();
-      expect((await pressDone(1)).outcome).toEqual(SENT);
-      world.time += 600; // пауза прошла, поле на экране всё ещё пустое
-      expect((await pressDone(3)).outcome).toEqual(REFUSED);
-      world.time += 2000;
-      expect((await pressDone(3)).outcome).toEqual(SENT);
-      expect(sends().map(([, , , text]) => text)).toEqual(['/worklog\n', '/brainstorming\n']);
-    });
-
-    it('двойное нажатие той же клавиши в паузу — 409', async () => {
-      const { answers, world, sends, settle } = withCommands();
-      const first = await answers.press(1, answers.frame().version);
-      await settle();
       world.time += 499;
-      expect((await answers.press(1, first.body.version)).status).toBe(409);
+      const bounce = await answers.press(1, first.body.version);
+      expect(bounce.status).toBe(409);
       await settle();
       expect(sends()).toHaveLength(1);
+      world.time += 1;
+      expect((await answers.press(1, bounce.body.version)).status).toBe(200);
+      await settle();
+      expect(sends().map(([, , , text]) => text)).toEqual(['/worklog\n', '/worklog\n']);
+    });
+
+    it('другое окно, пока очередь команд первого не пуста, — 409: в очереди одно окно и сессия', async () => {
+      const { answers, world } = withCommands();
+      world.sessions.other = session('sess-other', 'other', { state: 'idle', choices: null, commands: CMDS });
+      const first = await answers.press(1, answers.frame().version);
+      expect(first.status).toBe(200);
+      world.active = 20;
+      world.time += 10;
+      expect((await answers.press(1, answers.frame().version)).status).toBe(409);
     });
 
     it('команда не сдвигает шаги вопросов: новый ответ начинается с первого вопроса', async () => {

@@ -125,3 +125,11 @@
 - `curl -s http://127.0.0.1:9722/claude-wt/answers` на nb (через ssh) → `keys` с `key` 1–5.
 - Активное окно — сессия home в review без вопросов: на доске `log close brs head compact`. Нажатие `log` вставляет `/worklog` и перевод строки, ввод не уходит. В логе трея `streamdock: команда … отправлено`. Проверяет Стас руками (синтетического ввода на nb нет).
 - Старый плагин до своей выкатки: 4 клавиши как раньше, `compact` на пятой не виден.
+
+### Task 6: Доводка — вставка в непустое поле и серии команд (решение Стаса 03.12)
+
+**Files:** `src/claude-wt/dock/answers.js`, `src/claude-wt/dock/answers.test.js`, спека, `AGENTS.md`.
+
+- [ ] Тесты: непустое поле → вставка; серия `1, 2, 3` через 50 мс → три `send` по порядку, все `sent`; другая клавиша через 1 мс → 200; та же клавиша через 499 мс → 409 и один `send`, через 500 мс → 200; `arrived`: поле заканчивается командой → `sent`, команда не в конце или поле пустое → `unclear`; анти-цели (чужое окно, нет поля, `active`, `question`, `choices`, после Enter) — без `send`.
+- [ ] `checkScreen` для команды: только `box !== null`. Убрать `COMMAND_SETTLE_MS` и `lastCommand`. `isStepCurrent` для команд: `!last || sameAnswer(last, view)`. `PAUSE_MS.command = 0`, в `press` — `COMMAND_REPEAT_MS = 500` по `{sessionId, key, at}` последнего принятого нажатия команды. `arrived` для команды — `endsWithText`, как у ответа.
+- [ ] Весь `npx vitest run` и `npx eslint src/` чисты; commit.

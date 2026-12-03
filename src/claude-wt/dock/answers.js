@@ -10,9 +10,10 @@
  *
  * Вопросов нет, а сессия в review или idle — клавиши показывают команды её
  * проекта и общие (`commands` из `claudeWtWindowChoices`). Нажатие вставляет
- * `<текст>\n` в пустое поле ввода и ничего не отправляет: перевод строки внутри
+ * `<текст>\n` в позицию курсора и ничего не отправляет: перевод строки внутри
  * вставки Claude Code не отправляет (замер на nb 03.12), а `/команда` в первой
- * строке остаётся командой.
+ * строке остаётся командой. Поле может быть непустым: команды набираются
+ * подряд в один промпт (решение Стаса 03.12).
  *
  * Нажатие принимается сразу, а печатается позже, по очереди. Поэтому шагов два:
  * подтверждённый (в памяти, растёт, только когда текст ушёл) и показанный —
@@ -48,19 +49,19 @@ const KEYS = [1, 2, 3, 4, 5];
 // Пауза, пока новый шаг только показан; нажатие в это время отбрасывается, а не
 // откладывается. `option` и `enter` — что показано: дребезг не должен нажать
 // Enter, а ошибку в ответе до него ещё видно. У пустых клавиш пауза как у
-// Enter: следующий опрос может показать его. `command` — команды остаются на
-// клавишах и после нажатия, дребезг не должен вставить вторую. `rollback` —
-// после отката: иначе следующее нажатие серии ответило бы на прежний вопрос.
-const PAUSE_MS = { option: 100, enter: 100, command: 500, rollback: 1000 };
+// Enter: следующий опрос может показать его. У команд паузы нет: разные
+// клавиши жмут подряд (`log`, `close`, `brs`), а от дребезга защищает
+// `COMMAND_REPEAT_MS`. `rollback` — после отката: иначе следующее нажатие
+// серии ответило бы на прежний вопрос.
+const PAUSE_MS = { option: 100, enter: 100, command: 0, rollback: 1000 };
 
 // Состояния, в которых вместо пустых клавиш показываются команды, — те же, что
 // у ответа (`canAnswer`): ход закончен.
 const COMMAND_STATES = ['review', 'idle'];
 
-// Сколько после подтверждённой команды той же сессии новая не печатается.
-// `send-text` кончается раньше, чем терминал покажет вставку, и вторая команда
-// увидела бы на экране пустое поле.
-const COMMAND_SETTLE_MS = 2000;
+// Повтор той же клавиши команды в той же сессии раньше этого срока после
+// принятого нажатия — дребезг: отбрасывается, а не вставляется второй раз.
+const COMMAND_REPEAT_MS = 500;
 
 // С какой длительности синхронный кусок печати продлевает паузу (см.
 // `keepPause`). Более короткие в неё входят: обычная проверка сессии
@@ -136,10 +137,12 @@ const isSame = (a, b) => Boolean(a && b) && a.kind === b.kind && a.text === b.te
 /** Поле заканчивается этим текстом? Пробелы не считаются: длинный ввод переносится на новую строку. */
 const endsWithText = (box, text) => squash(box).endsWith(squash(text));
 
-/** Дошёл ли текст, судя по полю ввода после неясной отправки. Команду вставляли в пустое поле. */
+/**
+ * Дошёл ли текст, судя по полю ввода после неясной отправки. Команда — как
+ * ответ: поле заканчивается ею (курсор обычно в конце набранного).
+ */
 function arrived(box, action) {
   if (box === null) return false;
-  if (action.kind === 'command') return squash(box).startsWith(squash(action.text));
   return action.kind === 'enter' ? box === '' : endsWithText(box, action.text);
 }
 
@@ -156,8 +159,8 @@ function createAnswers({
   let current = null;
   let pausedUntil = -Infinity;
   let lastError = '';
-  // Последняя подтверждённая команда: { sessionId, at }.
-  let lastCommand = null;
+  // Последнее принятое нажатие команды: { sessionId, key, at } — для дребезга.
+  let lastCommandPress = null;
 
   /** Подтверждённый шаг сессии и его `key`. Новый `choices.id` начинает с первого вопроса. */
   function stepOf(sessionId, choices) {
@@ -270,8 +273,6 @@ function createAnswers({
     if (isCommand) {
       refuseIf(!canCommand(found), 'агент не ждёт команды');
       refuseIf(!isSame(commandActions(found.commands)[key - 1], action), 'список команд изменился');
-      refuseIf(lastCommand?.sessionId === sessionId && now() - lastCommand.at < COMMAND_SETTLE_MS,
-        'команда только что вставлена');
       // Меток нет: у сессии без вопросов сверять на экране нечего.
       return { pid, title: found.title, marks: null };
     }
@@ -288,11 +289,9 @@ function createAnswers({
   function checkScreen(raw, marks, action, awaited) {
     const box = inputBox(raw);
     refuseIf(box === null, 'на экране нет поля ввода');
-    if (action.kind === 'command') {
-      // Slash-команда работает только в начале ввода, и набранное не трогаем.
-      refuseIf(box !== '', 'поле ввода не пустое');
-      return true;
-    }
+    // Команда вставляется в любое поле, лишь бы оно было: диалог разрешения
+    // поля не показывает.
+    if (action.kind === 'command') return true;
     refuseIf(action.kind === 'enter' && awaited === null && box === '', 'поле ввода пустое');
     refuseIf(!hasMark(raw, marks), 'на экране не видно этого ответа');
     return awaited === null || endsWithText(box, awaited);
@@ -322,10 +321,7 @@ function createAnswers({
    */
   function advance(target) {
     const { sessionId, choicesId, step, key, action, first } = target;
-    if (action.kind === 'command') {
-      lastCommand = { sessionId, at: now() };
-      return;
-    }
+    if (action.kind === 'command') return;
     const known = memory.get(sessionId);
     if (!known || (known.choicesId === choicesId && known.step === step)) {
       memory.set(sessionId, { choicesId, step: step + 1, key });
@@ -468,9 +464,9 @@ function createAnswers({
    * Память только читается. Нет записи об этом ответе — шаг неизвестен.
    */
   function isStepCurrent(view, last) {
-    // У команд шага нет. Вторая команда, пока первая в очереди, не принимается:
-    // она проверила бы поле раньше, чем на нём появится первая.
-    if (view.mode === 'commands') return !last;
+    // У команд шага нет: серия разных команд встаёт в очередь, если она того же
+    // окна и сессии.
+    if (view.mode === 'commands') return !last || sameAnswer(last, view);
     if (last) return sameAnswer(last, view) && view.step === last.step + 1;
     const known = memory.get(view.sessionId);
     return known?.choicesId === view.choicesId && known?.step === view.step;
@@ -514,6 +510,12 @@ function createAnswers({
       return { status: 409, body: pressFrame(version) };
     }
     const { hwnd, sessionId, choicesId, step } = current.view;
+    if (action.kind === 'command') {
+      const bounce = lastCommandPress?.sessionId === sessionId && lastCommandPress.key === key
+        && now() - lastCommandPress.at < COMMAND_REPEAT_MS;
+      if (bounce) return { status: 409, body: pressFrame(version) };
+      lastCommandPress = { sessionId, key, at: now() };
+    }
     const target = { hwnd, sessionId, choicesId, step, key, action, acceptedAt: now(), first: !last };
     current = { ...current, version: randomId() };
     queue.add(version, target);
