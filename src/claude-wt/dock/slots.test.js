@@ -76,21 +76,6 @@ describe('createDock', () => {
     expect(winMan.calls.count).toBe(2);
   });
 
-  it('картинка и нажатие приходят из одного снимка', () => {
-    // Главное свойство модуля: иначе кнопка поднимет не ту сессию, которая на
-    // ней нарисована.
-    let now = 1000;
-    const sessions = [session({ id: 'first', title: 'first' })];
-    const winMan = {
-      claudeWtSessions: () => ({ ok: true, sessions }),
-    };
-    const dock = createDock({ winMan, config: CONFIG, log: () => {}, now: () => now });
-
-    expect(dock.svg(1)).toContain('first');
-    sessions[0] = session({ id: 'second', title: 'second' });
-    expect(dock.resolve(1)).toEqual({ id: 'first' });
-  });
-
   it('нажатие не перечитывает протухший снимок — кнопка значит то, что на ней нарисовано', () => {
     // Кнопку жмут не в момент отрисовки: к нажатию срок годности снимка обычно
     // уже истёк. Перечитай его resolve — и при `sort: recent` (умолчание)

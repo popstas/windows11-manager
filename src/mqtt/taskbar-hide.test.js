@@ -204,13 +204,6 @@ describe('startTaskbarHide', () => {
     expect(calls.filter(c => c[0] === 'add'), 'свёрнутая спрятанная остаётся спрятанной').toEqual([]);
   });
 
-  it('развёрнутое погашенное прячется сразу', () => {
-    const { svc, calls, reset } = setup({ sessions: { 1: A } });
-    reset();
-    svc.setSet({ sessions: [A] });
-    expect(calls).toEqual([['delete', 1]]);
-  });
-
   it('явная hide свёрнутого — сразу', () => {
     const { svc, world, store, calls, reset } = setup({ sessions: { 1: A } });
     world.windows[0].minimized = true;

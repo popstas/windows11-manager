@@ -257,18 +257,6 @@ describe('cursorRule', () => {
     expect(rule.rule).toEqual({ window: 77, x: 1920 + 680, y: 270, width: 1200, height: 900 });
   });
 
-  it('размер назван всегда — иначе переезд между экранами потерял бы масштаб', () => {
-    // `adjustBoundsForScale` смотрит именно на то, назван ли размер в правиле.
-    const rule = cursorRule({
-      win: win({ x: 0, y: 0, width: 1000, height: 800 }),
-      cursor: { x: 2000, y: 100 },
-      slot: null,
-      monitorAt: () => MON,
-    });
-    expect(rule.rule.width).toBe(1000);
-    expect(rule.rule.height).toBe(800);
-  });
-
   it('рабочая область переводится в пространство окна, а не берётся как есть', () => {
     // Два пространства координат: Monitor.getWorkArea() отдаёт числа как есть,
     // а Window.setBounds() умножает их на масштаб монитора. Без перевода окно

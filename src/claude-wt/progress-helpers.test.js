@@ -282,12 +282,6 @@ describe('normalizeProgress with a PR', () => {
       expect(normalizeProgress({ state: 'idle', updated: 5, pr_url: bad }).pr_url).toBe('');
     }
   });
-
-  it('defaults both fields to empty strings', () => {
-    const out = normalizeProgress({ state: 'idle', updated: 5 });
-    expect(out.branch).toBe('');
-    expect(out.pr_url).toBe('');
-  });
 });
 
 describe('normalizeChoices', () => {

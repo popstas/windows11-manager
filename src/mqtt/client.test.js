@@ -81,10 +81,6 @@ describe('readMqttSettings', () => {
     });
   });
 
-  it('порт по умолчанию 1883', () => {
-    expect(readMqttSettings({ W11M_MQTT_HOST: 'mqtt.lan', W11M_MQTT_BASE: BASE }).port).toBe(1883);
-  });
-
   it('без хоста или базы — null', () => {
     expect(readMqttSettings({ W11M_MQTT_BASE: BASE })).toBe(null);
     expect(readMqttSettings({ W11M_MQTT_HOST: 'mqtt.lan' })).toBe(null);

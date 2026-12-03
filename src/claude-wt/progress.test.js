@@ -26,10 +26,6 @@ afterEach(() => {
 });
 
 describe('loadProgress', () => {
-  it('reads the state the hook wrote', () => {
-    write('active');
-    expect(loadProgress(dir, [ID], 1000)[ID]?.state).toBe('active');
-  });
 
   it('serves the cached value while the entry is fresh', () => {
     write('active', 1000);

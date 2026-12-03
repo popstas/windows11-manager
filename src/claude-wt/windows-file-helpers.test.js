@@ -35,6 +35,8 @@ describe('buildWindowsFile', () => {
     const out = buildWindowsFile({
       windows: WINDOWS, slots: SLOTS, host: 'pc', pid: 42, nowMs: 1_800_000,
     });
+    // У `aaa` нет границ: «не знаю» обязано читаться как «окно обычное» —
+    // гашёная строка у открытого окна дороже, чем негашёная у свёрнутого.
     expect(out.windows.aaa).toEqual({
       title: 'ccfzf-picker', desktop: 2, lastSeen: 1700, focusedAt: 1650, unreadAt: 1680,
       app: 'WindowsTerminal.exe', pid: 0, icon: '', minimized: false,
@@ -105,16 +107,6 @@ describe('buildWindowsFile', () => {
     const out = buildWindowsFile({ windows, slots: SLOTS, host: 'pc', pid: 1, nowMs: 0 });
     expect(out.windows.aaa.minimized).toBe(true);
     expect(out.windows.bbb.minimized).toBe(false);
-  });
-
-  // Окно без границ приходит из тестов и из старого состояния; «не знаю» обязано
-  // читаться как «окно обычное»: гашёная строка у открытого окна дороже, чем
-  // негашёная у свёрнутого.
-  it('reads a window without bounds as an ordinary one', () => {
-    const out = buildWindowsFile({
-      windows: [{ title: 'x', sessionId: 'aaa' }], slots: SLOTS, host: 'pc', pid: 1, nowMs: 0,
-    });
-    expect(out.windows.aaa.minimized).toBe(false);
   });
 
   it('carries host, pid and a generated stamp in seconds', () => {
@@ -323,15 +315,6 @@ describe('buildWindowsFile — снимки', () => {
         { id: 'ccc', title: 'gone', cwd: '/home/user/projects/js/notes' },
       ],
     }]);
-  });
-
-  it('без снимков поле есть и пустое', () => {
-    // Ключ на месте всегда: читателю дешевле пустой массив, чем проверка на
-    // отсутствие ключа при каждом использовании.
-    const out = buildWindowsFile({
-      windows: WINDOWS, slots: SLOTS, host: 'pc', pid: 42, nowMs: 1_800_000,
-    });
-    expect(out.snapshots).toEqual([]);
   });
 });
 

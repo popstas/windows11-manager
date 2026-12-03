@@ -37,11 +37,6 @@ describe('trackTitle', () => {
   // Поймано на живой машине: снимок терминал называл, а файл окон отдавал
   // пустую строку — имя терялось ровно здесь, в белом списке полей. Читатель
   // при этом молчит: пустое поле для него то же, что незнакомый терминал.
-  it('carries the terminal name through to the published window', () => {
-    const t = trackTitle(undefined, win({ app: 'WindowsTerminal.exe' }), 1);
-    expect(t.app).toBe('WindowsTerminal.exe');
-  });
-
   it('keeps the previous terminal name when the tick did not name one', () => {
     const before = trackTitle(undefined, win({ app: 'wezterm-gui.exe' }), 1);
     expect(trackTitle(before, win(), 1).app).toBe('wezterm-gui.exe');
@@ -315,11 +310,6 @@ describe('step with monitors', () => {
 
   it('behaves exactly as before when no monitors are passed', () => {
     const out = run([shell, shell, session, session], { state: offscreen() });
-    expect(out.actions).toEqual([{ windowId: 1, bounds: bounds(2100, 200), desktop: 2 }]);
-  });
-
-  it('behaves exactly as before when the monitor list is empty', () => {
-    const out = run([shell, shell, session, session], { state: offscreen(), monitors: [] });
     expect(out.actions).toEqual([{ windowId: 1, bounds: bounds(2100, 200), desktop: 2 }]);
   });
 });

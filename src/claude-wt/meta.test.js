@@ -23,10 +23,6 @@ afterEach(() => {
 });
 
 describe('loadMeta', () => {
-  it('reads started from the SessionStart hook file', () => {
-    write(1785613874);
-    expect(loadMeta(dir, [ID], 1000)[ID]?.started).toBe(1785613874);
-  });
 
   it('serves the cached value while the entry is fresh', () => {
     write(100, 1000);

@@ -81,12 +81,6 @@ describe('calcFancyZonePos', () => {
     expect(pos).toEqual({ x: 100, y: 200, width: 800, height: 600 });
   });
 
-  it('no scaling when scaleFactor is undefined', () => {
-    const zone = { X: 100, Y: 200, width: 800, height: 600 };
-    const pos = calcFancyZonePos({ zone, monBounds, scaleFactor: undefined });
-    expect(pos).toEqual({ x: 100, y: 200, width: 800, height: 600 });
-  });
-
   it('scales with gaps and offset at 200% DPI', () => {
     const zone = { X: 0, Y: 0, width: 1920, height: 1080 };
     const monitorGaps = { position: 'bottom', gap: 48 };

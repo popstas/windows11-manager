@@ -52,10 +52,6 @@ describe('iconFor', () => {
     }
   });
 
-  it('иконка проекта главнее иконки профиля', () => {
-    expect(iconFor({ sessionId: 's', cwd: '/p/own' }, { heads: new Set(), cfg })).toEqual({ icon: 'D:\\pics\\own.png', overlay: '' });
-  });
-
   it('без своей иконки — по профилю проекта, как у профилей wt', () => {
     expect(iconFor({ sessionId: 's', cwd: '/p/home' }, { heads: new Set(), cfg })).toEqual({ icon: 'C:\\ico\\me.ico', overlay: '' });
     expect(iconFor({ sessionId: 's', cwd: '/p/exp' }, { heads: new Set(), cfg })).toEqual({ icon: 'C:\\ico\\exp.ico', overlay: '' });

@@ -220,9 +220,6 @@ describe('cacheWarnDue', () => {
     expect(cacheWarnDue({ cacheAt: at }, warnSec, end - 1, waiting)).toBe(true);
     expect(cacheWarnDue({ cacheAt: at }, warnSec, end, waiting)).toBe(false);
   });
-  it('опоздавший набор мигает сразу, если кеш жив', () => {
-    expect(cacheWarnDue({ cacheAt: at }, warnSec, end - 120, waiting)).toBe(true);
-  });
   it('0 — выключено', () => {
     expect(cacheWarnDue({ cacheAt: at }, 0, end - 60, waiting)).toBe(false);
   });

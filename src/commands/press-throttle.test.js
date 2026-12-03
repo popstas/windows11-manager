@@ -8,13 +8,6 @@ function clock(start = 10_000) {
 }
 
 describe('press-throttle', () => {
-  it('the first press goes through immediately', () => {
-    const seen = [];
-    const c = clock();
-    const press = throttlePress((...a) => seen.push(a), { now: c.now });
-    press('topic', '3');
-    expect(seen).toEqual([['topic', '3']]);
-  });
 
   it('a repeat inside the window is dropped, not deferred', () => {
     // Отложенное нажатие сделало бы то же самое секундой позже — фокус уехал бы

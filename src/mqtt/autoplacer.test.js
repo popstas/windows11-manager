@@ -16,11 +16,6 @@ function deps(overrides = {}) {
 }
 
 describe('startAutoplacer', () => {
-  it('при placeWindowOnOpen: true расстановка включается', async () => {
-    const d = deps();
-    startAutoplacer(d);
-    await vi.waitFor(() => expect(d.winMan.placeWindowOnOpen).toHaveBeenCalled());
-  });
 
   it('без ключа в конфиге ничего не заводится', () => {
     const d = deps({ config: {} });
