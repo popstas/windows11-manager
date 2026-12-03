@@ -13,13 +13,13 @@ import { textW, esc, open, FONT, TEXT_W, wrap, fit } from './render.js';
 // бирюза детей у слотов. Ответ с Enter (`да`, `continue`) отправляет —
 // оливковый, не зелёный `active` и не бирюза детей; пункт диалога — оранжевый.
 const BG = {
-  option: '#1565c0', enter: '#6a1b9a', command: '#ad1457', reply: '#558b2f', dialog: '#e65100', blank: '#141416',
+  option: '#1565c0', enter: '#6a1b9a', command: '#ad1457', reply: '#558b2f', dialog: '#e65100', menu: '#37474f', blank: '#141416',
 };
 
 const LABEL_MAX = 64;
 // Надпись команды задаёт человек в конфиге (`compact`, `worklog`), ей можно
 // мельче. Пункт диалога рисуется отдельно (`dialogParts`).
-const LABEL_MIN = { option: 36, enter: 36, command: 20, reply: 20 };
+const LABEL_MIN = { option: 36, enter: 36, command: 20, reply: 20, menu: 20 };
 
 /** Надпись, которая влезает в `TEXT_W` кеглем `min`: лишние буквы — в `…`. */
 function fitLabel(label, min) {

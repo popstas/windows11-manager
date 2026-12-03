@@ -5,6 +5,7 @@ import { upsertSlot } from './state-helpers.js';
 import { normalizeTerminals } from './terminal-helpers.js';
 import { normalizeHeadZones, normalizeChildPlacement } from './head-zones-helpers.js';
 import { normalizeChildCwdRoot } from './session-new-helpers.js';
+import { normalizeDockMenu } from './dock/menu.js';
 
 const CLAUDE_WT_DEFAULTS = {
   enabled: true,
@@ -51,6 +52,7 @@ const CLAUDE_WT_DEFAULTS = {
   // `claude-codex-new`). Пусто — шаблон выводится из `launch`
   // (`codexLaunch` в project-helpers.js). Placeholder: {cwd}.
   launchCodex: { args: [] },
+  launchShell: { args: [] },
   // Сессия на входящий файл из Telegram (`telegramInbox`). Свой шаблон рядом с
   // launchNew, а не он сам: удалённая команда другая — скрипт vault вместо
   // голого `claude -n`. Placeholders: {cwd}, {script}, {file}, {name}.
@@ -118,6 +120,12 @@ const CLAUDE_WT_DEFAULTS = {
   // (src/claude-wt/dock/answers.js): `[{label, text}]`. `projects[].commands`
   // идут перед ними. Пусто — команд нет.
   dockCommands: [],
+  // Меню «ещё…» доски (src/claude-wt/dock/menu.js): через сколько мс без
+  // нажатия вернуться на главный экран, карта путей для `explorer` и `zed`
+  // (каталог pc-virt → сетевой диск), путь к Zed.exe (пусто — где его ставит
+  // установщик) и хост для Zed по ssh (`ssh://host/<cwd>` вместо диска).
+  // Без `pathMap` клавиши `explorer` и `zed` пустые.
+  dockMenu: { timeoutMs: 10000, pathMap: { remote: '', local: '' }, zed: '', zedSshHost: '' },
   windowIcons: {
     enabled: true,
     headsDir: '',
@@ -132,7 +140,7 @@ const CLAUDE_WT_DEFAULTS = {
   },
 };
 
-/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchInbox / launchSession / telegramInbox / restore / snapshots / features / windowIcons merged key by key. */
+/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchSession / telegramInbox / restore / snapshots / features / windowIcons merged key by key. */
 function mergeClaudeWtConfig(raw) {
   const cfg = raw ?? {};
   return {
@@ -156,6 +164,11 @@ function mergeClaudeWtConfig(raw) {
       args: [...CLAUDE_WT_DEFAULTS.launchCodex.args],
       ...(cfg.launchCodex ?? {}),
     },
+    launchShell: {
+      ...CLAUDE_WT_DEFAULTS.launchShell,
+      args: [...CLAUDE_WT_DEFAULTS.launchShell.args],
+      ...(cfg.launchShell ?? {}),
+    },
     launchInbox: {
       ...CLAUDE_WT_DEFAULTS.launchInbox,
       args: [...CLAUDE_WT_DEFAULTS.launchInbox.args],
@@ -171,6 +184,7 @@ function mergeClaudeWtConfig(raw) {
     snapshots: { ...CLAUDE_WT_DEFAULTS.snapshots, ...(cfg.snapshots ?? {}) },
     features: { localSource: cfg.features?.localSource === true },
     dockCommands: normalizeCommands(cfg.dockCommands),
+    dockMenu: normalizeDockMenu(cfg.dockMenu),
     windowIcons: {
       ...CLAUDE_WT_DEFAULTS.windowIcons,
       ...(cfg.windowIcons ?? {}),

@@ -12,7 +12,7 @@ import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import {
   pickOpenProjectSession, planLaunchNew, planWtLaunch, profileForTerminal, promptLaunch, sessionNameFor,
-  codexLaunch, codexCwdProblem,
+  codexLaunch, codexCwdProblem, shellLaunch,
 } from './project-helpers.js';
 import { chooseTerminal } from './terminal-helpers.js';
 import { waitForNewWindow } from './restore.js';
@@ -365,6 +365,28 @@ async function resumeClaudeSession({ id, cwd = '', terminal, cursor = null } = {
  * менеджер не знает (`planWtLaunch`, `passesId`).
  */
 async function openCodexInDir({ cwd, terminal, cursor = null } = {}, deps = {}) {
+  return openInDir({
+    cwd, terminal, cursor, action: 'codex-new', ownBlock: 'launchCodex', planOf: codexLaunch,
+    missing: 'claudeWt.launch has no `ccfzf --session {id}` to derive codex-new from; set claudeWt.launchCodex',
+  }, deps);
+}
+
+/**
+ * Шелл в каталоге pc-virt — пункт `terminal` меню «ещё…» доски, тот же
+ * результат, что «Open terminal» пикера. Шаблон — `shellLaunch`
+ * (`claudeWt.launchShell` или выведенный из `launch`), дальше всё как у
+ * `openCodexInDir`: каталог проверяется той же `codexCwdProblem`, окно
+ * ловится как новое окно терминала.
+ */
+async function openShellInDir({ cwd, terminal, cursor = null } = {}, deps = {}) {
+  return openInDir({
+    cwd, terminal, cursor, action: 'shell', ownBlock: 'launchShell', planOf: shellLaunch,
+    missing: 'claudeWt.launch has no `ccfzf --session {id}` to derive a shell from; set claudeWt.launchShell',
+  }, deps);
+}
+
+/** Новое окно терминала в каталоге pc-virt по шаблону `planOf(cfg)`. */
+async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, missing }, deps) {
   const {
     cfg = getClaudeWtConfig(),
     spawnProcess = spawn,
@@ -374,12 +396,10 @@ async function openCodexInDir({ cwd, terminal, cursor = null } = {}, deps = {}) 
   const problem = codexCwdProblem(cwd);
   if (problem) return { ok: false, reason: problem };
   const dir = cwd.trim();
-  const launch = codexLaunch(cfg);
-  if (!launch) {
-    return { ok: false, reason: 'claudeWt.launch has no `ccfzf --session {id}` to derive codex-new from; set claudeWt.launchCodex' };
-  }
-  const mark = deps.mark ?? startTiming(`codex-new ${dir}`);
-  const block = Array.isArray(cfg.launchCodex?.args) && cfg.launchCodex.args.length ? 'launchCodex' : 'launch';
+  const launch = planOf(cfg);
+  if (!launch) return { ok: false, reason: missing };
+  const mark = deps.mark ?? startTiming(`${action} ${dir}`);
+  const block = Array.isArray(cfg[ownBlock]?.args) && cfg[ownBlock].args.length ? ownBlock : 'launch';
   const { chosen, message } = chooseTerminal(terminal, cfg, block);
   if (message) console.error(message);
   const { command, args } = planWtLaunch({
@@ -400,9 +420,9 @@ async function openCodexInDir({ cwd, terminal, cursor = null } = {}, deps = {}) 
   }
   mark('spawn');
   focusNew(known, { ...deps, mark, cursor }).catch((e) => {
-    console.error(`[claude-wt] failed to focus codex in ${dir}: ${e.message}`);
+    console.error(`[claude-wt] failed to focus ${action} in ${dir}: ${e.message}`);
   });
-  return { ok: true, action: 'codex-new' };
+  return { ok: true, action };
 }
 
 /**
@@ -552,4 +572,4 @@ async function openClaudeProject({ cwd, name, profile, reuseOpen = true, termina
 // `placeSpawnedWindow` — в экспорте ради сторожа, по той же причине, что и
 // постановка по курсору: назначенный слотом рабочий стол виден только глазами
 // и только на машине, где столов больше одного.
-export { openClaudeProject, resumeClaudeSession, openCodexInDir, focusSpawnedWindow, focusNewTerminalWindow, focusTerminalWindow, placeSpawnedWindow };
+export { openClaudeProject, resumeClaudeSession, openCodexInDir, openShellInDir, focusSpawnedWindow, focusNewTerminalWindow, focusTerminalWindow, placeSpawnedWindow };

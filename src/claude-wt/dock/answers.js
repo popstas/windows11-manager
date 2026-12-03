@@ -45,9 +45,18 @@
  * - последняя проверка срока и активного окна и `send` идут подряд, без `await`;
  * - неясная отправка не повторяется.
  *
+ * Меню «ещё…» (`more`, этап 2): пять клавиш становятся пунктами
+ * `terminal zed explorer codex pr` для одной сессии — активного окна или слота
+ * доски (долгое нажатие). Сессия и пункты берутся один раз, при открытии;
+ * пока меню открыто, кадр строится только из них, окна не читаются. Пункт
+ * открывает окно (menu-open.js) и ничего не печатает в терминал. Нажатие
+ * пункта, вторая «ещё» или `dockMenu.timeoutMs` без нажатий возвращают
+ * главный экран. Каждое открытие и закрытие меняет версию, поэтому нажатие
+ * по кадру до перехода — 409: ответ не попадёт в пункт меню, пункт — в ответ.
+ *
  * Фонового опроса нет: окно читается, только когда плагин просит кнопки или
- * нажимает их и пока печатаются нажатия. Единственный таймер — короткое
- * ожидание перед Enter.
+ * нажимает их и пока печатаются нажатия. Таймеров два: короткое ожидание
+ * перед Enter и возврат из открытого меню.
  */
 import { randomUUID } from 'node:crypto';
 import { startLoopWatch } from '../../loop-watch.js';
@@ -56,6 +65,8 @@ import { isWeztermPath } from '../taskbar-helpers.js';
 import { pickPane, inputBox, hasMark, dialogOptions } from '../wezterm-screen.js';
 import { createPressQueue } from './press-queue.js';
 import { answerSvg } from './render-answers.js';
+import { menuItems, normalizeDockMenu } from './menu.js';
+import { createMenuOpeners, findZed } from './menu-open.js';
 
 const KEYS = [1, 2, 3, 4, 5];
 
@@ -67,7 +78,7 @@ const KEYS = [1, 2, 3, 4, 5];
 // `COMMAND_REPEAT_MS`. `rollback` — после отката: иначе следующее нажатие
 // серии ответило бы на прежний вопрос.
 // Ответ с Enter и пункт диалога отправляют сразу — пауза как у Enter.
-const PAUSE_MS = { option: 100, enter: 100, command: 0, reply: 100, dialog: 100, rollback: 1000 };
+const PAUSE_MS = { option: 100, enter: 100, command: 0, reply: 100, dialog: 100, menu: 500, rollback: 1000 };
 
 // Состояния, в которых вместо пустых клавиш показываются команды, — те же, что
 // у ответа (`canAnswer`): ход закончен.
@@ -212,9 +223,14 @@ function arrived(box, action) {
   return action.kind === 'enter' ? box === '' : endsWithText(box, action.text);
 }
 
+// Сколько результатов нажатий пунктов меню помнить для `result`.
+const KEEP_MENU_RESULTS = 20;
+
 function createAnswers({
   winMan, wezterm, log, now = Date.now, randomId = randomUUID, watchLoop = startLoopWatch,
   defer = setImmediate, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  dock = null, openers = createMenuOpeners({ winMan }), findZedExe = findZed,
+  setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
   // sessionId → { choicesId, step, key }; дольше всех не активная — первая.
   // `key` — клавиша последнего напечатанного нажатия, на первом шаге её нет.
@@ -235,6 +251,12 @@ function createAnswers({
   let screenGen = 0;
   let screenReading = false;
   let screenError = '';
+  // Открытое меню «ещё…»: { nonce, session, items, cfg, timer }. `nonce` — в
+  // виде кадра: повторно открытое меню той же сессии получает новую версию.
+  let menu = null;
+  let menuNonce = 0;
+  // Версия нажатия пункта → обещание результата (`sent | refused`).
+  const menuResults = new Map();
 
   /** Подтверждённый шаг сессии и его `key`. Новый `choices.id` начинает с первого вопроса. */
   function stepOf(sessionId, choices) {
@@ -299,6 +321,10 @@ function createAnswers({
   }
 
   function look() {
+    if (menu) {
+      const actions = menu.items.map((item) => (item ? { kind: 'menu', label: item.label, item } : null));
+      return { mode: 'menu', nonce: menu.nonce, sessionId: menu.session?.id ?? null, actions };
+    }
     const hwnd = winMan.getActiveWindowId();
     const win = readWindow(hwnd);
     const found = win?.found;
@@ -343,7 +369,100 @@ function createAnswers({
       });
       current = { id, view, keys, version: randomId() };
     }
-    return { version: current.version, keys: current.keys };
+    // `mode` — только у меню: прежний плагин о нём не знает, новый без него
+    // считает меню закрытым.
+    return { version: current.version, keys: current.keys, ...(view.mode === 'menu' ? { mode: 'menu' } : {}) };
+  }
+
+  /** Поля сессии для пунктов меню: каталог, PR, вендор. Читается один раз, при открытии. */
+  function menuSession(id, fallbackCwd = '') {
+    const res = winMan.claudeWtSessions();
+    const s = res?.ok ? res.sessions.find((x) => x.id === id) : null;
+    return { id, cwd: s?.cwd || fallbackCwd || '', pr_url: s?.pr_url ?? '', vendor: s?.vendor ?? '' };
+  }
+
+  /**
+   * Переход меню: новая версия при следующем кадре и пауза, за которую
+   * дребезг нажатия не попадёт в то, что встало на клавишу после перехода.
+   */
+  function menuChanged() {
+    current = null;
+    pausedUntil = Math.max(pausedUntil, now() + PAUSE_MS.menu);
+  }
+
+  function openMenu(session) {
+    if (menu) clearTimer(menu.timer);
+    const cfg = winMan.getClaudeWtConfig?.()?.dockMenu ?? normalizeDockMenu();
+    const withZed = { ...cfg, zedExe: findZedExe(cfg) };
+    const nonce = ++menuNonce;
+    const timer = setTimer(() => {
+      if (menu?.nonce === nonce) closeMenu(`${Math.round(cfg.timeoutMs / 1000)} с без нажатий`);
+    }, cfg.timeoutMs);
+    timer?.unref?.();
+    menu = { nonce, session, items: menuItems(session, withZed), cfg: withZed, timer };
+    menuChanged();
+    log(`streamdock: меню «ещё» открыто, сессия ${session?.id ?? 'нет'}`);
+  }
+
+  function closeMenu(why) {
+    if (!menu) return;
+    clearTimer(menu.timer);
+    menu = null;
+    menuChanged();
+    log(`streamdock: меню «ещё» закрыто — ${why}`);
+  }
+
+  /**
+   * «Ещё…»: без `slot` — открыть меню для сессии активного окна или закрыть
+   * открытое. Со `slot` — долгое нажатие на слоте доски: меню для сессии этого
+   * слота в снимке версии `version`, окна не переключаются; открытое меню
+   * заменяется. Снимок устарел — 409, ничего не открывается.
+   */
+  function more({ slot, version } = {}) {
+    if (slot === undefined) {
+      if (menu) {
+        closeMenu('нажата «ещё»');
+        return { status: 200, body: frame() };
+      }
+      const found = readWindow(winMan.getActiveWindowId())?.found;
+      openMenu(found?.sessionId ? menuSession(found.sessionId, found.cwd) : null);
+      return { status: 200, body: frame() };
+    }
+    const hit = dock?.resolveAt(slot, version);
+    if (!hit) return { status: 400, body: { error: 'Unknown slot' } };
+    if (hit.stale) return { status: 409, body: frame() };
+    openMenu(hit.id ? menuSession(hit.id) : null);
+    return { status: 200, body: frame() };
+  }
+
+  /** Пункт меню: открыть окно. Текст исключения — только в журнал. */
+  async function runMenuItem(item, session, cfg) {
+    const what = `меню «ещё», ${item.id} для сессии ${session?.id}`;
+    try {
+      const res = await openers[item.id](item, cfg);
+      if (res?.ok) {
+        log(`streamdock: ${what}: ${res.action ?? 'открыто'}`);
+        return { result: 'sent' };
+      }
+      log(`streamdock: ${what} не открылся — ${res?.reason ?? 'нет ответа'}`, 'warn');
+      return { result: 'refused', reason: res?.reason ?? 'не открылось' };
+    } catch (e) {
+      log(`streamdock: ${what} сорвался — ${e.message}`, 'error');
+      return { result: 'refused', reason: 'не открылось' };
+    }
+  }
+
+  /** Нажатие пункта по версии меню: меню закрывается, окно открывается в фоне. */
+  function pressMenu(key, version) {
+    const action = KEYS.includes(key) ? current.view.actions[key - 1] : null;
+    if (!action || version !== current.version || now() < pausedUntil) {
+      return { status: 409, body: pressFrame(version) };
+    }
+    const { session, cfg } = menu;
+    closeMenu(`нажат пункт ${action.item.id}`);
+    menuResults.set(version, runMenuItem(action.item, session, cfg));
+    if (menuResults.size > KEEP_MENU_RESULTS) menuResults.delete(menuResults.keys().next().value);
+    return { status: 200, body: { ...frame(), queued: true } };
   }
 
   /**
@@ -694,6 +813,9 @@ function createAnswers({
    * сверяет с подтверждённым, поэтому он сверяется здесь, без чтения с диска.
    */
   async function press(key, version) {
+    // Пока меню открыто, на клавишах его пункты: ответ и команда по своей
+    // версии сюда не попадут — версия у кадра меню другая.
+    if (current?.view.mode === 'menu') return pressMenu(key, version);
     const action = KEYS.includes(key) ? current?.view.actions[key - 1] : undefined;
     const last = queue.last();
     if (!action || version !== current.version || now() < pausedUntil || !isStepCurrent(current.view, last)) {
@@ -721,11 +843,13 @@ function createAnswers({
 
   /** Результат нажатия по версии, с которой оно пришло. Ждёт конца печати. */
   async function result(version) {
+    const fromMenu = menuResults.get(version);
+    if (fromMenu) return { status: 200, body: await fromMenu };
     const outcome = await queue.result(version);
     return outcome ? { status: 200, body: outcome } : { status: 404, body: { error: 'Unknown press' } };
   }
 
-  return { count: KEYS.length, frame, press, result };
+  return { count: KEYS.length, frame, press, result, more };
 }
 
 export { createAnswers };

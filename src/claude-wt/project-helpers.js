@@ -481,6 +481,32 @@ function codexLaunch(cfg) {
   return { ...base, args: args.map((a, i) => (i === at ? String(a).replace(SESSION_RESUME, "ccfzf --codex-new '{cwd}'") : a)) };
 }
 
+// `ccfzf --session {id}` вместе с `--kiosk`: у шелла его нет, это флаг ccfzf.
+const SESSION_RESUME_KIOSK = /\bccfzf\s+--session\s+\{id\}(?:\s+--kiosk)?/;
+// Шелл в каталоге, как «Open terminal» пикера (`terminalCommand`): через
+// интерактивный `$SHELL -ic`, чтобы отработал rc, и каталог отдельным
+// аргументом `$1`, без склейки строк.
+const SHELL_IN_DIR = `exec $SHELL -ic 'cd -- "$1" && exec $SHELL -i' claude-wt '{cwd}'`;
+
+/**
+ * Шаблон окна с шеллом в каталоге сессии (пункт `terminal` меню «ещё…»
+ * доски). Свой `claudeWt.launchShell` главнее. Нет его — выводится из
+ * `launch`, как у `codexLaunch`: `ccfzf --session {id} [--kiosk]` меняется на
+ * `SHELL_IN_DIR`, ssh, хост и профиль остаются. Нечего заменить — `null`.
+ *
+ * @returns {{ args: string[], command?: string } | null}
+ */
+function shellLaunch(cfg) {
+  const own = cfg?.launchShell;
+  if (Array.isArray(own?.args) && own.args.length) return own;
+  const base = cfg?.launch;
+  const args = Array.isArray(base?.args) ? base.args : [];
+  const at = args.findIndex(a => SESSION_RESUME_KIOSK.test(String(a)));
+  if (at === -1) return null;
+  // Функцией, а не строкой: в строке замены `$1` и `$S…` читались бы как ссылки.
+  return { ...base, args: args.map((a, i) => (i === at ? String(a).replace(SESSION_RESUME_KIOSK, () => SHELL_IN_DIR) : a)) };
+}
+
 /**
  * Что не так с каталогом для нового codex, или пустая строка.
  *
@@ -550,7 +576,7 @@ export {
   PROMPT_MAX_BYTES,
   promptFromRequest,
   promptLaunch,
-  codexLaunch,
+  codexLaunch, shellLaunch,
   codexCwdProblem,
   basenameOfCwd,
   parseCursorPoint,

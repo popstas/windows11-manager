@@ -107,7 +107,7 @@ function startService({
   });
   // Кнопки ответов на вопросы агента — на той же доске и под тем же блоком
   // конфига. Печатают в терминал, поэтому их пути открыты только этой машине.
-  const answers = dock ? createAnswers({ winMan, wezterm: createWezterm(), log }) : null;
+  const answers = dock ? createAnswers({ winMan, wezterm: createWezterm(), log, dock }) : null;
   // Дашборд агентов в браузере (GET /claude-wt/dashboard). От блока
   // `streamdock` не зависит: страница нужна и без доски.
   const dashboard = createDashboard({ winMan, log });

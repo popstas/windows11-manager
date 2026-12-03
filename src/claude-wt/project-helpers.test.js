@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   basenameOfCwd,
-  codexLaunch,
+  codexLaunch, shellLaunch,
   codexCwdProblem,
   sessionNameFor,
   pickOpenProjectSession,
@@ -511,6 +511,27 @@ describe('codexLaunch', () => {
   it('вывести не из чего — null', () => {
     expect(codexLaunch({ launch: { args: ['ssh', 'claude --resume {id}'] } })).toBe(null);
     expect(codexLaunch({})).toBe(null);
+  });
+});
+
+describe('shellLaunch', () => {
+  const SHELL = `exec $SHELL -ic 'cd -- "$1" && exec $SHELL -i' claude-wt '{cwd}'`;
+
+  it('выводит шаблон из launch: ccfzf --session {id} --kiosk → шелл в {cwd}, профиль и ssh как были', () => {
+    const cfg = { launch: { args: ['ssh', '-A', 'h', '-t', "printf '%s' '{profileB64}' && ccfzf --session {id} --kiosk"] } };
+    expect(shellLaunch(cfg)).toEqual({ args: ['ssh', '-A', 'h', '-t', `printf '%s' '{profileB64}' && ${SHELL}`] });
+    expect(cfg.launch.args.at(-1)).toContain('ccfzf --session {id}');
+  });
+
+  it('без --kiosk тоже; $1 и $SHELL не съедены заменой', () => {
+    expect(shellLaunch({ launch: { args: ['ccfzf --session {id}'] } }).args).toEqual([SHELL]);
+  });
+
+  it('свой launchShell главнее, пустой не считается; вывести не из чего — null', () => {
+    const own = { args: ['x', '{cwd}'] };
+    expect(shellLaunch({ launchShell: own, launch: { args: ['ccfzf --session {id}'] } })).toBe(own);
+    expect(shellLaunch({ launchShell: { args: [] }, launch: { args: ['ccfzf --session {id}'] } }).args).toEqual([SHELL]);
+    expect(shellLaunch({ launch: { args: ['claude --resume {id}'] } })).toBe(null);
   });
 });
 

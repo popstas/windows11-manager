@@ -153,6 +153,33 @@ ccfzf добавляет его в `DUMP_OPTIONAL`). Непустое значе
 UTF-8 — тем же путём `claude-wt session type` ccfzf печатает русский текст в
 окна детей на nb. Живой проверкой не подтверждено в этом этапе.
 
+## Этап 2: меню «ещё…»
+
+Задача coord 03.12, контракт — плагин streamdock-http-button #10
+(`feat/claude-wt-more`, README «The "more" key»).
+
+- `POST /claude-wt/answers/more` — открыть меню для сессии активного окна или
+  закрыть открытое. `?slot=N&v=<версия слотов>` — долгое нажатие: сессия слота
+  по снимку той версии (`dock.resolveAt`), старая — 409. Открытое меню долгое
+  нажатие заменяет (не переключает).
+- Пункты `terminal zed explorer codex pr` — тот же результат, что у пикера:
+  | Пункт | Пикер | Здесь |
+  |---|---|---|
+  | `terminal` | `terminalCommand`: `$SHELL -ic 'cd …' && exec $SHELL -i` по ssh | `shellLaunch` из `launch`, `openShellInDir` |
+  | `zed` | `open_in_editor`: Zed, папка по `pathMap` или `ssh://` при `editorSshRemote` | Zed.exe (`findZed`, как editor.rs), путь по `dockMenu.pathMap` или `ssh://` при `zedSshHost` |
+  | `explorer` | действие `cmd /c start "" {localPathSlash}` | `explorer.exe <путь>`, без шелла |
+  | `codex` | `codex-new` (у codex-строки нет) | `openCodexInDir`, у codex-сессии пусто |
+  | `pr` | `open_pr` → `cmd /c start` | `rundll32 url.dll,FileProtocolHandler <url>` |
+- Пустая клавиша — нет сессии, нет каталога (кроме `pr`), нет `pr_url`, нет
+  карты путей (`explorer`, `zed` без ssh), не найден Zed.exe; каталог Windows
+  — без `terminal` и `codex`.
+- Кадр меню — обычный кадр с `mode: 'menu'`; сессия и пункты читаются один раз,
+  при открытии. Версия меняется на каждом открытии и закрытии (`nonce` в виде,
+  сброс `current`), плюс пауза 500 мс. Пункт ничего не печатает в терминал,
+  ответы и команды при открытом меню не проходят (версия кадра другая).
+- Возврат на главный экран: пункт, вторая «ещё», 10 с без нажатий
+  (`dockMenu.timeoutMs`, один `unref`-таймер).
+
 ## Анти-цели и как они закрыты
 
 - Отправить скилл-команду без Стаса — команды только вставляются, Enter есть
