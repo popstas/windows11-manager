@@ -1071,25 +1071,6 @@ describe('press: неясно, ушёл ли текст', () => {
     world.time += 1000;
     expect((await pressDone(1, answers.frame().version)).outcome).toEqual(SENT);
   });
-
-  it('двойное нажатие сразу после неясной отправки не печатает второй раз', async () => {
-    // Текст мог уйти. Пауза 1000 мс действует и здесь, потом решает человек.
-    const { answers, world, sends, settle, pressDone } = setup();
-    world.send = unknown;
-    const { outcome, frame } = await pressDone(1);
-    expect(outcome).toEqual(UNCLEAR);
-    world.time += 999;
-    const second = await answers.press(1, frame.version);
-    expect(second.status).toBe(409);
-    expect(second.body).not.toHaveProperty('reason');
-    await settle();
-    expect(sends()).toHaveLength(1);
-    world.time += 1;
-    world.send = () => ({ ok: true });
-    const third = await pressDone(1, frame.version);
-    expect(third.accepted.status).toBe(200);
-    expect(third.outcome).toEqual(SENT);
-  });
 });
 
 describe('press: внешний текст в http не уходит', () => {

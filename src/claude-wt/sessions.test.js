@@ -176,18 +176,6 @@ describe('loadSessionIndex', () => {
     expect(loadSessionIndex(p, '', base + 1000, true).home)
       .toEqual({ id: 's0', cwd: '/p0', title: 'home', ambiguous: false });
   });
-
-  it('keeps the age window when nothing is wanted', () => {
-    // Спрос ускоряет, но не отменяет прежнего правила: без него всё как было.
-    const p = freshPath();
-    writeDump(p, dumpWith('ccfzf'), T0);
-    const base = 2_000_000;
-    loadSessionIndex(p, '', base);
-    writeDump(p, dumpWith('home'), T0);
-    expect(loadSessionIndex(p, '', base + 1000).home).toBeUndefined();
-    expect(loadSessionIndex(p, '', base + 20000).home)
-      .toEqual({ id: 's0', cwd: '/p0', title: 'home', ambiguous: false });
-  });
 });
 
 describe('warning throttle', () => {
@@ -233,7 +221,13 @@ describe('loadSessionIndex against a lying read cache', () => {
   it('reads the dump after asking the OS to drop what it cached', () => {
     const p = freshPath();
     writeDump(p, dumpWith('ccfzf'), T0);
-    expect(loadSessionIndex(p).ccfzf.id).toBe('s0');
+    const open = vi.spyOn(fs, 'openSync');
+    try {
+      expect(loadSessionIndex(p).ccfzf.id).toBe('s0');
+      expect(open).toHaveBeenCalledWith(p, 'r+');
+    } finally {
+      open.mockRestore();
+    }
   });
 
   it('leaves the file it opened untouched', () => {

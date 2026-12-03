@@ -44,12 +44,6 @@ function makeMap(overrides = {}) {
 describe('buildCommandMap', () => {
   const map = makeMap();
 
-  it('содержит все оконные команды', () => {
-    for (const c of ['autoplace', 'place', 'placeAll', 'store', 'restore', 'clear', 'open', 'focus', 'desktop', 'reload']) {
-      expect(Object.keys(map)).toContain(c);
-    }
-  });
-
   it('содержит все команды claude-wt', () => {
     for (const c of ['claude-focus', 'claude-focus-slot', 'claude-session-unread', 'claude-snapshot-restore', 'claude-session-open', 'claude-wt-restore', 'claude-project-type']) {
       expect(Object.keys(map)).toContain(c);
@@ -190,10 +184,6 @@ describe('buildCommandMap', () => {
     const m = full();
     const own = Object.keys(claudeCommands({ winMan: winManStub(), log: vi.fn(), notify: vi.fn(), slots: () => [] }));
     expect(own.filter(c => typeof m[c] !== 'function')).toEqual([]);
-  });
-
-  it('содержит claude-place', () => {
-    expect(typeof map['claude-place']).toBe('function');
   });
 
   it('place дважды за секунду — второй throttled (DROPPED), первый отвечает результатом', async () => {

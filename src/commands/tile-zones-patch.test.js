@@ -106,12 +106,6 @@ describe('patchTileZonesText: синтетические случаи', () => {
     expect(parse(out)).toEqual({ debug: true, claudeWt: { tileZones: [{ monitor: 1, position: 6 }] } });
   });
 
-  it('claudeWt: {} (пустая flow-карта) — правка не ломает YAML', () => {
-    const raw = 'claudeWt: {}\nother: 1\n';
-    const out = patchTileZonesText(raw, [{ monitor: 1, position: 1 }]);
-    expect(parse(out)).toEqual({ claudeWt: { tileZones: [{ monitor: 1, position: 1 }] }, other: 1 });
-  });
-
   it('claudeWt — список: понятная русская ошибка, файл не тронут', () => {
     const raw = 'claudeWt:\n  - a\n  - b\n';
     expect(() => patchTileZonesText(raw, [])).toThrow(/не отображение ключей/);

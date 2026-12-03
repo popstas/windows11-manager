@@ -164,7 +164,6 @@ describe('publishedTerminal', () => {
   it('profileArgs не отдаются — {profile} уехал бы литералом', () => {
     const out = publishedTerminal({ terminal: 'wt' });
     expect(out).toEqual({ name: 'wt', command: 'wt.exe', args: ['-w', '-1'] });
-    expect(JSON.stringify(out)).not.toContain('{profile}');
   });
 
   it('свой терминал из claudeWt.terminals — как в реестре', () => {

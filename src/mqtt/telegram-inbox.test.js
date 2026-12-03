@@ -564,6 +564,10 @@ describe('startInboxes: пауза', () => {
 
   it('resume cancels the pending loop timer before scheduling its own', () => {
     const { watcher, timers } = setup();
+    // Первый resume заводит таймер; пауза его не снимает, и второй resume
+    // застаёт его на месте — без отмены их стало бы два.
+    watcher.pause();
+    watcher.resume();
     watcher.pause();
     watcher.resume();
     expect(timers.size).toBe(1);

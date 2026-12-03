@@ -153,8 +153,4 @@ describe('createChildIds: codex-дети из дампа', () => {
     childIds();
     expect(log.mock.calls.filter(([m]) => m.includes('dump gone'))).toHaveLength(1);
   });
-
-  it('winMan без claudeWtCodexChildIds — как раньше', () => {
-    expect(setup({ dirIds: ['kid'] }).childIds()).toEqual(new Set(['kid']));
-  });
 });

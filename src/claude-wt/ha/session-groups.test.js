@@ -167,7 +167,6 @@ describe('session-groups', () => {
   it('resolveDesktopSwitch coerces a string desktop number to a number', () => {
     const result = resolveDesktopSwitch('3');
     expect(result).toBe(3);
-    expect(typeof result).toBe('number');
   });
 
   it('resolveDesktopSwitch coerces the string "0" to numeric 0, not "unknown"', () => {
@@ -175,7 +174,5 @@ describe('session-groups', () => {
     // be confused with the null/undefined "unknown" sentinels.
     const result = resolveDesktopSwitch('0');
     expect(result).toBe(0);
-    expect(typeof result).toBe('number');
-    expect(result).not.toBe(null);
   });
 });

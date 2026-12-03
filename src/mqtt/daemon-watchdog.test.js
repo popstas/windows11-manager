@@ -195,7 +195,9 @@ describe('startDaemonWatchdog', () => {
   it('при выключенном claudeWt сторож молчит', () => {
     const logs = [];
     startDaemonWatchdog({
-      winMan: { getClaudeWtConfig: () => ({ enabled: false, windowsFile: 'V:/w.json' }), claudeWtHealth },
+      // Без windowsFile включённый сторож предупредил бы в журнал сразу: молчит
+      // он здесь только потому, что выключен.
+      winMan: { getClaudeWtConfig: () => ({ enabled: false, windowsFile: '' }), claudeWtHealth },
       log: (m, l = 'info') => logs.push(`${l}: ${m}`),
     });
     expect(logs).toEqual([]);

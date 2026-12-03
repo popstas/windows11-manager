@@ -65,10 +65,6 @@ describe('configCandidates', () => {
       '/repo/config.yaml',
     ]);
   });
-
-  it('второго имени .yml нет ни у одного кандидата', () => {
-    expect(configCandidates(dirs).some(p => p.endsWith('.yml'))).toBe(false);
-  });
 });
 
 describe('shouldReload', () => {

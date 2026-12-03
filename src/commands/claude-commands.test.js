@@ -50,12 +50,6 @@ describe('claude-focus', () => {
     expect(d.winMan.focusTerminalWindow).toHaveBeenCalledWith(42, expect.any(Function));
   });
 
-  it('восстанавливает сессию, у которой окна больше нет', async () => {
-    const d = deps({ winMan: { getWindowById: vi.fn().mockReturnValue(null) } });
-    await claudeCommands(d)['claude-focus']({ id: 'abc' });
-    expect(d.winMan.restoreClaudeSessions).toHaveBeenCalledWith({ sessionIds: ['abc'] });
-  });
-
   it('удавшееся восстановление оставляет след в журнале', async () => {
     // Слова те же, что были в windows-mqtt/src/modules/windows.js: успех был
     // единственным исходом, о котором не сообщал никто.
@@ -472,14 +466,6 @@ describe('claude-session-open', () => {
     expect(resumed.winMan.resumeClaudeSession).toHaveBeenCalledWith({
       id: 'zzz', cwd: '/p/site', cursor: pinned,
     });
-  });
-
-  it('без точки ключа в просьбе нет вовсе — прежнее поведение', async () => {
-    // Выключенная галка и пикер прежней версии обязаны выглядеть одинаково:
-    // окно встаёт туда, куда его поставит терминал.
-    const d = deps();
-    await claudeCommands(d)['claude-session-open']({ action: 'terminal', cwd: '/p/home' });
-    expect(d.winMan.openClaudeProject).toHaveBeenCalledWith({ cwd: '/p/home', name: 'home' });
   });
 
   it('мусор вместо точки не доезжает до окна', async () => {

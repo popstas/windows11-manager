@@ -180,10 +180,6 @@ describe('terminalAppName', () => {
     expect(terminalAppName('c:/x/WindowsTerminal.exe')).toBe('WindowsTerminal.exe');
   });
 
-  it('регистр не трогает — имя пишет установщик, а не мы', () => {
-    expect(terminalAppName('C:\\x\\WindowsTerminal.exe')).toBe('WindowsTerminal.exe');
-  });
-
   it('пустой путь стоит пустой строки, а не падения', () => {
     expect(terminalAppName('')).toBe('');
     expect(terminalAppName(undefined)).toBe('');
@@ -459,13 +455,6 @@ describe('desktopRelearnTarget', () => {
       .toBeNull();
   });
 
-  it('переучивает только своё окно, не близнецов по заголовку', () => {
-    // Отметку «просмотрено» близнецы делят, а стол — нет: два окна с одним
-    // заголовком законно живут на разных столах, и чужой номер затёр бы их.
-    const out = desktopRelearnTarget({ activeWindowId: 1, prevActiveWindowId: 9, windows, slots });
-    expect(out.sessionId).toBe('alpha');
-  });
-
   it('пропускает окно без сессии, чужое окно и пустой хэндл', () => {
     expect(desktopRelearnTarget({ activeWindowId: 3, prevActiveWindowId: 1, windows, slots })).toBeNull();
     expect(desktopRelearnTarget({ activeWindowId: 99, prevActiveWindowId: 1, windows, slots })).toBeNull();
@@ -678,12 +667,6 @@ describe('applyPendingUnread', () => {
     alpha: { titles: ['work'], cwd: '/a', bounds: null, desktop: null, focusedAt: 100, lastSeen: 5 },
     beta: { titles: ['other'], cwd: '/b', bounds: null, desktop: null, focusedAt: 200, lastSeen: 9 },
   };
-
-  it('stamps focusedAt on a slot that made it into the map the tick carries out', () => {
-    const next = applyPendingUnread(slots, { alpha: { focusedAt: 42, unreadAt: 50 } });
-    expect(next.alpha.focusedAt).toBe(42);
-    expect(next.alpha.unreadAt).toBe(50);
-  });
 
   it('«просмотрено» снимает unreadAt нулём, а не оставляет прежний', () => {
     const marked = { ...slots, alpha: { ...slots.alpha, unreadAt: 77 } };

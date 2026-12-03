@@ -20,8 +20,9 @@ describe('slotSvg', () => {
     // Плагин ужимает всё, что больше, канвасом; наш SVG приходит готовым и
     // мимо ресайза — размер обязан стоять в самой картинке.
     const svg = slotSvg(slot());
-    expect(svg).toContain('width="128"');
-    expect(svg).toContain('height="128"');
+    // Сверяется корень: фоновый `<rect width="128" height="128">` вшит
+    // литералом и совпал бы с любой проверкой по всему документу.
+    expect(svg).toMatch(/^<svg [^>]*\bwidth="128" height="128"/);
     expect(svg).toContain('viewBox="0 0 128 128"');
   });
 

@@ -7,8 +7,8 @@ const bg = (svg) => svg.match(/<rect[^>]*fill="(#[0-9a-f]{6})"/)[1];
 describe('answerSvg', () => {
   it('ровно 128 на 128', () => {
     for (const svg of [answerSvg('1a', 'option'), answerSvg('Enter', 'enter'), answerSvg('', 'blank')]) {
-      expect(svg).toContain('width="128"');
-      expect(svg).toContain('height="128"');
+      // Корень, а не фоновый `<rect>` с теми же числами.
+      expect(svg).toMatch(/^<svg [^>]*\bwidth="128" height="128"/);
       expect(svg).toContain('viewBox="0 0 128 128"');
     }
   });
