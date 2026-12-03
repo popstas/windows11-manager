@@ -254,6 +254,22 @@ claudeWt:
   #     badges:
   #       - { match: '^planfix_bot-tg-', icon: 'C:\\images\\ico\\planfix.ico' }
   #       - { match: '-tg-', icon: 'C:\\images\\ico\\telegram.ico' }
+  #     # Команды на клавишах ответов доски StreamDock для сессий проекта
+  #     # (по projectCwd || cwd, как иконка). Идут перед общими dockCommands,
+  #     # дубль по text убирается; [] — то же, что ключа нет.
+  #     commands:
+  #       - { label: log, text: /worklog }
+  #       - { label: close, text: /close-task }
+  # Команды на клавишах ответов доски StreamDock (блок streamdock): у сессии
+  # активного окна WezTerm нет вопросов, а сама она в review или idle — на
+  # клавишах 1–5 сначала projects[].commands её проекта, за ними этот список,
+  # шестая и дальше не видны. Нажатие вставляет `text` и перевод строки в
+  # пустое поле ввода и ничего не отправляет. Элементы без label/text и с
+  # управляющими символами отбрасываются. Пусто — команд нет.
+  # dockCommands:
+  #   - { label: brs, text: /brainstorming }
+  #   - { label: head, text: /head-session auto coord }
+  #   - { label: compact, text: /compact }
   # Иконки окон claude (wt и WezTerm), ставит служба снаружи (WM_SETICON):
   # окно сессии — projects[].icon, иначе иконка профиля wt проекта из
   # `profiles` (встроенной карты профилей нет: пути к своим картинкам задаются
