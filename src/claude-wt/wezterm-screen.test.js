@@ -177,6 +177,35 @@ describe('dialogOptions: диалог выбора Claude Code внизу экр
     expect(dialogOptions(`${SUBMIT}\nещё\nи ещё\nи ещё строка вывода\n`)).toBe(null);
   });
 
+  it('typing: курсор на «Type something.» и после набора в нём; на обычном пункте — нет', () => {
+    expect(dialogOptions(ASK).typing).toBe(false);
+    const onFree = ASK.replace('❯ 1. Red', '  1. Red').replace('  3. Type something.', '❯ 3. Type something.');
+    expect(dialogOptions(onFree).typing).toBe(true);
+    // Набранная цифра заменяет подпись, место перед линией остаётся.
+    expect(dialogOptions(onFree.replace('❯ 3. Type something.', '❯ 3. 1')).typing).toBe(true);
+    const multi = ASK.replace('  3. Type something.', '  3. [ ] Type something\n     Submit')
+      .replace('❯ 1. Red', '  1. Red').replace('  3. [ ]', '❯ 3. [ ]');
+    expect(dialogOptions(multi).typing).toBe(true);
+  });
+
+  it('typing: курсор на «Tell Claude what to change» плана и после набора', () => {
+    const onFree = PLAN.replace('   ❯ 1. Yes', '     1. Yes').replace('     4. Tell', '   ❯ 4. Tell');
+    expect(dialogOptions(onFree).typing).toBe(true);
+    expect(dialogOptions(onFree.replace('❯ 4. Tell Claude what to change', '❯ 4. 2')).typing).toBe(true);
+  });
+
+  it('typing: «No» последним в разрешении — обычный пункт (цифра выбирает, замер 03.12)', () => {
+    const onNo = PERMISSION.replace(' \u001b[38;5;153m❯\u001b[39m ', '   ').replace('   4. No', ' ❯ 4. No');
+    expect(dialogOptions(onNo).typing).toBe(false);
+  });
+
+  it('body — от сплошной линии над диалогом: команда разрешения различает одинаковые вопросы', () => {
+    const d = dialogOptions(PERMISSION);
+    expect(d.body).toBe('Bash command\nCreate empty file probe.txt\n' + '╌'.repeat(60) + '\ntouch probe.txt\n' + '╌'.repeat(60) + '\nDo you want to proceed?');
+    expect(dialogOptions(PERMISSION.replaceAll('probe.txt', 'other.txt')).body).not.toBe(d.body);
+    expect(dialogOptions(ASK).body).toBe('☐ Color\nWhich color do you prefer?');
+  });
+
   it('пустой экран — null', () => {
     expect(dialogOptions('')).toBe(null);
     expect(dialogOptions(undefined)).toBe(null);

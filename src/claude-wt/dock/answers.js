@@ -179,14 +179,18 @@ const canCommand = (found) => (
  */
 const awaitsDialog = (found) => found?.state === 'question' || (found?.state === 'active' && Boolean(found.question));
 
-/** Пункты диалога на клавишах: первые пять. */
-const dialogActions = (dialog) => dialog.options.slice(0, KEYS.length).map(({ n, text }) => ({
+/**
+ * Пункты диалога на клавишах: первые пять. Курсор на пункте со своим полем
+ * ввода (`typing`) — пусто: цифра напечаталась бы в это поле.
+ */
+const dialogActions = (dialog) => (dialog.typing ? [] : dialog.options.slice(0, KEYS.length).map(({ n, text }) => ({
   kind: 'dialog', label: `${n} ${text}`, text: String(n), paste: false,
-  question: dialog.question, option: text, options: dialog.options.map((o) => o.text).join('\n'),
-}));
+  question: dialog.question, body: dialog.body, option: text, options: dialog.options.map((o) => o.text).join('\n'),
+})));
 
-/** На экране тот же диалог, и под этой цифрой тот же пункт? */
-const sameDialog = (dialog, action) => Boolean(dialog) && dialog.question === action.question
+/** На экране тот же диалог (тело, вопрос, пункты), курсор не в поле ввода, под цифрой тот же пункт? */
+const sameDialog = (dialog, action) => Boolean(dialog) && !dialog.typing
+  && dialog.body === action.body && dialog.question === action.question
   && dialog.options.map((o) => o.text).join('\n') === action.options
   && dialog.options[Number(action.text) - 1]?.text === action.option;
 
@@ -468,11 +472,11 @@ function createAnswers({
   /** Проверить и отправить одно нажатие. Возвращает его результат. */
   async function type(target, loop) {
     const { hwnd, action, acceptedAt } = target;
-    const shown = {
-      enter: 'Enter',
-      // Какой пункт какого диалога — для разбора, если нажмётся не то.
-      dialog: `пункт ${action.text} ${JSON.stringify(action.option)} диалога ${JSON.stringify(action.question)}`,
-    }[action.kind] ?? JSON.stringify(action.text);
+    const dialogText = () => `пункт ${action.text} ${JSON.stringify(action.option)} диалога ${JSON.stringify(action.question)}`
+      + ` (${JSON.stringify(String(action.body ?? '').replace(/\n/g, ' / ').slice(0, 200))})`;
+    // Какой пункт какого диалога — для разбора, если нажмётся не то.
+    const shown = action.kind === 'enter' ? 'Enter'
+      : action.kind === 'dialog' ? dialogText() : JSON.stringify(action.text);
     const what = { command: 'команда', reply: 'ответ с Enter', dialog: 'диалог' }[action.kind] ?? 'ответ';
     const times = [`queue ${now() - acceptedAt} мс`];
     const note = (text, level) => {

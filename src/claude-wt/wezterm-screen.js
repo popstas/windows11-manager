@@ -115,15 +115,24 @@ function hasMark(rawScreen, marks) {
 // цифра: пунктов на доске не больше пяти, а у диалогов их до шести.
 const OPTION = /^(\s*)(❯\s+)?(\d)\.\s+(\S.*)$/u;
 const RULE_ANY = /^\s*[─╌]{8,}/;
+const RULE_SOLID = /^\s*─{8,}/;
 // Ниже пунктов у диалога — подвал (`Esc to cancel · …`, `ctrl+g to edit…`) или
 // ничего (экран «Review your answers»). Больше строк — это не диалог внизу.
 const MAX_FOOTER = 2;
 const MAX_OPTIONS = 9;
+// Пункты со своим полем ввода: курсор на них — и цифра печатается в поле, а не
+// выбирает пункт (замер 03.12). У AskUserQuestion такой пункт стоит прямо
+// перед линией, у плана под ним подсказка про shift+tab; после первой буквы
+// подпись пункта — уже набранный текст, поэтому место важнее подписи.
+const FREE_TEXT = /^(?:\[.\]\s*)?(?:Type something\.?|Tell Claude what to change)$/u;
+const FREE_TEXT_HINT = /shift\+tab to approve with this feedback/u;
+// Тело диалога в сверке и журнале — не длиннее.
+const MAX_BODY = 400;
 
 /**
  * Диалог выбора Claude Code внизу экрана (разрешение, план, AskUserQuestion):
- * `{ question, options: [{ n, text }] }` или `null`. Замер 03.12 на 2.1.336 —
- * в спеке `2026-12-03-dock-context-design.md`.
+ * `{ question, body, options: [{ n, text }], typing }` или `null`. Замер 03.12
+ * на 2.1.336 — в спеке `2026-12-03-dock-context-design.md`.
  *
  * Диалог — когда всё сразу: поля ввода на экране нет (`inputBox`); есть строка
  * пункта с курсором `❯ N.`; пункты идут подряд с 1 в одной колонке номеров;
@@ -133,8 +142,11 @@ const MAX_OPTIONS = 9;
  * выше (текст плана, вопрос «1. …» в истории) с курсором не связаны и в блок
  * не входят.
  *
- * `question` — ближайшая непустая строка над пунктами: по ней отличают два
- * вопроса AskUserQuestion с одинаковыми пунктами.
+ * `question` — ближайшая непустая строка над пунктами. `body` — строки от
+ * сплошной линии над диалогом до пунктов (команда разрешения, вкладки и
+ * вопрос AskUserQuestion): по нему отличают два одинаковых «Do you want to
+ * proceed?». `typing` — курсор на пункте со своим полем ввода: цифра туда
+ * напечатается, нажимать нельзя.
  */
 function dialogOptions(screen) {
   if (inputBox(screen) !== null) return null;
@@ -157,35 +169,51 @@ function dialogOptions(screen) {
   const deeper = (line) => line.trim() !== '' && indentOf(line) > column;
 
   // Вверх от курсора: пункты и их описания.
-  const above = [];
   let top = cursor - 1;
-  for (; top >= 0; top--) {
-    const option = asOption(lines[top]);
-    if (option) above.unshift(option);
-    else if (!deeper(lines[top])) break;
-  }
+  while (top >= 0 && (asOption(lines[top]) || deeper(lines[top]))) top -= 1;
   // Вниз: пункты, описания, одна линия перед пунктом.
-  const below = [];
   let end = cursor + 1;
   for (; end < lines.length; end++) {
     const line = lines[end];
-    const option = asOption(line);
-    if (option) { below.push(option); continue; }
-    if (deeper(line)) continue;
+    if (asOption(line) || deeper(line)) continue;
     if (RULE_ANY.test(line) && asOption(lines[end + 1] ?? '')) continue;
     break;
   }
-  const options = [...above, { n: Number(head[3]), text: head[4].trim() }, ...below];
+  // Пункты блока с номерами строк: по ним видно, что идёт за пунктом.
+  const entries = [];
+  for (let i = top + 1; i < end; i++) {
+    const option = asOption(lines[i]);
+    if (option) entries.push({ ...option, line: i });
+  }
+  const options = entries.map(({ n, text }) => ({ n, text }));
   if (options.length < 2 || options.length > MAX_OPTIONS) return null;
   if (!options.every((o, i) => o.n === i + 1)) return null;
   const footer = lines.slice(end).filter((l) => l.trim() !== '');
   if (footer.length > MAX_FOOTER || footer.some((l) => RULE_ANY.test(l) || OPTION.test(l))) return null;
+
+  /** Строки описания под пунктом и первая строка после них. */
+  const after = (entry) => {
+    let i = entry.line + 1;
+    const hints = [];
+    while (i < end && deeper(lines[i])) hints.push(lines[i++]);
+    return { hints, next: lines[i] ?? '' };
+  };
+  const isFreeText = (entry) => {
+    if (FREE_TEXT.test(entry.text)) return true;
+    const { hints, next } = after(entry);
+    return hints.some((h) => FREE_TEXT_HINT.test(h)) || (RULE_SOLID.test(next) && entry !== entries.at(-1));
+  };
+  const typing = isFreeText(entries.find((e) => e.line === cursor));
+
   let question = '';
+  let ruleAt = -1;
   for (let i = top; i >= 0; i--) {
     const line = lines[i].trim();
-    if (line && !RULE_ANY.test(line)) { question = line; break; }
+    if (!question && line && !RULE_ANY.test(line)) question = line;
+    if (RULE_SOLID.test(lines[i])) { ruleAt = i; break; }
   }
-  return { question, options };
+  const body = lines.slice(ruleAt + 1, top + 1).map((l) => l.trim()).filter(Boolean).join('\n').slice(0, MAX_BODY);
+  return { question, body, options, typing };
 }
 
 export { plainScreen, inputBox, normTitle, pickPane, hasMark, dialogOptions };

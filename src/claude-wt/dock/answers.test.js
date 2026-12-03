@@ -2230,9 +2230,11 @@ describe('верхний ряд по состоянию сессии (решен
     return answers.frame();
   };
   // Диалог разрешения Claude Code, как на экране 2.1.336 (замер 03.12), тексты придуманы.
-  const dialogScreen = (question = 'Do you want to proceed?', options = ['Yes', 'Yes, and always allow', 'No']) => [
-    '● Придуманный вызов команды', RULE, ' Bash command', '', '   touch x', '', ` ${question}`,
-    ...options.map((o, i) => `${i === 0 ? ' ❯' : '  '} ${i + 1}. ${o}`), '', ' Esc to cancel · Tab to amend', '',
+  const dialogScreen = (question = 'Do you want to proceed?', options = ['Yes', 'Yes, and always allow', 'No'], {
+    command = 'touch x', cursor = 0,
+  } = {}) => [
+    '● Придуманный вызов команды', RULE, ' Bash command', '', `   ${command}`, '', ` ${question}`,
+    ...options.map((o, i) => `${i === cursor ? ' ❯' : '  '} ${i + 1}. ${o}`), '', ' Esc to cancel · Tab to amend', '',
   ].join('\n');
 
   describe('кадр', () => {
@@ -2282,6 +2284,12 @@ describe('верхний ряд по состоянию сессии (решен
       world.raw = dialogScreen();
       expect(labels(answers.frame())).toEqual(BLANK);
       expect(labels(await frameAfterRead(answers))).toEqual(['1 Yes', '2 Yes, and always allow', '3 No', '', '']);
+    });
+
+    it('курсор на пункте со своим полем ввода — пусто: цифра напечаталась бы в поле', async () => {
+      const { answers, world } = withSession({ state: 'active', question: true });
+      world.raw = dialogScreen('Which?', ['Red', 'Green', 'Type something.'], { cursor: 2 });
+      expect(labels(await frameAfterRead(answers))).toEqual(BLANK);
     });
 
     it('шестой пункт не виден', async () => {
@@ -2345,7 +2353,7 @@ describe('верхний ряд по состоянию сессии (решен
       expect(accepted.status).toBe(200);
       expect(outcome).toEqual(SENT);
       expect(sends()).toEqual([['send', 42, 0, '2', { paste: false }]]);
-      expect(logs.some((l) => l.includes('streamdock: диалог, сессия sess-demo, клавиша 2, пункт 2 "Yes, and always allow" диалога "Do you want to proceed?": отправлено'))).toBe(true);
+      expect(logs.some((l) => l.includes('streamdock: диалог, сессия sess-demo, клавиша 2, пункт 2 "Yes, and always allow" диалога "Do you want to proceed?" ("Bash command / touch x / Do you want to proceed?"): отправлено'))).toBe(true);
     });
 
     it('после нажатия пункты пустые, пока экран не перечитан', async () => {
@@ -2360,6 +2368,10 @@ describe('верхний ряд по состоянию сессии (решен
 
     const cases = {
       'на экране уже другой вопрос': ({ world }) => { world.raw = dialogScreen('Other?'); },
+      'тот же вопрос, но другая команда': ({ world }) => { world.raw = dialogScreen(undefined, undefined, { command: 'rm y' }); },
+      'курсор ушёл на пункт с полем ввода': ({ world }) => {
+        world.raw = dialogScreen(undefined, ['Yes', 'Yes, and always allow', 'Type something.'], { cursor: 2 });
+      },
       'пункты на экране другие': ({ world }) => { world.raw = dialogScreen(undefined, ['Yes', 'No']); },
       'диалог закрыт, на экране поле': ({ world }) => { world.raw = undefined; world.box = ''; },
       'агент больше не ждёт': ({ world }) => { world.fresh = idle({ state: 'active' }); },
