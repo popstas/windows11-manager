@@ -468,17 +468,18 @@ describe('кнопки ответов', () => {
     let finish;
     answers.result.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     const { server, base } = await listen();
+    // Служба должна заметить обрыв до того, как результат станет известен:
+    // ответ на стороне сервера закрывается, когда рвётся его соединение.
+    // (getConnections на Node 20 после обрыва ещё считает соединение.)
+    const responseClosed = new Promise((resolve) => {
+      server.once('request', (req, res) => res.once('close', resolve));
+    });
     const abort = new AbortController();
     const waiting = fetch(`${base}/result?v=v1`, { signal: abort.signal });
     await vi.waitFor(() => expect(answers.result).toHaveBeenCalledOnce());
     abort.abort();
     await expect(waiting).rejects.toThrow();
-    // Служба должна заметить обрыв до того, как результат станет известен:
-    // ждём, пока у сервера не останется соединений.
-    const connections = () => new Promise((resolve, reject) => {
-      server.getConnections((err, count) => (err ? reject(err) : resolve(count)));
-    });
-    await vi.waitFor(async () => expect(await connections()).toBe(0), { interval: 5 });
+    await responseClosed;
     finish({ status: 200, body: { result: 'sent' } });
     // Ответ пишется после микрозадач, ошибка записи пришла бы через nextTick:
     // два оборота цикла событий покрывают и то и другое.
