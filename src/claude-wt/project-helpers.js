@@ -96,10 +96,10 @@ function normalizeVendorBadges(raw) {
 
 // Управляющие символы (C0 и DEL). Текст команды вставляется в поле ввода
 // Claude Code: `\r` или `\x1b[201~` (конец вставки) внутри отправили бы ввод.
-const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const hasControlChar = (value) => [...value].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f);
 
 const commandField = (value) => (
-  typeof value === 'string' && value.trim() && !CONTROL_CHARS.test(value) ? value.trim() : '');
+  typeof value === 'string' && value.trim() && !hasControlChar(value) ? value.trim() : '');
 
 /**
  * Команды на клавишах ответов доски StreamDock (`claudeWt.dockCommands`,

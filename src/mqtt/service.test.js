@@ -317,7 +317,7 @@ describe('startService', () => {
     const res = await fetch(url);
     expect(res.status).toBe(200);
     const { version, keys } = await res.json();
-    expect(keys.map(({ key }) => key)).toEqual([1, 2, 3, 4]);
+    expect(keys.map(({ key }) => key)).toEqual([1, 2, 3, 4, 5]);
     // Окна нет — клавиши пустые, нажимать нечего.
     const press = await fetch(`${url}/1/press?v=${version}`, { method: 'POST' });
     expect(press.status).toBe(409);
