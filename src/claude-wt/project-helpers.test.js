@@ -668,6 +668,12 @@ describe('dockCommandsFor: список доски для проекта сес�
         .toBe('log close s2t compact');
     });
 
+    it('выученный дубль видимой закреплённой отбрасывается и места не занимает', () => {
+      const learned = [cmd('worklog', '/worklog'), cmd('d0', '/d0'), cmd('d1', '/d1')];
+      expect(labels(dockCommandsFor('/h', phased, { phase: 'done', learned, contextPct: 40, slots: 5 })))
+        .toBe('log close s2t d0 compact');
+    });
+
     it('выученный дубль общей не занимает место', () => {
       const learned = [cmd('brainstorming', '/brainstorming'), cmd('x', '/x')];
       expect(labels(dockCommandsFor('/h', phased, { phase: 'start', learned, slots: 5 }))).toBe('x brs head');
