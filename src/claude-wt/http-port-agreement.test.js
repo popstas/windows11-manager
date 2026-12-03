@@ -54,6 +54,11 @@ describe('согласие умолчания httpPort между службой
     vi.spyOn(fs, 'mkdirSync').mockImplementation(guard(mkdirSync));
     vi.spyOn(fs, 'writeFileSync').mockImplementation(guard(writeFileSync));
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Дом — внутри каталога теста. signalPath берёт HOME, потом USERPROFILE
+    // (как пикер), поэтому подменены оба.
+    const home = path.join(dir, 'home');
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
     vi.resetModules();
     vi.doMock('../config.js', () => ({
       getConfig: () => ({
@@ -69,9 +74,12 @@ describe('согласие умолчания httpPort между службой
     const { publishWindows, getClaudeWtConfig } = await import('./index.js');
     publishWindows(getClaudeWtConfig(), [], {});
     const written = JSON.parse(fs.readFileSync(windowsFile, 'utf8'));
+    const signalWritten = fs.existsSync(path.join(home, '.config', 'ccfzf-picker', 'tracker-signal.json'));
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     fs.rmSync(dir, { recursive: true, force: true });
     expect(outside).toEqual([]);
+    expect(signalWritten, 'сигнал пикеру лёг в подменённый дом').toBe(true);
     vi.doUnmock('../config.js');
     vi.resetModules();
 
