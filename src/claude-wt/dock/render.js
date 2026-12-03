@@ -309,6 +309,6 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
 // Цвета, пороги кольца, метки и `shortTitle` — для HTTP-дашборда
 // (dashboard/render.js): он красит блоки теми же цветами, что и доска.
 export {
-  slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W,
+  slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W, wrap, fit,
   BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_SHELL, contextLevel, shortTitle,
 };

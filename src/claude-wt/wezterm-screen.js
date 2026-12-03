@@ -111,4 +111,81 @@ function hasMark(rawScreen, marks) {
   return (marks ?? []).some((mark) => Boolean(mark) && text.includes(mark));
 }
 
-export { plainScreen, inputBox, normTitle, pickPane, hasMark };
+// Пункт диалога Claude Code: `❯ 1. Yes` (курсор) или `  2. No`. Номер — одна
+// цифра: пунктов на доске не больше пяти, а у диалогов их до шести.
+const OPTION = /^(\s*)(❯\s+)?(\d)\.\s+(\S.*)$/u;
+const RULE_ANY = /^\s*[─╌]{8,}/;
+// Ниже пунктов у диалога — подвал (`Esc to cancel · …`, `ctrl+g to edit…`) или
+// ничего (экран «Review your answers»). Больше строк — это не диалог внизу.
+const MAX_FOOTER = 2;
+const MAX_OPTIONS = 9;
+
+/**
+ * Диалог выбора Claude Code внизу экрана (разрешение, план, AskUserQuestion):
+ * `{ question, options: [{ n, text }] }` или `null`. Замер 03.12 на 2.1.336 —
+ * в спеке `2026-12-03-dock-context-design.md`.
+ *
+ * Диалог — когда всё сразу: поля ввода на экране нет (`inputBox`); есть строка
+ * пункта с курсором `❯ N.`; пункты идут подряд с 1 в одной колонке номеров;
+ * ниже них — не больше `MAX_FOOTER` строк. Строки пункта с отступом глубже
+ * номера — описание или перенос, в подпись не идут; линия внутри блока
+ * пропускается (у AskUserQuestion перед `Chat about this`). Нумерованные строки
+ * выше (текст плана, вопрос «1. …» в истории) с курсором не связаны и в блок
+ * не входят.
+ *
+ * `question` — ближайшая непустая строка над пунктами: по ней отличают два
+ * вопроса AskUserQuestion с одинаковыми пунктами.
+ */
+function dialogOptions(screen) {
+  if (inputBox(screen) !== null) return null;
+  const lines = plainScreen(screen).split(/\r?\n/).map((l) => l.replace(/\r$/, '').replace(/\u00a0/g, ' '));
+  let cursor = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = OPTION.exec(lines[i]);
+    if (m && m[2]) { cursor = i; break; }
+  }
+  if (cursor < 0) return null;
+  const head = OPTION.exec(lines[cursor]);
+  const column = head[1].length + head[2].length;
+  const asOption = (line) => {
+    const m = OPTION.exec(line);
+    if (!m) return null;
+    const at = m[1].length + (m[2]?.length ?? 0);
+    return at === column ? { n: Number(m[3]), text: m[4].trim() } : null;
+  };
+  const indentOf = (line) => line.length - line.trimStart().length;
+  const deeper = (line) => line.trim() !== '' && indentOf(line) > column;
+
+  // Вверх от курсора: пункты и их описания.
+  const above = [];
+  let top = cursor - 1;
+  for (; top >= 0; top--) {
+    const option = asOption(lines[top]);
+    if (option) above.unshift(option);
+    else if (!deeper(lines[top])) break;
+  }
+  // Вниз: пункты, описания, одна линия перед пунктом.
+  const below = [];
+  let end = cursor + 1;
+  for (; end < lines.length; end++) {
+    const line = lines[end];
+    const option = asOption(line);
+    if (option) { below.push(option); continue; }
+    if (deeper(line)) continue;
+    if (RULE_ANY.test(line) && asOption(lines[end + 1] ?? '')) continue;
+    break;
+  }
+  const options = [...above, { n: Number(head[3]), text: head[4].trim() }, ...below];
+  if (options.length < 2 || options.length > MAX_OPTIONS) return null;
+  if (!options.every((o, i) => o.n === i + 1)) return null;
+  const footer = lines.slice(end).filter((l) => l.trim() !== '');
+  if (footer.length > MAX_FOOTER || footer.some((l) => RULE_ANY.test(l) || OPTION.test(l))) return null;
+  let question = '';
+  for (let i = top; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (line && !RULE_ANY.test(line)) { question = line; break; }
+  }
+  return { question, options };
+}
+
+export { plainScreen, inputBox, normTitle, pickPane, hasMark, dialogOptions };

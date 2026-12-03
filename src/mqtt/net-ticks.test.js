@@ -191,6 +191,8 @@ describe('тики службы не читают сеть синхронно', 
     expect(new Set(asyncCalls)).toEqual(new Set([
       'dump.json', 'windows.json', 'progress/one.state.json', 'progress/two.state.json', 'progress/bare.state.json',
       'progress/one.meta.json', 'progress/two.meta.json', 'progress/bare.meta.json',
+      // Выученные скиллы доски (`dock-skills.json`): только пока доска просит кадр.
+      'progress/dock-skills.json',
       path.join('.ccfzf', 'children'), path.join('.ccfzf', 'heads'),
     ]));
     expect(problems(logs)).toEqual([]);
@@ -299,6 +301,8 @@ describe('обращения к сети за минуту при 10 окнах'
     'meta stat': 200, 'meta readFile': 200,
     'dump stat': 60, 'dump open': expect.any(Number), 'dump readFile': expect.any(Number),
     'children readdir': 12, 'heads readdir': 12, 'windows readFile': 2,
+    // Выученные скиллы доски: раз в 30 с, открытием `r+` мимо кеша SMB.
+    'dock-skills open': 2,
   };
 
   it('состояния и дамп — раз в секунду, мета — раз в 3 с, каталоги — раз в 5 с', async () => {

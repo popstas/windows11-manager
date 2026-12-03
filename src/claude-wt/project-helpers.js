@@ -101,10 +101,33 @@ const hasControlChar = (value) => [...value].some((ch) => ch.charCodeAt(0) < 0x2
 const commandField = (value) => (
   typeof value === 'string' && value.trim() && !hasControlChar(value) ? value.trim() : '');
 
+// Фаза сессии, в которой команда видна (решение Стаса 03.12): `start` — сессия
+// чистая (ни одного хода человека после старта, `/clear` или compact; поле
+// `fresh` хука), `done` — ходы были, работа сделана. `always` — в обеих, как
+// элемент без поля `when` до этого правила.
+const COMMAND_PHASES = ['start', 'done', 'always'];
+
+// Правила, которые действуют и без полей в конфиге, по тексту команды: так их
+// получают и выученные скиллы (`dock-skills.json`), и элементы живого конфига,
+// написанные до правила. Явное поле элемента главнее.
+// - `/compact` — только при заполненном контексте, порог Стаса 15%.
+// - `/sess2task` — прячется, если задача у сессии уже есть.
+const COMPACT_MIN_CONTEXT = 15;
+const commandHead = (text) => String(text).split(/\s/, 1)[0];
+const implicitMinContext = (text) => (commandHead(text) === '/compact' ? COMPACT_MIN_CONTEXT : 0);
+const implicitHideWithTask = (text) => commandHead(text) === '/sess2task';
+
 /**
  * Команды на клавишах ответов доски StreamDock (`claudeWt.dockCommands`,
- * `projects[].commands`, решение Стаса 03.12): `[{label, text}]`. Элемент без
- * надписи или текста, не объект и с управляющими символами отбрасывается.
+ * `projects[].commands`, решение Стаса 03.12): `[{label, text, when?,
+ * minContext?, hideWithTask?}]`. Элемент без надписи или текста, не объект и
+ * с управляющими символами отбрасывается; с незнакомым `when` — тоже: опечатка
+ * должна быть видна пропавшей клавишей, а не командой во всех фазах.
+ *
+ * - `when` — `start | done | always`, по умолчанию `always`; поле остаётся
+ *   только непустым и не `always`.
+ * - `minContext` — показывать при `contextPct` сессии не меньше этого (0–100).
+ * - `hideWithTask` — прятать, если у сессии есть задача вольта (`task` дампа).
  */
 function normalizeCommands(raw) {
   if (!Array.isArray(raw)) return [];
@@ -112,24 +135,89 @@ function normalizeCommands(raw) {
   for (const c of raw) {
     const label = commandField(c?.label);
     const text = commandField(c?.text);
-    if (label && text) out.push({ label, text });
+    if (!label || !text) continue;
+    const when = c.when === undefined || c.when === null || c.when === '' ? 'always' : c.when;
+    if (!COMMAND_PHASES.includes(when)) continue;
+    const entry = { label, text };
+    if (when !== 'always') entry.when = when;
+    if (Number.isFinite(c.minContext) && c.minContext >= 0 && c.minContext <= 100) entry.minContext = c.minContext;
+    if (typeof c.hideWithTask === 'boolean') entry.hideWithTask = c.hideWithTask;
+    out.push(entry);
   }
   return out;
 }
 
+/** Видна ли команда сейчас: фаза, порог контекста, привязанная задача. */
+function commandVisible(c, { phase, contextPct = 0, hasTask = false }) {
+  if (phase && c.when && c.when !== phase) return false;
+  const minContext = c.minContext ?? implicitMinContext(c.text);
+  // Ноль — «данных нет» (`normalizeProgress`): с порогом такая команда не видна.
+  if (minContext > 0 && !(contextPct >= minContext)) return false;
+  const hideWithTask = c.hideWithTask ?? implicitHideWithTask(c.text);
+  return !(hideWithTask && hasTask);
+}
+
 /**
- * Команды доски для сессии: сначала команды её проекта, за ними общие, дубль
- * по `text` убирается (остаётся первое). Проект — точным совпадением каталога
- * владельца (`projectCwd || cwd`), как у иконок окон. До пяти обрезает доска.
+ * Верхний ряд доски для сессии (решение Стаса 03.12): закреплённые команды её
+ * проекта, выученные скиллы фазы (`learned`, из `dock-skills.json`), общие
+ * `dockCommands`. Проект — точным совпадением каталога владельца
+ * (`projectCwd || cwd`), как у иконок окон.
+ *
+ * Сначала отбрасываются команды чужой фазы, потом дубли по `text` (остаётся
+ * первая: подпись закреплённой побеждает выученную), потом команды, которым
+ * не хватает контекста или которые прячет задача. Так спрятанная закреплённая
+ * команда не уступает место своей выученной копии.
+ *
+ * `phase` — `start | done`; без него фаза не проверяется. До пяти обрезает доска.
  */
-function dockCommandsFor(owner, cfg) {
+function dockCommandsFor(owner, cfg, { phase, learned = [], contextPct = 0, hasTask = false } = {}) {
   const project = owner ? (cfg?.projects ?? []).find(p => p.cwd === owner) : null;
   const seen = new Set();
-  return [...(project?.commands ?? []), ...(cfg?.dockCommands ?? [])].filter((c) => {
-    if (seen.has(c.text)) return false;
-    seen.add(c.text);
-    return true;
-  });
+  return [...(project?.commands ?? []), ...learned, ...(cfg?.dockCommands ?? [])]
+    .filter((c) => !phase || !c.when || c.when === phase)
+    .filter((c) => {
+      if (seen.has(c.text)) return false;
+      seen.add(c.text);
+      return true;
+    })
+    .filter((c) => commandVisible(c, { phase, contextPct, hasTask }))
+    .map(({ label, text }) => ({ label, text }));
+}
+
+// Выученные скиллы (`dock-skills.json`, пишет ccfzf): до стольких на фазу.
+const LEARNED_MAX = 10;
+
+/**
+ * Разбор `dock-skills.json` (контракт с ccfzf, решение Стаса 03.12):
+ * `{version: 1, generated, projects: {<cwd>: {start: [...], done: [...]}}}` →
+ * `{<cwd>: {start: [{label, text}], done: [...]}}`. Порядок — как в файле (там
+ * уже по убыванию `score`). Чужая версия, не объект — пусто: выученных нет,
+ * остальное работает. Элемент без текста или с управляющими символами
+ * отбрасывается; подпись без `label` — текст без ведущего `/`.
+ */
+function normalizeDockSkills(raw) {
+  if (!raw || typeof raw !== 'object' || raw.version !== 1) return {};
+  const projects = raw.projects && typeof raw.projects === 'object' && !Array.isArray(raw.projects) ? raw.projects : {};
+  const out = {};
+  for (const [cwd, phases] of Object.entries(projects)) {
+    if (!cwd || !phases || typeof phases !== 'object') continue;
+    const entry = {};
+    for (const phase of ['start', 'done']) {
+      const list = Array.isArray(phases[phase]) ? phases[phase] : [];
+      const items = [];
+      for (const item of list) {
+        const text = commandField(item?.text);
+        if (!text) continue;
+        const label = commandField(item.label) || text.replace(/^\//, '');
+        if (!label || items.some((i) => i.text === text)) continue;
+        items.push({ label, text });
+        if (items.length >= LEARNED_MAX) break;
+      }
+      entry[phase] = items;
+    }
+    out[cwd] = entry;
+  }
+  return out;
 }
 
 function normalizeProjects(raw) {
@@ -462,6 +550,8 @@ export {
   normalizeVendorBadges,
   normalizeCommands,
   dockCommandsFor,
+  normalizeDockSkills,
+  COMPACT_MIN_CONTEXT,
   normalizeProjectType,
   profileForTerminal,
   planWtLaunch,

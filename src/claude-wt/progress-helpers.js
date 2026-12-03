@@ -142,6 +142,15 @@ function normalizeProgress(raw) {
     loudAt: Number.isFinite(raw.loudAt) && raw.loudAt > 0 ? raw.loudAt : 0,
     // Вопросы последнего ответа для кнопок доски; непроверенное — null.
     choices: normalizeChoices(raw.choices),
+    // Состояние верхнего ряда доски (контракт с хуком ccfzf, решение Стаса
+    // 03.12). Пишет хук; поля нет (старый хук) — false.
+    // `freeQuestion` — последний ответ спрашивает свободной фразой, без `1a`.
+    // `apiError` — последний ход оборвался ошибкой API.
+    // `fresh` — сессия чистая: ни одного хода человека после старта, `/clear`
+    // или compact.
+    freeQuestion: raw.freeQuestion === true,
+    apiError: raw.apiError === true,
+    fresh: raw.fresh === true,
   };
 }
 

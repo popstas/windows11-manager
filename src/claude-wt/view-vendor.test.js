@@ -30,7 +30,7 @@ describe('окна codex в view.js', () => {
   it('vendor есть только у окна codex, у Claude ключа нет', () => {
     const [claude, codex] = claudeWtWindowSessions(windows);
     expect('vendor' in claude).toBe(false);
-    expect(claude).toEqual({ id: 1, sessionId: 'c1', cwd: '/p', projectCwd: '', focusedAt: 5, unreadAt: 0, title: 'claude-a' });
+    expect(claude).toEqual({ id: 1, sessionId: 'c1', cwd: '/p', projectCwd: '', task: false, focusedAt: 5, unreadAt: 0, title: 'claude-a' });
     expect(codex).toMatchObject({ id: 2, sessionId: 'x1', vendor: 'codex', title: 'bus-smoke-codex' });
   });
 
