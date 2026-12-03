@@ -119,6 +119,10 @@ const RULE_SOLID = /^\s*─{8,}/;
 // Ниже пунктов у диалога — подвал (`Esc to cancel · …`, `ctrl+g to edit…`) или
 // ничего (экран «Review your answers»). Больше строк — это не диалог внизу.
 const MAX_FOOTER = 2;
+// Под подвалом бывает закрывающая линия, а под ней — место статуслайна: в
+// WezTerm на nb так (живой экран AskUserQuestion 04.12), в tmux на pc-virt
+// линии нет. Под линией — не больше стольких строк, и ни линий, ни пунктов.
+const MAX_BELOW_RULE = 3;
 const MAX_OPTIONS = 9;
 // Пункты со своим полем ввода: курсор на них — и цифра печатается в поле, а не
 // выбирает пункт (замер 03.12). У AskUserQuestion такой пункт стоит прямо
@@ -136,7 +140,8 @@ const MAX_BODY = 400;
  *
  * Диалог — когда всё сразу: поля ввода на экране нет (`inputBox`); есть строка
  * пункта с курсором `❯ N.`; пункты идут подряд с 1 в одной колонке номеров;
- * ниже них — не больше `MAX_FOOTER` строк. Строки пункта с отступом глубже
+ * ниже них — не больше `MAX_FOOTER` строк подвала, потом может быть одна
+ * линия и под ней не больше `MAX_BELOW_RULE` строк. Строки пункта с отступом глубже
  * номера — описание или перенос, в подпись не идут; линия внутри блока
  * пропускается (у AskUserQuestion перед `Chat about this`). Нумерованные строки
  * выше (текст плана, вопрос «1. …» в истории) с курсором не связаны и в блок
@@ -188,8 +193,15 @@ function dialogOptions(screen) {
   const options = entries.map(({ n, text }) => ({ n, text }));
   if (options.length < 2 || options.length > MAX_OPTIONS) return null;
   if (!options.every((o, i) => o.n === i + 1)) return null;
-  const footer = lines.slice(end).filter((l) => l.trim() !== '');
-  if (footer.length > MAX_FOOTER || footer.some((l) => RULE_ANY.test(l) || OPTION.test(l))) return null;
+  const below = lines.slice(end);
+  const closing = below.findIndex((l) => RULE_ANY.test(l));
+  const filled = (list) => list.filter((l) => l.trim() !== '');
+  const footer = filled(closing === -1 ? below : below.slice(0, closing));
+  if (footer.length > MAX_FOOTER || footer.some((l) => OPTION.test(l))) return null;
+  if (closing !== -1) {
+    const status = filled(below.slice(closing + 1));
+    if (status.length > MAX_BELOW_RULE || status.some((l) => RULE_ANY.test(l) || OPTION.test(l))) return null;
+  }
 
   /** Строки описания под пунктом и первая строка после них. */
   const after = (entry) => {

@@ -129,6 +129,19 @@ const PLAN = [
   '   ctrl+g to edit in Vim · ~/.claude/plans/plan.md', '',
 ].join('\n');
 
+// Живой экран AskUserQuestion в WezTerm на nb (04.12, Claude Code 2.1.336):
+// разметка 1:1, включая хвостовые пробелы и `ESC(B`, тексты пунктов заменены.
+// Под подвалом — закрывающая линия, которой нет в tmux: из-за неё диалог не
+// распознавался, и клавиши доски были пустыми.
+const PAD = (line) => line.padEnd(78, ' ');
+const NB_ASK = [
+  '', '', PAD('✻ Sautéed for 7s · done 00:13'), '', PAD('\u001b[38;5;246m❯\u001b[39m Use the AskUserQuestion tool'),
+  R.repeat(2), ' ☐ Topic ', '', '\u001b(BWhich command should run next?', '',
+  PAD('\u001b[38;5;153m❯\u001b[39m 1. /alpha'), '     Show the alpha list', '  2. /beta', '     Take the first item',
+  '  3. /gamma', '     Review the snoozed items', '  4. Nothing', '     End the test', PAD('  5. Type something.'),
+  R.repeat(2), '  6. Chat about this', '', PAD('Enter to select · ↑/↓ to navigate · Esc to cancel'), R.repeat(2), '', '',
+].join('\r\n');
+
 describe('dialogOptions: диалог выбора Claude Code внизу экрана', () => {
   const texts = (d) => d.options.map((o) => `${o.n}. ${o.text}`);
 
@@ -145,6 +158,31 @@ describe('dialogOptions: диалог выбора Claude Code внизу экр
     const d = dialogOptions(ASK);
     expect(d.question).toBe('Which color do you prefer?');
     expect(texts(d)).toEqual(['1. Red', '2. Green', '3. Type something.', '4. Chat about this']);
+  });
+
+  it('живой экран nb: AskUserQuestion с линией под подвалом', () => {
+    const d = dialogOptions(NB_ASK);
+    expect(d.question).toBe('Which command should run next?');
+    expect(texts(d)).toEqual(['1. /alpha', '2. /beta', '3. /gamma', '4. Nothing', '5. Type something.', '6. Chat about this']);
+    expect(d.typing).toBe(false);
+    expect(d.body).toBe('☐ Topic\nWhich command should run next?');
+  });
+
+  it('разрешение с линией под подвалом (как в WezTerm) тоже диалог', () => {
+    const d = dialogOptions(`${PERMISSION}${R}\n\n`);
+    expect(d.question).toBe('Do you want to proceed?');
+    expect(d.options).toHaveLength(4);
+  });
+
+  it('под линией — статуслайн до трёх строк; больше, вторая линия или пункт — не диалог', () => {
+    expect(dialogOptions(`${PERMISSION}${R}\n ☑ 2/2 next │ 3 backlog\n 🟢 59m\n`)).not.toBe(null);
+    expect(dialogOptions(`${PERMISSION}${R}\na\nb\nc\nd\n`)).toBe(null);
+    expect(dialogOptions(`${PERMISSION}${R}\nx\n${R}\n`)).toBe(null);
+    expect(dialogOptions(`${PERMISSION}${R}\n  5. Other\n`)).toBe(null);
+  });
+
+  it('больше двух строк подвала до линии — не диалог', () => {
+    expect(dialogOptions(`${PERMISSION}one\ntwo\n${R}\n`)).toBe(null);
   });
 
   it('экран Submit без подвала', () => {
