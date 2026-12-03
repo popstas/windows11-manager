@@ -18,6 +18,17 @@ vi.mock('../config.js', () => ({
   }),
 }));
 
+// Повтор переименования настоящий (число попыток, коды), без пауз между
+// попытками: на отказе saveState иначе ждал бы по 200 мс настоящего времени.
+// Саму паузу проверяет src/rename-retry.test.js.
+vi.mock('../rename-retry.js', async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    renameWithRetry: (from, to, opts = {}) => real.renameWithRetry(from, to, { ...opts, sleep: () => {} }),
+  };
+});
+
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-wt-stop-'));
   windowsFile = path.join(dir, 'windows.json');
