@@ -65,6 +65,12 @@
  * отправляется (`compactSent`). Текст блока живёт только в памяти: в кадре —
  * его хэш.
  *
+ * Удержание клавиши ответа (этап 3, `hold`): у вопросов с буквами (`option`)
+ * ответ вставляется как при коротком нажатии, а когда он лёг в поле —
+ * комбинация диктовки (`claudeWt.dockDictation`, умолчание Ctrl+Space), если
+ * переднее окно всё ещё окно этой сессии (проверка и в PowerShell, прямо перед
+ * нажатием). У остальных клавиш удержание — обычное нажатие.
+ *
  * «Ждёт меня» (`goto`, этап 3): ряд был бы пуст — агент активного окна
  * работает или активное окно не сессия Claude, — и есть ждущая человека
  * сессия (`dock.waiting()`, снимок слотов в памяти). Клавиша 1 — `→ <имя>`,
@@ -85,6 +91,7 @@ import { answerSvg } from './render-answers.js';
 import { menuItems, normalizeDockMenu } from './menu.js';
 import { createMenuOpeners, findZed } from './menu-open.js';
 import { oldestWaiting } from './waiting.js';
+import { parseCombo } from './win-input.js';
 
 const KEYS = [1, 2, 3, 4, 5];
 
@@ -855,6 +862,7 @@ function createAnswers({
     if (sent.ok) {
       advance(target);
       note('отправлено');
+      if (target.dictate) await dictate(target, pid, pane, note);
       return { result: 'sent' };
     }
     if (!sent.unknown) {
@@ -961,6 +969,41 @@ function createAnswers({
     return { result: 'sent' };
   }
 
+  /**
+   * Диктовка после ответа, вставленного удержанием: ждём ответ в поле (не
+   * дольше `WAIT_MS`), проверяем окно и сессию и жмём комбинацию. Ответ уже
+   * ушёл, поэтому неудача здесь — только запись в журнале: результат нажатия
+   * остаётся `sent`.
+   */
+  async function dictate(target, pid, pane, note) {
+    const { hwnd, sessionId, action } = target;
+    const raw = winMan.getClaudeWtConfig?.()?.dockDictation ?? 'ctrl+space';
+    const combo = parseCombo(raw);
+    if (!combo) {
+      note(raw ? `диктовка не включена — непонятная комбинация ${JSON.stringify(raw)}` : 'диктовка выключена в конфиге', 'warn');
+      return;
+    }
+    try {
+      const startedAt = now();
+      for (;;) {
+        const shown = await keepPause(() => wezterm.getText(pid, pane));
+        const box = shown.ok ? inputBox(shown.out) : null;
+        if (box !== null && endsWithText(box, action.text)) break;
+        refuseIf(now() - startedAt >= WAIT_MS, 'ответа не видно в поле');
+        await sleep(WAIT_STEP_MS);
+      }
+      refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+      refuseIf(readWindow(hwnd)?.found?.sessionId !== sessionId, 'в окне другая сессия');
+      refuseIf(!input?.sendKeys, 'нажатие клавиш недоступно');
+      const res = await input.sendKeys(combo, hwnd);
+      refuseIf(!res?.ok, res?.foreground === false ? 'активно другое окно' : 'комбинация не нажата', res?.reason);
+      note(`диктовка: ${raw} нажата`);
+    } catch (e) {
+      const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('проверка сорвалась', e.message);
+      note(`диктовка не включена — ${reason}${detail ? `: ${detail}` : ''}`, 'warn');
+    }
+  }
+
   /** Печать нажатия из очереди. Её исключение очередь считает неясной отправкой. */
   async function run(target) {
     const loop = watchLoop();
@@ -1032,7 +1075,7 @@ function createAnswers({
    * нажал то, что видел, и смену окна ловит проверка перед печатью. Шаг она не
    * сверяет с подтверждённым, поэтому он сверяется здесь, без чтения с диска.
    */
-  async function press(key, version) {
+  async function press(key, version, { hold = false } = {}) {
     // Пока меню открыто, на клавишах его пункты: ответ и команда по своей
     // версии сюда не попадут — версия у кадра меню другая.
     if (current?.view.mode === 'menu') return pressMenu(key, version);
@@ -1069,6 +1112,8 @@ function createAnswers({
     }
     if (action.kind === 'dialog') dropScreen();
     const target = { hwnd, sessionId, choicesId, step, key, action, acceptedAt: now(), first: !last };
+    // Диктовка — только у ответа на вопрос с буквами (спека c).
+    if (hold && action.kind === 'option') target.dictate = true;
     current = { ...current, version: randomId() };
     lastAcceptedAt = now();
     queue.add(version, target);

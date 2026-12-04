@@ -2718,3 +2718,95 @@ describe('блок кода: копир. и compact → (этап 3)', () => {
     });
   });
 });
+
+describe('удержание ответа → диктовка (этап 3)', () => {
+  const typing = (world) => (text) => {
+    world.box = text === '\r' ? '' : `${world.box}${text}`;
+    return { ok: true };
+  };
+  const CTRL_SPACE = { mods: [0x11], key: 0x20 };
+  const keysOf = (calls) => calls.filter(([n]) => n === 'keys');
+  /** Удержать клавишу: нажатие с hold и конец печати. */
+  const hold = async (ctx, key) => {
+    ctx.world.time += 1000;
+    const { version } = ctx.answers.frame();
+    const accepted = await ctx.answers.press(key, version, { hold: true });
+    ctx.flush();
+    return { accepted, outcome: accepted.status === 200 ? await ctx.outcomeOf(version) : null };
+  };
+
+  it('ответ вставкой, затем Ctrl+Space в окно этой сессии', async () => {
+    const ctx = setup();
+    ctx.world.send = typing(ctx.world);
+    const { outcome } = await hold(ctx, 1);
+    expect(outcome).toEqual(SENT);
+    expect(ctx.sends()).toEqual([['send', 42, 0, '1a ', { paste: true }]]);
+    expect(keysOf(ctx.calls)).toEqual([['keys', CTRL_SPACE, 10]]);
+    expect(ctx.logs.some((l) => l.includes('диктовка: ctrl+space нажата'))).toBe(true);
+  });
+
+  it('короткое нажатие — без диктовки', async () => {
+    const ctx = setup();
+    ctx.world.send = typing(ctx.world);
+    expect((await ctx.pressNow(1)).outcome).toEqual(SENT);
+    expect(keysOf(ctx.calls)).toEqual([]);
+  });
+
+  it('комбинация из конфига', async () => {
+    const ctx = setup();
+    ctx.world.send = typing(ctx.world);
+    ctx.winMan.getClaudeWtConfig = () => ({ dockDictation: 'win+h' });
+    await hold(ctx, 2);
+    expect(keysOf(ctx.calls)).toEqual([['keys', { mods: [0x5b], key: 0x48 }, 10]]);
+  });
+
+  it.each([
+    ['пусто в конфиге', ''],
+    ['непонятная комбинация', 'hyper+q'],
+  ])('%s — ответ ушёл, диктовки нет', async (_name, value) => {
+    const ctx = setup();
+    ctx.world.send = typing(ctx.world);
+    ctx.winMan.getClaudeWtConfig = () => ({ dockDictation: value });
+    expect((await hold(ctx, 1)).outcome).toEqual(SENT);
+    expect(keysOf(ctx.calls)).toEqual([]);
+    expect(ctx.logs.some((l) => l.startsWith('warn:') && l.includes('диктов'))).toBe(true);
+  });
+
+  it('ответ не лёг в поле — диктовки нет, результат sent', async () => {
+    const ctx = setup();
+    ctx.world.send = () => ({ ok: true });
+    expect((await hold(ctx, 1)).outcome).toEqual(SENT);
+    expect(keysOf(ctx.calls)).toEqual([]);
+    expect(ctx.logs.some((l) => l.includes('диктовка не включена — ответа не видно в поле'))).toBe(true);
+  });
+
+  it('окно сменилось после ответа — комбинация не уходит', async () => {
+    const ctx = setup();
+    ctx.world.send = (text) => {
+      typing(ctx.world)(text);
+      ctx.world.active = 20;
+      return { ok: true };
+    };
+    expect((await hold(ctx, 1)).outcome).toEqual(SENT);
+    expect(keysOf(ctx.calls)).toEqual([]);
+  });
+
+  it('PowerShell увидел другое переднее окно — в журнале, результат sent', async () => {
+    const ctx = setup();
+    ctx.world.send = typing(ctx.world);
+    ctx.world.keys = () => ({ ok: false, foreground: false, reason: 'переднее окно сменилось' });
+    expect((await hold(ctx, 1)).outcome).toEqual(SENT);
+    expect(ctx.logs.some((l) => l.includes('диктовка не включена — активно другое окно'))).toBe(true);
+  });
+
+  it('удержание Enter и команды — обычное нажатие', async () => {
+    const ctx = setup();
+    ctx.world.sessions.demo = session('sess-demo', 'demo', {
+      choices: null, commands: [{ label: 'log', text: '/worklog' }],
+    });
+    ctx.world.send = typing(ctx.world);
+    expect((await hold(ctx, 1)).outcome).toEqual(SENT);
+    expect(ctx.sends().map(([, , , t]) => t)).toEqual(['/worklog\n']);
+    expect(keysOf(ctx.calls)).toEqual([]);
+  });
+});

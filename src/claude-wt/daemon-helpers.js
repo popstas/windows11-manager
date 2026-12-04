@@ -126,6 +126,10 @@ const CLAUDE_WT_DEFAULTS = {
   // установщик) и хост для Zed по ssh (`ssh://host/<cwd>` вместо диска).
   // Без `pathMap` клавиши `explorer` и `zed` пустые.
   dockMenu: { timeoutMs: 10000, pathMap: { remote: '', local: '' }, zed: '', zedSshHost: '' },
+  // Комбинация диктовки после ответа, вставленного удержанием клавиши ответа
+  // доски (src/claude-wt/dock/answers.js): `ctrl+space`, `win+h`… Пусто —
+  // удержание работает как короткое нажатие.
+  dockDictation: 'ctrl+space',
   windowIcons: {
     enabled: true,
     headsDir: '',
@@ -185,6 +189,7 @@ function mergeClaudeWtConfig(raw) {
     features: { localSource: cfg.features?.localSource === true },
     dockCommands: normalizeCommands(cfg.dockCommands),
     dockMenu: normalizeDockMenu(cfg.dockMenu),
+    dockDictation: typeof cfg.dockDictation === 'string' ? cfg.dockDictation.trim() : CLAUDE_WT_DEFAULTS.dockDictation,
     windowIcons: {
       ...CLAUDE_WT_DEFAULTS.windowIcons,
       ...(cfg.windowIcons ?? {}),
