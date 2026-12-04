@@ -13,7 +13,7 @@
 
 **Tech Stack:** Node ESM, vitest; плагин — ESM под node OpenDeck (v22 на nb), без сборщика.
 
-**Spec:** нота `~/projects/text/obsidian/home/Notes/2026/12/Быстрое переключение верхнего ряда доски.md`,
+**Spec:** нота `~/projects/text/obsidian/home/Notes/claude-wt/Быстрое переключение верхнего ряда доски.md`,
 раздел «Спека»; уточнение Стаса 04.12 (3a): `wait` ровно 8000, логика «устарело» не меняется.
 
 ## Global Constraints
