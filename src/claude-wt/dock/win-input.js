@@ -16,6 +16,9 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 
 const TIMEOUT_MS = 10_000;
+// Комбинации — короче: она ждёт в очереди нажатий доски, и поздний Ctrl+Space
+// через десять секунд после удержания хуже, чем никакого.
+const KEYS_TIMEOUT_MS = 4000;
 
 // Коды виртуальных клавиш: модификаторы и клавиши, которые можно назвать в
 // `claudeWt.dockDictation`. Всё прочее — комбинации нет.
@@ -86,9 +89,9 @@ function keysScript({ mods, key }, hwnd) {
 
 const ARGS = ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-EncodedCommand'];
 
-function createWinInput({ spawn = nodeSpawn, timeoutMs = TIMEOUT_MS } = {}) {
+function createWinInput({ spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, keysTimeoutMs = KEYS_TIMEOUT_MS } = {}) {
   /** Запустить скрипт; `{ ok, out }` или `{ ok: false, reason }`. Не бросает. */
-  function run(script, stdin = '') {
+  function run(script, stdin = '', limitMs = timeoutMs) {
     return new Promise((resolve) => {
       let child;
       try {
@@ -108,8 +111,8 @@ function createWinInput({ spawn = nodeSpawn, timeoutMs = TIMEOUT_MS } = {}) {
       };
       const timer = setTimeout(() => {
         child.kill?.();
-        finish({ ok: false, reason: `powershell не ответил за ${timeoutMs} мс` });
-      }, timeoutMs);
+        finish({ ok: false, reason: `powershell не ответил за ${limitMs} мс` });
+      }, limitMs);
       timer.unref?.();
       child.stdout?.on('data', (d) => { out += d; });
       child.stderr?.on('data', (d) => { err += d; });
@@ -139,7 +142,7 @@ function createWinInput({ spawn = nodeSpawn, timeoutMs = TIMEOUT_MS } = {}) {
     } catch (e) {
       return { ok: false, reason: e.message };
     }
-    const res = await run(script);
+    const res = await run(script, '', keysTimeoutMs);
     if (!res.ok) return res;
     if (res.out === 'foreground') return { ok: false, foreground: false, reason: 'переднее окно сменилось' };
     return res.out === 'ok' ? { ok: true } : { ok: false, reason: `ответ ${JSON.stringify(res.out.slice(0, 80))}` };

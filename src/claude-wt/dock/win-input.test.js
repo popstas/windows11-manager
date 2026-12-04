@@ -113,6 +113,13 @@ describe('createWinInput.sendKeys', () => {
       .toEqual({ ok: false, foreground: false, reason: 'переднее окно сменилось' });
   });
 
+  it('своя граница времени у комбинации', async () => {
+    const { spawn, calls } = fakeSpawn({ silent: true });
+    const res = await createWinInput({ spawn, keysTimeoutMs: 10 }).sendKeys({ mods: [], key: 0x20 }, 1);
+    expect(res).toEqual({ ok: false, reason: 'powershell не ответил за 10 мс' });
+    expect(calls[0].killed).toBe(true);
+  });
+
   it('кривая комбинация — PowerShell не запускается', async () => {
     const { spawn, calls } = fakeSpawn();
     expect((await createWinInput({ spawn }).sendKeys({ mods: [], key: 'x' }, 77)).ok).toBe(false);

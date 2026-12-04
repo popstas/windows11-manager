@@ -2639,7 +2639,7 @@ describe('блок кода: копир. и compact → (этап 3)', () => {
       const { outcome } = await pressNow(4);
       expect(outcome).toEqual(SENT);
       expect(sends()).toEqual([
-        ['send', 42, 0, '/compact', { paste: true }], ['send', 42, 0, '\r', { paste: false }],
+        ['send', 42, 0, '/compact\n', { paste: true }], ['send', 42, 0, '\r', { paste: false }],
         ['send', 42, 0, BLOCK, { paste: true }], ['send', 42, 0, '\r', { paste: false }],
       ]);
       expect(calls.filter(([n]) => n === 'copy')).toEqual([]);
@@ -2650,7 +2650,7 @@ describe('блок кода: копир. и compact → (этап 3)', () => {
     it('вторая половина не смотрит на поле и состояние: сессия уже сжимается', async () => {
       const { world, sends, pressNow } = withSession({ afterSddCompact: true });
       world.send = (text) => {
-        if (text === '\r' && world.box === '/compact') {
+        if (text === '\r' && world.box === '/compact\n') {
           world.box = null; // экран сжатия
           world.fresh = idle({ state: 'active', afterSddCompact: true });
         } else if (text !== '\r') world.box = world.box === null ? null : `${world.box}${text}`;
@@ -2695,8 +2695,20 @@ describe('блок кода: копир. и compact → (этап 3)', () => {
         return { ok: true };
       };
       const { outcome } = await pressNow(4);
-      expect(outcome).toEqual({ result: 'unclear', reason: '/compact отправлен, промпт нет: блок в буфере обмена' });
-      expect(sends().map(([, , , t]) => t)).toEqual(['/compact', '\r']);
+      expect(outcome).toEqual({ result: 'unclear', reason: '/compact нажат, промпт нет: блок в буфере обмена' });
+      expect(sends().map(([, , , t]) => t)).toEqual(['/compact\n', '\r']);
+      expect(calls.filter(([n]) => n === 'copy')).toEqual([['copy', BLOCK]]);
+    });
+
+    it('Enter не отправил /compact — блок не дописывается к нему: unclear, блок в буфер', async () => {
+      const { world, sends, calls, pressNow } = withSession({ afterSddCompact: true });
+      world.send = (text) => {
+        if (text !== '\r') world.box = `${world.box}${text}`;
+        return { ok: true };
+      };
+      const { outcome } = await pressNow(4);
+      expect(outcome.result).toBe('unclear');
+      expect(sends().map(([, , , t]) => t)).toEqual(['/compact\n', '\r']);
       expect(calls.filter(([n]) => n === 'copy')).toEqual([['copy', BLOCK]]);
     });
 

@@ -236,7 +236,9 @@ function blockAction(found, sent) {
   if (!found.codeBlock || found.fresh) return null;
   const block = hashOf(found.codeBlock.text);
   if (found.afterSddCompact && sent !== block && promptText(found.codeBlock.text)) {
-    return { kind: 'compact', label: 'compact →', text: '/compact', paste: true, block };
+    // С переводом строки, как у клавиш команд: этот вид с Enter проверен на nb
+    // (замер 03.12), и меню подсказок slash-команд Enter не перехватит.
+    return { kind: 'compact', label: 'compact →', text: '/compact\n', paste: true, block };
   }
   return { kind: 'copy', label: 'копир.', block };
 }
@@ -942,6 +944,17 @@ function createAnswers({
     const size = `блок ${prompt.length} знаков`;
     let stage = 'вставка';
     try {
+      // `/compact` должен уйти: иначе вставка допишется к нему, и блок уйдёт
+      // аргументом сжатия. Поле с `/compact` — отказ; пустое поле или экран
+      // без поля (идёт сжатие) — дальше.
+      const startedAt = now();
+      for (;;) {
+        const shown = await keepPause(() => wezterm.getText(pid, pane));
+        const box = shown.ok ? inputBox(shown.out) : null;
+        if (box === null || squash(box) !== squash(target.action.text)) break;
+        refuseIf(now() - startedAt >= WAIT_MS, '/compact остался в поле');
+        await sleep(WAIT_STEP_MS);
+      }
       refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
       const pasted = await timed('send', () => wezterm.send(pid, pane, prompt, { paste: true }));
       refuseIf(!pasted.ok, pasted.unknown ? 'неясно, ушла ли вставка' : 'вставка не ушла', pasted.reason);
@@ -962,7 +975,7 @@ function createAnswers({
         + `${saved ? ', блок в буфере обмена' : ''}`, 'error');
       return {
         result: 'unclear',
-        reason: saved ? '/compact отправлен, промпт нет: блок в буфере обмена' : '/compact отправлен, промпт нет: посмотрите на поле ввода',
+        reason: saved ? '/compact нажат, промпт нет: блок в буфере обмена' : '/compact нажат, промпт нет: посмотрите на поле ввода',
       };
     }
     note(`отправлено: /compact и промпт (${size})`);
