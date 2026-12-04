@@ -203,7 +203,8 @@ let choicesReader = null;
  * в ответе — поле хука «сессия чистая». `title` — уже без приставок
  * zellij/WezTerm.
  *
- * `commands` — ряд команд для фазы сессии (`fresh` → `start`, иначе `done`):
+ * `commands` — ряд команд для фазы сессии (`fresh` без `choices` → `start`, иначе
+ * `done`; при вопросах это экран скиллов доски):
  * закреплённые команды проекта, выученные скиллы (`dock-skills.json`), общие
  * `dockCommands`; порог контекста и задача уже учтены (`dockCommandsFor`).
  * `question` — открыт ли вопрос AskUserQuestion (хук держит его текст, пока
@@ -225,7 +226,8 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
   const { cwd, projectCwd, task } = found;
   const owner = projectCwd || cwd;
   const isFresh = progress.fresh === true;
-  const phase = isFresh ? 'start' : 'done';
+  // Вопросы — значит, ход уже был: экрану скиллов при ответах нужен ряд «сделано».
+  const phase = isFresh && !progress.choices ? 'start' : 'done';
   const contextPct = progress.contextPct ?? 0;
   const lastBlock = (progress.codeBlocks ?? []).at(-1);
   const codeBlock = lastBlock && !lastBlock.truncated ? { lang: lastBlock.lang, text: lastBlock.text } : null;
