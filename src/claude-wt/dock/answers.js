@@ -54,6 +54,18 @@
  * главный экран. Каждое открытие и закрытие меняет версию, поэтому нажатие
  * по кадру до перехода — 409: ответ не попадёт в пункт меню, пункт — в ответ.
  *
+ * Экран скиллов (решение Стаса 04.12): у сессии активного окна открыты
+ * вопросы (`canAnswer`) — «ещё» вместо меню открывает её ряд «сделано»
+ * (`commands`), чтобы до отправки ответов дописать команды. Цикл «ещё» —
+ * ответы → скиллы → ответы; меню при открытых вопросах не открывается, долгое
+ * нажатие слота — по-прежнему меню. Кадр экрана — снимок при открытии и наружу
+ * отдаёт `mode: 'menu'`: плагин подсвечивает «ещё», как при меню. Короткое
+ * нажатие скилла вставляет его, как команду, без Enter, удержание — с Enter
+ * (`submit`); любое принятое нажатие, вторая «ещё» и `dockMenu.timeoutMs`
+ * возвращают ответы. Скилл (`amid`) проверяется по `choices.id` и своему
+ * месту в `commands`, шаг ответов не сдвигает и дописывается в серию: Enter
+ * после `1a → скилл` ждёт в поле оба.
+ *
  * Блок кода последнего ответа (этап 3, `codeBlock` из `claudeWtWindowChoices`):
  * у сделанной сессии и при свободном вопросе — клавиша `копир.` на месте
  * последнего выученного скилла (выученных в ряду нет — на клавише 5). Нажатие
@@ -322,6 +334,15 @@ const sameDialog = (dialog, action) => Boolean(dialog) && !dialog.typing
 /** То же окно, сессия и ответ? Показанный шаг и очередь действуют только для них. */
 const sameAnswer = (a, b) => a.hwnd === b.hwnd && a.sessionId === b.sessionId && a.choicesId === b.choicesId;
 
+/**
+ * Какой шаг ответов и где Enter после этого нажатия из очереди. Скилл,
+ * вставленный при ответах (`amid`), шаг не сдвигает: он помнит шаг и клавишу
+ * Enter, показанные при его приёме.
+ */
+const shownAfter = (target) => (target.action.amid
+  ? { step: target.step, key: target.enterKey }
+  : { step: target.step + 1, key: target.key });
+
 const isSame = (a, b) => Boolean(a && b) && a.kind === b.kind && a.text === b.text && a.label === b.label
   && a.block === b.block;
 
@@ -362,7 +383,8 @@ function createAnswers({
   let lastError = '';
   // Последнее принятое нажатие команды: { sessionId, key, at } — для дребезга.
   let lastCommandPress = null;
-  // Последний принятый ответ с Enter: { sessionId, at }.
+  // Последний принятый ответ с Enter: { sessionId, choicesId, at }. `choicesId`
+  // есть только у скилла, отправленного удержанием при ответах.
   let lastReplyPress = null;
   // Экран окна с диалогом: { hwnd, sessionId, gen, readAt, dialog }. Живёт,
   // пока активно то же окно, та же сессия и она ждёт человека.
@@ -370,8 +392,10 @@ function createAnswers({
   let screenGen = 0;
   let screenReading = false;
   let screenError = '';
-  // Открытое меню «ещё…»: { nonce, session, items, cfg, timer }. `nonce` — в
-  // виде кадра: повторно открытое меню той же сессии получает новую версию.
+  // Открытое меню «ещё…» — `{ kind: 'items', nonce, session, items, cfg, timer }`
+  // или экран скиллов при ответах — `{ kind: 'skills', nonce, answer, actions,
+  // timer }`. Открыто одно из двух. `nonce` — в виде кадра: повторно открытое
+  // меню той же сессии получает новую версию.
   let menu = null;
   let menuNonce = 0;
   // Версия нажатия пункта меню или «Ждёт меня» → обещание результата
@@ -463,10 +487,13 @@ function createAnswers({
   }
 
   function look() {
-    if (menu) {
+    if (menu?.kind === 'items') {
       const actions = menu.items.map((item) => (item ? { kind: 'menu', label: item.label, item } : null));
       return { mode: 'menu', nonce: menu.nonce, sessionId: menu.session?.id ?? null, actions };
     }
+    // Экран скиллов — снимок при открытии: окна не читаются. Пришёл новый
+    // ответ или активно другое окно — нажатие отклонит проверка перед печатью.
+    if (menu?.kind === 'skills') return { ...menu.answer, mode: 'skills', nonce: menu.nonce, actions: menu.actions };
     const hwnd = winMan.getActiveWindowId();
     const win = readWindow(hwnd);
     const found = win?.found;
@@ -479,15 +506,19 @@ function createAnswers({
     // сбрасывает шаг на новом ответе.
     const confirmed = stepOf(sessionId, choices);
     const last = queue.last();
-    const { step, key } = last && sameAnswer(last, answer) ? { step: last.step + 1, key: last.key } : confirmed;
-    if (canAnswer(found)) return { ...answer, state, step, actions: withCopy(actionsAt(choices, step, key), found) };
+    const { step, key } = last && sameAnswer(last, answer) ? shownAfter(last) : confirmed;
+    // Ответ с Enter ушёл или уходит: агент вот-вот начнёт работу, а state.json
+    // ещё говорит review. Клавиши пустые, пока срок не выйдет.
+    const replied = lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
+    if (canAnswer(found)) {
+      // Скилл с Enter отправил поле вместе с ответами: отвечать уже нечего.
+      if (replied && lastReplyPress.choicesId === choices.id) return { ...answer, state, step, actions: [] };
+      return { ...answer, state, step, actions: withCopy(actionsAt(choices, step, key), found) };
+    }
     if (awaitsDialog(found)) {
       const dialog = dialogOf(hwnd, win.pid, found);
       return { ...answer, state, step, mode: 'dialog', actions: dialog ? dialogActions(dialog) : [] };
     }
-    // Ответ с Enter ушёл или уходит: агент вот-вот начнёт работу, а state.json
-    // ещё говорит review. Клавиши пустые, пока срок не выйдет.
-    const replied = lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
     const sent = sentFor(sessionId);
     if (canCommand(found, sent) && !replied) {
       return { ...answer, state, step, mode: 'commands', actions: idleActions(found, sent) };
@@ -517,9 +548,10 @@ function createAnswers({
       });
       current = { id, view, keys, version: randomId() };
     }
-    // `mode` — только у меню: прежний плагин о нём не знает, новый без него
-    // считает меню закрытым.
-    return { version: current.version, keys: current.keys, ...(view.mode === 'menu' ? { mode: 'menu' } : {}) };
+    // `mode` — только у меню и экрана скиллов: прежний плагин о нём не знает,
+    // новый без него считает меню закрытым и не подсвечивает «ещё».
+    const overlay = view.mode === 'menu' || view.mode === 'skills';
+    return { version: current.version, keys: current.keys, ...(overlay ? { mode: 'menu' } : {}) };
   }
 
   /**
@@ -544,37 +576,61 @@ function createAnswers({
     pausedUntil = Math.max(pausedUntil, now() + PAUSE_MS.menu);
   }
 
-  function openMenu(session) {
+  const menuConfig = () => winMan.getClaudeWtConfig?.()?.dockMenu ?? normalizeDockMenu();
+
+  /** Открыть меню или экран скиллов вместо открытого: таймер возврата и новая версия. */
+  function setMenu(fields, timeoutMs) {
     if (menu) clearTimer(menu.timer);
-    const cfg = winMan.getClaudeWtConfig?.()?.dockMenu ?? normalizeDockMenu();
-    const withZed = { ...cfg, zedExe: findZedExe(cfg) };
     const nonce = ++menuNonce;
     const timer = setTimer(() => {
       if (menu?.nonce !== nonce) return;
-      closeMenu(`${Math.round(cfg.timeoutMs / 1000)} с без нажатий`);
+      closeMenu(`${Math.round(timeoutMs / 1000)} с без нажатий`);
       onChange();
-    }, cfg.timeoutMs);
+    }, timeoutMs);
     timer?.unref?.();
-    menu = { nonce, session, items: menuItems(session, withZed), cfg: withZed, timer };
+    menu = { nonce, timer, ...fields };
     // Пункты диалога, прочитанные до меню, после него уже не те.
     dropScreen();
     menuChanged();
+  }
+
+  const menuName = (kind) => (kind === 'skills' ? 'экран скиллов' : 'меню «ещё»');
+
+  function openMenu(session) {
+    const cfg = menuConfig();
+    const withZed = { ...cfg, zedExe: findZedExe(cfg) };
+    setMenu({ kind: 'items', session, items: menuItems(session, withZed), cfg: withZed }, cfg.timeoutMs);
     log(`streamdock: меню «ещё» открыто, сессия ${session?.id ?? 'нет'}`);
+  }
+
+  /**
+   * Экран скиллов при ответах (решение Стаса 04.12): ряд «сделано» этой
+   * сессии (`commands`) на месте клавиш ответов. Скилл помечен `amid`: его
+   * проверка и место в серии ответов — свои.
+   */
+  function openSkills(hwnd, found) {
+    const answer = { hwnd, sessionId: found.sessionId, choicesId: found.choices.id };
+    const actions = commandActions(found.commands).map((a) => ({ ...a, amid: true }));
+    setMenu({ kind: 'skills', answer, actions }, menuConfig().timeoutMs);
+    log(`streamdock: экран скиллов открыт, сессия ${found.sessionId}`);
   }
 
   function closeMenu(why) {
     if (!menu) return;
+    const { kind } = menu;
     clearTimer(menu.timer);
     menu = null;
     menuChanged();
-    log(`streamdock: меню «ещё» закрыто — ${why}`);
+    log(`streamdock: ${menuName(kind)} закрыт${kind === 'skills' ? '' : 'о'} — ${why}`);
   }
 
   /**
-   * «Ещё…»: без `slot` — открыть меню для сессии активного окна или закрыть
-   * открытое. Со `slot` — долгое нажатие на слоте доски: меню для сессии этого
-   * слота в снимке версии `version`, окна не переключаются; открытое меню
-   * заменяется. Снимок устарел — 409, ничего не открывается.
+   * «Ещё…»: без `slot` — закрыть открытое меню или экран скиллов; иначе у
+   * сессии активного окна, которая ждёт ответов (`canAnswer`), открыть экран
+   * скиллов, у остальных — меню. Со `slot` — долгое нажатие на слоте доски:
+   * меню для сессии этого слота в снимке версии `version`, окна не
+   * переключаются; открытое меню или экран скиллов заменяется. Снимок устарел —
+   * 409, ничего не открывается.
    */
   function more({ slot, version } = {}) {
     if (slot === undefined) {
@@ -582,8 +638,10 @@ function createAnswers({
         closeMenu('нажата «ещё»');
         return { status: 200, body: frame() };
       }
-      const found = readWindow(winMan.getActiveWindowId())?.found;
-      openMenu(found?.sessionId ? menuSession(found.sessionId, found.cwd) : null);
+      const hwnd = winMan.getActiveWindowId();
+      const found = readWindow(hwnd)?.found;
+      if (canAnswer(found)) openSkills(hwnd, found);
+      else openMenu(found?.sessionId ? menuSession(found.sessionId, found.cwd) : null);
       return { status: 200, body: frame() };
     }
     const hit = dock?.resolveAt(slot, version);
@@ -721,6 +779,12 @@ function createAnswers({
       return { pid, title: found.title, marks: null };
     }
     refuseIf(found.choices?.id !== choicesId, 'пришёл новый ответ');
+    if (action.amid) {
+      // Скилл при ответах: агент всё ещё ждёт ответов, на клавише тот же скилл.
+      refuseIf(!canAnswer(found), 'агент не ждёт ответа');
+      refuseIf(!isSame(commandActions(found.commands)[key - 1], action), 'список скиллов изменился');
+      return { pid, title: found.title, marks: null };
+    }
     if (action.kind === 'command' || action.kind === 'reply' || action.kind === 'compact') {
       // Своя отметка `compact →` поставлена при приёме: ряд сверяется без неё.
       const sent = action.kind === 'compact' ? null : sentFor(sessionId);
@@ -786,12 +850,15 @@ function createAnswers({
    */
   function advance(target) {
     const { sessionId, choicesId, step, key, action, first } = target;
-    if (action.kind !== 'option' && action.kind !== 'enter') return;
+    // Скилл при ответах шага не сдвигает, но ложится в поле между ответами:
+    // Enter после него ждёт и его текст.
+    const typed = action.kind === 'option' || action.amid;
+    if (!typed && action.kind !== 'enter') return;
     const known = memory.get(sessionId);
-    if (!known || (known.choicesId === choicesId && known.step === step)) {
+    if (!action.amid && (!known || (known.choicesId === choicesId && known.step === step))) {
       memory.set(sessionId, { choicesId, step: step + 1, key });
     }
-    if (action.kind === 'option') {
+    if (typed) {
       const before = !first && inSeries(target) ? series.text : '';
       series = { sessionId, choicesId, text: before + action.text, at: now() };
     }
@@ -1068,6 +1135,13 @@ function createAnswers({
     }
   }
 
+  /** Шаг ответов и место Enter, которые показаны сейчас: после очереди или подтверждённые. */
+  function shownAt(answer, last) {
+    if (last && sameAnswer(last, answer)) return shownAfter(last);
+    const known = memory.get(answer.sessionId);
+    return known?.choicesId === answer.choicesId ? known : { step: 0 };
+  }
+
   /**
    * Шаг кадра всё ещё тот, что должен быть показан? После `sent` кадр не
    * перестраивается. Если ту же сессию показали в другом окне, пока ответ
@@ -1080,8 +1154,8 @@ function createAnswers({
     // окна и сессии. Пункт диалога — только при пустой очереди: следующий
     // пункт будет виден, когда экран перечитают после цифры.
     if (view.mode === 'dialog' || view.mode === 'goto') return !last;
-    if (view.mode === 'commands') return !last || sameAnswer(last, view);
-    if (last) return sameAnswer(last, view) && view.step === last.step + 1;
+    if (view.mode === 'commands' || view.mode === 'skills') return !last || sameAnswer(last, view);
+    if (last) return sameAnswer(last, view) && view.step === shownAfter(last).step;
     const known = memory.get(view.sessionId);
     return known?.choicesId === view.choicesId && known?.step === view.step;
   }
@@ -1133,7 +1207,10 @@ function createAnswers({
       keepResult(version, action.kind === 'goto' ? runGoto(action) : runCopy(view, action));
       return { status: 200, body: { ...pressFrame(version), queued: true } };
     }
-    const { hwnd, sessionId, choicesId, step } = current.view;
+    const { hwnd, sessionId, choicesId } = current.view;
+    // Скилл при ответах помнит шаг ответов, показанный сейчас: после него
+    // ряд ответов вернётся на тот же шаг.
+    const { step, key: enterKey } = action.amid ? shownAt(current.view, last) : current.view;
     // Удержание команды — отправка с Enter. Копия: действие из кадра остаётся
     // прежним, иначе и короткие нажатия по нему ушли бы с Enter.
     const submit = hold && action.kind === 'command';
@@ -1148,7 +1225,7 @@ function createAnswers({
       const held = lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
       if (last || held) return { status: 409, body: pressFrame(version) };
       if (action.kind === 'compact' && sentFor(sessionId) === action.block) return { status: 409, body: pressFrame(version) };
-      lastReplyPress = { sessionId, at: now() };
+      lastReplyPress = { sessionId, at: now(), ...(action.amid ? { choicesId } : {}) };
       if (action.kind === 'compact') {
         compactSent.delete(sessionId);
         compactSent.set(sessionId, action.block);
@@ -1158,12 +1235,15 @@ function createAnswers({
     if (action.kind === 'dialog') dropScreen();
     const target = {
       hwnd, sessionId, choicesId, step, key, action: submit ? { ...action, submit: true } : action, acceptedAt: now(), first: !last,
+      ...(action.amid ? { enterKey } : {}),
     };
     // Диктовка — только у ответа на вопрос с буквами (спека c).
     if (hold && action.kind === 'option') target.dictate = true;
     current = { ...current, version: randomId() };
     lastAcceptedAt = now();
     queue.add(version, target);
+    // Нажатый скилл возвращает ответы: кадр в ответе — уже их ряд.
+    if (action.amid) closeMenu(`нажат скилл ${action.label}`);
     return { status: 200, body: { ...pressFrame(version), queued: true } };
   }
 
