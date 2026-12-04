@@ -130,6 +130,34 @@ describe('createDock', () => {
     expect(dock.resolveAt(3, version)).toEqual({ empty: true });
   });
 
+  it('ждущие — из того же снимка, по всем сессиям, без новой сборки', () => {
+    let now = 1000;
+    const winMan = fakeWinMan([
+      session({ id: 'seen', title: 'seen', agentState: 'review', agentSeen: true, windowId: 1, lastActivity: 10 }),
+      session({ id: 'kid', title: 'kid', agentState: 'review', windowId: 2, lastActivity: 20 }),
+      session({ id: 'late', title: 'late', agentState: 'review', windowId: 3, lastActivity: 50 }),
+      session({ id: 'ask', title: 'ask', agentState: 'question', windowId: 4, lastActivity: 30 }),
+      session({ id: 'w1', title: 'w1', windowId: 5 }),
+      session({ id: 'w2', title: 'w2', windowId: 6 }),
+      session({ id: 'dim', title: 'dim', agentState: 'review', windowId: 7, lastActivity: 5 }),
+      session({ id: 'dimask', title: 'dimask', agentState: 'question', windowId: 8, lastActivity: 40 }),
+    ]);
+    const dock = createDock({
+      winMan, config: CONFIG, log: () => {}, now: () => now, childIds: () => new Set(['kid']),
+      dimmedIds: () => new Set(['dim', 'dimask']),
+    });
+    // Снимка ещё не было — пусто, и сборки это не вызывает.
+    expect(dock.waiting()).toEqual([]);
+    expect(winMan.calls.count).toBe(0);
+    dock.frame();
+    // `late` вне трёх слотов (их заняли работающие и вопрос), но ждёт.
+    expect(dock.waiting().map((w) => w.id)).toEqual(['ask', 'dimask', 'late']);
+    expect(dock.waiting()[0]).toEqual({ id: 'ask', label: 'ask', at: 30 });
+    now += 60000;
+    dock.waiting();
+    expect(winMan.calls.count).toBe(1);
+  });
+
   it('список детей читается вместе со снимком, а не на каждую кнопку', () => {
     let now = 1000;
     let reads = 0;
@@ -143,7 +171,7 @@ describe('createDock', () => {
     expect(reads).toBe(2);
   });
 
-  it('hideChildren: false — дети на доске, и список детей не читается', () => {
+  it('hideChildren: false — дети на доске', () => {
     const winMan = fakeWinMan([
       session({ id: 'kid', title: 'kid', lastActivity: 400 }),
       session({ id: 'head', title: 'head', lastActivity: 300 }),
@@ -154,7 +182,6 @@ describe('createDock', () => {
     }).slots().map((s) => s.id);
 
     expect(ids(false)).toEqual(['kid', 'head', '']);
-    expect(childIds).not.toHaveBeenCalled();
     expect(ids(true)).toEqual(['head', '', '']);
     expect(ids(undefined)).toEqual(['head', '', '']);
   });
@@ -170,7 +197,6 @@ describe('createDock', () => {
     }).slots().map((s) => s.id);
 
     expect(ids(false)).toEqual(['dim', 'bright', '']);
-    expect(dimmedIds).not.toHaveBeenCalled();
     expect(ids(true)).toEqual(['bright', '', '']);
     expect(ids(undefined)).toEqual(['bright', '', '']);
   });

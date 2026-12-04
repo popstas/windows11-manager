@@ -20,6 +20,7 @@ import { buildSlots, sessionIdForSlot } from '../ha/session-slots.js';
 import { labelSessions, normalizeSort } from '../ha/session-groups.js';
 import { quietHidesButton } from '../taskbar-helpers.js';
 import { slotSvg, CONTEXT_LEVELS } from './render.js';
+import { waitingSessions } from './waiting.js';
 
 const DEFAULT_SLOTS = 5;
 const DEFAULT_INTERVAL_SEC = 3;
@@ -154,6 +155,10 @@ function createDock({
   // разные: `takenAt` — «не пора ли перечитать», `taken` — «есть ли вообще что
   // показывать». Нажатию нужен второй (см. `resolve`).
   let taken = false;
+  // Ждущие человека открытые сессии того же снимка (`waitingSessions`), самая
+  // давняя первая: клавиша «Ждёт меня» ряда ответов. Считаются по всем
+  // сессиям, до отбора слотов: сессия вне пяти слотов тоже ждёт.
+  let waiting = [];
 
   function refresh() {
     const at = now();
@@ -166,13 +171,19 @@ function createDock({
       const res = winMan.claudeWtSessions({ openOnly: cfg.openOnly });
       if (!res.ok) throw new Error(res.reason);
       const sessions = labelSessions(res.sessions);
-      const children = cfg.hideChildren ? childIds() : new Set();
-      const dimmed = cfg.hideDimmed ? dimmedIds() : new Set();
+      // Кто ребёнок, нужно и «Ждёт меня» (готовые дети не зовут), поэтому
+      // список берётся всегда; он в памяти (`createChildIds`).
+      // Погашенные — так же: готовые погашенные «Ждёт меня» не зовут.
+      const kids = childIds();
+      const dim = dimmedIds();
+      const children = cfg.hideChildren ? kids : new Set();
+      const dimmed = cfg.hideDimmed ? dim : new Set();
       // Подписи считаются до отбора, по всем сессиям, — как на панели.
       const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly)
         && !children.has(s.id) && !dimmed.has(s.id))
         .map((s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s));
       current = makeFrame(markedSlots(forSlots, cfg), cfg);
+      waiting = waitingSessions(sessions, kids, dim);
       taken = true;
     } catch (e) {
       // Прежний снимок лучше пустых кнопок: дамп на сетевом диске не читается
@@ -242,6 +253,15 @@ function createDock({
       if (!inRange(n)) return null;
       const id = sessionIdForSlot(taken ? current.snapshot : slots(), n);
       return id ? { id } : { empty: true };
+    },
+    /**
+     * Ждущие сессии последнего построенного снимка: `[{id, label, at}]`, самая
+     * давняя первая. Снимок **не** строится и не перечитывается: кадр ответов
+     * зовёт это на каждый опрос, а новых чтений сети на кадр быть не должно.
+     * Снимок обновляет опрос слотов; его не было — пусто.
+     */
+    waiting() {
+      return taken ? waiting : [];
     },
   };
 }

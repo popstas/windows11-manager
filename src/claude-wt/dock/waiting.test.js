@@ -1,0 +1,89 @@
+import { describe, it, expect } from 'vitest';
+import { isWaiting, waitingSessions, oldestWaiting } from './waiting.js';
+
+const s = (over = {}) => ({
+  id: 'a', label: 'alpha', open: true, windowId: 10, agentState: 'review', agentSeen: false, lastActivity: 100, ...over,
+});
+
+describe('isWaiting', () => {
+  it('непросмотренный review ждёт, просмотренный — нет', () => {
+    expect(isWaiting(s())).toBe(true);
+    expect(isWaiting(s({ agentSeen: true }))).toBe(false);
+  });
+
+  it('без открытого окна на этой машине не ждёт', () => {
+    expect(isWaiting(s({ open: false }))).toBe(false);
+    expect(isWaiting(s({ windowId: null }))).toBe(false);
+  });
+
+  it('вопрос разрешения и AskUserQuestion ждут, пока не просмотрены', () => {
+    expect(isWaiting(s({ agentState: 'question' }))).toBe(true);
+    expect(isWaiting(s({ agentState: 'question', agentSeen: true }))).toBe(false);
+    expect(isWaiting(s({ agentState: 'active', agentQuestionOpen: true }))).toBe(true);
+    expect(isWaiting(s({ agentState: 'active' }))).toBe(false);
+  });
+
+  it('idle ждёт только после уведомления', () => {
+    expect(isWaiting(s({ agentState: 'idle', agentEvent: 'attention' }))).toBe(true);
+    expect(isWaiting(s({ agentState: 'idle', agentEvent: 'compact' }))).toBe(false);
+  });
+
+  it('тихий ход не зовёт, если нетихий итог просмотрен', () => {
+    expect(isWaiting(s({ agentQuiet: true }))).toBe(false);
+    expect(isWaiting(s({ agentQuiet: true, agentLoudUnseen: true }))).toBe(true);
+  });
+
+  it('готовый ребёнок не зовёт, его вопрос зовёт', () => {
+    const kids = new Set(['a']);
+    expect(isWaiting(s(), kids)).toBe(false);
+    expect(isWaiting(s({ agentState: 'question' }), kids)).toBe(true);
+  });
+
+  it('готовая погашенная не зовёт, её вопрос зовёт, «непросмотрено» сильнее', () => {
+    const dim = new Set(['a']);
+    expect(isWaiting(s(), new Set(), dim)).toBe(false);
+    expect(isWaiting(s({ agentState: 'idle', agentEvent: 'attention' }), new Set(), dim)).toBe(false);
+    expect(isWaiting(s({ agentState: 'question' }), new Set(), dim)).toBe(true);
+    expect(isWaiting(s({ agentUnread: true }), new Set(), dim)).toBe(true);
+  });
+
+  it('«непросмотрено» сильнее просмотра, тишины и правила детей', () => {
+    const kids = new Set(['a']);
+    expect(isWaiting(s({ agentSeen: true, agentUnread: true }))).toBe(true);
+    expect(isWaiting(s({ agentQuiet: true, agentUnread: true }))).toBe(true);
+    expect(isWaiting(s({ agentUnread: true }), kids)).toBe(true);
+    expect(isWaiting(s({ agentState: 'idle', agentSeen: true, agentUnread: true }))).toBe(true);
+    expect(isWaiting(s({ agentState: 'question', agentSeen: true, agentUnread: true }))).toBe(true);
+  });
+
+  it('работа и неизвестное состояние не ждут даже с отметкой', () => {
+    expect(isWaiting(s({ agentState: 'active', agentUnread: true }))).toBe(false);
+    expect(isWaiting(s({ agentState: null }))).toBe(false);
+  });
+});
+
+describe('waitingSessions / oldestWaiting', () => {
+  it('самая давняя первая, без времени — в конце', () => {
+    const list = waitingSessions([
+      s({ id: 'b', label: 'beta', lastActivity: 300 }),
+      s({ id: 'c', label: 'gamma', lastActivity: null }),
+      s({ id: 'a', label: 'alpha', lastActivity: 200 }),
+      s({ id: 'd', label: 'delta', agentSeen: true }),
+    ]);
+    expect(list.map((w) => w.id)).toEqual(['a', 'b', 'c']);
+    expect(list[0]).toEqual({ id: 'a', label: 'alpha', at: 200 });
+  });
+
+  it('равное время — по имени', () => {
+    const list = waitingSessions([s({ id: 'x', label: 'zz' }), s({ id: 'y', label: 'aa' })]);
+    expect(list.map((w) => w.id)).toEqual(['y', 'x']);
+  });
+
+  it('сессия активного окна пропускается', () => {
+    const list = [{ id: 'a' }, { id: 'b' }];
+    expect(oldestWaiting(list, 'a')).toEqual({ id: 'b' });
+    expect(oldestWaiting(list, null)).toEqual({ id: 'a' });
+    expect(oldestWaiting([{ id: 'a' }], 'a')).toBeNull();
+    expect(oldestWaiting(null)).toBeNull();
+  });
+});

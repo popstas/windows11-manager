@@ -54,11 +54,34 @@
  * главный экран. Каждое открытие и закрытие меняет версию, поэтому нажатие
  * по кадру до перехода — 409: ответ не попадёт в пункт меню, пункт — в ответ.
  *
+ * Блок кода последнего ответа (этап 3, `codeBlock` из `claudeWtWindowChoices`):
+ * у сделанной сессии и при свободном вопросе — клавиша `копир.` на месте
+ * последнего выученного скилла (выученных в ряду нет — на клавише 5). Нажатие
+ * кладёт блок в буфер обмена, в терминал ничего не печатается. Блоки поставил
+ * ход `/sdd-compact` — вместо неё `compact →`: `/compact` с Enter и сразу текст
+ * блока с Enter, не дожидаясь конца сжатия (промпт встаёт в очередь Claude
+ * Code). Одним действием очереди: вторая половина идёт, пока сессия сжимается,
+ * и проверки «пустое поле» её не касаются. Тот же блок второй раз не
+ * отправляется (`compactSent`). Текст блока живёт только в памяти: в кадре —
+ * его хэш.
+ *
+ * Удержание клавиши ответа (этап 3, `hold`): у вопросов с буквами (`option`)
+ * ответ вставляется как при коротком нажатии, а когда он лёг в поле —
+ * комбинация диктовки (`claudeWt.dockDictation`, умолчание Ctrl+Space), если
+ * переднее окно всё ещё окно этой сессии (проверка и в PowerShell, прямо перед
+ * нажатием). У остальных клавиш удержание — обычное нажатие.
+ *
+ * «Ждёт меня» (`goto`, этап 3): ряд был бы пуст — агент активного окна
+ * работает или активное окно не сессия Claude, — и есть ждущая человека
+ * сессия (`dock.waiting()`, снимок слотов в памяти). Клавиша 1 — `→ <имя>`,
+ * нажатие поднимает окно этой сессии тем же путём, что нажатие слота. В
+ * терминал ничего не печатается, очередь не нужна.
+ *
  * Фонового опроса нет: окно читается, только когда плагин просит кнопки или
  * нажимает их и пока печатаются нажатия. Таймеров два: короткое ожидание
  * перед Enter и возврат из открытого меню.
  */
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { startLoopWatch } from '../../loop-watch.js';
 import { canAnswer } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
@@ -67,6 +90,8 @@ import { createPressQueue } from './press-queue.js';
 import { answerSvg } from './render-answers.js';
 import { menuItems, normalizeDockMenu } from './menu.js';
 import { createMenuOpeners, findZed } from './menu-open.js';
+import { oldestWaiting } from './waiting.js';
+import { parseCombo } from './win-input.js';
 
 const KEYS = [1, 2, 3, 4, 5];
 
@@ -78,7 +103,23 @@ const KEYS = [1, 2, 3, 4, 5];
 // `COMMAND_REPEAT_MS`. `rollback` — после отката: иначе следующее нажатие
 // серии ответило бы на прежний вопрос.
 // Ответ с Enter и пункт диалога отправляют сразу — пауза как у Enter.
-const PAUSE_MS = { option: 100, enter: 100, command: 0, reply: 100, dialog: 100, menu: 500, rollback: 1000 };
+// `goto` — «Ждёт меня» на клавише 1, где только что были `1a`, `да` или пункт
+// диалога: дребезг не должен переключить окно.
+const PAUSE_MS = {
+  option: 100, enter: 100, command: 0, reply: 100, dialog: 100, menu: 500, goto: 500, copy: 100, compact: 100,
+  rollback: 1000,
+};
+
+// `compact →`: пауза между вставкой текста блока и Enter. Ждать текста в поле
+// нельзя: сессия сжимается, а длинная вставка показывается заглушкой
+// `[Pasted text …]`. Порядок байтов в pty сохраняется, пауза — запас на
+// разбор вставки.
+const PROMPT_ENTER_MS = 200;
+
+// «Ждёт меня» не показывается столько после принятого нажатия: ответ ушёл,
+// агент начал работу, и на клавише 1 вместо `1a`/`да` встал бы переход в
+// чужое окно, пока палец ещё на ней.
+const GOTO_AFTER_PRESS_MS = 1500;
 
 // Состояния, в которых вместо пустых клавиш показываются команды, — те же, что
 // у ответа (`canAnswer`): ход закончен.
@@ -163,9 +204,63 @@ function actionsAt(choices, step, enterKey = 1) {
   return [];
 }
 
-/** Команды на клавишах: первые пять, вставка с переводом строки. */
+/** Команды на клавишах: первые пять, вставка с переводом строки. Выученные помечены. */
 const commandActions = (commands) => (commands ?? []).slice(0, KEYS.length)
-  .map(({ label, text }) => ({ kind: 'command', label, text: `${text}\n`, paste: true }));
+  .map(({ label, text, learned }) => ({
+    kind: 'command', label, text: `${text}\n`, paste: true, ...(learned ? { learned: true } : {}),
+  }));
+
+const hashOf = (text) => createHash('sha256').update(String(text)).digest('hex').slice(0, 16);
+
+/**
+ * Текст блока, годный для вставки промптом, или `null`. Переводы строк — `\n`.
+ * Управляющие символы, кроме `\n` и `\t`, отбрасывают блок: `\x1b[201~` (конец
+ * вставки) внутри текста модели вывел бы остаток из вставки в нажатия клавиш.
+ */
+function promptText(raw) {
+  const text = String(raw ?? '').replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+  if (!text.trim()) return null;
+  for (const ch of text) {
+    const c = ch.codePointAt(0);
+    if (ch !== '\n' && ch !== '\t' && (c < 0x20 || (c >= 0x7f && c <= 0x9f))) return null;
+  }
+  return text;
+}
+
+/**
+ * Клавиша блока кода: `compact →` после `/sdd-compact` (если блок ещё не
+ * отправлен так и годен для вставки), иначе `копир.`; блока нет — `null`.
+ * `sent` — хэш блока, уже отправленного `compact →`. Чистая сессия клавишу не
+ * прячет: у любого финального ответа с блоком она есть (требование head),
+ * а блоки без ответа хук не оставляет — сжатие и новый промпт их стирают.
+ */
+function blockAction(found, sent) {
+  if (!found.codeBlock) return null;
+  const block = hashOf(found.codeBlock.text);
+  if (found.afterSddCompact && sent !== block && promptText(found.codeBlock.text)) {
+    // С переводом строки, как у клавиш команд: этот вид с Enter проверен на nb
+    // (замер 03.12), и меню подсказок slash-команд Enter не перехватит.
+    return { kind: 'compact', label: 'compact →', text: '/compact\n', paste: true, block };
+  }
+  return { kind: 'copy', label: 'копир.', block };
+}
+
+/**
+ * Поставить клавишу блока в ряд: на место последнего выученного скилла;
+ * выученных нет — на клавишу 5 (свободную или занятую). Решение исполнителя:
+ * спека велит место выученного, а без него — последнее место ряда.
+ */
+function placeBlock(row, action) {
+  const out = [...row];
+  let at = -1;
+  out.forEach((a, i) => { if (a?.learned) at = i; });
+  if (at < 0) {
+    while (out.length < KEYS.length) out.push(null);
+    at = KEYS.length - 1;
+  }
+  out[at] = action;
+  return out;
+}
 
 const replyAction = ({ label, text }) => ({ kind: 'reply', label, text, paste: true });
 
@@ -173,16 +268,32 @@ const replyAction = ({ label, text }) => ({ kind: 'reply', label, text, paste: t
  * Клавиши законченного хода без вопросов: ошибка API — только `continue`;
  * свободный вопрос — `да`, `делай сам`, за ними команды; иначе команды фазы.
  */
-function idleActions(found) {
+function idleActions(found, sent = null) {
   if (found.apiError) return [replyAction(REPLY.cont)];
   const commands = commandActions(found.commands);
-  if (found.freeQuestion) return [replyAction(REPLY.yes), replyAction(REPLY.self), ...commands].slice(0, KEYS.length);
-  return commands;
+  const row = found.freeQuestion
+    ? [replyAction(REPLY.yes), replyAction(REPLY.self), ...commands].slice(0, KEYS.length)
+    : commands;
+  const block = blockAction(found, sent);
+  return block ? placeBlock(row, block) : row;
+}
+
+/**
+ * Ряд вопросов с буквами и блок кода: `копир.` на клавише 5, если она
+ * свободна (вопрос с пятью вариантами и Enter на пятой её занимают). Только
+ * копирование: `compact →` отправил бы ввод посреди ответа.
+ */
+function withCopy(actions, found) {
+  if (!found.codeBlock || actions[KEYS.length - 1]) return actions;
+  const out = [...actions];
+  while (out.length < KEYS.length) out.push(null);
+  out[KEYS.length - 1] = { kind: 'copy', label: 'копир.', block: hashOf(found.codeBlock.text) };
+  return out;
 }
 
 /** Ход закончен, вопросов нет, и на клавишах есть что показать. */
-const canCommand = (found) => (
-  COMMAND_STATES.includes(found?.state) && !found.choices && idleActions(found).length > 0);
+const canCommand = (found, sent = null) => (
+  COMMAND_STATES.includes(found?.state) && !found.choices && idleActions(found, sent).length > 0);
 
 /**
  * Сессия ждёт человека в диалоге: запрос разрешения или плана (`question` от
@@ -208,7 +319,8 @@ const sameDialog = (dialog, action) => Boolean(dialog) && !dialog.typing
 /** То же окно, сессия и ответ? Показанный шаг и очередь действуют только для них. */
 const sameAnswer = (a, b) => a.hwnd === b.hwnd && a.sessionId === b.sessionId && a.choicesId === b.choicesId;
 
-const isSame = (a, b) => Boolean(a && b) && a.kind === b.kind && a.text === b.text && a.label === b.label;
+const isSame = (a, b) => Boolean(a && b) && a.kind === b.kind && a.text === b.text && a.label === b.label
+  && a.block === b.block;
 
 /** Поле заканчивается этим текстом? Пробелы не считаются: длинный ввод переносится на новую строку. */
 const endsWithText = (box, text) => squash(box).endsWith(squash(text));
@@ -230,7 +342,7 @@ function createAnswers({
   winMan, wezterm, log, now = Date.now, randomId = randomUUID, watchLoop = startLoopWatch,
   defer = setImmediate, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   dock = null, openers = createMenuOpeners({ winMan }), findZedExe = findZed,
-  setTimer = setTimeout, clearTimer = clearTimeout,
+  setTimer = setTimeout, clearTimer = clearTimeout, focus = null, input = null,
 }) {
   // sessionId → { choicesId, step, key }; дольше всех не активная — первая.
   // `key` — клавиша последнего напечатанного нажатия, на первом шаге её нет.
@@ -255,8 +367,16 @@ function createAnswers({
   // виде кадра: повторно открытое меню той же сессии получает новую версию.
   let menu = null;
   let menuNonce = 0;
-  // Версия нажатия пункта → обещание результата (`sent | refused`).
-  const menuResults = new Map();
+  // Версия нажатия пункта меню или «Ждёт меня» → обещание результата
+  // (`sent | refused`): печати нет, очередь их не знает.
+  const directResults = new Map();
+  // Когда принято последнее нажатие, ушедшее в очередь (`GOTO_AFTER_PRESS_MS`).
+  let lastAcceptedAt = -Infinity;
+  // sessionId → хэш блока, принятого `compact →`: тот же блок второй раз не
+  // отправляется, даже если хук вернёт его в state.json. Ставится при приёме,
+  // снимается, если ничего не ушло (`refused`).
+  const compactSent = new Map();
+  const sentFor = (sessionId) => compactSent.get(sessionId) ?? null;
 
   /** Подтверждённый шаг сессии и его `key`. Новый `choices.id` начинает с первого вопроса. */
   function stepOf(sessionId, choices) {
@@ -320,6 +440,18 @@ function createAnswers({
     return screen.dialog;
   }
 
+  /**
+   * Кадр «Ждёт меня»: самая давняя ждущая сессия, кроме сессии активного окна,
+   * или `null`. Только из памяти: список ведёт снимок слотов доски.
+   */
+  function gotoView(base, sessionId) {
+    if (!focus || !dock?.waiting) return null;
+    if (queue.last() || now() - lastAcceptedAt < GOTO_AFTER_PRESS_MS) return null;
+    const target = oldestWaiting(dock.waiting(), sessionId);
+    if (!target) return null;
+    return { ...base, mode: 'goto', actions: [{ kind: 'goto', label: `→ ${target.label}`, id: target.id }] };
+  }
+
   function look() {
     if (menu) {
       const actions = menu.items.map((item) => (item ? { kind: 'menu', label: item.label, item } : null));
@@ -329,7 +461,8 @@ function createAnswers({
     const win = readWindow(hwnd);
     const found = win?.found;
     if (!awaitsDialog(found)) dropScreen();
-    if (!found) return { hwnd, actions: [] };
+    // Активное окно — не сессия Claude: ряд пуст, кроме «Ждёт меня».
+    if (!found) return gotoView({ hwnd }, null) ?? { hwnd, actions: [] };
     const { sessionId, state, choices } = found;
     const answer = { hwnd, sessionId, choicesId: choices?.id };
     // `stepOf` нужен и при непустой очереди: он отмечает сессию активной и
@@ -337,7 +470,7 @@ function createAnswers({
     const confirmed = stepOf(sessionId, choices);
     const last = queue.last();
     const { step, key } = last && sameAnswer(last, answer) ? { step: last.step + 1, key: last.key } : confirmed;
-    if (canAnswer(found)) return { ...answer, state, step, actions: actionsAt(choices, step, key) };
+    if (canAnswer(found)) return { ...answer, state, step, actions: withCopy(actionsAt(choices, step, key), found) };
     if (awaitsDialog(found)) {
       const dialog = dialogOf(hwnd, win.pid, found);
       return { ...answer, state, step, mode: 'dialog', actions: dialog ? dialogActions(dialog) : [] };
@@ -345,8 +478,13 @@ function createAnswers({
     // Ответ с Enter ушёл или уходит: агент вот-вот начнёт работу, а state.json
     // ещё говорит review. Клавиши пустые, пока срок не выйдет.
     const replied = lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
-    if (canCommand(found) && !replied) return { ...answer, state, step, mode: 'commands', actions: idleActions(found) };
-    return { ...answer, state, step, actions: [] };
+    const sent = sentFor(sessionId);
+    if (canCommand(found, sent) && !replied) {
+      return { ...answer, state, step, mode: 'commands', actions: idleActions(found, sent) };
+    }
+    // Агент работает: ряд пуст, кроме «Ждёт меня».
+    const goto = state === 'active' ? gotoView({ ...answer, state, step }, sessionId) : null;
+    return goto ?? { ...answer, state, step, actions: [] };
   }
 
   function frame() {
@@ -468,9 +606,54 @@ function createAnswers({
     }
     const { session, cfg } = menu;
     closeMenu(`нажат пункт ${action.item.id}`);
-    menuResults.set(version, runMenuItem(action.item, session, cfg));
-    if (menuResults.size > KEEP_MENU_RESULTS) menuResults.delete(menuResults.keys().next().value);
+    keepResult(version, runMenuItem(action.item, session, cfg));
     return { status: 200, body: { ...frame(), queued: true } };
+  }
+
+  function keepResult(version, promise) {
+    directResults.set(version, promise);
+    if (directResults.size > KEEP_MENU_RESULTS) directResults.delete(directResults.keys().next().value);
+  }
+
+  /**
+   * `копир.`: блок в буфер обмена. Файл перечитывается мимо кеша: в буфер
+   * уходит тот блок, что был на клавише (хэш), а не пришедший после.
+   */
+  async function runCopy({ hwnd, sessionId }, action) {
+    const what = `копир., сессия ${sessionId}`;
+    try {
+      const found = readWindow(hwnd, { fresh: true })?.found;
+      refuseIf(found?.sessionId !== sessionId, 'в окне другая сессия');
+      refuseIf(!found.codeBlock || hashOf(found.codeBlock.text) !== action.block, 'блок кода изменился');
+      refuseIf(!input?.copy, 'буфер обмена недоступен');
+      const res = await input.copy(found.codeBlock.text);
+      if (res?.ok) {
+        log(`streamdock: ${what}: блок ${found.codeBlock.text.length} знаков в буфере`);
+        return { result: 'sent' };
+      }
+      log(`streamdock: ${what}: буфер не записан — ${res?.reason ?? 'нет ответа'}`, 'warn');
+      return { result: 'refused', reason: 'буфер обмена не записан' };
+    } catch (e) {
+      const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('проверка сорвалась', e.message);
+      log(`streamdock: ${what}: отказ — ${reason}${detail ? `: ${detail}` : ''}`, 'warn');
+      return { result: 'refused', reason };
+    }
+  }
+
+  /** «Ждёт меня»: поднять окно сессии. Текст исключения — только в журнал. */
+  async function runGoto({ id }) {
+    try {
+      const res = await focus(id);
+      if (res?.ok) {
+        log(`streamdock: «ждёт меня» — поднята сессия ${id}${res.foreground === false ? ' (окно не вышло вперёд)' : ''}`);
+        return { result: 'sent' };
+      }
+      log(`streamdock: «ждёт меня» — сессия ${id} не поднята — ${res?.reason ?? 'нет ответа'}`, 'warn');
+      return { result: 'refused', reason: 'окно сессии не поднялось' };
+    } catch (e) {
+      log(`streamdock: «ждёт меня» — сессия ${id} сорвалась — ${e.message}`, 'error');
+      return { result: 'refused', reason: 'окно сессии не поднялось' };
+    }
   }
 
   /**
@@ -525,11 +708,16 @@ function createAnswers({
       return { pid, title: found.title, marks: null };
     }
     refuseIf(found.choices?.id !== choicesId, 'пришёл новый ответ');
-    if (action.kind === 'command' || action.kind === 'reply') {
-      refuseIf(!canCommand(found), action.kind === 'reply' ? 'агент не ждёт ответа' : 'агент не ждёт команды');
-      refuseIf(!isSame(idleActions(found)[key - 1], action), 'список команд изменился');
+    if (action.kind === 'command' || action.kind === 'reply' || action.kind === 'compact') {
+      // Своя отметка `compact →` поставлена при приёме: ряд сверяется без неё.
+      const sent = action.kind === 'compact' ? null : sentFor(sessionId);
+      refuseIf(!canCommand(found, sent), action.kind === 'command' ? 'агент не ждёт команды' : 'агент не ждёт ответа');
+      refuseIf(!isSame(idleActions(found, sent)[key - 1], action), 'список команд изменился');
       // Меток нет: у сессии без вопросов сверять на экране нечего.
-      return { pid, title: found.title, marks: null };
+      if (action.kind !== 'compact') return { pid, title: found.title, marks: null };
+      const prompt = promptText(found.codeBlock?.text);
+      refuseIf(!prompt || hashOf(found.codeBlock.text) !== action.block, 'блок кода изменился');
+      return { pid, title: found.title, marks: null, prompt };
     }
     refuseIf(!canAnswer(found), 'агент не ждёт ответа');
     // Место Enter проверено при приёме, здесь важно только, что шаг — всё ещё он.
@@ -552,7 +740,7 @@ function createAnswers({
     // поля не показывает.
     if (action.kind === 'command') return true;
     // Ответ с Enter отправит всё поле, поэтому только в пустое.
-    if (action.kind === 'reply') {
+    if (action.kind === 'reply' || action.kind === 'compact') {
       refuseIf(box !== '', 'поле ввода не пустое');
       return true;
     }
@@ -604,7 +792,7 @@ function createAnswers({
     // Какой пункт какого диалога — для разбора, если нажмётся не то.
     const shown = action.kind === 'enter' ? 'Enter'
       : action.kind === 'dialog' ? dialogText() : JSON.stringify(action.text);
-    const what = { command: 'команда', reply: 'ответ с Enter', dialog: 'диалог' }[action.kind] ?? 'ответ';
+    const what = { command: 'команда', reply: 'ответ с Enter', dialog: 'диалог', compact: 'compact →' }[action.kind] ?? 'ответ';
     const times = [`queue ${now() - acceptedAt} мс`];
     const note = (text, level) => {
       // `loop` — задержка цикла событий: по ней видно, медленный `wezterm cli`
@@ -633,9 +821,11 @@ function createAnswers({
     let pid;
     let pane;
     let sending;
+    let prompt = null;
     try {
       const checked = check();
       pid = checked.pid;
+      prompt = checked.prompt ?? null;
       const list = await timed('list', () => wezterm.list(pid));
       refuseIf(!list.ok, 'список панелей WezTerm не прочитан', list.reason);
       const picked = pickPane(list.out, [checked.title]);
@@ -683,10 +873,13 @@ function createAnswers({
     }
     // Цифра могла выбрать пункт: экран прошлого диалога больше не показывать.
     if (action.kind === 'dialog') dropScreen();
-    if (sent.ok && action.kind === 'reply') return sendEnter(target, pid, pane, { note, timed, check });
+    if (sent.ok && (action.kind === 'reply' || action.kind === 'compact')) {
+      return sendEnter(target, pid, pane, { note, timed, check, prompt });
+    }
     if (sent.ok) {
       advance(target);
       note('отправлено');
+      if (target.dictate) await dictate(target, pid, pane, note);
       return { result: 'sent' };
     }
     if (!sent.unknown) {
@@ -718,7 +911,7 @@ function createAnswers({
    * дольше `WAIT_MS`), перепроверяем сессию и окно и жмём Enter. Не вышло —
    * текст остаётся в поле, решает человек: результат `unclear`.
    */
-  async function sendEnter(target, pid, pane, { note, timed, check }) {
+  async function sendEnter(target, pid, pane, { note, timed, check, prompt = null }) {
     const { hwnd, action } = target;
     let sending;
     try {
@@ -746,6 +939,7 @@ function createAnswers({
     } catch (e) {
       sent = { ok: false, unknown: true, reason: e.message };
     }
+    if (sent.ok && action.kind === 'compact') return sendPrompt(target, pid, pane, prompt, { note, timed });
     if (sent.ok) {
       note('отправлено с Enter');
       return { result: 'sent' };
@@ -754,13 +948,102 @@ function createAnswers({
     return { result: 'unclear', reason: 'ответ напечатан, Enter неясен: посмотрите на поле ввода' };
   }
 
+  /**
+   * Вторая половина `compact →`: `/compact` ушёл, сессия сжимается. Текст
+   * блока вставкой и Enter, без проверок поля и состояния: промпт встаёт в
+   * очередь Claude Code. Проверяется только, что окно то же. Не ушло — блок
+   * кладётся в буфер обмена, чтобы его не потерять.
+   */
+  async function sendPrompt(target, pid, pane, prompt, { note, timed }) {
+    const { hwnd } = target;
+    const size = `блок ${prompt.length} знаков`;
+    let stage = 'вставка';
+    try {
+      // `/compact` должен уйти: иначе вставка допишется к нему, и блок уйдёт
+      // аргументом сжатия. Поле с `/compact` — отказ; пустое поле или экран
+      // без поля (идёт сжатие) — дальше.
+      const startedAt = now();
+      for (;;) {
+        const shown = await keepPause(() => wezterm.getText(pid, pane));
+        const box = shown.ok ? inputBox(shown.out) : null;
+        if (box === null || squash(box) !== squash(target.action.text)) break;
+        refuseIf(now() - startedAt >= WAIT_MS, '/compact остался в поле');
+        await sleep(WAIT_STEP_MS);
+      }
+      refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+      const pasted = await timed('send', () => wezterm.send(pid, pane, prompt, { paste: true }));
+      refuseIf(!pasted.ok, pasted.unknown ? 'неясно, ушла ли вставка' : 'вставка не ушла', pasted.reason);
+      stage = 'Enter';
+      await sleep(PROMPT_ENTER_MS);
+      refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+      const entered = await timed('send', () => wezterm.send(pid, pane, '\r', { paste: false }));
+      refuseIf(!entered.ok, entered.unknown ? 'неясно, ушёл ли Enter' : 'Enter не ушёл', entered.reason);
+    } catch (e) {
+      const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('отправка сорвалась', e.message);
+      let saved = false;
+      try {
+        saved = Boolean((await input?.copy?.(prompt))?.ok);
+      } catch {
+        saved = false;
+      }
+      note(`/compact ушёл, промпт (${size}) — ${stage}: ${reason}${detail ? `: ${detail}` : ''}`
+        + `${saved ? ', блок в буфере обмена' : ''}`, 'error');
+      return {
+        result: 'unclear',
+        reason: saved ? '/compact нажат, промпт нет: блок в буфере обмена' : '/compact нажат, промпт нет: посмотрите на поле ввода',
+      };
+    }
+    note(`отправлено: /compact и промпт (${size})`);
+    return { result: 'sent' };
+  }
+
+  /**
+   * Диктовка после ответа, вставленного удержанием: ждём ответ в поле (не
+   * дольше `WAIT_MS`), проверяем окно и сессию и жмём комбинацию. Ответ уже
+   * ушёл, поэтому неудача здесь — только запись в журнале: результат нажатия
+   * остаётся `sent`.
+   */
+  async function dictate(target, pid, pane, note) {
+    const { hwnd, sessionId, action } = target;
+    const raw = winMan.getClaudeWtConfig?.()?.dockDictation ?? 'ctrl+space';
+    const combo = parseCombo(raw);
+    if (!combo) {
+      note(raw ? `диктовка не включена — непонятная комбинация ${JSON.stringify(raw)}` : 'диктовка выключена в конфиге', 'warn');
+      return;
+    }
+    try {
+      const startedAt = now();
+      for (;;) {
+        const shown = await keepPause(() => wezterm.getText(pid, pane));
+        const box = shown.ok ? inputBox(shown.out) : null;
+        if (box !== null && endsWithText(box, action.text)) break;
+        refuseIf(now() - startedAt >= WAIT_MS, 'ответа не видно в поле');
+        await sleep(WAIT_STEP_MS);
+      }
+      refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+      refuseIf(readWindow(hwnd)?.found?.sessionId !== sessionId, 'в окне другая сессия');
+      refuseIf(!input?.sendKeys, 'нажатие клавиш недоступно');
+      const res = await input.sendKeys(combo, hwnd);
+      refuseIf(!res?.ok, res?.foreground === false ? 'активно другое окно' : 'комбинация не нажата', res?.reason);
+      note(`диктовка: ${raw} нажата`);
+    } catch (e) {
+      const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('проверка сорвалась', e.message);
+      note(`диктовка не включена — ${reason}${detail ? `: ${detail}` : ''}`, 'warn');
+    }
+  }
+
   /** Печать нажатия из очереди. Её исключение очередь считает неясной отправкой. */
   async function run(target) {
     const loop = watchLoop();
     try {
       const outcome = await type(target, loop);
       // Ответ не ушёл — клавиши не должны стоять пустыми весь `REPLY_HOLD_MS`.
-      if (target.action.kind === 'reply' && outcome.result === 'refused') lastReplyPress = null;
+      const { kind, block } = target.action;
+      if ((kind === 'reply' || kind === 'compact') && outcome.result === 'refused') lastReplyPress = null;
+      // `compact →` не ушёл вовсе — клавиша возвращается.
+      if (kind === 'compact' && outcome.result === 'refused' && compactSent.get(target.sessionId) === block) {
+        compactSent.delete(target.sessionId);
+      }
       return outcome;
     } catch (e) {
       // Текст исключения очередь наружу не отдаёт, а откат должен быть виден в логе.
@@ -782,7 +1065,7 @@ function createAnswers({
     // У команд шага нет: серия разных команд встаёт в очередь, если она того же
     // окна и сессии. Пункт диалога — только при пустой очереди: следующий
     // пункт будет виден, когда экран перечитают после цифры.
-    if (view.mode === 'dialog') return !last;
+    if (view.mode === 'dialog' || view.mode === 'goto') return !last;
     if (view.mode === 'commands') return !last || sameAnswer(last, view);
     if (last) return sameAnswer(last, view) && view.step === last.step + 1;
     const known = memory.get(view.sessionId);
@@ -820,7 +1103,7 @@ function createAnswers({
    * нажал то, что видел, и смену окна ловит проверка перед печатью. Шаг она не
    * сверяет с подтверждённым, поэтому он сверяется здесь, без чтения с диска.
    */
-  async function press(key, version) {
+  async function press(key, version, { hold = false } = {}) {
     // Пока меню открыто, на клавишах его пункты: ответ и команда по своей
     // версии сюда не попадут — версия у кадра меню другая.
     if (current?.view.mode === 'menu') return pressMenu(key, version);
@@ -829,6 +1112,13 @@ function createAnswers({
     if (!action || version !== current.version || now() < pausedUntil || !isStepCurrent(current.view, last)) {
       return { status: 409, body: pressFrame(version) };
     }
+    if (action.kind === 'goto' || action.kind === 'copy') {
+      // Одна версия — одно нажатие: второе по тому же кадру — 409.
+      const view = current.view;
+      current = { ...current, version: randomId() };
+      keepResult(version, action.kind === 'goto' ? runGoto(action) : runCopy(view, action));
+      return { status: 200, body: { ...pressFrame(version), queued: true } };
+    }
     const { hwnd, sessionId, choicesId, step } = current.view;
     if (action.kind === 'command') {
       const bounce = lastCommandPress?.sessionId === sessionId && lastCommandPress.key === key
@@ -836,23 +1126,32 @@ function createAnswers({
       if (bounce) return { status: 409, body: pressFrame(version) };
       lastCommandPress = { sessionId, key, at: now() };
     }
-    if (action.kind === 'reply') {
+    if (action.kind === 'reply' || action.kind === 'compact') {
       // Ответ отправляет поле целиком: ни после команд в очереди, ни вторым подряд.
       const held = lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
       if (last || held) return { status: 409, body: pressFrame(version) };
+      if (action.kind === 'compact' && sentFor(sessionId) === action.block) return { status: 409, body: pressFrame(version) };
       lastReplyPress = { sessionId, at: now() };
+      if (action.kind === 'compact') {
+        compactSent.delete(sessionId);
+        compactSent.set(sessionId, action.block);
+        if (compactSent.size > MAX_SESSIONS) compactSent.delete(compactSent.keys().next().value);
+      }
     }
     if (action.kind === 'dialog') dropScreen();
     const target = { hwnd, sessionId, choicesId, step, key, action, acceptedAt: now(), first: !last };
+    // Диктовка — только у ответа на вопрос с буквами (спека c).
+    if (hold && action.kind === 'option') target.dictate = true;
     current = { ...current, version: randomId() };
+    lastAcceptedAt = now();
     queue.add(version, target);
     return { status: 200, body: { ...pressFrame(version), queued: true } };
   }
 
   /** Результат нажатия по версии, с которой оно пришло. Ждёт конца печати. */
   async function result(version) {
-    const fromMenu = menuResults.get(version);
-    if (fromMenu) return { status: 200, body: await fromMenu };
+    const direct = directResults.get(version);
+    if (direct) return { status: 200, body: await direct };
     const outcome = await queue.result(version);
     return outcome ? { status: 200, body: outcome } : { status: 404, body: { error: 'Unknown press' } };
   }

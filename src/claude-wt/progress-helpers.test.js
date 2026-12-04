@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate, settleStale,
-  canAnswer, withVendorAgents,
+  canAnswer, withVendorAgents, normalizeCodeBlocks,
 } from './progress-helpers.js';
 
 describe('normalizeProgress', () => {
@@ -13,7 +13,7 @@ describe('normalizeProgress', () => {
       state: 'active', updated: 100, event: '', message: 'hi', summary: '', lastSummary: 'Закоммитил',
       prompt: 'добавь тесты', question: '', costUsd: 12, contextPct: 47, turnAt: 0, branch: '', pr_url: '',
       quiet: false, turnFrom: '', loudAt: 0, choices: null,
-      freeQuestion: false, apiError: false, fresh: false,
+      freeQuestion: false, apiError: false, fresh: false, codeBlocks: [], codeBlocksCommand: '',
     });
   });
 
@@ -96,7 +96,7 @@ describe('normalizeProgress', () => {
         state: null, updated: 42, event: '', message: '', summary: '', lastSummary: '',
         prompt: '', question: '', costUsd: 0, contextPct: 0, turnAt: 0, branch: '', pr_url: '',
         quiet: false, turnFrom: '', loudAt: 0, choices: null,
-        freeQuestion: false, apiError: false, fresh: false,
+        freeQuestion: false, apiError: false, fresh: false, codeBlocks: [], codeBlocksCommand: '',
       });
   });
 
@@ -113,7 +113,7 @@ describe('normalizeProgress', () => {
         state: 'idle', updated: 0, event: '', message: '', summary: '', lastSummary: '',
         prompt: '', question: '', costUsd: 0, contextPct: 0, turnAt: 0, branch: '', pr_url: '',
         quiet: false, turnFrom: '', loudAt: 0, choices: null,
-        freeQuestion: false, apiError: false, fresh: false,
+        freeQuestion: false, apiError: false, fresh: false, codeBlocks: [], codeBlocksCommand: '',
       });
   });
 
@@ -423,5 +423,33 @@ describe('withVendorAgents', () => {
   it('строки Claude (нет в vendors) не трогаются', () => {
     const claude = { c1: normalizeProgress({ state: 'active', updated: NOW }) };
     expect(withVendorAgents(claude, ['c1', 'c2'], vendors, NOW)).toEqual(claude);
+  });
+});
+
+describe('normalizeCodeBlocks', () => {
+  it('блоки по порядку; truncated только как флаг', () => {
+    expect(normalizeCodeBlocks([{ lang: 'js', text: 'a()' }, { lang: '', text: 'b', truncated: true }]))
+      .toEqual([{ lang: 'js', text: 'a()', truncated: false }, { lang: '', text: 'b', truncated: true }]);
+    expect(normalizeCodeBlocks([{ text: 'x' }])).toEqual([{ lang: '', text: 'x', truncated: false }]);
+  });
+
+  it('не массив или кривой элемент — блоков нет', () => {
+    for (const bad of [undefined, null, 'x', {}, 1]) expect(normalizeCodeBlocks(bad)).toEqual([]);
+    for (const el of [null, 'x', [], { text: '' }, { text: 1 }, { text: 'a', lang: 1 }, { text: 'a', truncated: 'yes' }]) {
+      expect(normalizeCodeBlocks([{ text: 'ok' }, el]), JSON.stringify(el)).toEqual([]);
+    }
+    expect(normalizeCodeBlocks(Array.from({ length: 11 }, () => ({ text: 'a' })))).toEqual([]);
+    expect(normalizeCodeBlocks([{ text: 'a'.repeat(256 * 1024 + 1) }])).toEqual([]);
+  });
+
+  it('codeBlocksCommand: строка как есть, иначе пусто', () => {
+    expect(normalizeProgress({ state: 'review', updated: 1, codeBlocksCommand: ' /sdd-compact ' }).codeBlocksCommand)
+      .toBe('/sdd-compact');
+    expect(normalizeProgress({ state: 'review', updated: 1, codeBlocksCommand: 5 }).codeBlocksCommand).toBe('');
+  });
+
+  it('normalizeProgress проводит поле', () => {
+    expect(normalizeProgress({ state: 'review', updated: 1, codeBlocks: [{ lang: 'md', text: 'x' }] }).codeBlocks)
+      .toEqual([{ lang: 'md', text: 'x', truncated: false }]);
   });
 });

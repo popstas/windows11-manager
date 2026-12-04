@@ -95,12 +95,48 @@ describe('claudeWtWindowChoices', () => {
     expect(claudeWtWindowChoices({ id: 1, title: 'work | ✳ quiet-head' })).toEqual({
       sessionId: 'q1', title: 'quiet-head', state: 'review', choices, cwd: '/home-wt', projectCwd: '/home',
       question: false, freeQuestion: false, apiError: false, fresh: false, contextPct: 0, task: false,
+      codeBlock: null, afterSddCompact: false,
       commands: [
-        { label: 'log', text: '/worklog' }, { label: 'close', text: '/close-task' },
+        { label: 'log', text: '/worklog' }, { label: 'close', text: '/close-task', learned: true },
         { label: 'brs', text: '/brainstorming' }, { label: 's2t', text: '/sess2task' },
       ],
     });
     expect(readOne).toHaveBeenCalledWith('p', 'q1', { fresh: false });
+  });
+
+  it('последний блок кода — если не обрезан; compact → по codeBlocksCommand, не по prompt', () => {
+    readOne.mockReturnValue({
+      state: 'review', updated: 40, choices: null, prompt: '/sdd-compact',
+      codeBlocks: [{ lang: 'sh', text: 'a', truncated: false }, { lang: 'md', text: 'b', truncated: false }],
+      codeBlocksCommand: '',
+    });
+    expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' })).toMatchObject({
+      codeBlock: { lang: 'md', text: 'b' }, afterSddCompact: false,
+    });
+    readOne.mockReturnValue({
+      state: 'review', updated: 40, choices: null, codeBlocks: [{ lang: 'md', text: 'b', truncated: false }],
+      codeBlocksCommand: '/sdd-compact',
+    });
+    expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' }).afterSddCompact).toBe(true);
+    readOne.mockReturnValue({
+      state: 'review', updated: 40, choices: null,
+      codeBlocks: [{ lang: 'md', text: 'a', truncated: false }, { lang: 'md', text: 'b', truncated: true }],
+    });
+    expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' }).codeBlock).toBeNull();
+  });
+
+  it('head, ход начат ребёнком (тихий), idle с объявленным wait, команда "" — блок доходит, compact → нет', async () => {
+    const { normalizeProgress } = await import('./progress-helpers.js');
+    for (const state of ['review', 'idle']) {
+      readOne.mockReturnValue(normalizeProgress({
+        state, updated: 40, turnFrom: 'child', quiet: true, loudAt: 30, fresh: true,
+        wait: { kind: 'external', ask: 'ок coord' },
+        codeBlocks: [{ lang: 'md', text: 'итог для Стаса' }], codeBlocksCommand: '',
+      }));
+      expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' }), state).toMatchObject({
+        state, codeBlock: { lang: 'md', text: 'итог для Стаса' }, afterSddCompact: false,
+      });
+    }
   });
 
   it('fresh в опциях доходит до чтения файла', () => {

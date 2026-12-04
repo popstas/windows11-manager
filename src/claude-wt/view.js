@@ -184,6 +184,10 @@ function claudeWtWindowAgents(windows) {
 // Клавиш верхнего ряда доски (`KEYS` в dock/answers.js).
 const DOCK_KEYS = 5;
 
+// Блоки поставил ход `/sdd-compact` (`codeBlocksCommand` хука): вместо
+// `копир.` доска показывает `compact →`.
+const SDD_COMPACT_RE = /^\/sdd-compact(\s|$)/;
+
 let choicesReader = null;
 
 /**
@@ -204,6 +208,11 @@ let choicesReader = null;
  * `dockCommands`; порог контекста и задача уже учтены (`dockCommandsFor`).
  * `question` — открыт ли вопрос AskUserQuestion (хук держит его текст, пока
  * вызов не закрыт); сам текст доске не нужен.
+ *
+ * `codeBlock` — последний блок кода финального ответа (`codeBlocks` хука),
+ * если он не обрезан, иначе `null`: `копир.` и `compact →` доски. Текст живёт
+ * только в памяти службы, в кадр и ответы http не уходит. `afterSddCompact` —
+ * блоки поставил ход `/sdd-compact` (`codeBlocksCommand`).
  */
 function claudeWtWindowChoices(win, { fresh = false } = {}) {
   if (!win) return null;
@@ -218,12 +227,15 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
   const isFresh = progress.fresh === true;
   const phase = isFresh ? 'start' : 'done';
   const contextPct = progress.contextPct ?? 0;
+  const lastBlock = (progress.codeBlocks ?? []).at(-1);
+  const codeBlock = lastBlock && !lastBlock.truncated ? { lang: lastBlock.lang, text: lastBlock.text } : null;
   return {
     sessionId: found.sessionId, title: found.title, state: progress.state, choices: progress.choices,
     question: Boolean(progress.question),
     freeQuestion: progress.freeQuestion === true, apiError: progress.apiError === true, fresh: isFresh,
     contextPct, task: Boolean(task),
     cwd, projectCwd,
+    codeBlock, afterSddCompact: SDD_COMPACT_RE.test(progress.codeBlocksCommand ?? ''),
     // Команды доски — по проекту-владельцу, как иконки окон (projectFor).
     // Клавиш под команды пять, при свободном вопросе — три (две заняты
     // `да` и `делай сам`): выученные получают только оставшиеся места.

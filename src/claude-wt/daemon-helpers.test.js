@@ -37,6 +37,13 @@ describe('mergeClaudeWtConfig', () => {
     }).dockCommands).toEqual([{ label: 'brs', text: '/brainstorming' }]);
   });
 
+  it('dockDictation: умолчание ctrl+space, строка обрезается, не строка — умолчание', () => {
+    expect(mergeClaudeWtConfig({}).dockDictation).toBe('ctrl+space');
+    expect(mergeClaudeWtConfig({ dockDictation: ' win+h ' }).dockDictation).toBe('win+h');
+    expect(mergeClaudeWtConfig({ dockDictation: '' }).dockDictation).toBe('');
+    expect(mergeClaudeWtConfig({ dockDictation: 5 }).dockDictation).toBe('ctrl+space');
+  });
+
   it('returns the defaults for a missing block', () => {
     // terminals и terminalExecutables в CLAUDE_WT_DEFAULTS пусты намеренно
     // (умолчания живут в terminal-helpers.js и в TERMINAL_EXECUTABLES

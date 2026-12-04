@@ -61,11 +61,26 @@ describe('answerSvg', () => {
     }
   });
 
-  it('слишком длинная надпись обрезается с … и всё равно влезает', () => {
-    const [, size, text] = answerSvg('очень-длинная-надпись-команды', 'command').match(/font-size="(\d+)"[^>]*>([^<]*)</);
-    expect(text.endsWith('…')).toBe(true);
-    expect('очень-длинная-надпись-команды'.startsWith(text.slice(0, -1))).toBe(true);
-    expect(textW(text, Number(size))).toBeLessThanOrEqual(112);
+  it('длинная команда переносится по правилам имени слота, целиком и в ширину', () => {
+    const texts = (svg) => [...svg.matchAll(/font-size="(\d+)"[^>]*>([^<]*)</g)].map((m) => [Number(m[1]), m[2]]);
+    const lines = texts(answerSvg('head-session', 'command'));
+    expect(lines.map(([, t]) => t)).toEqual(['head-', 'session']);
+    for (const [size, text] of lines) expect(textW(text, size)).toBeLessThanOrEqual(112);
+    const long = texts(answerSvg('очень-длинная-надпись-команды', 'command'));
+    expect(long.map(([, t]) => t).join('')).toBe('очень-длинная-надпись-команды');
+    for (const [size, text] of long) expect(textW(text, size)).toBeLessThanOrEqual(112);
+    // Короткая — одной строкой и крупно, как раньше.
+    const [[size, text]] = texts(answerSvg('log', 'command'));
+    expect(text).toBe('log');
+    expect(size).toBeGreaterThanOrEqual(40);
+  });
+
+  it('«Ждёт меня»: стрелка отдельной строкой, имя — как на слоте, без -head', () => {
+    const texts = [...answerSvg('→ dock-context-head', 'goto').matchAll(/font-size="(\d+)"[^>]*>([^<]*)</g)]
+      .map((m) => [Number(m[1]), m[2]]);
+    expect(texts[0][1]).toBe('→');
+    expect(texts.slice(1).map(([, t]) => t).join('')).toBe('dock-context');
+    for (const [size, text] of texts) expect(textW(text, size)).toBeLessThanOrEqual(112);
   });
 });
 

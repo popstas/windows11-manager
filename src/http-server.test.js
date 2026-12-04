@@ -437,7 +437,7 @@ describe('кнопки ответов', () => {
     const res = await fetch(`${base}/2/press?v=v1`, { method: 'POST', body: '{криво' });
     expect(res.status).toBe(status);
     expect(await res.json()).toEqual(body);
-    expect(answers.press).toHaveBeenCalledExactlyOnceWith(2, 'v1');
+    expect(answers.press).toHaveBeenCalledExactlyOnceWith(2, 'v1', { hold: false });
     expect(dispatch).not.toHaveBeenCalled();
   });
 
@@ -521,7 +521,11 @@ describe('кнопки ответов', () => {
     expect(answers.press).not.toHaveBeenCalled();
     await post('/4/press');
     await post('/1/press?v=');
-    expect(answers.press.mock.calls).toEqual([[4, undefined], [1, '']]);
+    await post('/2/press?v=v2&hold=1');
+    await post('/3/press?v=v3&hold=yes');
+    expect(answers.press.mock.calls).toEqual([
+      [4, undefined, { hold: false }], [1, '', { hold: false }], [2, 'v2', { hold: true }], [3, 'v3', { hold: false }],
+    ]);
     expect(dispatch).not.toHaveBeenCalled();
   });
 
