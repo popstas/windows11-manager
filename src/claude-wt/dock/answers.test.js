@@ -2838,14 +2838,96 @@ describe('удержание ответа → диктовка (этап 3)', ()
     expect(ctx.logs.some((l) => l.includes('диктовка не включена — активно другое окно'))).toBe(true);
   });
 
-  it('удержание Enter и команды — обычное нажатие', async () => {
+  it('удержание Enter — обычное нажатие', async () => {
+    const ctx = setup();
+    ctx.world.send = typing(ctx.world);
+    await ctx.pressNow(1);
+    await ctx.pressNow(2);
+    const enterKey = ctx.answers.frame().keys.findIndex((k) => k.svg.includes('>Enter<')) + 1;
+    expect(enterKey).toBeGreaterThan(0);
+    expect((await hold(ctx, enterKey)).outcome).toEqual(SENT);
+    expect(ctx.sends().map(([, , , t]) => t).at(-1)).toBe('\r');
+    expect(keysOf(ctx.calls)).toEqual([]);
+  });
+});
+
+describe('удержание команды → отправка с Enter', () => {
+  const typing = (world) => (text) => {
+    world.box = text === '\r' ? '' : `${world.box}${text}`;
+    return { ok: true };
+  };
+  const keysOf = (calls) => calls.filter(([n]) => n === 'keys');
+  const withCommands = () => {
     const ctx = setup();
     ctx.world.sessions.demo = session('sess-demo', 'demo', {
-      choices: null, commands: [{ label: 'log', text: '/worklog' }],
+      choices: null, commands: [{ label: 'log', text: '/worklog' }, { label: 'close', text: '/close-task' }],
     });
     ctx.world.send = typing(ctx.world);
+    return ctx;
+  };
+  const hold = async (ctx, key) => {
+    ctx.world.time += 1000;
+    const { version } = ctx.answers.frame();
+    const accepted = await ctx.answers.press(key, version, { hold: true });
+    ctx.flush();
+    return { accepted, outcome: accepted.status === 200 ? await ctx.outcomeOf(version) : null };
+  };
+
+  it('команда вставкой, когда легла в поле — Enter без вставки', async () => {
+    const ctx = withCommands();
     expect((await hold(ctx, 1)).outcome).toEqual(SENT);
-    expect(ctx.sends().map(([, , , t]) => t)).toEqual(['/worklog\n']);
+    expect(ctx.sends()).toEqual([['send', 42, 0, '/worklog\n', { paste: true }], ['send', 42, 0, '\r', { paste: false }]]);
+    expect(ctx.logs.some((l) => /команда с Enter, сессия sess-demo.*отправлено с Enter/.test(l))).toBe(true);
     expect(keysOf(ctx.calls)).toEqual([]);
+  });
+
+  it('короткое нажатие команды — без Enter', async () => {
+    const ctx = withCommands();
+    expect((await ctx.pressNow(1)).outcome).toEqual(SENT);
+    expect(ctx.sends().map(([, , , t]) => t)).toEqual(['/worklog\n']);
+  });
+
+  it('короткое после удержания по тому же кадру — без Enter', async () => {
+    const ctx = withCommands();
+    expect((await hold(ctx, 1)).outcome).toEqual(SENT);
+    ctx.world.time += 5000;
+    expect((await ctx.pressNow(2)).outcome).toEqual(SENT);
+    expect(ctx.sends().map(([, , , t]) => t)).toEqual(['/worklog\n', '\r', '/close-task\n']);
+  });
+
+  it('поле не пустое — отказ, ничего не вставлено', async () => {
+    const ctx = withCommands();
+    ctx.world.box = 'свой текст';
+    expect((await hold(ctx, 1)).outcome).toEqual(REFUSED);
+    expect(ctx.sends()).toEqual([]);
+  });
+
+  it('команда не легла в поле — unclear, Enter не нажат', async () => {
+    const ctx = withCommands();
+    ctx.world.send = () => ({ ok: true });
+    expect((await hold(ctx, 1)).outcome).toEqual(UNCLEAR);
+    expect(ctx.sends().map(([, , , t]) => t)).toEqual(['/worklog\n']);
+  });
+
+  it('пока в очереди другое нажатие — 409', async () => {
+    const ctx = withCommands();
+    ctx.world.time += 1000;
+    const first = await ctx.answers.press(1, ctx.answers.frame().version);
+    expect(first.status).toBe(200);
+    ctx.world.time += 600;
+    expect((await ctx.answers.press(2, first.body.version, { hold: true })).status).toBe(409);
+  });
+
+  it('после отправки клавиши пустые, пока не выйдет срок', async () => {
+    const ctx = withCommands();
+    expect((await hold(ctx, 1)).outcome).toEqual(SENT);
+    expect(ctx.answers.frame().keys.every((k) => !k.svg.includes('<text'))).toBe(true);
+  });
+
+  it('отказ — клавиши команд сразу возвращаются', async () => {
+    const ctx = withCommands();
+    ctx.world.box = 'свой текст';
+    expect((await hold(ctx, 1)).outcome).toEqual(REFUSED);
+    expect(ctx.answers.frame().keys.some((k) => k.svg.includes('>log<'))).toBe(true);
   });
 });

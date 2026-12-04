@@ -179,7 +179,8 @@ async function handleAnswers(req, res, answers, log) {
     if (key === null || key < 1 || key > answers.count) return false;
     // Тело не читается: текст для терминала в запросе не приходит никогда.
     // `hold=1` — удержание клавиши (≥ 500 мс): у ответа на вопрос после
-    // вставки включается диктовка, у прочих клавиш — обычное нажатие.
+    // вставки включается диктовка, команда уходит с Enter, у прочих клавиш —
+    // обычное нажатие.
     const hold = new URLSearchParams(String(req.url ?? '').split('?').slice(1).join('?')).get('hold') === '1';
     const { status, body } = await answers.press(key, pressVersion(req.url), { hold });
     json(status, body);
