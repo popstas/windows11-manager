@@ -69,7 +69,10 @@
  * ответ вставляется как при коротком нажатии, а когда он лёг в поле —
  * комбинация диктовки (`claudeWt.dockDictation`, умолчание Ctrl+Space), если
  * переднее окно всё ещё окно этой сессии (проверка и в PowerShell, прямо перед
- * нажатием). У остальных клавиш удержание — обычное нажатие.
+ * нажатием). У команд (`command`: скиллы и закреплённые) удержание отправляет
+ * команду: она вставляется в пустое поле и, когда легла, — Enter, как ответ с
+ * Enter (`submit`, решение Стаса 04.12). У остальных клавиш удержание — обычное
+ * нажатие.
  *
  * «Ждёт меня» (`goto`, этап 3): ряд был бы пуст — агент активного окна
  * работает или активное окно не сессия Claude, — и есть ждущая человека
@@ -738,9 +741,9 @@ function createAnswers({
     refuseIf(box === null, 'на экране нет поля ввода');
     // Команда вставляется в любое поле, лишь бы оно было: диалог разрешения
     // поля не показывает.
-    if (action.kind === 'command') return true;
+    if (action.kind === 'command' && !action.submit) return true;
     // Ответ с Enter отправит всё поле, поэтому только в пустое.
-    if (action.kind === 'reply' || action.kind === 'compact') {
+    if (action.kind === 'reply' || action.kind === 'compact' || action.submit) {
       refuseIf(box !== '', 'поле ввода не пустое');
       return true;
     }
@@ -792,7 +795,8 @@ function createAnswers({
     // Какой пункт какого диалога — для разбора, если нажмётся не то.
     const shown = action.kind === 'enter' ? 'Enter'
       : action.kind === 'dialog' ? dialogText() : JSON.stringify(action.text);
-    const what = { command: 'команда', reply: 'ответ с Enter', dialog: 'диалог', compact: 'compact →' }[action.kind] ?? 'ответ';
+    const what = action.submit ? 'команда с Enter'
+      : { command: 'команда', reply: 'ответ с Enter', dialog: 'диалог', compact: 'compact →' }[action.kind] ?? 'ответ';
     const times = [`queue ${now() - acceptedAt} мс`];
     const note = (text, level) => {
       // `loop` — задержка цикла событий: по ней видно, медленный `wezterm cli`
@@ -873,7 +877,7 @@ function createAnswers({
     }
     // Цифра могла выбрать пункт: экран прошлого диалога больше не показывать.
     if (action.kind === 'dialog') dropScreen();
-    if (sent.ok && (action.kind === 'reply' || action.kind === 'compact')) {
+    if (sent.ok && (action.kind === 'reply' || action.kind === 'compact' || action.submit)) {
       return sendEnter(target, pid, pane, { note, timed, check, prompt });
     }
     if (sent.ok) {
@@ -1038,8 +1042,8 @@ function createAnswers({
     try {
       const outcome = await type(target, loop);
       // Ответ не ушёл — клавиши не должны стоять пустыми весь `REPLY_HOLD_MS`.
-      const { kind, block } = target.action;
-      if ((kind === 'reply' || kind === 'compact') && outcome.result === 'refused') lastReplyPress = null;
+      const { kind, block, submit } = target.action;
+      if ((kind === 'reply' || kind === 'compact' || submit) && outcome.result === 'refused') lastReplyPress = null;
       // `compact →` не ушёл вовсе — клавиша возвращается.
       if (kind === 'compact' && outcome.result === 'refused' && compactSent.get(target.sessionId) === block) {
         compactSent.delete(target.sessionId);
@@ -1120,13 +1124,16 @@ function createAnswers({
       return { status: 200, body: { ...pressFrame(version), queued: true } };
     }
     const { hwnd, sessionId, choicesId, step } = current.view;
+    // Удержание команды — отправка с Enter. Копия: действие из кадра остаётся
+    // прежним, иначе и короткие нажатия по нему ушли бы с Enter.
+    const submit = hold && action.kind === 'command';
     if (action.kind === 'command') {
       const bounce = lastCommandPress?.sessionId === sessionId && lastCommandPress.key === key
         && now() - lastCommandPress.at < COMMAND_REPEAT_MS;
       if (bounce) return { status: 409, body: pressFrame(version) };
       lastCommandPress = { sessionId, key, at: now() };
     }
-    if (action.kind === 'reply' || action.kind === 'compact') {
+    if (action.kind === 'reply' || action.kind === 'compact' || submit) {
       // Ответ отправляет поле целиком: ни после команд в очереди, ни вторым подряд.
       const held = lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
       if (last || held) return { status: 409, body: pressFrame(version) };
@@ -1139,7 +1146,9 @@ function createAnswers({
       }
     }
     if (action.kind === 'dialog') dropScreen();
-    const target = { hwnd, sessionId, choicesId, step, key, action, acceptedAt: now(), first: !last };
+    const target = {
+      hwnd, sessionId, choicesId, step, key, action: submit ? { ...action, submit: true } : action, acceptedAt: now(), first: !last,
+    };
     // Диктовка — только у ответа на вопрос с буквами (спека c).
     if (hold && action.kind === 'option') target.dictate = true;
     current = { ...current, version: randomId() };
