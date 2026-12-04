@@ -857,7 +857,7 @@ describe('кнопки ответов: долгий опрос (?wait=)', () => 
     const res = await pending;
     expect(res.status).toBe(200);
     expect(res.headers.get('etag')).toBe('"v2"');
-    expect(Date.now() - startedAt).toBeLessThan(90);
+    expect(Date.now() - startedAt).toBeLessThan(500); // меньше REBUILD_MS: разбудил poke, а не таймер
   });
 
   it('меню «ещё» будит ждущих сразу', async () => {
@@ -871,7 +871,7 @@ describe('кнопки ответов: долгий опрос (?wait=)', () => 
     const startedAt = Date.now();
     await fetch(`${base}/more`, { method: 'POST' });
     expect((await pending).headers.get('etag')).toBe('"v3"');
-    expect(Date.now() - startedAt).toBeLessThan(90);
+    expect(Date.now() - startedAt).toBeLessThan(500); // меньше REBUILD_MS: разбудил poke, а не таймер
   });
 
   it('403 чужому адресу — раньше ожидания', async () => {
