@@ -20,7 +20,7 @@ const SESSIONS = [
   { id: 'side', title: 'side', windowId: 5, lastActivity: 20, headId: 'head' },
 ].map((s) => ({ open: true, agentState: 'idle', ...s }));
 
-function setup() {
+function setup({ interval = 3 } = {}) {
   const world = { time: 10_000, timers: [] };
   const reads = { dock: 0 };
   const winMan = {
@@ -38,7 +38,7 @@ function setup() {
   const log = vi.fn();
   const dock = createDock({
     winMan, log, now: () => world.time,
-    config: { streamdock: { enabled: true, slots: 4, interval: 3 } },
+    config: { streamdock: { enabled: true, slots: 4, interval } },
     childIds: () => new Set(['co-x', 'ex1', 'side']),
   });
   const setTimer = vi.fn((fn, ms) => {
@@ -144,8 +144,10 @@ describe('ряд группы head при меню «ещё»', () => {
     expect(ids(child)).toEqual(['head', 'co-x', 'ex1', 'side']);
   });
 
-  it('закрытие меню по таймауту сразу возвращает обычный ряд с новой версией', () => {
-    const { dock, answers, ids, tick, onChange } = setup();
+  it('закрытие меню по таймауту сразу возвращает обычный ряд с новой версией, без перечитывания', () => {
+    // Интервал доски длиннее таймаута меню: новый ряд — от перехода меню, а не
+    // от истёкшего срока снимка.
+    const { dock, answers, ids, tick, onChange, reads } = setup({ interval: 60 });
     const top = dock.frame();
     answers.more({ slot: 1, version: top.version });
     const nav = dock.frame();
@@ -156,6 +158,17 @@ describe('ряд группы head при меню «ещё»', () => {
     const back = dock.frame();
     expect(back.version).not.toBe(nav.version);
     expect(ids(back)).toEqual(['head', 'top2', null, null]);
+    expect(reads.dock).toBe(1);
+  });
+
+  it('открытие и закрытие второй «ещё» — новый ряд сразу, без ожидания интервала', () => {
+    const { dock, answers, ids, reads } = setup({ interval: 60 });
+    const top = dock.frame();
+    answers.more({ slot: 1, version: top.version });
+    expect(ids(dock.frame())).toEqual(['co-x', 'ex1', 'side', null]);
+    answers.more();
+    expect(ids(dock.frame())).toEqual(['head', 'top2', null, null]);
+    expect(reads.dock).toBe(1);
   });
 
   it('меню на сессии без группы — средний ряд и его версия не меняются', async () => {

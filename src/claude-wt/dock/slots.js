@@ -333,7 +333,12 @@ function createDock({
       const next = id ? { id, nonce } : null;
       if (next?.id === menuFor?.id && next?.nonce === menuFor?.nonce) return;
       menuFor = next;
-      current = build();
+      // Зовётся и из таймера закрытия меню: исключение там уронило бы службу.
+      try {
+        current = build();
+      } catch (e) {
+        log(`streamdock: ряд при смене меню не собран — ${e.message}`, 'error');
+      }
     },
     /**
      * Ждущие сессии последнего построенного снимка: `[{id, label, at}]`, самая
