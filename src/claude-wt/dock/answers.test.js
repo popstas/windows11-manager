@@ -14,9 +14,10 @@ const Q = (n, letters) => ({ n, options: [...letters] });
 const choices = (id = 'c1', questions = [Q(1, 'ab'), Q(2, 'abc')]) => ({ id, questions, marks: [MARK] });
 const session = (sessionId, title, over = {}) => ({ sessionId, title, state: 'review', choices: choices(), ...over });
 
-function setup() {
+function setup({ dock = null } = {}) {
   const world = {
     time: 10_000,
+    timers: [], // таймеры возврата из меню и экрана скиллов
     active: 10,
     windows: {
       10: { path: WEZ, processId: 42, title: 'demo' },
@@ -60,6 +61,8 @@ function setup() {
       if (fresh && world.fresh !== undefined) return world.fresh;
       return world.sessions[title] ?? null;
     }),
+    // Сессии трекера для меню «ещё»: каталог есть — пункт terminal виден.
+    claudeWtSessions: vi.fn(() => ({ ok: true, sessions: [{ id: 'sess-demo', cwd: '/home/u/demo', pr_url: '', vendor: '' }] })),
   };
   const wait = async (name, answer) => {
     await null;
@@ -87,10 +90,26 @@ function setup() {
     sendKeys: vi.fn(async (combo, hwnd) => { calls.push(['keys', combo, hwnd]); return world.keys(combo, hwnd); }),
   };
   const onChange = vi.fn();
+  const setTimer = vi.fn((fn, ms) => {
+    const t = { fn, at: world.time + ms, cleared: false, unref: vi.fn() };
+    world.timers.push(t);
+    return t;
+  });
+  const clearTimer = vi.fn((t) => { if (t) t.cleared = true; });
   const answers = createAnswers({
     winMan, wezterm, log, now: () => world.time, randomId, watchLoop, sleep, defer: (fn) => deferred.push(fn), input,
-    onChange,
+    onChange, setTimer, clearTimer, dock, openers: {}, findZedExe: () => '',
   });
+  /** Часы вперёд; сработают таймеры, чей срок пришёл. */
+  const tick = (ms) => {
+    world.time += ms;
+    for (const t of world.timers) {
+      if (!t.cleared && !t.fired && t.at <= world.time) {
+        t.fired = true;
+        t.fn();
+      }
+    }
+  };
   const sends = () => calls.filter(([name]) => name === 'send');
   /** Запустить отложенную печать. Закончится она позже, см. `result` и `settle`. */
   const flush = () => { for (const fn of deferred.splice(0)) fn(); };
@@ -140,7 +159,7 @@ function setup() {
   };
   return {
     world, winMan, wezterm, calls, logs, log, randomId, answers, watchLoop, stopLoop, sleep, input,
-    sends, flush, settle, outcomeOf, pressDone, pressNow, pressSeries, finish, onChange,
+    sends, flush, settle, outcomeOf, pressDone, pressNow, pressSeries, finish, onChange, tick,
   };
 }
 
@@ -2961,5 +2980,246 @@ describe('удержание команды → отправка с Enter', () =
     ctx.world.box = 'свой текст';
     expect((await hold(ctx, 1)).outcome).toEqual(REFUSED);
     expect(ctx.answers.frame().keys.some((k) => k.svg.includes('>log<'))).toBe(true);
+  });
+});
+
+describe('экран скиллов: «...» в режиме ответов (решение Стаса 04.12)', () => {
+  const SKILLS = [
+    { label: 'log', text: '/worklog' },
+    { label: 'brs', text: '/brainstorming' },
+    { label: 'x', text: '/x-skill', learned: true },
+  ];
+  const ANSWERS = ['1a', '1b', '', '', ''];
+  /** Сессия demo с вопросами и скиллами; поле печатает то, что ушло. */
+  const withSkills = (over = {}, opts) => {
+    const ctx = setup(opts);
+    Object.assign(ctx.world.sessions.demo, { commands: SKILLS, ...over });
+    ctx.world.send = (text) => {
+      ctx.world.box = text === '\r' ? '' : `${ctx.world.box}${text}`;
+      return { ok: true };
+    };
+    return ctx;
+  };
+  /** Открыть экран скиллов и выждать паузу перехода. */
+  const open = (ctx) => {
+    const { body } = ctx.answers.more();
+    ctx.world.time += 1000;
+    return body;
+  };
+  const sentTexts = (ctx) => ctx.sends().map(([, , , text]) => text);
+
+  describe('открыть и закрыть', () => {
+    it('«...» при вопросах — скиллы сессии по порядку, mode menu, новая версия', () => {
+      const { answers } = withSkills();
+      const before = answers.frame();
+      expect(labels(before)).toEqual(ANSWERS);
+      const { status, body } = answers.more();
+      expect(status).toBe(200);
+      expect(body.mode).toBe('menu');
+      expect(body.version).not.toBe(before.version);
+      expect(labels(body)).toEqual(['log', 'brs', 'x', '', '']);
+      expect(answers.frame()).toEqual(body);
+    });
+
+    it('скиллов нет — пустой экран скиллов, а не меню', () => {
+      const { answers } = withSkills({ commands: [] });
+      const { body } = answers.more();
+      expect(body.mode).toBe('menu');
+      expect(labels(body)).toEqual(BLANK);
+    });
+
+    it('второе «...» — снова ответы на том же шаге, без mode, новая версия', async () => {
+      const ctx = withSkills();
+      expect((await ctx.pressNow(1)).outcome).toEqual(SENT);
+      const shown = open(ctx);
+      const { status, body } = ctx.answers.more();
+      expect(status).toBe(200);
+      expect(body.mode).toBeUndefined();
+      expect(body.version).not.toBe(shown.version);
+      expect(labels(body)).toEqual(['2a', '2b', '2c', '', '']);
+    });
+
+    it('цикл: ответы → скиллы → ответы → скиллы; меню при вопросах не открывается', () => {
+      const { answers } = withSkills();
+      expect(labels(answers.more().body)[0]).toBe('log');
+      expect(labels(answers.more().body)).toEqual(ANSWERS);
+      expect(labels(answers.more().body)[0]).toBe('log');
+    });
+
+    it('dockMenu.timeoutMs без нажатий — ответы, долгий опрос разбужен', () => {
+      const ctx = withSkills();
+      const shown = ctx.answers.more().body;
+      ctx.tick(9_999);
+      expect(ctx.answers.frame().version).toBe(shown.version);
+      ctx.tick(1);
+      const back = ctx.answers.frame();
+      expect(back.mode).toBeUndefined();
+      expect(labels(back)).toEqual(ANSWERS);
+      expect(ctx.onChange).toHaveBeenCalledOnce();
+    });
+
+    it('таймер прошлого экрана не закрывает новый', () => {
+      const ctx = withSkills();
+      ctx.answers.more();
+      ctx.tick(6_000);
+      ctx.answers.more();
+      ctx.answers.more();
+      ctx.tick(5_000);
+      expect(ctx.answers.frame().mode).toBe('menu');
+      expect(labels(ctx.answers.frame())[0]).toBe('log');
+    });
+
+    it('без вопросов «...» — прежнее меню', () => {
+      const { answers } = withSkills({ choices: null });
+      const { body } = answers.more();
+      expect(body.mode).toBe('menu');
+      expect(labels(body)[0]).toBe('terminal');
+    });
+
+    it('вопросы есть, но агент работает — меню, не скиллы', () => {
+      const { answers } = withSkills({ state: 'active' });
+      expect(labels(answers.more().body)[0]).toBe('terminal');
+    });
+
+    it('долгое нажатие слота при вопросах — меню и заменяет открытый экран скиллов', () => {
+      const dock = { resolveAt: vi.fn(() => ({ id: 'sess-demo' })) };
+      const { answers } = withSkills({}, { dock });
+      expect(labels(answers.more().body)[0]).toBe('log');
+      const { body } = answers.more({ slot: 1, version: 's1' });
+      expect(body.mode).toBe('menu');
+      expect(labels(body)[0]).toBe('terminal');
+    });
+  });
+
+  describe('нажатие скилла', () => {
+    it('короткое — вставка без Enter, кадр снова ответы на том же шаге', async () => {
+      const ctx = withSkills();
+      const shown = open(ctx);
+      const res = await ctx.answers.press(2, shown.version);
+      expect(res.status).toBe(200);
+      expect(res.body.mode).toBeUndefined();
+      expect(labels(res.body)).toEqual(ANSWERS);
+      expect(await ctx.finish([shown.version])).toEqual([SENT]);
+      expect(ctx.sends()).toEqual([['send', 42, 0, '/brainstorming\n', { paste: true }]]);
+      expect(labels(ctx.answers.frame())).toEqual(ANSWERS);
+    });
+
+    it('в паузе перехода — 409, ничего не печатается', async () => {
+      const ctx = withSkills();
+      const shown = ctx.answers.more().body;
+      expect((await ctx.answers.press(1, shown.version)).status).toBe(409);
+      ctx.flush();
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('по версии ответов при открытом экране — 409', async () => {
+      const ctx = withSkills();
+      const main = ctx.answers.frame();
+      open(ctx);
+      expect((await ctx.answers.press(1, main.version)).status).toBe(409);
+    });
+
+    it('скилл в очереди не сдвигает шаг: следом ответ на тот же вопрос, потом следующий', async () => {
+      const ctx = withSkills();
+      const shown = open(ctx);
+      const skill = await ctx.answers.press(1, shown.version);
+      expect(labels(skill.body)).toEqual(ANSWERS);
+      ctx.world.time += 600;
+      const answer = await ctx.answers.press(2, skill.body.version);
+      expect(answer.status).toBe(200);
+      expect(labels(answer.body)).toEqual(['2a', '2b', '2c', '', '']);
+      expect(await ctx.finish([shown.version, skill.body.version])).toEqual([SENT, SENT]);
+      expect(sentTexts(ctx)).toEqual(['/worklog\n', '1b ']);
+      expect(labels(ctx.answers.frame())).toEqual(['2a', '2b', '2c', '', '']);
+    });
+
+    it('скилл между ответами не сдвигает и место Enter', async () => {
+      const ctx = withSkills({ choices: choices('c1', [Q(1, 'abc')]) });
+      expect((await ctx.pressNow(3)).outcome).toEqual(SENT);
+      expect(labels(ctx.answers.frame())).toEqual(['', '', 'Enter', '', '']);
+      const shown = open(ctx);
+      const skill = await ctx.answers.press(1, shown.version);
+      expect(labels(skill.body)).toEqual(['', '', 'Enter', '', '']);
+    });
+
+    it('1a → скилл → Enter подряд, из очереди: Enter ждёт и скилл в поле и уходит', async () => {
+      const ctx = withSkills({ choices: choices('c1', [Q(1, 'ab')]) });
+      const first = ctx.answers.frame();
+      expect((await ctx.answers.press(1, first.version)).status).toBe(200);
+      ctx.world.time += 100;
+      const shown = ctx.answers.more().body;
+      ctx.world.time += 600;
+      const skill = await ctx.answers.press(1, shown.version);
+      expect(skill.status).toBe(200);
+      ctx.world.time += 600;
+      expect(labels(skill.body)).toEqual(['Enter', '', '', '', '']);
+      const enter = await ctx.answers.press(1, skill.body.version);
+      expect(enter.status).toBe(200);
+      expect(await ctx.finish([first.version, shown.version, skill.body.version])).toEqual([SENT, SENT, SENT]);
+      expect(sentTexts(ctx)).toEqual(['1a ', '/worklog\n', '\r']);
+    });
+
+    it('1a → скилл → Enter по одному: Enter сразу после скилла тоже доходит', async () => {
+      const ctx = withSkills({ choices: choices('c1', [Q(1, 'ab')]) });
+      expect((await ctx.pressNow(1)).outcome).toEqual(SENT);
+      const shown = open(ctx);
+      const skill = await ctx.answers.press(1, shown.version);
+      expect(await ctx.finish([shown.version])).toEqual([SENT]);
+      ctx.world.time += 600;
+      const { outcome } = await ctx.pressDone(1);
+      expect(outcome).toEqual(SENT);
+      expect(sentTexts(ctx)).toEqual(['1a ', '/worklog\n', '\r']);
+      expect(skill.status).toBe(200);
+    });
+
+    it('удержание — вставка в пустое поле и Enter; после отправки ответы не нажимаются', async () => {
+      const ctx = withSkills();
+      const shown = open(ctx);
+      const res = await ctx.answers.press(2, shown.version, { hold: true });
+      expect(res.status).toBe(200);
+      expect(await ctx.finish([shown.version])).toEqual([SENT]);
+      expect(ctx.sends()).toEqual([
+        ['send', 42, 0, '/brainstorming\n', { paste: true }],
+        ['send', 42, 0, '\r', { paste: false }],
+      ]);
+      expect(labels(ctx.answers.frame())).toEqual(BLANK);
+    });
+
+    it('удержание при непустом поле — отказ, ничего не отправлено, ответы вернулись', async () => {
+      const ctx = withSkills();
+      ctx.world.box = '1a ';
+      const shown = open(ctx);
+      await ctx.answers.press(1, shown.version, { hold: true });
+      expect(await ctx.finish([shown.version])).toEqual([REFUSED]);
+      expect(ctx.sends()).toEqual([]);
+      expect(labels(ctx.answers.frame())).toEqual(ANSWERS);
+    });
+
+    it('пришёл новый ответ агента при открытом экране — нажатие отклонено, в чужой ответ ничего', async () => {
+      const ctx = withSkills();
+      const shown = open(ctx);
+      ctx.world.sessions.demo.choices = choices('c2');
+      expect((await ctx.answers.press(1, shown.version)).status).toBe(200);
+      expect(await ctx.finish([shown.version])).toEqual([{ result: 'refused', reason: 'пришёл новый ответ' }]);
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('скилл сместился в списке — отказ', async () => {
+      const ctx = withSkills();
+      const shown = open(ctx);
+      ctx.world.sessions.demo.commands = SKILLS.slice(1);
+      expect((await ctx.answers.press(1, shown.version)).status).toBe(200);
+      expect(await ctx.finish([shown.version])).toEqual([{ result: 'refused', reason: 'список скиллов изменился' }]);
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('активно другое окно — отказ', async () => {
+      const ctx = withSkills();
+      const shown = open(ctx);
+      ctx.world.active = 20;
+      expect((await ctx.answers.press(1, shown.version)).status).toBe(200);
+      expect(await ctx.finish([shown.version])).toEqual([{ result: 'refused', reason: 'активно другое окно' }]);
+      expect(ctx.sends()).toEqual([]);
+    });
   });
 });
