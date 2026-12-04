@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
-import { getWindows } from '../windows.js';
+import { getWindows, getActiveWindowId, getWindowById, focusWindowById } from '../windows.js';
 import { planWtLaunch, profileForTerminal, parseCursorPoint } from './project-helpers.js';
 import { chooseTerminal } from './terminal-helpers.js';
 import { focusSpawnedWindow, focusNewTerminalWindow, placeSpawnedWindow } from './project.js';
@@ -39,6 +39,39 @@ function openSessionIds() {
   return new Set(res.sessions.filter(s => s.open && s.windowId).map(s => s.id));
 }
 
+function safeActiveId(activeId) {
+  try {
+    return activeId() || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Вернуть фокус окну, где человек работал до spawn, если его забрал ребёнок.
+ *
+ * Сами мы ребёнку фокус не отдаём, но его может отдать ОС или терминал при
+ * создании окна. Проверка одна, сразу после постановки: активным стал именно
+ * ребёнок, а прежнее окно ещё живо. Возврат — `focusWindowById` (подъём по
+ * hwnd, годится и нетерминальному окну), не `focusTerminalWindow`: тот при
+ * промахе зовёт GoToDesktopNumber и мог бы увести человека на другой стол.
+ *
+ * @returns {boolean} фокус возвращён
+ */
+function restoreFocus({ child, prev, name, activeId, getWindow, focusPrev }) {
+  try {
+    if (!prev || prev === child) return false;
+    if (activeId() !== child) return false;
+    if (!getWindow(prev)) return false;
+    if (!focusPrev(prev)) return false;
+    console.log(`[claude-wt] session-new ${name}: фокус возвращён ${prev}`);
+    return true;
+  } catch (e) {
+    console.error(`[claude-wt] session-new ${name}: фокус не возвращён — ${e.message}`);
+    return false;
+  }
+}
+
 /**
  * @returns {Promise<{ ok: true, action: 'spawn', sessionId: string, name: string }
  *   | { ok: false, status: number, reason: string, action?: string }>}
@@ -54,6 +87,9 @@ async function openNewSession(body, deps = {}) {
     placeChild = placeChildWindow,
     placeOld = placeSpawnedWindow,
     liveHeadIds = openSessionIds,
+    activeId = getActiveWindowId,
+    getWindow = getWindowById,
+    focusPrev = focusWindowById,
   } = deps;
   const parsed = parseSessionNewRequest(body, {
     projects: cfg.projects,
@@ -103,6 +139,10 @@ async function openNewSession(body, deps = {}) {
   const headId = vars.headId === '-' ? null : vars.headId;
   const childPlan = Boolean(headId || parsed.zone);
   const known = cursor && !childPlan ? new Set(listWindows().map(w => w.id)) : null;
+  // Окно, где человек работает сейчас, — до spawn: ребёнку head фокус не
+  // положен никогда (решение Стаса 04.12), и если его всё же отдадут ОС или
+  // терминал при создании окна, фокус вернётся сюда.
+  const prevActive = childPlan ? safeActiveId(activeId) : 0;
   try {
     spawnProcess(command, args, { detached: true, stdio: 'ignore' }).unref();
   } catch (e) {
@@ -114,15 +154,23 @@ async function openNewSession(body, deps = {}) {
   // Ребёнок head (или явная зона) ставится по основным зонам, и хвост тогда
   // всегда по имени: у него есть хук `place`. Курсор остаётся откатом — нет
   // плана (зоны не разрешились, окна head нет), окно встаёт как раньше.
+  //
+  // Фокуса ребёнку нет ни в одной из веток (решение Стаса 04.12): хвост идёт с
+  // `raise: false` (ни фокуса, ни перехода на стол), откат ставит окно без
+  // подъёма. После постановки — страховка `restoreFocus`.
   const place = (w, title, m, c) => Promise.resolve()
     .then(() => placeChild(w, { sessionId: vars.sessionId, headId, zone: parsed.zone, name: vars.name, mark: m }))
     .catch((e) => {
       console.error(`[claude-wt] session-new ${vars.name}: зона не применилась — ${e.message}`);
       return null;
     })
-    .then(r => r ?? placeOld(w, title, m, c));
+    .then(r => r ?? placeOld(w, title, m, c, { raise: false }))
+    .then((r) => {
+      restoreFocus({ child: w.id, prev: prevActive, name: vars.name, activeId, getWindow, focusPrev });
+      return r;
+    });
   let tail;
-  if (childPlan) tail = focusByTitle(vars.name, { mark, cursor, place });
+  if (childPlan) tail = focusByTitle(vars.name, { mark, cursor, place, raise: false });
   else if (cursor) tail = focusNew(known, { ...deps, mark, cursor });
   else tail = focusByTitle(vars.name, { mark });
   Promise.resolve(tail).catch((e) => {
@@ -131,4 +179,4 @@ async function openNewSession(body, deps = {}) {
   return { ok: true, action: 'spawn', sessionId: vars.sessionId, name: vars.name };
 }
 
-export { openNewSession };
+export { openNewSession, restoreFocus };

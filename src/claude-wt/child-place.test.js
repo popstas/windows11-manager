@@ -97,7 +97,7 @@ function harness({
 describe('placeChildWindow', () => {
   it('stack: head в 1:3 — ребёнок в 1:4 целиком, head не двигается', async () => {
     const h = harness();
-    expect(await h.run()).toEqual({ desktop: 1, focus: true });
+    expect(await h.run()).toEqual({ desktop: 1, focus: false });
     expect(h.placed).toEqual([{ id: 100, pos: R['1:4'], desktop: 1 }]);
     expect(h.deps.markNoAutoplace).toHaveBeenCalledWith(100);
     expect(h.deps.recordChild).toHaveBeenCalledWith({ sessionId: 'new', headId: 'head', windowId: 100, desktop: 1 });
@@ -196,7 +196,7 @@ describe('placeChildWindow', () => {
     const top = { x: 892, y: 0, width: 838, height: 604 };
     const bottom = { x: 892, y: 604, width: 838, height: 604 };
     const h = harness({ childPlacement: 'deck', children: [{ bounds: top }, { bounds: bottom }] });
-    expect(await h.run()).toEqual({ desktop: 1, focus: true });
+    expect(await h.run()).toEqual({ desktop: 1, focus: false });
     expect(h.placed).toEqual([{ id: 100, pos: R['1:4'], desktop: 1 }]);
     expect(h.log).toHaveBeenCalledWith(expect.stringContaining('(deck), место 1 из 1'));
   });
@@ -223,7 +223,7 @@ describe('placeChildWindow', () => {
     const h = harness();
     const res = await h.run({ headId: null, zone: { monitor: 3, position: 4 } });
     expect(h.placed).toEqual([{ id: 100, pos: R['3:4'] }]);
-    expect(res).toEqual({ desktop: null, focus: true });
+    expect(res).toEqual({ desktop: null, focus: false });
     expect(h.deps.recordChild).not.toHaveBeenCalled();
   });
 
@@ -239,6 +239,14 @@ describe('placeChildWindow', () => {
     const h = harness({ layout });
     expect(await h.run({ zone: { monitor: 2, position: 1 } })).toBeNull();
     expect(h.log).toHaveBeenCalledWith(expect.stringContaining('2:1'), 'warn');
+  });
+
+  // Решение Стаса 04.12: человек на столе head — фокуса всё равно нет.
+  // Раньше здесь был фокус, и окно ребёнка забирало ввод «иногда».
+  it('стол head = текущий: окно на месте, фокуса нет', async () => {
+    const h = harness({ current: 1, headDesktop: 1 });
+    expect(await h.run()).toEqual({ desktop: 1, focus: false });
+    expect(h.placed.at(-1)).toEqual({ id: 100, pos: R['1:4'], desktop: 1 });
   });
 
   it('чужой стол: без фокуса и без подъёма', async () => {
@@ -304,6 +312,6 @@ describe('placeChildWindow', () => {
     h.deps.sessions = vi.fn(() => { throw new Error('state.json'); });
     await expect(h.run()).rejects.toThrow('state.json');
     h.deps.sessions = vi.fn(() => ({ ok: true, sessions: [{ id: 'head', open: true, windowId: 1, desktop: 1 }] }));
-    expect(await h.run()).toEqual({ desktop: 1, focus: true });
+    expect(await h.run()).toEqual({ desktop: 1, focus: false });
   });
 });
