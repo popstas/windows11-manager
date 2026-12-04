@@ -3076,9 +3076,11 @@ describe('экран скиллов: «...» в режиме ответов (р�
       expect(labels(body)[0]).toBe('terminal');
     });
 
-    it('вопросы есть, но агент работает — меню, не скиллы', () => {
+    it('вопросы есть, но агент работает — экран скиллов хода, не меню', () => {
       const { answers } = withSkills({ state: 'active' });
-      expect(labels(answers.more().body)[0]).toBe('terminal');
+      const { body } = answers.more();
+      expect(body.mode).toBe('menu');
+      expect(labels(body)).toEqual(['log', 'brs', 'x', '', '']);
     });
 
     it('долгое нажатие слота при вопросах — меню и заменяет открытый экран скиллов', () => {
@@ -3220,6 +3222,221 @@ describe('экран скиллов: «...» в режиме ответов (р�
       expect((await ctx.answers.press(1, shown.version)).status).toBe(200);
       expect(await ctx.finish([shown.version])).toEqual([{ result: 'refused', reason: 'активно другое окно' }]);
       expect(ctx.sends()).toEqual([]);
+    });
+  });
+});
+
+describe('экран скиллов во время хода: «...» у работающей сессии (Стас 04.12)', () => {
+  const SKILLS = [
+    { label: 'log', text: '/worklog' },
+    { label: 'brs', text: '/brainstorming' },
+    { label: 'x', text: '/x-skill', learned: true },
+  ];
+  /** Сессия demo в работе (`active`, вопросов нет) со скиллами; поле печатает то, что ушло. */
+  const busy = (over = {}, opts) => {
+    const ctx = setup(opts);
+    Object.assign(ctx.world.sessions.demo, { state: 'active', choices: null, commands: SKILLS, ...over });
+    ctx.world.send = (text) => {
+      ctx.world.box = text === '\r' ? '' : `${ctx.world.box}${text}`;
+      return { ok: true };
+    };
+    return ctx;
+  };
+  /** Открыть экран скиллов и выждать паузу перехода. */
+  const open = (ctx) => {
+    const { body } = ctx.answers.more();
+    ctx.world.time += 1000;
+    return body;
+  };
+  const refused = (reason) => [{ result: 'refused', reason }];
+
+  describe('открыть и закрыть', () => {
+    it('«...» во время хода — скиллы ряда «сделано» по порядку, mode menu, новая версия', () => {
+      const { answers, logs } = busy();
+      const before = answers.frame();
+      expect(labels(before)).toEqual(BLANK);
+      const { status, body } = answers.more();
+      expect(status).toBe(200);
+      expect(body.mode).toBe('menu');
+      expect(body.version).not.toBe(before.version);
+      expect(labels(body)).toEqual(['log', 'brs', 'x', '', '']);
+      expect(answers.frame()).toEqual(body);
+      expect(logs).toContain('info: streamdock: экран скиллов открыт во время хода, сессия sess-demo');
+    });
+
+    it('скиллов нет — пустой экран скиллов, а не меню', () => {
+      const { answers } = busy({ commands: [] });
+      const { body } = answers.more();
+      expect(body.mode).toBe('menu');
+      expect(labels(body)).toEqual(BLANK);
+    });
+
+    it('второе «...» — снова ряд хода, без mode, новая версия', () => {
+      const ctx = busy();
+      const shown = open(ctx);
+      const { status, body } = ctx.answers.more();
+      expect(status).toBe(200);
+      expect(body.mode).toBeUndefined();
+      expect(body.version).not.toBe(shown.version);
+      expect(labels(body)).toEqual(BLANK);
+    });
+
+    it('цикл: ряд хода → скиллы → ряд хода → скиллы; меню во время хода не открывается', () => {
+      const { answers } = busy();
+      expect(labels(answers.more().body)[0]).toBe('log');
+      expect(labels(answers.more().body)).toEqual(BLANK);
+      expect(labels(answers.more().body)[0]).toBe('log');
+    });
+
+    it('dockMenu.timeoutMs без нажатий — ряд хода, долгий опрос разбужен', () => {
+      const ctx = busy();
+      const shown = ctx.answers.more().body;
+      ctx.tick(9_999);
+      expect(ctx.answers.frame().version).toBe(shown.version);
+      ctx.tick(1);
+      const back = ctx.answers.frame();
+      expect(back.mode).toBeUndefined();
+      expect(labels(back)).toEqual(BLANK);
+      expect(ctx.onChange).toHaveBeenCalledOnce();
+    });
+
+    it('долгое нажатие слота во время хода — меню, заменяет открытый экран скиллов', () => {
+      const dock = { resolveAt: vi.fn(() => ({ id: 'sess-demo' })) };
+      const { answers } = busy({}, { dock });
+      expect(labels(answers.more().body)[0]).toBe('log');
+      const { body } = answers.more({ slot: 1, version: 's1' });
+      expect(body.mode).toBe('menu');
+      expect(labels(body)[0]).toBe('terminal');
+    });
+
+    it('диалог во время хода (AskUserQuestion) — меню, не скиллы', () => {
+      const { answers } = busy({ question: 'Какой цвет?' });
+      expect(labels(answers.more().body)[0]).toBe('terminal');
+    });
+
+    it('ход закончен, вопросов нет — прежнее меню', () => {
+      const { answers } = busy({ state: 'review' });
+      expect(labels(answers.more().body)[0]).toBe('terminal');
+    });
+  });
+
+  describe('нажатие скилла', () => {
+    it('короткое — вставка без Enter, кадр снова ряд хода', async () => {
+      const ctx = busy();
+      const shown = open(ctx);
+      const res = await ctx.answers.press(2, shown.version);
+      expect(res.status).toBe(200);
+      expect(res.body.mode).toBeUndefined();
+      expect(labels(res.body)).toEqual(BLANK);
+      expect(await ctx.finish([shown.version])).toEqual([SENT]);
+      expect(ctx.sends()).toEqual([['send', 42, 0, '/brainstorming\n', { paste: true }]]);
+      // Скилл в очереди и после неё — тот же кадр хода: версия не меняется.
+      expect(ctx.answers.frame().version).toBe(res.body.version);
+      expect(labels(ctx.answers.frame())).toEqual(BLANK);
+      expect(ctx.logs).toContain('info: streamdock: экран скиллов закрыт — нажат скилл brs');
+    });
+
+    it('короткое в непустое поле — дописывается: черновик во время хода', async () => {
+      const ctx = busy();
+      ctx.world.box = 'черновик ';
+      const shown = open(ctx);
+      await ctx.answers.press(1, shown.version);
+      expect(await ctx.finish([shown.version])).toEqual([SENT]);
+      expect(ctx.world.box).toBe('черновик /worklog\n');
+    });
+
+    it('удержание — вставка в пустое поле и Enter: Claude Code ставит промпт в очередь хода', async () => {
+      const ctx = busy();
+      const shown = open(ctx);
+      const res = await ctx.answers.press(2, shown.version, { hold: true });
+      expect(res.status).toBe(200);
+      expect(labels(res.body)).toEqual(BLANK);
+      expect(await ctx.finish([shown.version])).toEqual([SENT]);
+      expect(ctx.sends()).toEqual([
+        ['send', 42, 0, '/brainstorming\n', { paste: true }],
+        ['send', 42, 0, '\r', { paste: false }],
+      ]);
+    });
+
+    it('удержание при непустом поле — отказ, как у «сделано», ничего не отправлено', async () => {
+      const ctx = busy();
+      ctx.world.box = 'черновик';
+      const shown = open(ctx);
+      await ctx.answers.press(1, shown.version, { hold: true });
+      expect(await ctx.finish([shown.version])).toEqual(refused('поле ввода не пустое'));
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('в паузе перехода — 409, ничего не печатается', async () => {
+      const ctx = busy();
+      const shown = ctx.answers.more().body;
+      expect((await ctx.answers.press(1, shown.version)).status).toBe(409);
+      ctx.flush();
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('ход кончился, пока экран открыт, — отказ «агент закончил ход», в поле ничего', async () => {
+      const ctx = busy();
+      const shown = open(ctx);
+      Object.assign(ctx.world.sessions.demo, { state: 'review', choices: choices('c2') });
+      expect((await ctx.answers.press(1, shown.version)).status).toBe(200);
+      expect(await ctx.finish([shown.version])).toEqual(refused('агент закончил ход'));
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('ход кончился без вопросов — тоже отказ, и удержанием', async () => {
+      const ctx = busy();
+      const shown = open(ctx);
+      ctx.world.sessions.demo.state = 'idle';
+      await ctx.answers.press(1, shown.version, { hold: true });
+      expect(await ctx.finish([shown.version])).toEqual(refused('агент закончил ход'));
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('агент открыл диалог, пока экран открыт, — отказ', async () => {
+      const ctx = busy();
+      const shown = open(ctx);
+      ctx.world.sessions.demo.question = 'Какой цвет?';
+      await ctx.answers.press(1, shown.version);
+      expect(await ctx.finish([shown.version])).toEqual(refused('агент ждёт выбора в диалоге'));
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('запрос разрешения посреди хода (state question) — отказ по диалогу, не «закончил ход»', async () => {
+      const ctx = busy();
+      const shown = open(ctx);
+      ctx.world.sessions.demo.state = 'question';
+      await ctx.answers.press(1, shown.version);
+      expect(await ctx.finish([shown.version])).toEqual(refused('агент ждёт выбора в диалоге'));
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('скилл сместился в списке — отказ', async () => {
+      const ctx = busy();
+      const shown = open(ctx);
+      ctx.world.sessions.demo.commands = SKILLS.slice(1);
+      await ctx.answers.press(1, shown.version);
+      expect(await ctx.finish([shown.version])).toEqual(refused('список скиллов изменился'));
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('активно другое окно — отказ', async () => {
+      const ctx = busy();
+      const shown = open(ctx);
+      ctx.world.active = 20;
+      await ctx.answers.press(1, shown.version);
+      expect(await ctx.finish([shown.version])).toEqual(refused('активно другое окно'));
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('новое «...» после нажатия снова открывает скиллы, а второй скилл с Enter не уходит раньше REPLY_HOLD_MS', async () => {
+      const ctx = busy();
+      const first = open(ctx);
+      await ctx.answers.press(1, first.version, { hold: true });
+      expect(await ctx.finish([first.version])).toEqual([SENT]);
+      const again = open(ctx);
+      expect(labels(again)[0]).toBe('log');
+      expect((await ctx.answers.press(2, again.version, { hold: true })).status).toBe(409);
     });
   });
 });
