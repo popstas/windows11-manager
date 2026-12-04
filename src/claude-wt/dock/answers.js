@@ -53,6 +53,9 @@
  * пункта, вторая «ещё» или `dockMenu.timeoutMs` без нажатий возвращают
  * главный экран. Каждое открытие и закрытие меняет версию, поэтому нажатие
  * по кадру до перехода — 409: ответ не попадёт в пункт меню, пункт — в ответ.
+ * Пока меню открыто, средний ряд доски показывает группу его сессии
+ * (`dock.setMenuSession`, nav-row.js); клавиша этого ряда поднимает окно и
+ * закрывает меню (`leaveMenu`).
  *
  * Экран скиллов (решение Стаса 04.12): у сессии активного окна открыты
  * вопросы (`canAnswer`) или идёт ход (`active`, не диалог, `busy`) — «ещё»
@@ -583,6 +586,11 @@ function createAnswers({
   function menuChanged() {
     current = null;
     pausedUntil = Math.max(pausedUntil, now() + PAUSE_MS.menu);
+    // Средний ряд доски на время меню — группа его сессии (nav-row.js).
+    // Синхронно: плагин просит слоты сразу после ответа на `more` и после
+    // кадра ответов с новым `mode`. Экран скиллов ряд не меняет.
+    const session = menu?.kind === 'items' ? menu.session?.id ?? null : null;
+    dock?.setMenuSession?.(session, menu?.nonce);
   }
 
   const menuConfig = () => winMan.getClaudeWtConfig?.()?.dockMenu ?? normalizeDockMenu();
@@ -679,6 +687,18 @@ function createAnswers({
       log(`streamdock: ${what} сорвался — ${e.message}`, 'error');
       return { result: 'refused', reason: 'не открылось' };
     }
+  }
+
+  /**
+   * Нажата клавиша ряда группы на доске (`claude-dock-press`, кадр `nav`):
+   * окно поднимается там, меню закрывается здесь — обычный возврат. Нажатие
+   * пришло через роутер, а не через `answers/*`, и долгий опрос кнопок
+   * будится отсюда. Экран скиллов этим не закрывается: ряда группы при нём нет.
+   */
+  function leaveMenu(why) {
+    if (menu?.kind !== 'items') return;
+    closeMenu(why);
+    onChange();
   }
 
   /** Нажатие пункта по версии меню: меню закрывается, окно открывается в фоне. */
@@ -1280,7 +1300,7 @@ function createAnswers({
     return outcome ? { status: 200, body: outcome } : { status: 404, body: { error: 'Unknown press' } };
   }
 
-  return { count: KEYS.length, frame, press, result, more };
+  return { count: KEYS.length, frame, press, result, more, leaveMenu };
 }
 
 export { createAnswers };

@@ -25,6 +25,7 @@ const SLOT_COUNT_DEFAULT = 10;
  */
 function buildCommandMap({
   winMan, config, log, notify, haExport, publishDone = () => {}, dock = null, taskbar = null, sessionIcons = null, taskbarHide = null, inboxes = null,
+  answers = null,
 }) {
   const windows = windowCommands({ winMan, config, log, notify });
   const claude = claudeCommands({ winMan, log, notify, slots: () => haExport.slots() });
@@ -104,6 +105,9 @@ function buildCommandMap({
           log(`streamdock: слот ${slot} пуст`, 'warn');
           return { empty: true };
         }
+        // Клавиша ряда группы (меню «ещё» открыто): меню закрывается сразу, до
+        // подъёма окна, — как у пункта меню. Средний ряд возвращается обычным.
+        if (found.nav) answers?.leaveMenu(`нажата сессия группы в слоте ${slot}`);
         await claude['claude-focus']({ id: found.id });
         // Удачное нажатие тоже оставляет след: без этой строки в логе видны были бы
         // только промахи, а разбираться приходится именно с тем, какая кнопка какую

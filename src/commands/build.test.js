@@ -349,6 +349,20 @@ describe('claude-dock-press', () => {
     expect(winMan.focusTerminalWindow).toHaveBeenCalledWith(7, expect.anything());
   });
 
+  it('клавиша ряда группы (nav) закрывает меню «ещё», обычная — нет', async () => {
+    const winMan = focusable();
+    const answers = { leaveMenu: vi.fn() };
+    const nav = { ...dockWith({}), resolveAt: vi.fn().mockReturnValue({ id: 'sess-1', nav: true }) };
+    expect(await makeMap({ winMan, dock: nav, answers })['claude-dock-press']({ slot: 2, v: 'n' }))
+      .toEqual({ pressed: true });
+    expect(answers.leaveMenu).toHaveBeenCalledTimes(1);
+    expect(winMan.focusTerminalWindow).toHaveBeenCalledWith(7, expect.anything());
+
+    const plain = { ...dockWith({}), resolveAt: vi.fn().mockReturnValue({ id: 'sess-1' }) };
+    await makeMap({ winMan, dock: plain, answers })['claude-dock-press']({ slot: 2, v: 't' });
+    expect(answers.leaveMenu).toHaveBeenCalledTimes(1);
+  });
+
   it('неизвестная версия — 409 без подъёма окна', async () => {
     const winMan = focusable();
     const dock = { ...dockWith({ id: 'sess-1' }), resolveAt: vi.fn().mockReturnValue({ stale: true }) };

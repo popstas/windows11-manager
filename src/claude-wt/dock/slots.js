@@ -21,6 +21,7 @@ import { labelSessions, normalizeSort } from '../ha/session-groups.js';
 import { quietHidesButton } from '../taskbar-helpers.js';
 import { slotSvg, CONTEXT_LEVELS } from './render.js';
 import { waitingSessions } from './waiting.js';
+import { navRow } from './nav-row.js';
 
 const DEFAULT_SLOTS = 5;
 const DEFAULT_INTERVAL_SEC = 3;
@@ -89,14 +90,19 @@ function dockConfig(config) {
  * Отпечаток считается по id сессий и SVG. Id наружу не уходят (ответ идёт без
  * авторизации), но в хэш входят: две разные сессии могут нарисоваться
  * одинаково, и без id нажатие после подмены ушло бы не в ту.
+ *
+ * `mode` — чей это ряд: `''` — обычный, `nav:<S>:<nonce>` — ряд группы при
+ * меню сессии S (`navRow`). Он тоже в хэше: ряд группы и обычный ряд не
+ * совпадут по версии даже при одинаковых картинках, а повторно открытое меню
+ * той же сессии получит новую версию.
  */
-function makeFrame(snapshot, { contextLevels }) {
+function makeFrame(snapshot, { contextLevels }, mode = '') {
   const slots = snapshot.map((s) => ({ slot: s.slot, svg: slotSvg(s, { contextLevels }) }));
   const version = createHash('sha256')
-    .update(JSON.stringify(slots.map(({ svg }, i) => [snapshot[i].id, svg])))
+    .update(JSON.stringify([mode, slots.map(({ svg }, i) => [snapshot[i].id, svg])]))
     .digest('hex')
     .slice(0, 16);
-  return { version, slots, snapshot };
+  return { version, slots, snapshot, mode };
 }
 
 /**
@@ -120,9 +126,9 @@ function childrenActiveFor(session, status) {
  * `buildSlots`: тот общий с панелью openHASP и Home Assistant, а метки и цвет
  * потомков есть только на доске.
  */
-function markedSlots(sessions, cfg) {
+function withMarks(slots, sessions) {
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  return buildSlots(sessions, cfg.slots, cfg.sort).map((slot) => {
+  return slots.map((slot) => {
     const s = byId.get(slot.id);
     return {
       ...slot,
@@ -131,6 +137,34 @@ function markedSlots(sessions, cfg) {
       childrenActive: childrenActiveFor(s, slot.status),
     };
   });
+}
+
+function markedSlots(sessions, cfg) {
+  return withMarks(buildSlots(sessions, cfg.slots, cfg.sort), sessions);
+}
+
+/**
+ * Слоты ряда группы в порядке `navRow`. `buildSlots` упорядочил бы список
+ * заново (`orderSessions`) и снёс бы «head и coord первыми», а менять его
+ * нельзя — он общий с панелью openHASP. Поэтому он строит каждый слот
+ * поодиночке, а номер ставится здесь.
+ */
+function orderedSlots(ordered, cfg) {
+  const slots = buildSlots([], cfg.slots, cfg.sort).map((empty, i) => (ordered[i]
+    ? { ...buildSlots([ordered[i]], 1, cfg.sort)[0], slot: i + 1 }
+    : empty));
+  return withMarks(slots, ordered);
+}
+
+/**
+ * Карта родства: id → id родителя. Полное дерево `heads` из прочитанного
+ * дампа, а поверх — `headId` самих сессий (у фейков и старых вызовов `heads`
+ * может не быть).
+ */
+function parentsOf(res, sessions) {
+  const out = {};
+  for (const s of sessions) if (typeof s.headId === 'string' && s.headId && s.headId !== s.id) out[s.id] = s.headId;
+  return { ...out, ...(res.heads ?? {}) };
 }
 
 /**
@@ -159,6 +193,34 @@ function createDock({
   // давняя первая: клавиша «Ждёт меня» ряда ответов. Считаются по всем
   // сессиям, до отбора слотов: сессия вне пяти слотов тоже ждёт.
   let waiting = [];
+  // Последнее удачное чтение: `{ sessions, kids, dim, parents }`. Ряд строится
+  // из него, поэтому смена меню пересобирает ряд сразу, без чтения сети.
+  let read = null;
+  // Меню «ещё» открыто на сессии: `{ id, nonce }` (`setMenuSession`), иначе null.
+  let menuFor = null;
+
+  const quiet = (s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s);
+
+  /**
+   * Кадр из последнего чтения. Меню открыто и у его сессии есть группа —
+   * ряд группы (`navRow`); иначе обычный ряд. `hideChildren` и `hideDimmed` к
+   * ряду группы не относятся: в нём только дети и head.
+   */
+  function build() {
+    if (!read) return current;
+    const { sessions, kids, dim, parents } = read;
+    if (menuFor) {
+      const row = navRow({ sessions, focusId: menuFor.id, parents, limit: cfg.slots, sort: cfg.sort });
+      if (row.length) return makeFrame(orderedSlots(row.map(quiet), cfg), cfg, `nav:${menuFor.id}:${menuFor.nonce}`);
+    }
+    const children = cfg.hideChildren ? kids : new Set();
+    const dimmed = cfg.hideDimmed ? dim : new Set();
+    // Подписи считаются до отбора, по всем сессиям, — как на панели.
+    const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly)
+      && !children.has(s.id) && !dimmed.has(s.id))
+      .map(quiet);
+    return makeFrame(markedSlots(forSlots, cfg), cfg);
+  }
 
   function refresh() {
     const at = now();
@@ -176,13 +238,8 @@ function createDock({
       // Погашенные — так же: готовые погашенные «Ждёт меня» не зовут.
       const kids = childIds();
       const dim = dimmedIds();
-      const children = cfg.hideChildren ? kids : new Set();
-      const dimmed = cfg.hideDimmed ? dim : new Set();
-      // Подписи считаются до отбора, по всем сессиям, — как на панели.
-      const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly)
-        && !children.has(s.id) && !dimmed.has(s.id))
-        .map((s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s));
-      current = makeFrame(markedSlots(forSlots, cfg), cfg);
+      read = { sessions, kids, dim, parents: parentsOf(res, sessions) };
+      current = build();
       waiting = waitingSessions(sessions, kids, dim);
       taken = true;
     } catch (e) {
@@ -195,6 +252,14 @@ function createDock({
     }
     return current;
   }
+
+  /** Кадр отдан при текущем режиме ряда: ряд группы и обычный — разные кнопки. */
+  const sameMode = (frame) => frame.mode === current.mode;
+  const hitOf = (snapshot, n, mode) => {
+    const id = sessionIdForSlot(snapshot, n);
+    if (!id) return { empty: true };
+    return mode ? { id, nav: true } : { id };
+  };
 
   const slots = () => refresh().snapshot;
 
@@ -224,9 +289,11 @@ function createDock({
     resolveAt(n, version) {
       if (!inRange(n)) return null;
       const frame = served.get(version);
-      if (!frame) return { stale: true };
-      const id = sessionIdForSlot(frame.snapshot, n);
-      return id ? { id } : { empty: true };
+      // Кадр другого режима — тоже `stale`: после открытия меню нажатие по
+      // обычному ряду подняло бы верхнеуровневую сессию с той же позиции, а
+      // после закрытия нажатие по ряду группы — ребёнка.
+      if (!frame || !sameMode(frame)) return { stale: true };
+      return hitOf(frame.snapshot, n, frame.mode);
     },
     /**
      * Сессия под кнопкой. Снимок по сроку годности **не** перечитывается —
@@ -251,8 +318,22 @@ function createDock({
      */
     resolve(n) {
       if (!inRange(n)) return null;
-      const id = sessionIdForSlot(taken ? current.snapshot : slots(), n);
-      return id ? { id } : { empty: true };
+      const snapshot = taken ? current.snapshot : slots();
+      return hitOf(snapshot, n, current.mode);
+    },
+    /**
+     * Меню «ещё» открыто на сессии `id` (`nonce` — номер открытия) или закрыто
+     * (`null`). Зовётся синхронно из каждого перехода меню (answers.js), до
+     * ответа на `answers/more` и до кадра ответов с новым `mode`: первый же
+     * `GET /claude-wt/slots` после перехода отдаёт новый ряд. Ряд строится из
+     * последнего чтения, сеть не читается. У сессии без группы ряд и версия
+     * не меняются.
+     */
+    setMenuSession(id, nonce = 0) {
+      const next = id ? { id, nonce } : null;
+      if (next?.id === menuFor?.id && next?.nonce === menuFor?.nonce) return;
+      menuFor = next;
+      current = build();
     },
     /**
      * Ждущие сессии последнего построенного снимка: `[{id, label, at}]`, самая
