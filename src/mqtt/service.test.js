@@ -324,4 +324,36 @@ describe('startService', () => {
 
     expect((await fetch(start({}))).status).toBe(405);
   });
+
+  it('долгий опрос кнопок ответов: признак, ожидание до смены окна, stop() отпускает ждущих', async () => {
+    // Проводка answersWait: модуль и обработчик проверены отдельно, а забытый
+    // параметр в одном из вызовов не виден ни одному из них.
+    let active = 0;
+    const service = startService({
+      winMan: { claudeWtSessions: () => ({ ok: true, sessions: [] }), getActiveWindowId: () => active },
+      config: { httpPort: 0, streamdock: { enabled: true } }, log: () => {}, env: {},
+    });
+    const url = `http://127.0.0.1:${service.httpPort()}/claude-wt/answers`;
+    const first = await fetch(url);
+    expect(first.headers.get('x-answers-wait')).toBe('10000');
+    const { version } = await first.json();
+    const startedAt = Date.now();
+    const held = fetch(`${url}?wait=8000`, { headers: { 'If-None-Match': `"${version}"` } });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    // Окно сменилось — версия кадра новая (у окна без сессии вид тот же, но
+    // hwnd в нём есть), ответ приходит на ближайшем тике сторожа.
+    active = 77;
+    const changed = await held;
+    expect(changed.status).toBe(200);
+    expect(changed.headers.get('etag')).not.toBe(`"${version}"`);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+
+    const etag = changed.headers.get('etag');
+    const waiting = fetch(`${url}?wait=8000`, { headers: { 'If-None-Match': etag } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const stoppedAt = Date.now();
+    service.stop();
+    expect((await waiting).status).toBe(304);
+    expect(Date.now() - stoppedAt).toBeLessThan(500);
+  });
 });

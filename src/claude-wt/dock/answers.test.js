@@ -86,8 +86,10 @@ function setup() {
     copy: vi.fn(async (text) => { calls.push(['copy', text]); return world.copy(text); }),
     sendKeys: vi.fn(async (combo, hwnd) => { calls.push(['keys', combo, hwnd]); return world.keys(combo, hwnd); }),
   };
+  const onChange = vi.fn();
   const answers = createAnswers({
     winMan, wezterm, log, now: () => world.time, randomId, watchLoop, sleep, defer: (fn) => deferred.push(fn), input,
+    onChange,
   });
   const sends = () => calls.filter(([name]) => name === 'send');
   /** Запустить отложенную печать. Закончится она позже, см. `result` и `settle`. */
@@ -138,7 +140,7 @@ function setup() {
   };
   return {
     world, winMan, wezterm, calls, logs, log, randomId, answers, watchLoop, stopLoop, sleep, input,
-    sends, flush, settle, outcomeOf, pressDone, pressNow, pressSeries, finish,
+    sends, flush, settle, outcomeOf, pressDone, pressNow, pressSeries, finish, onChange,
   };
 }
 
@@ -936,6 +938,17 @@ describe('press: проверка не прошла — отказ с причи
     const after = answers.frame();
     expect(after.keys).toEqual(body.keys);
     expect(after.version).not.toBe(body.version);
+  });
+
+  it('откат будит долгий опрос (onChange): версия новая без смены окна', async () => {
+    const { answers, world, flush, outcomeOf, onChange } = setup();
+    const { version } = answers.frame();
+    world.active = 20;
+    await answers.press(1, version);
+    expect(onChange).not.toHaveBeenCalled();
+    flush();
+    expect(await outcomeOf(version)).toEqual(REFUSED);
+    expect(onChange).toHaveBeenCalledOnce();
   });
 
   it('Enter с пустым полем не отправляется, шаг остаётся Enter', async () => {
@@ -2290,6 +2303,25 @@ describe('верхний ряд по состоянию сессии (решен
       world.raw = dialogScreen();
       expect(labels(answers.frame())).toEqual(BLANK);
       expect(labels(await frameAfterRead(answers))).toEqual(['1 Yes', '2 Yes, and always allow', '3 No', '', '']);
+    });
+
+    it('экран диалога дочитан — onChange: пункты уходят в долгий опрос сразу', async () => {
+      const { answers, world, onChange } = withSession({ state: 'question' });
+      world.raw = dialogScreen();
+      answers.frame();
+      expect(onChange).not.toHaveBeenCalled();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(onChange).toHaveBeenCalledOnce();
+    });
+
+    it('экран дочитан, но кеш уже сброшен — onChange не зовётся', async () => {
+      const { answers, world, onChange } = withSession({ state: 'question' });
+      world.raw = dialogScreen();
+      answers.frame();
+      world.sessions.demo = idle({ state: 'active' });
+      answers.frame();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(onChange).not.toHaveBeenCalled();
     });
 
     it('курсор на пункте со своим полем ввода — пусто: цифра напечаталась бы в поле', async () => {

@@ -13,6 +13,7 @@
 import http from 'node:http';
 import { DROPPED } from './commands/press-throttle.js';
 import { redactBody } from './log-redact.js';
+import { MAX_WAIT_MS, WAIT_HEADER } from './claude-wt/dock/answers-wait.js';
 
 const ROUTES = {
   '/place': 'place',
@@ -119,8 +120,8 @@ function etagMatches(header, version) {
 }
 
 /** Кадр доски с версией в ETag; та же версия у клиента — 304 без тела. */
-function replyFrame(req, res, version, body) {
-  const headers = { ETag: `"${version}"`, 'Cache-Control': 'no-store' };
+function replyFrame(req, res, version, body, extra = {}) {
+  const headers = { ETag: `"${version}"`, 'Cache-Control': 'no-store', ...extra };
   if (etagMatches(req.headers['if-none-match'], version)) {
     res.writeHead(304, headers);
     res.end();
@@ -138,7 +139,43 @@ function replyFrame(req, res, version, body) {
  * уронил бы службу. Текст исключения — только в лог: в нём бывает путь с id
  * сессии.
  */
-async function handleAnswers(req, res, answers, log) {
+/**
+ * Срок долгого опроса из `?wait=<мс>`; `0` — не ждать (параметра нет, он не
+ * число или не больше нуля). Верхний предел ставит `answersWait`.
+ */
+function waitMs(url) {
+  const query = String(url ?? '').split('?').slice(1).join('?');
+  const raw = new URLSearchParams(query).get('wait');
+  const ms = raw === null || raw.trim() === '' ? 0 : Number(raw);
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+}
+
+/**
+ * `GET /claude-wt/answers`. С `?wait=` и версией клиента, совпавшей с кадром,
+ * запрос ждёт смены кадра в `answersWait` (не дольше срока), иначе отвечает
+ * сразу, как прежде. Признак `X-Answers-Wait` — на каждом ответе: по нему
+ * плагин узнаёт, что можно ждать, и без него опрашивает раз в 2 с.
+ *
+ * Клиент ушёл, не дождавшись, — ждущий снимается, писать некуда.
+ */
+async function replyAnswersFrame(req, res, answers, answersWait) {
+  const extra = answersWait ? { [WAIT_HEADER]: String(MAX_WAIT_MS) } : {};
+  const shown = answers.frame();
+  const ms = answersWait ? waitMs(req.url) : 0;
+  if (!ms || !etagMatches(req.headers['if-none-match'], shown.version)) {
+    replyFrame(req, res, shown.version, shown, extra);
+    return;
+  }
+  const { promise, cancel } = answersWait.wait(shown.version, Math.min(ms, MAX_WAIT_MS));
+  res.on('close', cancel);
+  const next = await promise;
+  if (res.destroyed || res.writableEnded) return;
+  // Срок вышел — 304 с той же версией, что прислал клиент.
+  if (!next) replyFrame(req, res, shown.version, shown, extra);
+  else replyFrame(req, res, next.version, next, extra);
+}
+
+async function handleAnswers(req, res, answers, log, answersWait = null) {
   const url = cleanPath(req.url);
   const json = (status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -150,8 +187,7 @@ async function handleAnswers(req, res, answers, log) {
   }
   try {
     if (req.method === 'GET' && url === ANSWERS) {
-      const frame = answers.frame();
-      replyFrame(req, res, frame.version, frame);
+      await replyAnswersFrame(req, res, answers, answersWait);
       return true;
     }
     if (req.method === 'GET' && url === ANSWER_RESULT) {
@@ -173,6 +209,8 @@ async function handleAnswers(req, res, answers, log) {
       // Тело не читается, как и у нажатия.
       const { status, body } = answers.more({ slot, version: pressVersion(req.url) });
       json(status, body);
+      // Меню открылось или закрылось: висящие долгие опросы получают кадр сразу.
+      answersWait?.poke();
       return true;
     }
     const key = req.method === 'POST' ? slotNumber(req.url, ANSWER_PRESS) : null;
@@ -184,9 +222,12 @@ async function handleAnswers(req, res, answers, log) {
     const hold = new URLSearchParams(String(req.url ?? '').split('?').slice(1).join('?')).get('hold') === '1';
     const { status, body } = await answers.press(key, pressVersion(req.url), { hold });
     json(status, body);
+    // Принятое нажатие сменило версию: висящие долгие опросы получают кадр сразу.
+    answersWait?.poke();
   } catch (e) {
     log(`${req.method} ${url}: ${e.message}`, 'error');
-    json(500, { error: 'Internal error' });
+    // Ответ мог уйти до исключения (poke после json): второй writeHead бросил бы.
+    if (!res.headersSent) json(500, { error: 'Internal error' });
   }
   return true;
 }
@@ -245,12 +286,14 @@ function replyResult(res, log, url, result) {
   res.end(JSON.stringify({ ok: true, ...(result.result ?? {}) }));
 }
 
-function startHttpServer({ router, port = 9722, log, dock = null, answers = null, dashboard = null }) {
+function startHttpServer({
+  router, port = 9722, log, dock = null, answers = null, answersWait = null, dashboard = null,
+}) {
   const inDockRange = (n) => Boolean(dock) && Number.isInteger(n) && n >= 1 && n <= dock.count;
   const isAnswers = (url) => url === ANSWERS || url.startsWith(`${ANSWERS}/`);
   const server = http.createServer(async (req, res) => {
     // Первым делом, до любого другого разбора: здесь же проверка доступа.
-    if (answers && isAnswers(cleanPath(req.url)) && await handleAnswers(req, res, answers, log)) return;
+    if (answers && isAnswers(cleanPath(req.url)) && await handleAnswers(req, res, answers, log, answersWait)) return;
 
     const notFound = () => {
       res.writeHead(404, { 'Content-Type': 'application/json' });
