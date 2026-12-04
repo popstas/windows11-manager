@@ -14,21 +14,26 @@
  * - Готовая: `review` или `idle` после уведомления (`attention`), как
  *   `slotStatus`. Тихий ход не зовёт (`quietHidesButton`). Готовые дети head
  *   не зовут вовсе (решение coord, «2a»): они отчитываются своему head, и их
- *   конец хода не тихий. Вопросы детей зовут.
+ *   конец хода не тихий. Вопросы детей зовут. Готовые погашенные (набор
+ *   пикера, кнопка спрятана с панели задач, `dimmedIds`) тоже не зовут
+ *   (решение coord, «3a»), их вопросы зовут.
  * `agentUnread` сильнее всего, кроме работы: отметку ставит человек или агент
  * нарочно.
  */
 import { quietHidesButton } from '../taskbar-helpers.js';
 
-/** Ждёт ли сессия человека. `children` — id дочерних сессий (`childIds`). */
-function isWaiting(s, children = new Set()) {
+/**
+ * Ждёт ли сессия человека. `children` — id дочерних сессий (`childIds`),
+ * `dimmed` — погашенных (`dimmedIds`).
+ */
+function isWaiting(s, children = new Set(), dimmed = new Set()) {
   if (!s?.open || !s.windowId) return false;
   const unread = s.agentUnread === true;
   const asks = s.agentState === 'question' || (s.agentState === 'active' && s.agentQuestionOpen === true);
   if (asks) return unread || s.agentSeen !== true;
   if (s.agentState !== 'review' && s.agentState !== 'idle') return false;
   if (unread) return true;
-  if (children.has(s.id) || s.agentSeen === true || quietHidesButton(s)) return false;
+  if (children.has(s.id) || dimmed.has(s.id) || s.agentSeen === true || quietHidesButton(s)) return false;
   return s.agentState === 'review' || s.agentEvent === 'attention';
 }
 
@@ -37,9 +42,9 @@ function isWaiting(s, children = new Set()) {
  * конца хода или вопроса (последняя запись хука, `lastActivity`); без него —
  * в конце, при равенстве — по имени и id, чтобы порядок не прыгал.
  */
-function waitingSessions(sessions, children = new Set()) {
+function waitingSessions(sessions, children = new Set(), dimmed = new Set()) {
   return (sessions ?? [])
-    .filter((s) => isWaiting(s, children))
+    .filter((s) => isWaiting(s, children, dimmed))
     .map((s) => ({ id: s.id, label: s.label ?? s.title ?? '', at: Number(s.lastActivity) || 0 }))
     .sort((a, b) => ((a.at || Infinity) - (b.at || Infinity))
       || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));

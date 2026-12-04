@@ -344,7 +344,8 @@ openHASP они есть); выключает это `streamdock.hideChildren: f
     Ждущая — открытое окно этой машины, непросмотренное (`agentSeen`/
     `agentUnread`, решение coord 1a): вопрос (разрешение, AskUserQuestion) или
     review/idle-attention без тихого хода (`quietHidesButton`); готовые дети
-    head (`childIds`) не зовут, их вопросы зовут (2a). Самая давняя по
+    head (`childIds`) не зовут, их вопросы зовут (2a); так же погашенные
+    (`dimmedIds`, 3a). Самая давняя по
     `lastActivity`. Список считает `createDock.refresh()` по всем сессиям
     снимка, кадр ответов берёт его `dock.waiting()` — без сборки и чтений.
     Нажатие — `claude-focus` с `raiseOnly`, мимо очереди; 1,5 с после

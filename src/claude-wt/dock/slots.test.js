@@ -139,16 +139,19 @@ describe('createDock', () => {
       session({ id: 'ask', title: 'ask', agentState: 'question', windowId: 4, lastActivity: 30 }),
       session({ id: 'w1', title: 'w1', windowId: 5 }),
       session({ id: 'w2', title: 'w2', windowId: 6 }),
+      session({ id: 'dim', title: 'dim', agentState: 'review', windowId: 7, lastActivity: 5 }),
+      session({ id: 'dimask', title: 'dimask', agentState: 'question', windowId: 8, lastActivity: 40 }),
     ]);
     const dock = createDock({
       winMan, config: CONFIG, log: () => {}, now: () => now, childIds: () => new Set(['kid']),
+      dimmedIds: () => new Set(['dim', 'dimask']),
     });
     // Снимка ещё не было — пусто, и сборки это не вызывает.
     expect(dock.waiting()).toEqual([]);
     expect(winMan.calls.count).toBe(0);
     dock.frame();
     // `late` вне трёх слотов (их заняли работающие и вопрос), но ждёт.
-    expect(dock.waiting().map((w) => w.id)).toEqual(['ask', 'late']);
+    expect(dock.waiting().map((w) => w.id)).toEqual(['ask', 'dimask', 'late']);
     expect(dock.waiting()[0]).toEqual({ id: 'ask', label: 'ask', at: 30 });
     now += 60000;
     dock.waiting();
@@ -194,7 +197,6 @@ describe('createDock', () => {
     }).slots().map((s) => s.id);
 
     expect(ids(false)).toEqual(['dim', 'bright', '']);
-    expect(dimmedIds).not.toHaveBeenCalled();
     expect(ids(true)).toEqual(['bright', '', '']);
     expect(ids(undefined)).toEqual(['bright', '', '']);
   });

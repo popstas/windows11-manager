@@ -173,15 +173,17 @@ function createDock({
       const sessions = labelSessions(res.sessions);
       // Кто ребёнок, нужно и «Ждёт меня» (готовые дети не зовут), поэтому
       // список берётся всегда; он в памяти (`createChildIds`).
+      // Погашенные — так же: готовые погашенные «Ждёт меня» не зовут.
       const kids = childIds();
+      const dim = dimmedIds();
       const children = cfg.hideChildren ? kids : new Set();
-      const dimmed = cfg.hideDimmed ? dimmedIds() : new Set();
+      const dimmed = cfg.hideDimmed ? dim : new Set();
       // Подписи считаются до отбора, по всем сессиям, — как на панели.
       const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly)
         && !children.has(s.id) && !dimmed.has(s.id))
         .map((s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s));
       current = makeFrame(markedSlots(forSlots, cfg), cfg);
-      waiting = waitingSessions(sessions, kids);
+      waiting = waitingSessions(sessions, kids, dim);
       taken = true;
     } catch (e) {
       // Прежний снимок лучше пустых кнопок: дамп на сетевом диске не читается

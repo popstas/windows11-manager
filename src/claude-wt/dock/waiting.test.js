@@ -39,6 +39,14 @@ describe('isWaiting', () => {
     expect(isWaiting(s({ agentState: 'question' }), kids)).toBe(true);
   });
 
+  it('готовая погашенная не зовёт, её вопрос зовёт, «непросмотрено» сильнее', () => {
+    const dim = new Set(['a']);
+    expect(isWaiting(s(), new Set(), dim)).toBe(false);
+    expect(isWaiting(s({ agentState: 'idle', agentEvent: 'attention' }), new Set(), dim)).toBe(false);
+    expect(isWaiting(s({ agentState: 'question' }), new Set(), dim)).toBe(true);
+    expect(isWaiting(s({ agentUnread: true }), new Set(), dim)).toBe(true);
+  });
+
   it('«непросмотрено» сильнее просмотра, тишины и правила детей', () => {
     const kids = new Set(['a']);
     expect(isWaiting(s({ agentSeen: true, agentUnread: true }))).toBe(true);
