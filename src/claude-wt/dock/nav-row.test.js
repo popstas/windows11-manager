@@ -56,7 +56,34 @@ describe('navRow', () => {
   });
 
   it('не больше limit клавиш, корень и coord не вытесняются', () => {
+    const row = navRow({ sessions: SESSIONS, focusId: 'ex1', parents: PARENTS, limit: 3, sort: 'name' });
+    expect(ids(row)).toEqual(['head', 'co-x', 'ex1']);
+    const root = navRow({ sessions: SESSIONS, focusId: 'head', parents: PARENTS, limit: 2, sort: 'name' });
+    expect(ids(root)).toEqual(['co-x', 'ex1']);
+  });
+
+  it('S не влезла — вытесняет последнюю клавишу и встаёт на её место', () => {
     const row = navRow({ sessions: SESSIONS, focusId: 'grand', parents: PARENTS, limit: 3, sort: 'name' });
+    expect(ids(row)).toEqual(['head', 'co-x', 'grand']);
+    const side = navRow({ sessions: SESSIONS, focusId: 'side', parents: PARENTS, limit: 4, sort: 'name' });
+    expect(ids(side)).toEqual(['head', 'co-x', 'ex1', 'side']);
+  });
+
+  it('S влезла — ничего не вытесняется', () => {
+    const row = navRow({ sessions: SESSIONS, focusId: 'co-x', parents: PARENTS, limit: 3, sort: 'name' });
+    expect(ids(row)).toEqual(['head', 'co-x', 'ex1']);
+  });
+
+  it('в ряду одна S (корень закрыт, остальные без окна) — ряда нет', () => {
+    const sessions = SESSIONS.map((x) => (x.id === 'ex1' ? x : { ...x, open: false }));
+    expect(navRow({ sessions, focusId: 'ex1', parents: PARENTS, limit: 9 })).toEqual([]);
+    // Одна клавиша на ряд — та же одна S, ряда нет.
+    expect(navRow({ sessions: SESSIONS, focusId: 'ex1', parents: PARENTS, limit: 1 })).toEqual([]);
+  });
+
+  it('S без окна в ряд не возвращается', () => {
+    const sessions = SESSIONS.map((x) => (x.id === 'grand' ? { ...x, open: false } : x));
+    const row = navRow({ sessions, focusId: 'grand', parents: PARENTS, limit: 3, sort: 'name' });
     expect(ids(row)).toEqual(['head', 'co-x', 'ex1']);
   });
 

@@ -14,7 +14,11 @@
  * - Среди потомков coord (заголовок `co-*`) идут первыми, дальше остальные;
  *   внутри обеих частей — порядок слотов (`sort`, `compareSessions`).
  * - Только сессии с открытым окном (`open`). Корень без окна — ряд без него.
- * - Не больше `limit` сессий. Пусто — средний ряд не меняется (решает доска).
+ * - Не больше `limit` сессий. S в ряду всегда: не влезла — вытесняет
+ *   последнюю клавишу и встаёт на её место (порядок сохраняется: S и так
+ *   стояла дальше всех вошедших).
+ * - В ряду одна S — ряда нет: клавиша самой себя никуда не ведёт.
+ * - Пусто — средний ряд не меняется (решает доска).
  */
 import { compareSessions } from '../ha/session-groups.js';
 
@@ -75,7 +79,11 @@ function navRow({ sessions, focusId, parents = {}, limit, sort }) {
   const coords = group.filter(isCoord).sort(bySort);
   const rest = group.filter((s) => !isCoord(s)).sort(bySort);
   const head = root !== focusId && byId.has(root) ? [byId.get(root)] : [];
-  return [...head, ...coords, ...rest].slice(0, limit);
+  const row = [...head, ...coords, ...rest];
+  const shown = row.slice(0, limit);
+  const self = row.find((s) => s.id === focusId);
+  if (self && !shown.includes(self)) shown.splice(limit - 1, 1, self);
+  return shown.length === 1 && shown[0].id === focusId ? [] : shown;
 }
 
 export { navRow, rootOf, descendantsOf };
