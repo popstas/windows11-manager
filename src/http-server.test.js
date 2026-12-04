@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import http from 'node:http';
 import net from 'node:net';
 import { startHttpServer, routeToCommand, isLocalRequest } from './http-server.js';
+import { createAnswersWait } from './claude-wt/dock/answers-wait.js';
 import { DROPPED } from './commands/press-throttle.js';
 
 describe('routeToCommand', () => {
@@ -712,5 +713,178 @@ describe('дашборд агентов: GET /claude-wt/dashboard', () => {
     expect((await fetch(url)).status).toBe(500);
     expect(logged.some((l) => l.includes('сбой'))).toBe(true);
     expect((await fetch(url)).status).toBe(500);
+  });
+});
+
+describe('кнопки ответов: долгий опрос (?wait=)', () => {
+  let version;
+  let hwnd;
+  let answers;
+  let answersWait;
+  let servers;
+  let logged;
+
+  beforeEach(() => {
+    version = 'v1';
+    hwnd = 1;
+    answers = {
+      count: 5,
+      frame: vi.fn(() => ({ version, keys: [{ key: 1, svg: `<svg>${version}</svg>` }] })),
+      press: vi.fn(async () => ({ status: 200, body: { version, keys: [], queued: true } })),
+      result: vi.fn(async () => ({ status: 200, body: { result: 'sent' } })),
+      more: vi.fn(() => ({ status: 200, body: { version, keys: [] } })),
+    };
+    answersWait = createAnswersWait({ frame: () => answers.frame(), activeWindowId: () => hwnd });
+    servers = [];
+    logged = [];
+  });
+  afterEach(() => {
+    answersWait.stop();
+    servers.forEach((server) => server.close());
+  });
+
+  async function listen(opts = {}) {
+    const server = startHttpServer({
+      router: { dispatch: vi.fn() }, port: 0, log: (msg) => logged.push(msg), answers, answersWait, ...opts,
+    });
+    servers.push(server);
+    await new Promise((resolve) => server.once('listening', resolve));
+    return `http://127.0.0.1:${server.address().port}/claude-wt/answers`;
+  }
+
+  const same = (v = 'v1') => ({ headers: { 'If-None-Match': `"${v}"` } });
+
+  it('без wait — как раньше: 200, затем 304 сразу; признак X-Answers-Wait на обоих', async () => {
+    const base = await listen();
+    const first = await fetch(base);
+    expect(first.status).toBe(200);
+    expect(first.headers.get('x-answers-wait')).toBe('10000');
+    const again = await fetch(base, same());
+    expect(again.status).toBe(304);
+    expect(again.headers.get('x-answers-wait')).toBe('10000');
+    expect(answersWait.size()).toBe(0);
+  });
+
+  it('служба без answersWait — признака нет, wait не держит', async () => {
+    const base = await listen({ answersWait: null });
+    const res = await fetch(`${base}?wait=8000`, same());
+    expect(res.status).toBe(304);
+    expect(res.headers.get('x-answers-wait')).toBe(null);
+  });
+
+  it('wait и та же версия — держит до смены окна, затем 200 с новым кадром', async () => {
+    const base = await listen();
+    const startedAt = Date.now();
+    const pending = fetch(`${base}?wait=8000`, same());
+    await vi.waitFor(() => expect(answersWait.size()).toBe(1));
+    hwnd = 2;
+    version = 'v2';
+    const res = await pending;
+    expect(res.status).toBe(200);
+    expect(res.headers.get('etag')).toBe('"v2"');
+    expect(res.headers.get('x-answers-wait')).toBe('10000');
+    expect((await res.json()).version).toBe('v2');
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+  });
+
+  it('wait истёк — 304 с прежней версией', async () => {
+    const base = await listen();
+    const startedAt = Date.now();
+    const res = await fetch(`${base}?wait=150`, same());
+    expect(res.status).toBe(304);
+    expect(res.headers.get('etag')).toBe('"v1"');
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(140);
+    expect(answersWait.size()).toBe(0);
+  });
+
+  it('wait и другая версия или без If-None-Match — 200 сразу, не ждёт', async () => {
+    const base = await listen();
+    expect((await fetch(`${base}?wait=8000`, same('v0'))).status).toBe(200);
+    expect((await fetch(`${base}?wait=8000`)).status).toBe(200);
+    expect(answersWait.size()).toBe(0);
+  });
+
+  it.each(['abc', '0', '-5', ''])('wait=%s — без ожидания', async (raw) => {
+    const base = await listen();
+    expect((await fetch(`${base}?wait=${raw}`, same())).status).toBe(304);
+    expect(answersWait.size()).toBe(0);
+  });
+
+  it('wait больше 10 с обрезается до 10 с', async () => {
+    const spy = vi.spyOn(answersWait, 'wait');
+    const base = await listen();
+    const pending = fetch(`${base}?wait=60000`, same());
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledOnce());
+    expect(spy).toHaveBeenCalledWith('v1', 10000);
+    answersWait.stop();
+    expect((await pending).status).toBe(304);
+  });
+
+  it('клиент закрыл соединение — ждущий снят', async () => {
+    const base = await listen();
+    const ctl = new AbortController();
+    const pending = fetch(`${base}?wait=8000`, { ...same(), signal: ctl.signal }).catch((e) => e.name);
+    await vi.waitFor(() => expect(answersWait.size()).toBe(1));
+    ctl.abort();
+    expect(await pending).toBe('AbortError');
+    await vi.waitFor(() => expect(answersWait.size()).toBe(0));
+    expect(logged.filter((l) => /error/i.test(l))).toEqual([]);
+  });
+
+  it('frame() бросил во время ожидания — 500 без текста, следующий запрос работает', async () => {
+    const base = await listen();
+    const pending = fetch(`${base}?wait=8000`, same());
+    await vi.waitFor(() => expect(answersWait.size()).toBe(1));
+    answers.frame.mockImplementationOnce(() => { throw new Error('сбой frame sess-demo'); });
+    hwnd = 2;
+    const res = await pending;
+    expect(res.status).toBe(500);
+    expect(await res.text()).not.toContain('sess-demo');
+    expect(logged.some((l) => l.includes('сбой frame'))).toBe(true);
+    expect((await fetch(base)).status).toBe(200);
+  });
+
+  it('принятое нажатие будит ждущих сразу', async () => {
+    const base = await listen();
+    const pending = fetch(`${base}?wait=8000`, same());
+    await vi.waitFor(() => expect(answersWait.size()).toBe(1));
+    answers.press.mockImplementationOnce(async () => {
+      version = 'v2';
+      return { status: 200, body: { version, keys: [], queued: true } };
+    });
+    const startedAt = Date.now();
+    expect((await fetch(`${base}/1/press?v=v1`, { method: 'POST' })).status).toBe(200);
+    const res = await pending;
+    expect(res.status).toBe(200);
+    expect(res.headers.get('etag')).toBe('"v2"');
+    expect(Date.now() - startedAt).toBeLessThan(500); // меньше REBUILD_MS: разбудил poke, а не таймер
+  });
+
+  it('меню «ещё» будит ждущих сразу', async () => {
+    const base = await listen();
+    const pending = fetch(`${base}?wait=8000`, same());
+    await vi.waitFor(() => expect(answersWait.size()).toBe(1));
+    answers.more.mockImplementationOnce(() => {
+      version = 'v3';
+      return { status: 200, body: { version, keys: [], mode: 'menu' } };
+    });
+    const startedAt = Date.now();
+    await fetch(`${base}/more`, { method: 'POST' });
+    expect((await pending).headers.get('etag')).toBe('"v3"');
+    expect(Date.now() - startedAt).toBeLessThan(500); // меньше REBUILD_MS: разбудил poke, а не таймер
+  });
+
+  it('403 чужому адресу — раньше ожидания', async () => {
+    const base = await listen();
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request(`${base}?wait=8000`, { headers: { Host: 'evil.test', 'If-None-Match': '"v1"' } }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    expect(status).toBe(403);
+    expect(answersWait.size()).toBe(0);
   });
 });

@@ -34,6 +34,7 @@ import { startHttpServer } from '../http-server.js';
 import { createDock } from '../claude-wt/dock/slots.js';
 import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
+import { createAnswersWait } from '../claude-wt/dock/answers-wait.js';
 import { createWinInput } from '../claude-wt/dock/win-input.js';
 import { createDashboard } from '../claude-wt/dashboard/index.js';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
@@ -117,8 +118,16 @@ function startService({
   };
   // Буфер обмена (`копир.`) и комбинация диктовки — через PowerShell, без
   // нативных зависимостей (dock/win-input.js).
+  // Долгий опрос кнопок ответов (`GET /claude-wt/answers?wait=`): плагин ждёт
+  // смены кадра, а не опрашивает раз в 2 с. Таймеры только пока кто-то ждёт.
+  let answersWait = null;
   const answers = dock ? createAnswers({
     winMan, wezterm: createWezterm(), log, dock, focus: focusSession, input: createWinInput(),
+    onChange: () => answersWait?.poke(),
+  }) : null;
+  answersWait = answers ? createAnswersWait({
+    frame: () => answers.frame(),
+    activeWindowId: () => winMan.getActiveWindowId(),
   }) : null;
   // Дашборд агентов в браузере (GET /claude-wt/dashboard). От блока
   // `streamdock` не зависит: страница нужна и без доски.
@@ -174,7 +183,9 @@ function startService({
   // окон при открытии работает и с лежащим брокером, сторож демона тем более —
   // он про поломку, которая случается сама по себе, — а http-транспорт и есть
   // причина, по которой служба теперь поднимается без брокера вовсе.
-  const httpServer = startHttpServer({ router, port: config?.httpPort ?? 9722, log, dock, answers, dashboard });
+  const httpServer = startHttpServer({
+    router, port: config?.httpPort ?? 9722, log, dock, answers, answersWait, dashboard,
+  });
   const autoplacer = startAutoplacer({ winMan, config: withBase, log });
   const daemonWatchdog = startDaemonWatchdog({ winMan, log, notify });
   // Иконки окон claude: сессия — иконка проекта, head — она же и значок head
@@ -246,6 +257,8 @@ function startService({
       windowIcons.stop();
       bellChildren.stop();
       client?.end(true);
+      // Висящие долгие опросы получают 304 сразу, иначе close() ждал бы их до 10 с.
+      answersWait?.stop();
       httpServer.close();
       netReads.stop();
     },

@@ -56,10 +56,11 @@ function setup({ sessions, active = 10, timeoutMs = 10_000 } = {}) {
     return t;
   });
   const clearTimer = vi.fn((t) => { if (t) t.cleared = true; });
+  const onChange = vi.fn();
   const answers = createAnswers({
     winMan, wezterm, log: (msg, level = 'info') => logs.push(`${level}: ${msg}`),
     now: () => world.time, randomId: () => `v${++id}`, defer: (fn) => fn(),
-    dock, openers, findZedExe: () => 'C:\\Zed\\Zed.exe', setTimer, clearTimer,
+    dock, openers, findZedExe: () => 'C:\\Zed\\Zed.exe', setTimer, clearTimer, onChange,
   });
   /** Часы вперёд; сработают таймеры, чей срок пришёл. */
   const tick = (ms) => {
@@ -71,7 +72,7 @@ function setup({ sessions, active = 10, timeoutMs = 10_000 } = {}) {
       }
     }
   };
-  return { world, winMan, dock, openers, opened, wezterm, answers, logs, tick, setTimer };
+  return { world, winMan, dock, openers, opened, wezterm, answers, logs, tick, setTimer, onChange };
 }
 
 /** Надписи клавиш кадра; пустая — ''. */
@@ -148,6 +149,14 @@ describe('меню «ещё…»: возврат по таймауту', () => {
     const back = answers.frame();
     expect(back.mode).toBeUndefined();
     expect(back.version).not.toBe(menu.version);
+  });
+
+  it('закрытие по таймауту будит долгий опрос (onChange), открытие по нажатию — нет: его будит http', () => {
+    const { answers, tick, onChange } = setup();
+    answers.more();
+    expect(onChange).not.toHaveBeenCalled();
+    tick(10_000);
+    expect(onChange).toHaveBeenCalledOnce();
   });
 
   it('таймер не держит процесс (unref) и один на меню: закрытие его снимает', () => {

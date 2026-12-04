@@ -346,6 +346,10 @@ function createAnswers({
   defer = setImmediate, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   dock = null, openers = createMenuOpeners({ winMan }), findZedExe = findZed,
   setTimer = setTimeout, clearTimer = clearTimeout, focus = null, input = null,
+  // Кадр сменился без запроса и без смены окна: дочитан экран диалога, меню
+  // закрылось по сроку, откат. Будит долгий опрос (`answers-wait.js`), чтобы
+  // плагин не ждал таймера сборки. Нажатие и «ещё» будит сам http-обработчик.
+  onChange = () => {},
 }) {
   // sessionId → { choicesId, step, key }; дольше всех не активная — первая.
   // `key` — клавиша последнего напечатанного нажатия, на первом шаге её нет.
@@ -431,7 +435,10 @@ function createAnswers({
     }
     if (error && error !== screenError) log(`streamdock: экран диалога не прочитан — ${error}`, 'warn');
     screenError = error;
-    if (screen?.gen === entry.gen) screen = { ...entry, readAt: now(), dialog };
+    if (screen?.gen === entry.gen) {
+      screen = { ...entry, readAt: now(), dialog };
+      onChange();
+    }
   }
 
   /** Диалог на экране окна из кеша; кеш старше `DIALOG_REREAD_MS` — перечитать в фоне. */
@@ -543,7 +550,9 @@ function createAnswers({
     const withZed = { ...cfg, zedExe: findZedExe(cfg) };
     const nonce = ++menuNonce;
     const timer = setTimer(() => {
-      if (menu?.nonce === nonce) closeMenu(`${Math.round(cfg.timeoutMs / 1000)} с без нажатий`);
+      if (menu?.nonce !== nonce) return;
+      closeMenu(`${Math.round(cfg.timeoutMs / 1000)} с без нажатий`);
+      onChange();
     }, cfg.timeoutMs);
     timer?.unref?.();
     menu = { nonce, session, items: menuItems(session, withZed), cfg: withZed, timer };
@@ -672,6 +681,7 @@ function createAnswers({
     } finally {
       pausedUntil = now() + PAUSE_MS.rollback;
     }
+    onChange();
   }
 
   /**
