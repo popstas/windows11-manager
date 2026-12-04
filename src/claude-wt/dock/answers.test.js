@@ -3199,8 +3199,8 @@ describe('экран скиллов: «...» в режиме ответов (р�
       const ctx = withSkills();
       const shown = open(ctx);
       ctx.world.sessions.demo.choices = choices('c2');
-      await ctx.answers.press(1, shown.version);
-      expect(await ctx.finish([shown.version])).toEqual([REFUSED]);
+      expect((await ctx.answers.press(1, shown.version)).status).toBe(200);
+      expect(await ctx.finish([shown.version])).toEqual([{ result: 'refused', reason: 'пришёл новый ответ' }]);
       expect(ctx.sends()).toEqual([]);
     });
 
@@ -3208,8 +3208,8 @@ describe('экран скиллов: «...» в режиме ответов (р�
       const ctx = withSkills();
       const shown = open(ctx);
       ctx.world.sessions.demo.commands = SKILLS.slice(1);
-      await ctx.answers.press(1, shown.version);
-      expect(await ctx.finish([shown.version])).toEqual([REFUSED]);
+      expect((await ctx.answers.press(1, shown.version)).status).toBe(200);
+      expect(await ctx.finish([shown.version])).toEqual([{ result: 'refused', reason: 'список скиллов изменился' }]);
       expect(ctx.sends()).toEqual([]);
     });
 
@@ -3217,8 +3217,8 @@ describe('экран скиллов: «...» в режиме ответов (р�
       const ctx = withSkills();
       const shown = open(ctx);
       ctx.world.active = 20;
-      await ctx.answers.press(1, shown.version);
-      expect(await ctx.finish([shown.version])).toEqual([REFUSED]);
+      expect((await ctx.answers.press(1, shown.version)).status).toBe(200);
+      expect(await ctx.finish([shown.version])).toEqual([{ result: 'refused', reason: 'активно другое окно' }]);
       expect(ctx.sends()).toEqual([]);
     });
   });
