@@ -358,3 +358,48 @@ describe('меню «ещё…»: ответы и команды не прохо
     expect(wezterm.send).not.toHaveBeenCalled();
   });
 });
+
+describe('меню «ещё…» и средний ряд доски', () => {
+  it('каждый переход меню сразу сообщает доске сессию меню; закрытие — null', () => {
+    const { answers, dock, world, tick } = setup();
+    dock.setMenuSession = vi.fn();
+    answers.more();
+    expect(dock.setMenuSession).toHaveBeenLastCalledWith('sess-demo', expect.any(Number));
+    answers.more();
+    expect(dock.setMenuSession).toHaveBeenLastCalledWith(null, undefined);
+
+    answers.more({ slot: 2, version: 's1' });
+    expect(dock.setMenuSession).toHaveBeenLastCalledWith('sess-other', expect.any(Number));
+    tick(world.timers.at(-1).at - world.time);
+    expect(dock.setMenuSession).toHaveBeenLastCalledWith(null, undefined);
+  });
+
+  it('экран скиллов среднего ряда не меняет', () => {
+    const { answers, dock, winMan } = setup();
+    dock.setMenuSession = vi.fn();
+    winMan.claudeWtWindowChoices.mockReturnValue({
+      sessionId: 'sess-demo', title: 'demo', state: 'active', cwd: '/home/u/projects/demo',
+      commands: [{ label: 'log', text: '/worklog' }],
+    });
+    answers.more();
+    expect(answers.frame().mode).toBe('menu');
+    expect(dock.setMenuSession).toHaveBeenLastCalledWith(null, expect.any(Number));
+  });
+
+  it('leaveMenu закрывает меню и будит долгий опрос; экран скиллов не трогает', () => {
+    const { answers, onChange, winMan } = setup();
+    answers.more();
+    answers.leaveMenu('тест');
+    expect(answers.frame().mode).toBeUndefined();
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    winMan.claudeWtWindowChoices.mockReturnValue({
+      sessionId: 'sess-demo', title: 'demo', state: 'active', cwd: '/home/u/projects/demo',
+      commands: [{ label: 'log', text: '/worklog' }],
+    });
+    answers.more();
+    answers.leaveMenu('тест');
+    expect(answers.frame().mode).toBe('menu');
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+});

@@ -667,3 +667,72 @@ describe('createDock', () => {
     expect(calls).toBe(2);
   });
 });
+
+describe('ряд группы при меню «ещё» (setMenuSession)', () => {
+  // head ── co-gone (слота на этой машине нет) ── ex
+  const group = () => [
+    session({ id: 'head', title: 'head', lastActivity: 100 }),
+    session({ id: 'ex', title: 'ex', lastActivity: 50, headId: 'co-gone' }),
+    session({ id: 'top', title: 'top', lastActivity: 80 }),
+  ];
+  const idsOf = (dock, version) => [1, 2, 3].map((n) => dock.resolveAt(n, version)?.id ?? null);
+
+  it('потомки через промежуточного coord без слота — по полному дереву heads', () => {
+    const winMan = {
+      claudeWtSessions: () => ({ ok: true, sessions: group(), heads: { ex: 'co-gone', 'co-gone': 'head' } }),
+    };
+    const dock = createDock({ winMan, config: CONFIG, log: () => {}, childIds: () => new Set(['ex']) });
+    expect(idsOf(dock, dock.frame().version)).toEqual(['head', 'top', null]);
+    dock.setMenuSession('head', 1);
+    expect(idsOf(dock, dock.frame().version)).toEqual(['ex', null, null]);
+  });
+
+  it('hideChildren и hideDimmed к ряду группы не применяются', () => {
+    const sessions = [
+      session({ id: 'head', title: 'head' }),
+      session({ id: 'kid', title: 'kid', headId: 'head' }),
+      session({ id: 'dim', title: 'dim', headId: 'head' }),
+    ];
+    const dock = createDock({
+      winMan: fakeWinMan(sessions), config: CONFIG, log: () => {},
+      childIds: () => new Set(['kid', 'dim']), dimmedIds: () => new Set(['dim']),
+    });
+    expect(idsOf(dock, dock.frame().version)).toEqual(['head', null, null]);
+    dock.setMenuSession('head', 1);
+    expect(idsOf(dock, dock.frame().version).sort()).toEqual(['dim', 'kid', null].sort());
+  });
+
+  it('нажатие без версии (старый плагин, MQTT) — по ряду группы и с признаком nav', () => {
+    const sessions = [session({ id: 'head', title: 'head' }), session({ id: 'kid', title: 'kid', headId: 'head' })];
+    const dock = createDock({ winMan: fakeWinMan(sessions), config: CONFIG, log: () => {} });
+    expect(dock.resolve(1)).toEqual({ id: 'head' });
+    dock.setMenuSession('head', 1);
+    expect(dock.resolve(1)).toEqual({ id: 'kid', nav: true });
+    expect(dock.svg(1)).toContain('kid');
+    dock.setMenuSession(null);
+    expect(dock.resolve(1)).toEqual({ id: 'head' });
+  });
+
+  it('смена меню до первого чтения ничего не ломает: ряд строится при первом опросе', () => {
+    const sessions = [session({ id: 'head', title: 'head' }), session({ id: 'kid', title: 'kid', headId: 'head' })];
+    const winMan = fakeWinMan(sessions);
+    const dock = createDock({ winMan, config: CONFIG, log: () => {} });
+    dock.setMenuSession('head', 1);
+    expect(winMan.calls.count).toBe(0);
+    expect(dock.resolveAt(1, dock.frame().version)).toEqual({ id: 'kid', nav: true });
+  });
+
+  it('ряд группы перечитывается своим интервалом, как обычный, и его версия остаётся годной', () => {
+    let now = 1000;
+    const sessions = [session({ id: 'head', title: 'head' }), session({ id: 'kid', title: 'kid', headId: 'head' })];
+    const winMan = fakeWinMan(sessions);
+    const dock = createDock({ winMan, config: CONFIG, log: () => {}, now: () => now });
+    dock.frame();
+    dock.setMenuSession('head', 1);
+    const nav = dock.frame();
+    now += 20_000;
+    expect(dock.frame().version).toBe(nav.version);
+    expect(winMan.calls.count).toBe(2);
+    expect(dock.resolveAt(1, nav.version)).toEqual({ id: 'kid', nav: true });
+  });
+});

@@ -173,7 +173,7 @@ function startService({
   writeLink(pauseLine({ paused: false, until: null }));
 
   const router = createRouter(buildCommandMap({
-    winMan, config: withBase, log, notify, haExport, publishDone, dock, taskbar,
+    winMan, config: withBase, log, notify, haExport, publishDone, dock, answers, taskbar,
     sessionIcons: { store: sessionIconStore, icons: () => windowIcons },
     taskbarHide: { store: taskbarHideStore, service: taskbarHide },
     inboxes,

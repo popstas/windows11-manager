@@ -51,6 +51,14 @@ afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 afterEach(() => vi.restoreAllMocks());
 
 describe('claudeWtSessions — признаки для меток доски', () => {
+  it('отдаёт полное дерево heads, включая сессию без слота на этой машине', () => {
+    // Ряд группы на доске обходит потомков по этому дереву: `mid` без слота в
+    // списке сессий нет, и обход по `headId` строк оборвался бы на нём.
+    const res = claudeWtSessions({ openOnly: true });
+    expect(res.heads).toEqual({ build: 'mid', mid: 'ask' });
+    expect(res.sessions.map((s) => s.id)).not.toContain('mid');
+  });
+
   it('вопросы — из записи самой сессии, фоновая команда — из дампа', () => {
     const rows = claudeWtSessions({ openOnly: true }).sessions;
     expect(rows.map((s) => [s.id, s.agentSessionId, s.agentAsks, s.agentShell])).toEqual([

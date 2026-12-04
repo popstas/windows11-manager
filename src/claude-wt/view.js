@@ -96,7 +96,10 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
     slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells, heads, owners, vendors,
   });
   mark('sessions:build');
-  return { ok: true, sessions: list };
+  // `heads` — полное дерево head-сессий из того же прохода: в `list` только
+  // сессии со слотом на этой машине, и обход потомков (ряд группы на доске)
+  // оборвался бы на промежуточном coord без слота.
+  return { ok: true, sessions: list, heads };
 }
 
 /**
