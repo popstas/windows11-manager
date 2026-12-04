@@ -107,7 +107,14 @@ function startService({
   });
   // Кнопки ответов на вопросы агента — на той же доске и под тем же блоком
   // конфига. Печатают в терминал, поэтому их пути открыты только этой машине.
-  const answers = dock ? createAnswers({ winMan, wezterm: createWezterm(), log, dock }) : null;
+  // «Ждёт меня» поднимает окно тем же путём, что нажатие слота
+  // (`claude-focus`), но без открытия закрытой сессии (`raiseOnly`). Роутер
+  // заводится ниже, отсюда замыкание.
+  const focusSession = async (id) => {
+    const res = await router.dispatch('claude-focus', { id, raiseOnly: true });
+    return res.ok ? (res.result ?? { ok: false, reason: 'нет ответа' }) : { ok: false, reason: res.error };
+  };
+  const answers = dock ? createAnswers({ winMan, wezterm: createWezterm(), log, dock, focus: focusSession }) : null;
   // Дашборд агентов в браузере (GET /claude-wt/dashboard). От блока
   // `streamdock` не зависит: страница нужна и без доски.
   const dashboard = createDashboard({ winMan, log });

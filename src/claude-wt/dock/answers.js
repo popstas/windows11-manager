@@ -54,6 +54,12 @@
  * главный экран. Каждое открытие и закрытие меняет версию, поэтому нажатие
  * по кадру до перехода — 409: ответ не попадёт в пункт меню, пункт — в ответ.
  *
+ * «Ждёт меня» (`goto`, этап 3): ряд был бы пуст — агент активного окна
+ * работает или активное окно не сессия Claude, — и есть ждущая человека
+ * сессия (`dock.waiting()`, снимок слотов в памяти). Клавиша 1 — `→ <имя>`,
+ * нажатие поднимает окно этой сессии тем же путём, что нажатие слота. В
+ * терминал ничего не печатается, очередь не нужна.
+ *
  * Фонового опроса нет: окно читается, только когда плагин просит кнопки или
  * нажимает их и пока печатаются нажатия. Таймеров два: короткое ожидание
  * перед Enter и возврат из открытого меню.
@@ -67,6 +73,7 @@ import { createPressQueue } from './press-queue.js';
 import { answerSvg } from './render-answers.js';
 import { menuItems, normalizeDockMenu } from './menu.js';
 import { createMenuOpeners, findZed } from './menu-open.js';
+import { oldestWaiting } from './waiting.js';
 
 const KEYS = [1, 2, 3, 4, 5];
 
@@ -78,7 +85,16 @@ const KEYS = [1, 2, 3, 4, 5];
 // `COMMAND_REPEAT_MS`. `rollback` — после отката: иначе следующее нажатие
 // серии ответило бы на прежний вопрос.
 // Ответ с Enter и пункт диалога отправляют сразу — пауза как у Enter.
-const PAUSE_MS = { option: 100, enter: 100, command: 0, reply: 100, dialog: 100, menu: 500, rollback: 1000 };
+// `goto` — «Ждёт меня» на клавише 1, где только что были `1a`, `да` или пункт
+// диалога: дребезг не должен переключить окно.
+const PAUSE_MS = {
+  option: 100, enter: 100, command: 0, reply: 100, dialog: 100, menu: 500, goto: 500, rollback: 1000,
+};
+
+// «Ждёт меня» не показывается столько после принятого нажатия: ответ ушёл,
+// агент начал работу, и на клавише 1 вместо `1a`/`да` встал бы переход в
+// чужое окно, пока палец ещё на ней.
+const GOTO_AFTER_PRESS_MS = 1500;
 
 // Состояния, в которых вместо пустых клавиш показываются команды, — те же, что
 // у ответа (`canAnswer`): ход закончен.
@@ -230,7 +246,7 @@ function createAnswers({
   winMan, wezterm, log, now = Date.now, randomId = randomUUID, watchLoop = startLoopWatch,
   defer = setImmediate, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   dock = null, openers = createMenuOpeners({ winMan }), findZedExe = findZed,
-  setTimer = setTimeout, clearTimer = clearTimeout,
+  setTimer = setTimeout, clearTimer = clearTimeout, focus = null,
 }) {
   // sessionId → { choicesId, step, key }; дольше всех не активная — первая.
   // `key` — клавиша последнего напечатанного нажатия, на первом шаге её нет.
@@ -255,8 +271,11 @@ function createAnswers({
   // виде кадра: повторно открытое меню той же сессии получает новую версию.
   let menu = null;
   let menuNonce = 0;
-  // Версия нажатия пункта → обещание результата (`sent | refused`).
-  const menuResults = new Map();
+  // Версия нажатия пункта меню или «Ждёт меня» → обещание результата
+  // (`sent | refused`): печати нет, очередь их не знает.
+  const directResults = new Map();
+  // Когда принято последнее нажатие, ушедшее в очередь (`GOTO_AFTER_PRESS_MS`).
+  let lastAcceptedAt = -Infinity;
 
   /** Подтверждённый шаг сессии и его `key`. Новый `choices.id` начинает с первого вопроса. */
   function stepOf(sessionId, choices) {
@@ -320,6 +339,18 @@ function createAnswers({
     return screen.dialog;
   }
 
+  /**
+   * Кадр «Ждёт меня»: самая давняя ждущая сессия, кроме сессии активного окна,
+   * или `null`. Только из памяти: список ведёт снимок слотов доски.
+   */
+  function gotoView(base, sessionId) {
+    if (!focus || !dock?.waiting) return null;
+    if (queue.last() || now() - lastAcceptedAt < GOTO_AFTER_PRESS_MS) return null;
+    const target = oldestWaiting(dock.waiting(), sessionId);
+    if (!target) return null;
+    return { ...base, mode: 'goto', actions: [{ kind: 'goto', label: `→ ${target.label}`, id: target.id }] };
+  }
+
   function look() {
     if (menu) {
       const actions = menu.items.map((item) => (item ? { kind: 'menu', label: item.label, item } : null));
@@ -329,7 +360,8 @@ function createAnswers({
     const win = readWindow(hwnd);
     const found = win?.found;
     if (!awaitsDialog(found)) dropScreen();
-    if (!found) return { hwnd, actions: [] };
+    // Активное окно — не сессия Claude: ряд пуст, кроме «Ждёт меня».
+    if (!found) return gotoView({ hwnd }, null) ?? { hwnd, actions: [] };
     const { sessionId, state, choices } = found;
     const answer = { hwnd, sessionId, choicesId: choices?.id };
     // `stepOf` нужен и при непустой очереди: он отмечает сессию активной и
@@ -346,7 +378,9 @@ function createAnswers({
     // ещё говорит review. Клавиши пустые, пока срок не выйдет.
     const replied = lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
     if (canCommand(found) && !replied) return { ...answer, state, step, mode: 'commands', actions: idleActions(found) };
-    return { ...answer, state, step, actions: [] };
+    // Агент работает: ряд пуст, кроме «Ждёт меня».
+    const goto = state === 'active' ? gotoView({ ...answer, state, step }, sessionId) : null;
+    return goto ?? { ...answer, state, step, actions: [] };
   }
 
   function frame() {
@@ -468,9 +502,29 @@ function createAnswers({
     }
     const { session, cfg } = menu;
     closeMenu(`нажат пункт ${action.item.id}`);
-    menuResults.set(version, runMenuItem(action.item, session, cfg));
-    if (menuResults.size > KEEP_MENU_RESULTS) menuResults.delete(menuResults.keys().next().value);
+    keepResult(version, runMenuItem(action.item, session, cfg));
     return { status: 200, body: { ...frame(), queued: true } };
+  }
+
+  function keepResult(version, promise) {
+    directResults.set(version, promise);
+    if (directResults.size > KEEP_MENU_RESULTS) directResults.delete(directResults.keys().next().value);
+  }
+
+  /** «Ждёт меня»: поднять окно сессии. Текст исключения — только в журнал. */
+  async function runGoto({ id }) {
+    try {
+      const res = await focus(id);
+      if (res?.ok) {
+        log(`streamdock: «ждёт меня» — поднята сессия ${id}${res.foreground === false ? ' (окно не вышло вперёд)' : ''}`);
+        return { result: 'sent' };
+      }
+      log(`streamdock: «ждёт меня» — сессия ${id} не поднята — ${res?.reason ?? 'нет ответа'}`, 'warn');
+      return { result: 'refused', reason: 'окно сессии не поднялось' };
+    } catch (e) {
+      log(`streamdock: «ждёт меня» — сессия ${id} сорвалась — ${e.message}`, 'error');
+      return { result: 'refused', reason: 'окно сессии не поднялось' };
+    }
   }
 
   /**
@@ -782,7 +836,7 @@ function createAnswers({
     // У команд шага нет: серия разных команд встаёт в очередь, если она того же
     // окна и сессии. Пункт диалога — только при пустой очереди: следующий
     // пункт будет виден, когда экран перечитают после цифры.
-    if (view.mode === 'dialog') return !last;
+    if (view.mode === 'dialog' || view.mode === 'goto') return !last;
     if (view.mode === 'commands') return !last || sameAnswer(last, view);
     if (last) return sameAnswer(last, view) && view.step === last.step + 1;
     const known = memory.get(view.sessionId);
@@ -829,6 +883,12 @@ function createAnswers({
     if (!action || version !== current.version || now() < pausedUntil || !isStepCurrent(current.view, last)) {
       return { status: 409, body: pressFrame(version) };
     }
+    if (action.kind === 'goto') {
+      // Одна версия — одно нажатие: второе по тому же кадру — 409.
+      current = { ...current, version: randomId() };
+      keepResult(version, runGoto(action));
+      return { status: 200, body: { ...pressFrame(version), queued: true } };
+    }
     const { hwnd, sessionId, choicesId, step } = current.view;
     if (action.kind === 'command') {
       const bounce = lastCommandPress?.sessionId === sessionId && lastCommandPress.key === key
@@ -845,14 +905,15 @@ function createAnswers({
     if (action.kind === 'dialog') dropScreen();
     const target = { hwnd, sessionId, choicesId, step, key, action, acceptedAt: now(), first: !last };
     current = { ...current, version: randomId() };
+    lastAcceptedAt = now();
     queue.add(version, target);
     return { status: 200, body: { ...pressFrame(version), queued: true } };
   }
 
   /** Результат нажатия по версии, с которой оно пришло. Ждёт конца печати. */
   async function result(version) {
-    const fromMenu = menuResults.get(version);
-    if (fromMenu) return { status: 200, body: await fromMenu };
+    const direct = directResults.get(version);
+    if (direct) return { status: 200, body: await direct };
     const outcome = await queue.result(version);
     return outcome ? { status: 200, body: outcome } : { status: 404, body: { error: 'Unknown press' } };
   }
