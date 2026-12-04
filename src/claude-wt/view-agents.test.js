@@ -125,6 +125,20 @@ describe('claudeWtWindowChoices', () => {
     expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' }).codeBlock).toBeNull();
   });
 
+  it('head, ход начат ребёнком (тихий), idle с объявленным wait, команда "" — блок доходит, compact → нет', async () => {
+    const { normalizeProgress } = await import('./progress-helpers.js');
+    for (const state of ['review', 'idle']) {
+      readOne.mockReturnValue(normalizeProgress({
+        state, updated: 40, turnFrom: 'child', quiet: true, loudAt: 30, fresh: true,
+        wait: { kind: 'external', ask: 'ок coord' },
+        codeBlocks: [{ lang: 'md', text: 'итог для Стаса' }], codeBlocksCommand: '',
+      }));
+      expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' }), state).toMatchObject({
+        state, codeBlock: { lang: 'md', text: 'итог для Стаса' }, afterSddCompact: false,
+      });
+    }
+  });
+
   it('fresh в опциях доходит до чтения файла', () => {
     readOne.mockReturnValue({ state: 'idle', updated: 40, choices: null });
     claudeWtWindowChoices({ id: 1, title: 'quiet-head' }, { fresh: true });

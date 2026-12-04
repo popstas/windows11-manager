@@ -2582,11 +2582,38 @@ describe('блок кода: копир. и compact → (этап 3)', () => {
       expect(labels(answers.frame())[3]).toBe('копир.');
     });
 
-    it('нет блока, чистая сессия, ошибка API, вопросы с буквами, работа — клавиши блока нет', () => {
-      for (const over of [{ codeBlock: null }, { fresh: true }, { apiError: true }, { choices: choices() }, { state: 'active' }]) {
+    it('нет блока, ошибка API, работа — клавиши блока нет', () => {
+      for (const over of [{ codeBlock: null }, { apiError: true }, { state: 'active' }]) {
         const { answers } = withSession(over);
         expect(labels(answers.frame()), JSON.stringify(over)).not.toContain('копир.');
       }
+    });
+
+    it('чистая сессия с блоком — копир. есть (ход head от ребёнка после сжатия)', () => {
+      const { answers } = withSession({ fresh: true, commands: [cmd('brs', '/brs', true)] });
+      expect(labels(answers.frame())).toEqual(['копир.', '', '', '', '']);
+    });
+
+    it('вопросы с буквами — копир. на свободной клавише 5, и на шаге Enter', async () => {
+      const { answers, world, pressNow } = withSession({ choices: choices('c1', [Q(1, 'ab')]) });
+      world.send = typing(world);
+      expect(labels(answers.frame())).toEqual(['1a', '1b', '', '', 'копир.']);
+      expect((await pressNow(1)).outcome).toEqual(SENT);
+      world.time += 1000;
+      expect(labels(answers.frame())).toEqual(['Enter', '', '', '', 'копир.']);
+    });
+
+    it('вопрос с пятью вариантами — клавиша 5 его, копир. нет', () => {
+      const { answers } = withSession({ choices: choices('c1', [Q(1, 'abcde')]) });
+      expect(labels(answers.frame())).toEqual(['1a', '1b', '1c', '1d', '1e']);
+    });
+
+    it('копир. в ряду вопросов работает и не сдвигает шаг', async () => {
+      const { answers, world, calls, pressNow } = withSession({ choices: choices('c1', [Q(1, 'ab')]) });
+      expect((await pressNow(5)).outcome).toEqual(SENT);
+      expect(calls.filter(([n]) => n === 'copy')).toEqual([['copy', BLOCK]]);
+      world.time += 1000;
+      expect(labels(answers.frame())).toEqual(['1a', '1b', '', '', 'копир.']);
     });
 
     it('текст блока в кадр не попадает', () => {

@@ -211,22 +211,23 @@ function wrap(text, size, maxLines, hard) {
 }
 
 /**
- * Кегль имени и разбивка на строки разом: перебор сверху вниз, потому что одно
+ * Кегль имени и разбивка на строки разом (`height` — высота полосы, `max` —
+ * верхний кегль; умолчания — имя слота, клавиши ответов берут свои): перебор сверху вниз, потому что одно
  * зависит от другого — от кегля считается длина строки, от неё выходит число
  * строк, а от него — влезает ли блок в полосу по высоте.
  *
  * Берётся самый крупный кегль, при котором имя видно целиком. Слово внутри
  * рвётся, только если с обычными переносами имя не влезло ни при каком кегле.
  */
-function layoutTitle(text) {
+function layoutTitle(text, { height = TITLE_BOTTOM - TITLE_TOP, max = TITLE_MAX } = {}) {
   const whole = String(text ?? '').trim().replace(/\s+/g, ' ');
   for (const hard of [false, true]) {
-    for (let size = TITLE_MAX; size >= TITLE_MIN; size -= 1) {
+    for (let size = max; size >= TITLE_MIN; size -= 1) {
       const { lines, rest } = wrap(whole, size, TITLE_LINES, hard);
       // Обрезанное имя читается как полное — такой кегль не годится, каким бы
       // крупным он ни был.
       if (rest) continue;
-      if (lines.length * size * LINE_RATIO > TITLE_BOTTOM - TITLE_TOP) continue;
+      if (lines.length * size * LINE_RATIO > height) continue;
       return { size, lines };
     }
   }
@@ -309,6 +310,6 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
 // Цвета, пороги кольца, метки и `shortTitle` — для HTTP-дашборда
 // (dashboard/render.js): он красит блоки теми же цветами, что и доска.
 export {
-  slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W, wrap, fit,
+  slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO, TITLE_TOP, PAD,
   BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_SHELL, contextLevel, shortTitle,
 };

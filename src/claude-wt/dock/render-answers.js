@@ -5,7 +5,9 @@
  * плагин узнаёт по тому, что в картинке нет `<text`: рисовать на ней текст
  * нельзя, а на остальных он обязан быть.
  */
-import { textW, esc, open, FONT, TEXT_W, wrap, fit } from './render.js';
+import {
+  textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO as TITLE_LINE_RATIO, TITLE_TOP, PAD, shortTitle,
+} from './render.js';
 
 // Синий и фиолетовый: у слотов таких нет, и ряд ответов не спутать с рядом
 // сессий. Enter отличается от ответа — он отправляет набранное. Малиновый у
@@ -25,7 +27,39 @@ const BG = {
 const LABEL_MAX = 64;
 // Надпись команды задаёт человек в конфиге (`compact`, `worklog`), ей можно
 // мельче. Пункт диалога рисуется отдельно (`dialogParts`).
-const LABEL_MIN = { option: 36, enter: 36, command: 20, reply: 20, menu: 20, goto: 20, copy: 20, compact: 20 };
+const LABEL_MIN = { option: 36, enter: 36, reply: 20, menu: 20, copy: 20, compact: 20 };
+
+// Команда (скилл) и имя у «Ждёт меня» переносятся по правилам имени слота
+// (`layoutTitle` из render.js): самый крупный кегль, при котором видно целиком,
+// перенос по пробелу и после `-`, `_`, `/`. Команда — во всю клавишу и по
+// центру, с прежним верхним кеглем; имя — в полосе имени слота, слева, а
+// стрелка — строкой над ним, на месте имени проекта у слота.
+const GOTO_ARROW_SIZE = 24;
+const GOTO_ARROW_Y = 22;
+
+/** Надпись команды: строки по центру клавиши. */
+function commandParts(label) {
+  const { size, lines } = layoutTitle(label, { height: 128 - PAD * 2, max: LABEL_MAX });
+  const lh = Math.round(size * TITLE_LINE_RATIO);
+  const y0 = Math.round(64 - (lines.length * lh) / 2 + size * 0.8);
+  return lines.map((line, i) => (
+    `<text x="64" y="${y0 + i * lh}" text-anchor="middle" font-family="${FONT}" font-size="${size}" fill="#ffffff">${esc(line)}</text>`
+  ));
+}
+
+/** «Ждёт меня»: стрелка сверху, имя сессии — как на клавише слота. */
+function gotoParts(label) {
+  const name = shortTitle(String(label ?? '').replace(/^→\s*/, ''));
+  const { size, lines } = layoutTitle(name);
+  const lh = Math.round(size * TITLE_LINE_RATIO);
+  const y0 = Math.round(TITLE_TOP + size * 0.8);
+  return [
+    `<text x="${PAD}" y="${GOTO_ARROW_Y}" font-family="${FONT}" font-size="${GOTO_ARROW_SIZE}" font-weight="bold" fill="#ffffff">→</text>`,
+    ...lines.map((line, i) => (
+      `<text x="${PAD}" y="${y0 + i * lh}" font-family="${FONT}" font-size="${size}" fill="#ffffff">${esc(line)}</text>`
+    )),
+  ];
+}
 
 /** Надпись, которая влезает в `TEXT_W` кеглем `min`: лишние буквы — в `…`. */
 function fitLabel(label, min) {
@@ -75,6 +109,10 @@ function answerSvg(rawLabel, kind) {
   const parts = [open(128), `<rect width="128" height="128" fill="${BG[kind] ?? BG.blank}"/>`];
   if (kind === 'dialog') {
     parts.push(...dialogParts(rawLabel), '</svg>');
+    return parts.join('');
+  }
+  if (kind === 'command' || kind === 'goto') {
+    parts.push(...(kind === 'command' ? commandParts(rawLabel) : gotoParts(rawLabel)), '</svg>');
     return parts.join('');
   }
   if (kind in LABEL_MIN) {

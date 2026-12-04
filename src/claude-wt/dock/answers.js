@@ -229,11 +229,13 @@ function promptText(raw) {
 
 /**
  * Клавиша блока кода: `compact →` после `/sdd-compact` (если блок ещё не
- * отправлен так и годен для вставки), иначе `копир.`; блока нет или сессия
- * чистая — `null`. `sent` — хэш блока, уже отправленного `compact →`.
+ * отправлен так и годен для вставки), иначе `копир.`; блока нет — `null`.
+ * `sent` — хэш блока, уже отправленного `compact →`. Чистая сессия клавишу не
+ * прячет: у любого финального ответа с блоком она есть (требование head),
+ * а блоки без ответа хук не оставляет — сжатие и новый промпт их стирают.
  */
 function blockAction(found, sent) {
-  if (!found.codeBlock || found.fresh) return null;
+  if (!found.codeBlock) return null;
   const block = hashOf(found.codeBlock.text);
   if (found.afterSddCompact && sent !== block && promptText(found.codeBlock.text)) {
     // С переводом строки, как у клавиш команд: этот вид с Enter проверен на nb
@@ -274,6 +276,19 @@ function idleActions(found, sent = null) {
     : commands;
   const block = blockAction(found, sent);
   return block ? placeBlock(row, block) : row;
+}
+
+/**
+ * Ряд вопросов с буквами и блок кода: `копир.` на клавише 5, если она
+ * свободна (вопрос с пятью вариантами и Enter на пятой её занимают). Только
+ * копирование: `compact →` отправил бы ввод посреди ответа.
+ */
+function withCopy(actions, found) {
+  if (!found.codeBlock || actions[KEYS.length - 1]) return actions;
+  const out = [...actions];
+  while (out.length < KEYS.length) out.push(null);
+  out[KEYS.length - 1] = { kind: 'copy', label: 'копир.', block: hashOf(found.codeBlock.text) };
+  return out;
 }
 
 /** Ход закончен, вопросов нет, и на клавишах есть что показать. */
@@ -455,7 +470,7 @@ function createAnswers({
     const confirmed = stepOf(sessionId, choices);
     const last = queue.last();
     const { step, key } = last && sameAnswer(last, answer) ? { step: last.step + 1, key: last.key } : confirmed;
-    if (canAnswer(found)) return { ...answer, state, step, actions: actionsAt(choices, step, key) };
+    if (canAnswer(found)) return { ...answer, state, step, actions: withCopy(actionsAt(choices, step, key), found) };
     if (awaitsDialog(found)) {
       const dialog = dialogOf(hwnd, win.pid, found);
       return { ...answer, state, step, mode: 'dialog', actions: dialog ? dialogActions(dialog) : [] };
