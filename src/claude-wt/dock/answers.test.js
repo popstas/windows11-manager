@@ -37,6 +37,8 @@ function setup() {
     on: {},
     start: {}, // list | getText | send: то же при синхронном запуске, до промиса
     loop: 0, // самая долгая задержка цикла событий
+    copy: () => ({ ok: true }), // буфер обмена: получает текст
+    keys: () => ({ ok: true }), // комбинация клавиш: получает комбинацию и hwnd
   };
   const watchLoop = vi.fn(() => ({ maxMs: () => world.loop, stop: stopLoop }));
   const stopLoop = vi.fn();
@@ -80,8 +82,12 @@ function setup() {
     world.time += ms;
     return step('sleep', [ms], () => {});
   });
+  const input = {
+    copy: vi.fn(async (text) => { calls.push(['copy', text]); return world.copy(text); }),
+    sendKeys: vi.fn(async (combo, hwnd) => { calls.push(['keys', combo, hwnd]); return world.keys(combo, hwnd); }),
+  };
   const answers = createAnswers({
-    winMan, wezterm, log, now: () => world.time, randomId, watchLoop, sleep, defer: (fn) => deferred.push(fn),
+    winMan, wezterm, log, now: () => world.time, randomId, watchLoop, sleep, defer: (fn) => deferred.push(fn), input,
   });
   const sends = () => calls.filter(([name]) => name === 'send');
   /** Запустить отложенную печать. Закончится она позже, см. `result` и `settle`. */
@@ -131,7 +137,7 @@ function setup() {
     return Promise.all(versions.map(outcomeOf));
   };
   return {
-    world, winMan, wezterm, calls, logs, log, randomId, answers, watchLoop, stopLoop, sleep,
+    world, winMan, wezterm, calls, logs, log, randomId, answers, watchLoop, stopLoop, sleep, input,
     sends, flush, settle, outcomeOf, pressDone, pressNow, pressSeries, finish,
   };
 }
@@ -2523,6 +2529,192 @@ describe('верхний ряд по состоянию сессии (решен
       world.box = 'набрано';
       expect((await pressNow(1)).outcome).toEqual(REFUSED);
       expect(labels(answers.frame())).toEqual(['да', 'делай сам', 'log', 'close', 'brs']);
+    });
+  });
+});
+
+describe('блок кода: копир. и compact → (этап 3)', () => {
+  const cmd = (label, text, learned) => ({ label, text, ...(learned ? { learned: true } : {}) });
+  const CMDS = [cmd('log', '/worklog'), cmd('close', '/close-task'), cmd('s2t', '/sess2task'), cmd('tdd', '/tdd', true), cmd('compact', '/compact')];
+  const BLOCK = 'Продолжи задачу:\n- шаг «один»\n- шаг два';
+  const idle = (over = {}) => session('sess-demo', 'demo', {
+    state: 'review', choices: null, commands: CMDS, codeBlock: { lang: 'md', text: BLOCK }, afterSddCompact: false, ...over,
+  });
+  const withSession = (over) => {
+    const ctx = setup();
+    ctx.world.sessions.demo = idle(over);
+    return ctx;
+  };
+  const typing = (world) => (text) => {
+    world.box = text === '\r' ? '' : `${world.box}${text}`;
+    return { ok: true };
+  };
+
+  describe('кадр', () => {
+    it('копир. — на месте последнего выученного', () => {
+      const { answers } = withSession();
+      expect(labels(answers.frame())).toEqual(['log', 'close', 's2t', 'копир.', 'compact']);
+    });
+
+    it('выученных нет — на свободной клавише 5', () => {
+      const { answers } = withSession({ commands: CMDS.slice(0, 3) });
+      expect(labels(answers.frame())).toEqual(['log', 'close', 's2t', '', 'копир.']);
+    });
+
+    it('выученных нет, ряд полный — заменяет клавишу 5', () => {
+      const full = [...CMDS.slice(0, 3), cmd('brs', '/brs'), cmd('head', '/head')];
+      const { answers } = withSession({ commands: full });
+      expect(labels(answers.frame())).toEqual(['log', 'close', 's2t', 'brs', 'копир.']);
+    });
+
+    it('свободный вопрос — да, делай сам и копир.', () => {
+      const { answers } = withSession({ freeQuestion: true, commands: [cmd('log', '/worklog')] });
+      expect(labels(answers.frame())).toEqual(['да', 'делай сам', 'log', '', 'копир.']);
+    });
+
+    it('после /sdd-compact — compact → вместо копир.', () => {
+      const { answers } = withSession({ afterSddCompact: true });
+      expect(labels(answers.frame())).toEqual(['log', 'close', 's2t', 'compact →', 'compact']);
+    });
+
+    it('блок с управляющим символом — compact → нет, копир. есть', () => {
+      const { answers } = withSession({ afterSddCompact: true, codeBlock: { lang: '', text: 'a\u001b[201~b' } });
+      expect(labels(answers.frame())[3]).toBe('копир.');
+    });
+
+    it('нет блока, чистая сессия, ошибка API, вопросы с буквами, работа — клавиши блока нет', () => {
+      for (const over of [{ codeBlock: null }, { fresh: true }, { apiError: true }, { choices: choices() }, { state: 'active' }]) {
+        const { answers } = withSession(over);
+        expect(labels(answers.frame()), JSON.stringify(over)).not.toContain('копир.');
+      }
+    });
+
+    it('текст блока в кадр не попадает', () => {
+      const { answers } = withSession({ afterSddCompact: true });
+      expect(JSON.stringify(answers.frame())).not.toContain('шаг');
+    });
+  });
+
+  describe('копир.', () => {
+    it('блок в буфер, в терминал ничего', async () => {
+      const { world, calls, sends, logs, pressNow } = withSession();
+      const { outcome } = await pressNow(4);
+      expect(outcome).toEqual(SENT);
+      expect(calls.filter(([n]) => n === 'copy')).toEqual([['copy', BLOCK]]);
+      expect(sends()).toEqual([]);
+      expect(world.box).toBe('');
+      expect(logs.some((l) => l.includes('копир., сессия sess-demo: блок') && !l.includes('шаг'))).toBe(true);
+    });
+
+    it('блок сменился с показа — отказ, буфер не тронут', async () => {
+      const ctx = withSession();
+      const { version } = ctx.answers.frame();
+      ctx.world.fresh = idle({ codeBlock: { lang: '', text: 'другой' } });
+      const { outcome } = await ctx.pressDone(4, version);
+      expect(outcome).toEqual(REFUSED);
+      expect(ctx.calls.filter(([n]) => n === 'copy')).toEqual([]);
+    });
+
+    it('буфер не записан — refused', async () => {
+      const { world, pressNow } = withSession();
+      world.copy = () => ({ ok: false, reason: 'занят' });
+      expect((await pressNow(4)).outcome).toEqual({ result: 'refused', reason: 'буфер обмена не записан' });
+    });
+
+    it('одна версия — одно нажатие', async () => {
+      const { answers, world, input } = withSession();
+      const { version } = answers.frame();
+      expect((await answers.press(4, version)).status).toBe(200);
+      world.time += 1000;
+      expect((await answers.press(4, version)).status).toBe(409);
+      await answers.result(version);
+      expect(input.copy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('compact →', () => {
+    it('/compact вставкой, Enter, сразу текст блока вставкой и Enter', async () => {
+      const { world, sends, logs, pressNow, calls } = withSession({ afterSddCompact: true });
+      world.send = typing(world);
+      const { outcome } = await pressNow(4);
+      expect(outcome).toEqual(SENT);
+      expect(sends()).toEqual([
+        ['send', 42, 0, '/compact', { paste: true }], ['send', 42, 0, '\r', { paste: false }],
+        ['send', 42, 0, BLOCK, { paste: true }], ['send', 42, 0, '\r', { paste: false }],
+      ]);
+      expect(calls.filter(([n]) => n === 'copy')).toEqual([]);
+      expect(logs.some((l) => /compact →, сессия sess-demo.*отправлено: \/compact и промпт/.test(l))).toBe(true);
+      expect(logs.some((l) => l.includes('шаг'))).toBe(false);
+    });
+
+    it('вторая половина не смотрит на поле и состояние: сессия уже сжимается', async () => {
+      const { world, sends, pressNow } = withSession({ afterSddCompact: true });
+      world.send = (text) => {
+        if (text === '\r' && world.box === '/compact') {
+          world.box = null; // экран сжатия
+          world.fresh = idle({ state: 'active', afterSddCompact: true });
+        } else if (text !== '\r') world.box = world.box === null ? null : `${world.box}${text}`;
+        return { ok: true };
+      };
+      expect((await pressNow(4)).outcome).toEqual(SENT);
+      expect(sends()).toHaveLength(4);
+    });
+
+    it('поле не пустое — отказ без печати, клавиша остаётся', async () => {
+      const { answers, world, sends, pressNow } = withSession({ afterSddCompact: true });
+      world.box = 'набрано';
+      expect((await pressNow(4)).outcome).toEqual(REFUSED);
+      expect(sends()).toEqual([]);
+      expect(labels(answers.frame())[3]).toBe('compact →');
+    });
+
+    it('после отправки тот же блок не отправляется: на клавише копир.', async () => {
+      const { answers, world, sends, pressNow } = withSession({ afterSddCompact: true });
+      world.send = typing(world);
+      expect((await pressNow(4)).outcome).toEqual(SENT);
+      world.time += 5000;
+      // Хук вернул прежнее состояние с тем же блоком (precompact и т.п.).
+      expect(labels(answers.frame())[3]).toBe('копир.');
+      expect(sends()).toHaveLength(4);
+    });
+
+    it('новый блок после /sdd-compact — снова compact →', async () => {
+      const { answers, world, pressNow } = withSession({ afterSddCompact: true });
+      world.send = typing(world);
+      await pressNow(4);
+      world.time += 5000;
+      world.sessions.demo = idle({ afterSddCompact: true, codeBlock: { lang: 'md', text: 'новый промпт' } });
+      expect(labels(answers.frame())[3]).toBe('compact →');
+    });
+
+    it('окно сменилось перед вставкой промпта — unclear, блок в буфер', async () => {
+      const { world, sends, calls, pressNow } = withSession({ afterSddCompact: true });
+      world.send = (text) => {
+        typing(world)(text);
+        if (text === '\r') world.active = 20;
+        return { ok: true };
+      };
+      const { outcome } = await pressNow(4);
+      expect(outcome).toEqual({ result: 'unclear', reason: '/compact отправлен, промпт нет: блок в буфере обмена' });
+      expect(sends().map(([, , , t]) => t)).toEqual(['/compact', '\r']);
+      expect(calls.filter(([n]) => n === 'copy')).toEqual([['copy', BLOCK]]);
+    });
+
+    it('блок сменился к печати — отказ без печати', async () => {
+      const ctx = withSession({ afterSddCompact: true });
+      const { version } = ctx.answers.frame();
+      ctx.world.fresh = idle({ afterSddCompact: true, codeBlock: { lang: '', text: 'другой' } });
+      expect((await ctx.pressDone(4, version)).outcome).toEqual(REFUSED);
+      expect(ctx.sends()).toEqual([]);
+    });
+
+    it('второе нажатие, пока первое в очереди, — 409', async () => {
+      const { answers, world } = withSession({ afterSddCompact: true });
+      const { version } = answers.frame();
+      const first = await answers.press(4, version);
+      expect(first.status).toBe(200);
+      world.time += 600;
+      expect((await answers.press(4, first.body.version)).status).toBe(409);
     });
   });
 });

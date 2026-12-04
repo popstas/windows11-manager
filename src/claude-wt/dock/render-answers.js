@@ -16,13 +16,16 @@ const BG = {
   option: '#1565c0', enter: '#6a1b9a', command: '#ad1457', reply: '#558b2f', dialog: '#e65100', menu: '#37474f',
   // «Ждёт меня» — коричневый: переход в другое окно, не ответ и не команда.
   goto: '#5d4037',
+  // `копир.` — индиго (буфер, не терминал), `compact →` — бирюзово-синий:
+  // отправляет, как ответ с Enter, но два промпта.
+  copy: '#283593', compact: '#00838f',
   blank: '#141416',
 };
 
 const LABEL_MAX = 64;
 // Надпись команды задаёт человек в конфиге (`compact`, `worklog`), ей можно
 // мельче. Пункт диалога рисуется отдельно (`dialogParts`).
-const LABEL_MIN = { option: 36, enter: 36, command: 20, reply: 20, menu: 20, goto: 20 };
+const LABEL_MIN = { option: 36, enter: 36, command: 20, reply: 20, menu: 20, goto: 20, copy: 20, compact: 20 };
 
 /** Надпись, которая влезает в `TEXT_W` кеглем `min`: лишние буквы — в `…`. */
 function fitLabel(label, min) {

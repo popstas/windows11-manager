@@ -194,7 +194,9 @@ function dockCommandsFor(owner, cfg, {
   const shown = (list) => list.filter((c) => commandVisible(c, { phase, contextPct, hasTask }));
   const [p, c, l] = [shown(pinned), shown(common), shown(known)];
   const room = slots === undefined ? l.length : Math.max(0, slots - p.length - c.length);
-  return [...p, ...l.slice(0, room), ...c].map(({ label, text }) => ({ label, text }));
+  // Выученные помечены: на место последнего из них встаёт `копир.` доски.
+  const learnedShown = l.slice(0, room).map(({ label, text }) => ({ label, text, learned: true }));
+  return [...p.map(({ label, text }) => ({ label, text })), ...learnedShown, ...c.map(({ label, text }) => ({ label, text }))];
 }
 
 // Выученные скиллы (`dock-skills.json`, пишет ccfzf): до стольких на фазу.

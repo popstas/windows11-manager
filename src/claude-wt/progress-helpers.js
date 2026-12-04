@@ -59,6 +59,29 @@ function normalizeChoices(raw) {
   return { id, questions: questions.map(({ n, options }) => ({ n, options: [...options] })), marks: [...marks] };
 }
 
+// Блоки кода финального ответа (`codeBlocks`, контракт с хуком ccfzf #79):
+// до 3 последних, блок до 48 КБ, сумма до 64 КБ. Здесь — страховка сверху.
+const MAX_CODE_BLOCKS = 10;
+const MAX_CODE_TEXT = 256 * 1024;
+
+/**
+ * Блоки кода последнего ответа для `копир.` и `compact →` доски:
+ * `[{ lang, text, truncated }]` по порядку или `[]`. Файл пишет чужой процесс:
+ * не массив или хоть один кривой элемент — блоков нет вовсе (решение coord).
+ */
+function normalizeCodeBlocks(raw) {
+  if (!Array.isArray(raw) || raw.length > MAX_CODE_BLOCKS) return [];
+  const out = [];
+  for (const b of raw) {
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return [];
+    if (typeof b.text !== 'string' || !b.text || b.text.length > MAX_CODE_TEXT) return [];
+    if (b.lang !== undefined && typeof b.lang !== 'string') return [];
+    if (b.truncated !== undefined && typeof b.truncated !== 'boolean') return [];
+    out.push({ lang: b.lang ?? '', text: b.text, truncated: b.truncated === true });
+  }
+  return out;
+}
+
 // В остальных состояниях агент работает, спрашивает сам или о нём ничего не
 // известно: печатать некуда.
 const ANSWER_STATES = ['review', 'idle'];
@@ -151,6 +174,14 @@ function normalizeProgress(raw) {
     freeQuestion: raw.freeQuestion === true,
     apiError: raw.apiError === true,
     fresh: raw.fresh === true,
+    // Блоки кода финального ответа (этап 3): только для доски, наружу (пикер,
+    // HA, дашборд) не уходят — `buildSessionList` их не берёт.
+    codeBlocks: normalizeCodeBlocks(raw.codeBlocks),
+    // Slash-команда промпта (человека или своего head), чей ход поставил
+    // `codeBlocks` (`/sdd-compact`; `""` — не slash). Переносится и стирается
+    // вместе с ними; `prompt` для этого не годится — его перезаписывает ход
+    // извне (контракт ccfzf #79).
+    codeBlocksCommand: typeof raw.codeBlocksCommand === 'string' ? raw.codeBlocksCommand.trim() : '',
   };
 }
 
@@ -281,5 +312,5 @@ function quietFlags(slot, progress) {
 
 export {
   AGENT_STATES, TURN_FROM, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
-  quietFlags, settleStale, canAnswer, withVendorAgents, PR_URL_RE,
+  quietFlags, settleStale, canAnswer, withVendorAgents, normalizeCodeBlocks, PR_URL_RE,
 };

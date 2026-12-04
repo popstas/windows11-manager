@@ -34,6 +34,7 @@ import { startHttpServer } from '../http-server.js';
 import { createDock } from '../claude-wt/dock/slots.js';
 import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
+import { createWinInput } from '../claude-wt/dock/win-input.js';
 import { createDashboard } from '../claude-wt/dashboard/index.js';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
 import { startNetReads, keepMsFor } from '../claude-wt/net-reads.js';
@@ -114,7 +115,11 @@ function startService({
     const res = await router.dispatch('claude-focus', { id, raiseOnly: true });
     return res.ok ? (res.result ?? { ok: false, reason: 'нет ответа' }) : { ok: false, reason: res.error };
   };
-  const answers = dock ? createAnswers({ winMan, wezterm: createWezterm(), log, dock, focus: focusSession }) : null;
+  // Буфер обмена (`копир.`) и комбинация диктовки — через PowerShell, без
+  // нативных зависимостей (dock/win-input.js).
+  const answers = dock ? createAnswers({
+    winMan, wezterm: createWezterm(), log, dock, focus: focusSession, input: createWinInput(),
+  }) : null;
   // Дашборд агентов в браузере (GET /claude-wt/dashboard). От блока
   // `streamdock` не зависит: страница нужна и без доски.
   const dashboard = createDashboard({ winMan, log });
