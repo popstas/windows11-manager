@@ -81,6 +81,17 @@ describe('focusSpawnedWindow', () => {
     expect(h.calls).toEqual(['find:skill-do', 'wait:4000', 'place:77']);
   });
 
+  // Входящие из Telegram (решение Стаса 04.12): флаг доезжает до постановки,
+  // иначе placeSpawnedWindow поднял бы окно bringToTop() и отдал ему фокус.
+  it('raise: false доезжает до place, raise по умолчанию — тоже', async () => {
+    const h = harness();
+    const seen = [];
+    h.deps.place = (w, title, mark, cursor, opts) => { seen.push(opts); return Promise.resolve(null); };
+    await focusSpawnedWindow('skill-do', { ...h.deps, raise: false });
+    await focusSpawnedWindow('skill-do', h.deps);
+    expect(seen).toEqual([{ raise: false }, { raise: true }]);
+  });
+
   it('place с focus: true — фокус со столом из ответа', async () => {
     const h = harness();
     const seen = [];
