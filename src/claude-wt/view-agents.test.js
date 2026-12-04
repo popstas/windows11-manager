@@ -166,6 +166,11 @@ describe('claudeWtWindowChoices', () => {
     expect(labels(claudeWtWindowChoices({ id: 1, title: 'quiet-head' }))).toBe('log close brs s2t compact');
   });
 
+  it('чистая сессия на первом ходе (active) — фаза done: экран скиллов во время хода показывает ряд «сделано»', () => {
+    readOne.mockReturnValue({ state: 'active', updated: 40, choices: null, fresh: true, contextPct: 15 });
+    expect(labels(claudeWtWindowChoices({ id: 1, title: 'quiet-head' }))).toBe('log close brs s2t compact');
+  });
+
   it('фаза done: выученные done, /compact с контекста 15%', () => {
     readOne.mockReturnValue({ state: 'review', updated: 40, choices: null, contextPct: 15 });
     expect(labels(claudeWtWindowChoices({ id: 1, title: 'quiet-head' }))).toBe('log close brs s2t compact');
