@@ -161,13 +161,14 @@ async function placeWindow({ w, rule = {}, isBulk = false, verbose = false }) {
  * `desktop` в правиле и уходили следом за никуда не уехавшим окном — см.
  * `movedDesktop()`.
  */
-async function placeWindowByConfig(rule) {
+async function placeWindowByConfig(rule, { isBulk = false } = {}) {
   const w = getWindow(rule);
   const mons = getMons();
   rule.pos = parsePos(rule, mons);
   // placeWindow() отвечает `false` окну, которого нет или которое слишком
-  // мало, — форму ответа это ломать не должно.
-  const result = await placeWindow({ w, rule });
+  // мало, — форму ответа это ломать не должно. `isBulk` — постановка без
+  // подъёма окна (`bringToTop`): так ставится окно, которому фокус не положен.
+  const result = await placeWindow({ w, rule, isBulk });
   return { window: w, changes: result ? result.changes : [], skipped: result ? result.skipped : [] };
 }
 

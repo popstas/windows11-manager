@@ -5,9 +5,14 @@ vi.mock('./project.js', () => ({ focusSpawnedWindow: vi.fn(), focusNewTerminalWi
 vi.mock('./child-place.js', () => ({ placeChildWindow: vi.fn() }));
 vi.mock('./view.js', () => ({ claudeWtSessions: vi.fn(() => ({ ok: false })) }));
 vi.mock('./index.js', () => ({ getClaudeWtConfig: vi.fn() }));
-vi.mock('../windows.js', () => ({ getWindows: vi.fn(() => []) }));
+vi.mock('../windows.js', () => ({
+  getWindows: vi.fn(() => []),
+  getActiveWindowId: vi.fn(() => 0),
+  getWindowById: vi.fn(() => null),
+  focusWindowById: vi.fn(() => false),
+}));
 
-const { openNewSession } = await import('./session-new.js');
+const { openNewSession, restoreFocus } = await import('./session-new.js');
 const { mergeClaudeWtConfig } = await import('./daemon-helpers.js');
 
 // Шаблон из config.example.yaml: обёртка ~/bin/claude-wt-new сама делает
@@ -92,12 +97,39 @@ describe('openNewSession', () => {
       expect(focusByTitle).toHaveBeenCalledWith('task-a', expect.objectContaining({ place: expect.any(Function) }));
     });
 
+    // Решение Стаса 04.12: окно ребёнка head не берёт фокус никогда, на любом
+    // столе — хвост без фокуса и без перехода на стол.
+    it('с headId хвост без фокуса: raise: false', async () => {
+      const { focusByTitle } = await run({ ...BODY, headId: HEAD_ID }, { cfg: ZCFG });
+      expect(focusByTitle).toHaveBeenCalledWith('task-a', expect.objectContaining({ raise: false }));
+    });
+
+    it('с явной zone хвост тоже без фокуса', async () => {
+      const { focusByTitle } = await run({ ...BODY, zone: { monitor: 1, position: 4 } }, { cfg: ZCFG });
+      expect(focusByTitle).toHaveBeenCalledWith('task-a', expect.objectContaining({ raise: false }));
+    });
+
+    it('место нашлось — окно в зоне, фокус не возвращают, раз его никто не брал', async () => {
+      const placeChild = vi.fn(async () => ({ desktop: 1, focus: false }));
+      const placeOld = vi.fn();
+      const focusPrev = vi.fn(() => true);
+      const activeId = vi.fn(() => 100); // до spawn и после — то же окно человека
+      const { focusByTitle } = await run({ ...BODY, headId: HEAD_ID }, {
+        cfg: ZCFG, placeChild, placeOld, activeId, focusPrev, getWindow: () => ({}),
+      });
+      const opts = focusByTitle.mock.calls[0][1];
+      expect(opts.raise).toBe(false);
+      expect(await opts.place({ id: 5 }, 'task-a', () => 0, null)).toEqual({ desktop: 1, focus: false });
+      expect(placeOld).not.toHaveBeenCalled();
+      expect(focusPrev).not.toHaveBeenCalled();
+    });
+
     it('верная zone доезжает до placeChild', async () => {
-      const placeChild = vi.fn(async () => ({ desktop: 1, focus: true }));
+      const placeChild = vi.fn(async () => ({ desktop: 1, focus: false }));
       const { focusByTitle } = await run({ ...BODY, zone: { monitor: 1, position: 4 } }, { cfg: ZCFG, placeChild });
       const { place } = focusByTitle.mock.calls[0][1];
       const w = { id: 5 };
-      expect(await place(w, 'task-a', () => 0, null)).toEqual({ desktop: 1, focus: true });
+      expect(await place(w, 'task-a', () => 0, null)).toEqual({ desktop: 1, focus: false });
       expect(placeChild).toHaveBeenCalledWith(w, expect.objectContaining({
         sessionId: ID, headId: null, zone: { monitor: 1, position: 4 }, name: 'task-a',
       }));
@@ -116,8 +148,27 @@ describe('openNewSession', () => {
       const { place } = focusByTitle.mock.calls[0][1];
       const w = { id: 5 };
       expect(await place(w, 'task-a', () => 0, null)).toBe(2);
-      expect(placeOld).toHaveBeenCalledWith(w, 'task-a', expect.any(Function), null);
+      // Откат ставит окно без подъёма: bringToTop() отдал бы ребёнку фокус.
+      expect(placeOld).toHaveBeenCalledWith(w, 'task-a', expect.any(Function), null, { raise: false });
+      expect(focusByTitle.mock.calls[0][1].raise).toBe(false);
     });
+
+    it('откат placeOld: фокус забрал ребёнок — возвращается прежнему окну', async () => {
+      const placeChild = vi.fn(async () => null);
+      const placeOld = vi.fn(async () => null);
+      const focusPrev = vi.fn(() => true);
+      // До spawn активно окно человека (100), после постановки — ребёнок (5).
+      const activeId = vi.fn().mockReturnValueOnce(100).mockReturnValue(5);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const { focusByTitle } = await run({ ...BODY, headId: HEAD_ID }, {
+        cfg: ZCFG, placeChild, placeOld, activeId, focusPrev, getWindow: () => ({}),
+      });
+      await focusByTitle.mock.calls[0][1].place({ id: 5 }, 'task-a', () => 0, null);
+      expect(focusPrev).toHaveBeenCalledWith(100);
+      expect(log).toHaveBeenCalledWith('[claude-wt] session-new task-a: фокус возвращён 100');
+      log.mockRestore();
+    });
+
 
     it('placeChild бросил — тоже старая дорога, а не падение хвоста', async () => {
       const placeChild = vi.fn(async () => { throw new Error('boom'); });
@@ -128,9 +179,12 @@ describe('openNewSession', () => {
       expect(placeOld).toHaveBeenCalled();
     });
 
-    it('без headId и zone — хвост как раньше, без place', async () => {
-      const { focusByTitle } = await run(BODY, { cfg: ZCFG });
+    it('без headId и zone — хвост как раньше, без place и с фокусом', async () => {
+      const activeId = vi.fn(() => 100);
+      const { focusByTitle } = await run(BODY, { cfg: ZCFG, activeId });
       expect(focusByTitle.mock.calls[0][1]).not.toHaveProperty('place');
+      expect(focusByTitle.mock.calls[0][1]).not.toHaveProperty('raise');
+      expect(activeId).not.toHaveBeenCalled();
     });
   });
 
@@ -190,5 +244,46 @@ describe('openNewSession', () => {
       expect(liveHeadIds).not.toHaveBeenCalled();
       expect(spawned[0].args.at(-1)).toContain("CCFZF_CHILD_CWD_ROOT=''");
     });
+  });
+});
+
+describe('restoreFocus', () => {
+  const base = { child: 5, prev: 100, name: 'task-a' };
+  const deps = over => ({
+    activeId: () => 5, getWindow: () => ({}), focusPrev: vi.fn(() => true), ...over,
+  });
+
+  it('ребёнок стал активным, прежнее окно живо — фокус возвращён', () => {
+    const d = deps();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(restoreFocus({ ...base, ...d })).toBe(true);
+    expect(d.focusPrev).toHaveBeenCalledWith(100);
+    expect(log).toHaveBeenCalledWith('[claude-wt] session-new task-a: фокус возвращён 100');
+    log.mockRestore();
+  });
+
+  it('активен не ребёнок — фокус не трогается', () => {
+    const d = deps({ activeId: () => 100 });
+    expect(restoreFocus({ ...base, ...d })).toBe(false);
+    expect(d.focusPrev).not.toHaveBeenCalled();
+  });
+
+  it('прежнее окно закрыто — фокус не трогается', () => {
+    const d = deps({ getWindow: () => null });
+    expect(restoreFocus({ ...base, ...d })).toBe(false);
+    expect(d.focusPrev).not.toHaveBeenCalled();
+  });
+
+  it('прежнего окна не было (0) — фокус не трогается', () => {
+    const d = deps();
+    expect(restoreFocus({ ...base, prev: 0, ...d })).toBe(false);
+    expect(d.focusPrev).not.toHaveBeenCalled();
+  });
+
+  it('ошибка окон — false, без исключения', () => {
+    const d = deps({ activeId: () => { throw new Error('addon'); } });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(restoreFocus({ ...base, ...d })).toBe(false);
+    err.mockRestore();
   });
 });

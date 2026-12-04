@@ -57,8 +57,8 @@ describe('focusSpawnedWindow', () => {
     expect(h.calls.some(c => c.startsWith('focus:'))).toBe(false);
   });
 
-  // Ребёнок head, поставленный на стол head, когда человек на другом столе:
-  // фокус увёл бы его туда (GoToDesktopNumber внутри focusTerminalWindow).
+  // Ребёнок head отвечает объектом с `focus: false` всегда (решение Стаса
+  // 04.12): даже позванный без `raise: false`, хвост фокус не отдаёт.
   it('place с focus: false — без фокуса, но окно считается поднятым', async () => {
     const h = harness();
     h.deps.place = (w) => { h.calls.push(`place:${w.id}`); return Promise.resolve({ desktop: 1, focus: false }); };
@@ -72,6 +72,13 @@ describe('focusSpawnedWindow', () => {
     const h = harness();
     expect(await focusSpawnedWindow('skill-do', { ...h.deps, raise: false })).toBe(true);
     expect(h.calls).toEqual(['find:skill-do', 'wait:4000', 'place:77:skill-do']);
+  });
+
+  it('ребёнок head (raise: false, ответ-объект) — фокуса нет и стол не трогается', async () => {
+    const h = harness();
+    h.deps.place = (w) => { h.calls.push(`place:${w.id}`); return Promise.resolve({ desktop: 2, focus: false }); };
+    expect(await focusSpawnedWindow('skill-do', { ...h.deps, raise: false })).toBe(true);
+    expect(h.calls).toEqual(['find:skill-do', 'wait:4000', 'place:77']);
   });
 
   it('place с focus: true — фокус со столом из ответа', async () => {

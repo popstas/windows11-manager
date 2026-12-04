@@ -11,8 +11,9 @@
  * Три правила, за которые здесь отвечает каждая строка:
  * - head не двигается никогда — его нет среди `moves` по построению;
  * - чужие окна не двигаются — переставляются только дети этого head;
- * - окно встаёт на стол head, а фокус и подъём — только если человек сейчас
- *   на том же столе: иначе фокус увёл бы его на чужой стол.
+ * - окно встаёт на стол head, но фокус не берёт никогда, на любом столе
+ *   (решение Стаса 04.12): ребёнок открывается в фоне, ввод остаётся у того
+ *   окна, где человек работал. Ставится оно `isBulk` — без `bringToTop()`.
  *
  * Ответ `null` значит «плана нет»: зовущий ставит окно по-старому (курсор
  * или слот), а причина уже в журнале строкой warn.
@@ -84,7 +85,7 @@ let queue = Promise.resolve();
  * @param {object} w окно нового терминала (node-window-manager)
  * @param {{ sessionId: string, headId: string|null, zone: {monitor:number, position:number}|null,
  *   name: string, mark?: Function, log?: Function }} opts
- * @returns {Promise<{ desktop: number|null, focus: boolean }|null>}
+ * @returns {Promise<{ desktop: number|null, focus: false }|null>}
  */
 function placeChildWindow(w, opts, deps = {}) {
   const run = () => placeChildNow(w, opts, { ...DEFAULT_DEPS, ...deps });
@@ -227,10 +228,11 @@ async function placeChildNow(w, { sessionId, headId, zone, name, mark = noTiming
   if (how === 'overlay') modeTail = `${mode}, поверх`;
   else if (how === 'deck' && mode !== 'deck') modeTail = `${mode}, deck`;
   log(`${tag}: зона ${zoneKey(target.monitor, target.position)} (${modeTail}), место ${slot} из ${places}, стол ${headDesktop ?? current ?? '?'}`);
-  // Фокус — только если стол head известен совпадающим с текущим (или стола
-  // нет вовсе). Текущий стол не узнался — без фокуса: focusTerminalWindow
-  // зовёт GoToDesktopNumber и увёл бы человека на стол head.
-  return { desktop: headDesktop, focus: headDesktop == null || headDesktop === current };
+  // Фокуса ребёнку нет никогда (решение Стаса 04.12). Раньше он шёл, когда
+  // человек стоял на столе head, — отсюда «иногда окно ребёнка забирает
+  // фокус». `focus: false` — для `focusSpawnedWindow`, если его позовут без
+  // `raise: false`.
+  return { desktop: headDesktop, focus: false };
 }
 
 export { placeChildWindow };

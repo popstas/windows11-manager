@@ -126,7 +126,11 @@ async function placeAtCursor(win, cursor, deps = {}) {
 }
 
 async function placeSpawnedWindow(win, title, mark = noTiming, cursor = null, deps = {}) {
-  const { place = placeWindowByConfig, monitorAt = getMonitorByPoint } = deps;
+  // `raise: false` — поставить, не поднимая: `placeWindow()` без `isBulk`
+  // делает окну `bringToTop()`, а это тот же вызов, которым отдают фокус.
+  // Так ставится ребёнок head-сессии на откате, когда плана зон нет.
+  const { raise = true, monitorAt = getMonitorByPoint } = deps;
+  const place = deps.place ?? (raise ? placeWindowByConfig : rule => placeWindowByConfig(rule, { isBulk: true }));
   let slot = null;
   try {
     const cfg = getClaudeWtConfig();
@@ -221,9 +225,10 @@ async function focusSpawnedWindow(title, deps = {}) {
     mark('focus:skipped');
     return true;
   }
-  // Ребёнок head-сессии отвечает объектом: `focus: false` — окно поставлено на
-  // стол head, а человек на другом столе. Фокус (`focusTerminalWindow` зовёт
-  // GoToDesktopNumber) увёл бы его туда, поэтому окно остаётся без фокуса.
+  // Ребёнок head-сессии отвечает объектом, и в нём всегда `focus: false`:
+  // окно ребёнка никогда не берёт фокус (решение Стаса 04.12). Сюда ребёнок и
+  // так не доходит — session-new зовёт его хвост с `raise: false`; ветка —
+  // вторая страховка на случай зовущего без флага.
   if (placed && typeof placed === 'object') {
     if (placed.focus === false) {
       mark('focus:skipped');
