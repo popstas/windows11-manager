@@ -130,12 +130,16 @@ const MAX_OPTIONS = 9;
 // подпись пункта — уже набранный текст, поэтому место важнее подписи.
 const FREE_TEXT = /^(?:\[.\]\s*)?(?:Type something\.?|Tell Claude what to change)$/u;
 const FREE_TEXT_HINT = /shift\+tab to approve with this feedback/u;
+// Пункт с флажком: AskUserQuestion с multiSelect (`❯ 1. [ ] Красный`, живой
+// экран nb 06.12). Цифра там ставит галочку, а отправка — отдельный пункт
+// Submit. Отмеченного вида в снимке нет, поэтому флажок — любой знак в скобках.
+const CHECKBOX = /^\[.\]\s/u;
 // Тело диалога в сверке и журнале — не длиннее.
 const MAX_BODY = 400;
 
 /**
  * Диалог выбора Claude Code внизу экрана (разрешение, план, AskUserQuestion):
- * `{ question, body, options: [{ n, text }], typing }` или `null`. Замер 03.12
+ * `{ question, body, options: [{ n, text }], typing, multi }` или `null`. Замер 03.12
  * на 2.1.336 — в спеке `2026-12-03-dock-context-design.md`.
  *
  * Диалог — когда всё сразу: поля ввода на экране нет (`inputBox`); есть строка
@@ -151,7 +155,8 @@ const MAX_BODY = 400;
  * сплошной линии над диалогом до пунктов (команда разрешения, вкладки и
  * вопрос AskUserQuestion): по нему отличают два одинаковых «Do you want to
  * proceed?». `typing` — курсор на пункте со своим полем ввода: цифра туда
- * напечатается, нажимать нельзя.
+ * напечатается, нажимать нельзя. `multi` — пункты с флажком (AskUserQuestion с
+ * multiSelect): цифра ставит галочку, а не отвечает.
  */
 function dialogOptions(screen) {
   if (inputBox(screen) !== null) return null;
@@ -225,7 +230,8 @@ function dialogOptions(screen) {
     if (RULE_SOLID.test(lines[i])) { ruleAt = i; break; }
   }
   const body = lines.slice(ruleAt + 1, top + 1).map((l) => l.trim()).filter(Boolean).join('\n').slice(0, MAX_BODY);
-  return { question, body, options, typing };
+  const multi = options.some((o) => CHECKBOX.test(o.text));
+  return { question, body, options, typing, multi };
 }
 
 export { plainScreen, inputBox, normTitle, pickPane, hasMark, dialogOptions };

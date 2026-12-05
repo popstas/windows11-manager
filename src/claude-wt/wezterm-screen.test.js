@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
 import { normTitle, pickPane, plainScreen, inputBox, hasMark, dialogOptions } from './wezterm-screen.js';
 
 // Тесты скопированных функций перенесены из ccfzf/tests/cli/session-type.test.mjs,
@@ -247,5 +248,29 @@ describe('dialogOptions: диалог выбора Claude Code внизу экр
   it('пустой экран — null', () => {
     expect(dialogOptions('')).toBe(null);
     expect(dialogOptions(undefined)).toBe(null);
+  });
+});
+
+describe('dialogOptions: multi — диалог с несколькими ответами', () => {
+  // Живые экраны nb 06.12 (get-text --escapes, 2.1.x), обрезаны до диалога.
+  const fixture = (name) => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
+
+  it('AskUserQuestion с multiSelect — multi, пункты с флажком «[ ]»', () => {
+    const d = dialogOptions(fixture('dialog-multiselect.txt'));
+    expect(d.multi).toBe(true);
+    expect(d.question).toBe('Какие цвета выбрать для теста?');
+    expect(d.options[0].text).toBe('[ ] Красный');
+  });
+
+  it('обычный AskUserQuestion и разрешение — не multi', () => {
+    const single = dialogOptions(fixture('dialog-single.txt'));
+    expect(single.multi).toBe(false);
+    expect(single.options.map((o) => o.text)).toEqual(['Яблоко', 'Груша', 'Слива', 'Type something.', 'Chat about this']);
+    expect(dialogOptions(PERMISSION).multi).toBe(false);
+    expect(dialogOptions(NB_ASK).multi).toBe(false);
+  });
+
+  it('прокрученный диалог в низком окне («↓ 3.», «↑ 1 more line») — не разбирается', () => {
+    expect(dialogOptions(fixture('dialog-multiselect-scrolled.txt'))).toBe(null);
   });
 });
