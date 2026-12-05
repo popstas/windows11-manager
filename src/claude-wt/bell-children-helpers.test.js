@@ -6,6 +6,7 @@ import {
   BELL_CHILDREN_FILE, BELL_FLAG_OFF, BELL_FLAG_CHILDREN_OFF, BELL_HEADER, GLYPH_RANGES,
   BELL_QUIET_FILE, BELL_QUIET_HEADER, bellQuietKeys,
   bellTitleKey, childSessionIds, bellChildKeys, bellChildrenText, childrenDirFor, bellMutesChildren,
+  quietChildSession,
 } from './bell-children-helpers.js';
 
 const LUA = fs.readFileSync(
@@ -230,5 +231,64 @@ describe('bellMutesChildren', () => {
     expect(bellMutesChildren(n => n === BELL_FLAG_OFF)).toBe(true);
     expect(bellMutesChildren(n => n === BELL_FLAG_CHILDREN_OFF)).toBe(true);
     expect(bellMutesChildren(() => false)).toBe(false);
+  });
+});
+
+describe('quietChildSession', () => {
+  // Решение Стаса 05.12: в тихих режимах звонка конец хода ребёнка нигде не
+  // горит «непросмотренным»; правила — как у кнопок панели задач («1a»).
+  const KIDS = new Set(['kid']);
+  const kid = (over = {}) => ({ id: 'kid', open: true, agentState: 'review', agentSeen: false, ...over });
+
+  it('тихий режим: review, idle и idle с attention ребёнка — просмотрены', () => {
+    expect(quietChildSession(kid(), KIDS, true)).toMatchObject({ id: 'kid', agentSeen: true });
+    expect(quietChildSession(kid({ agentState: 'idle' }), KIDS, true).agentSeen).toBe(true);
+    expect(quietChildSession(kid({ agentState: 'idle', agentEvent: 'attention' }), KIDS, true).agentSeen).toBe(true);
+  });
+
+  it('копия, а не правка: строка списка остаётся прежней', () => {
+    const s = kid();
+    expect(quietChildSession(s, KIDS, true)).not.toBe(s);
+    expect(s.agentSeen).toBe(false);
+  });
+
+  it('вопрос ребёнка и явное «непросмотрено» не гасятся', () => {
+    const q = kid({ agentState: 'question' });
+    expect(quietChildSession(q, KIDS, true)).toBe(q);
+    const unread = kid({ agentUnread: true });
+    expect(quietChildSession(unread, KIDS, true)).toBe(unread);
+  });
+
+  it('не конец хода — как есть: работа и вопрос AskUserQuestion при active', () => {
+    const asks = kid({ agentState: 'active', agentQuestionOpen: true });
+    expect(quietChildSession(asks, KIDS, true)).toBe(asks);
+    const working = kid({ agentState: 'active' });
+    expect(quietChildSession(working, KIDS, true)).toBe(working);
+  });
+
+  it('режим all или неизвестен — как есть', () => {
+    const s = kid();
+    expect(quietChildSession(s, KIDS, false)).toBe(s);
+    expect(quietChildSession(s, KIDS, undefined)).toBe(s);
+    expect(quietChildSession(s, KIDS, 'yes')).toBe(s);
+  });
+
+  it('не ребёнок или список детей не прочитан — как есть', () => {
+    const head = kid({ id: 'head' });
+    expect(quietChildSession(head, KIDS, true)).toBe(head);
+    const s = kid();
+    expect(quietChildSession(s, new Set(), true)).toBe(s);
+    expect(quietChildSession(s, undefined, true)).toBe(s);
+    expect(quietChildSession(s, null, true)).toBe(s);
+  });
+
+  it('у строки claudeWtSessions id в `id`, а не в `sessionId`', () => {
+    const s = { sessionId: 'kid', agentState: 'review' };
+    expect(quietChildSession(s, KIDS, true)).toBe(s);
+  });
+
+  it('нет сессии — нет и правки', () => {
+    expect(quietChildSession(null, KIDS, true)).toBe(null);
+    expect(quietChildSession(undefined, KIDS, true)).toBe(undefined);
   });
 });

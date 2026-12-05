@@ -1,7 +1,8 @@
 /**
  * Id дочерних сессий head. Один экземпляр на службу (src/mqtt/service.js):
- * доска StreamDock детей не показывает, кнопки панели задач в тихих режимах
- * звонка гасят у них конец хода.
+ * доска StreamDock детей не показывает, а в тихих режимах звонка конец хода
+ * ребёнка не горит ни на кнопках панели задач, ни на доске, ни в Home
+ * Assistant (`quietChildSession`).
  *
  * Правило то же, что у звонка детей (`childSessionIds`): каталог `children` на
  * стороне ssh (session-spawn и head adopt) и свежие записи местного реестра —
@@ -22,7 +23,10 @@
  * отдаёт пустой список, и дети вышли бы на доску, а их кнопки мигали бы. ENOENT — тоже сбой: так может
  * выглядеть отвалившийся сетевой диск.
  */
-import { childSessionIds, childrenDirFor } from './bell-children-helpers.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { childSessionIds, childrenDirFor, bellMutesChildren } from './bell-children-helpers.js';
 import { readChildren } from './child-registry.js';
 import { listDir } from './net-reads.js';
 
@@ -73,4 +77,14 @@ function createChildIds({
   };
 }
 
-export { createChildIds, CHILD_IDS_REFRESH_MS };
+/**
+ * Тихий ли сейчас режим звонка для детей (`off` или `no children`): два
+ * локальных `existsSync` флагов в профиле, ставит их кнопка ccfzf-picker.
+ * Общий источник для доски и экспорта в Home Assistant; у кнопок панели задач
+ * то же самое по умолчанию в src/mqtt/taskbar.js.
+ */
+function childrenMutedNow(home = os.homedir()) {
+  return bellMutesChildren(name => fs.existsSync(path.join(home, name)));
+}
+
+export { createChildIds, childrenMutedNow, CHILD_IDS_REFRESH_MS };

@@ -19,6 +19,8 @@ import { createHash } from 'node:crypto';
 import { buildSlots, sessionIdForSlot } from '../ha/session-slots.js';
 import { labelSessions, normalizeSort } from '../ha/session-groups.js';
 import { quietHidesButton } from '../taskbar-helpers.js';
+import { quietChildSession } from '../bell-children-helpers.js';
+import { childrenMutedNow } from '../child-ids.js';
 import { slotSvg, CONTEXT_LEVELS } from './render.js';
 import { waitingSessions } from './waiting.js';
 import { navRow } from './nav-row.js';
@@ -170,11 +172,13 @@ function parentsOf(res, sessions) {
 /**
  * `clock` — часы для замера сборки, отдельно от `now`, по которому снимок
  * стареет. `childIds` и `dimmedIds` — id дочерних и погашенных сессий,
- * которых на доске быть не должно.
+ * которых на доске быть не должно. `childrenMuted` — тихий ли режим звонка
+ * для детей: тогда ребёнок, если он на доске (ряд группы, `hideChildren:
+ * false`), концом хода непросмотренным не красится (`quietChildSession`).
  */
 function createDock({
   winMan, config, log, now = Date.now, clock = () => performance.now(),
-  childIds = () => new Set(), dimmedIds = () => new Set(),
+  childIds = () => new Set(), dimmedIds = () => new Set(), childrenMuted = childrenMutedNow,
 }) {
   const cfg = dockConfig(config);
   if (!cfg) return null;
@@ -199,7 +203,7 @@ function createDock({
   // Меню «ещё» открыто на сессии: `{ id, nonce }` (`setMenuSession`), иначе null.
   let menuFor = null;
 
-  const quiet = (s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s);
+  const quietOne = (s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s);
 
   /**
    * Кадр из последнего чтения. Меню открыто и у его сессии есть группа —
@@ -208,7 +212,8 @@ function createDock({
    */
   function build() {
     if (!read) return current;
-    const { sessions, kids, dim, parents } = read;
+    const { sessions, kids, dim, parents, muted } = read;
+    const quiet = (s) => quietOne(quietChildSession(s, kids, muted));
     if (menuFor) {
       const row = navRow({ sessions, focusId: menuFor.id, parents, limit: cfg.slots, sort: cfg.sort });
       if (row.length) return makeFrame(orderedSlots(row.map(quiet), cfg), cfg, `nav:${menuFor.id}:${menuFor.nonce}`);
@@ -238,7 +243,8 @@ function createDock({
       // Погашенные — так же: готовые погашенные «Ждёт меня» не зовут.
       const kids = childIds();
       const dim = dimmedIds();
-      read = { sessions, kids, dim, parents: parentsOf(res, sessions) };
+      const muted = childrenMuted() === true;
+      read = { sessions, kids, dim, muted, parents: parentsOf(res, sessions) };
       current = build();
       waiting = waitingSessions(sessions, kids, dim);
       taken = true;

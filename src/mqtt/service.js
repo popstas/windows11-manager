@@ -93,8 +93,12 @@ function startService({
   // Заглушка той же формы, что стояла в http-server.js, — и она законна ровно
   // потому, что брокера нет: слоты спрашивает единственная команда
   // claude-focus-slot, а приходит она с панели openHASP, то есть по MQTT.
+  // Кто ребёнок — один экземпляр на экспорт в Home Assistant, доску и кнопки
+  // панели задач: одно правило и одно чтение каталога. В тихих режимах звонка
+  // конец хода ребёнка нигде не горит «непросмотренным».
+  const childIds = createChildIds({ winMan, log });
   const haExport = settings
-    ? createHaExport({ winMan, publish, log, config: withBase })
+    ? createHaExport({ winMan, publish, log, config: withBase, childIds })
     : { slots: () => [], slotOff: () => {}, refresh: () => {} };
 
   // Доска StreamDock: физические кнопки с картинками сессий. Брокер ей не
@@ -102,9 +106,6 @@ function startService({
   // Блока `streamdock` в конфиге нет — доски нет, и роутов у сервера тоже.
   // Погашенных сессий на ней нет; кто погашен, знает служба кнопок панели
   // задач — она заводится ниже, отсюда замыкание.
-  // Кто ребёнок — один экземпляр на доску и кнопки панели задач (те гасят
-  // детей в тихих режимах звонка): одно правило и одно чтение каталога.
-  const childIds = createChildIds({ winMan, log });
   const dock = createDock({
     winMan, config: withBase, log,
     childIds,

@@ -2,7 +2,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { describe, it, expect, vi } from 'vitest';
-import { createChildIds, CHILD_IDS_REFRESH_MS } from './child-ids.js';
+import { createChildIds, childrenMutedNow, CHILD_IDS_REFRESH_MS } from './child-ids.js';
+import { BELL_FLAG_OFF, BELL_FLAG_CHILDREN_OFF } from './bell-children-helpers.js';
 
 const MIN = 60_000;
 
@@ -152,5 +153,24 @@ describe('createChildIds: codex-дети из дампа', () => {
     t.now += CHILD_IDS_REFRESH_MS;
     childIds();
     expect(log.mock.calls.filter(([m]) => m.includes('dump gone'))).toHaveLength(1);
+  });
+});
+
+describe('childrenMutedNow', () => {
+  const home = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bell-mode-'));
+
+  it('флагов нет — режим all, дети не тихие', () => {
+    const dir = home();
+    expect(childrenMutedNow(dir)).toBe(false);
+    fs.rmSync(dir, { recursive: true });
+  });
+
+  it('off или no children — тихие', () => {
+    for (const flag of [BELL_FLAG_OFF, BELL_FLAG_CHILDREN_OFF]) {
+      const dir = home();
+      fs.writeFileSync(path.join(dir, flag), '');
+      expect(childrenMutedNow(dir)).toBe(true);
+      fs.rmSync(dir, { recursive: true });
+    }
   });
 });
