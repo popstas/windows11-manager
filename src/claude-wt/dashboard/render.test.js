@@ -257,3 +257,67 @@ describe('буква модели (решение Стаса 05.12)', () => {
     expect(page([node(kid())])).toContain('<div class="model">O</div>');
   });
 });
+
+describe('затемнение (dimmed, как строка stale пикера)', () => {
+  // NOW — 2026-12-02 14:32:05 местного времени; порог по умолчанию 2 часа.
+  const nowSec = NOW.getTime() / 1000;
+  const fresh = { lastActivity: nowSec - 60 };
+  const old = { lastActivity: nowSec - 3 * 3600 };
+  const openTag = (html, title) => blockOf(html, title).match(/<div class="s [^"]*"[^>]*>/)[0];
+  const dimmedBg = (hex) => {
+    const [a, b] = [hex, '#0f0f11'].map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
+    return `#${a.map((v, i) => Math.round(v * 0.5 + b[i] * 0.5).toString(16).padStart(2, '0')).join('')}`;
+  };
+
+  it('устаревшая и свёрнутая — класс dimmed и приглушённый фон, свежая — нет', () => {
+    const html = page([
+      node(sess({ id: 'f', title: 'fresh', agentState: 'active', ...fresh })),
+      node(sess({ id: 'o', title: 'old', agentState: 'active', ...old })),
+      node(sess({ id: 'm', title: 'mini', agentState: 'active', ...fresh, minimized: true })),
+    ]);
+    expect(openTag(html, 'fresh')).not.toContain('dimmed');
+    expect(openTag(html, 'fresh')).toContain(`background:${BG.active}`);
+    for (const t of ['old', 'mini']) {
+      expect(openTag(html, t), t).toContain(' dimmed"');
+      expect(openTag(html, t), t).toContain(`background:${dimmedBg(BG.active)}`);
+    }
+  });
+
+  it('порог из опции staleHours', () => {
+    const s = sess({ title: 'mid', ...{ lastActivity: nowSec - 3 * 3600 } });
+    expect(openTag(page([node(s)], { staleHours: 4 }), 'mid')).not.toContain('dimmed');
+    expect(openTag(page([node(s)], { staleHours: 3 }), 'mid')).toContain('dimmed');
+  });
+
+  it('прозрачность — только у своей шапки и буквы, прямыми селекторами', () => {
+    const html = page([]);
+    expect(html).toContain('.s.dimmed > .head, .s.dimmed > .model { opacity: 0.5; }');
+    // Ни opacity на самом блоке (погасила бы детей), ни потомкового селектора.
+    expect(html).not.toMatch(/\.s\.dimmed\s*\{/);
+    expect(html).not.toMatch(/\.s\.dimmed \.head/);
+  });
+
+  it('свежий head с погашенным ребёнком сам не гаснет', () => {
+    const html = page([node(sess({ id: 'h', title: 'head-x', agentState: 'active', ...fresh }), [
+      node(sess({ id: 'c', title: 'kid-old', ...old })),
+      node(sess({ id: 'd', title: 'kid-mini', ...fresh, minimized: true })),
+    ])]);
+    expect(openTag(html, 'head-x')).not.toContain('dimmed');
+    expect(openTag(html, 'head-x')).toContain(`background:${BG.active}`);
+    expect(openTag(html, 'kid-old')).toContain('dimmed');
+    expect(openTag(html, 'kid-mini')).toContain('dimmed');
+  });
+
+  it('погашенный head не гасит свежего ребёнка', () => {
+    const html = page([node(sess({ id: 'h', title: 'head-x', ...old }), [
+      node(sess({ id: 'c', title: 'kid-fresh', agentState: 'active', ...fresh })),
+    ])]);
+    expect(openTag(html, 'head-x')).toContain('dimmed');
+    expect(openTag(html, 'kid-fresh')).not.toContain('dimmed');
+    expect(openTag(html, 'kid-fresh')).toContain(`background:${BG.active}`);
+  });
+
+  it('без lastActivity и без minimized — не гаснет', () => {
+    expect(openTag(page([node(sess())]), 'smi-parser')).not.toContain('dimmed');
+  });
+});

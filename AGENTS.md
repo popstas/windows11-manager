@@ -218,6 +218,13 @@ openHASP — на shome (`R:`). Состояние течёт в одну сто
 контекста с `?`/`>`; `meta refresh` 10 с; JS только для Wake Lock (на смотрящем
 Chrome нужен флаг `#unsafely-treat-insecure-origin-as-secure`). Подключается всегда,
 от блока `streamdock` не зависит; цвета, метки и правило `childrenActiveFor` — с доски.
+Погашенные сессии (решение head 06.12, как строка `stale` пикера): молчит
+`claudeWt.dashboard.staleHours` часов и дольше (умолчание 2, `lastActivity`) или
+окно свёрнуто — класс `dimmed`, фон смешан с фоном страницы на 0.5, своя шапка и
+буква на 0.5 (`dashboard/dimmed.js`). Выключателя, как `stale.enabled` у пикера,
+нет. Свёрнутость — поле `minimized` списка сессий, по живым bounds окна в
+`openSessionMap` (bounds слота у свёрнутого окна прежние). `opacity` на самом
+блоке не ставить: дети лежат внутри и погасли бы вместе с ним.
 
 **Codex-сессии шины — строки дампа с `vendor: "codex"`** (план «Codex в
 связке claude-wt», 02.12). Окно codex привязывается обычным путём, по

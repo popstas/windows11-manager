@@ -19,6 +19,7 @@ import {
   BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_SIZE, markFor, markStroke, CONTEXT_LEVELS,
   contextLevel, shortTitle, esc, FONT, modelLetter, MODEL_OPACITY, round2,
 } from '../dock/render.js';
+import { DIM_OPACITY, STALE_HOURS, isDimmed } from './dimmed.js';
 
 const REFRESH_SEC = 10;
 
@@ -26,9 +27,11 @@ const REFRESH_SEC = 10;
 const RING_SIZES = [76, 52, 42];
 
 // Фон страницы и текст — не цвета статуса, их на доске нет.
+const PAGE_BG = '#0f0f11';
+
 const CSS = `
   * { box-sizing: border-box; }
-  html, body { margin: 0; background: #0f0f11; color: #fff; font-family: ${FONT}; }
+  html, body { margin: 0; background: ${PAGE_BG}; color: #fff; font-family: ${FONT}; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 18px; padding: 18px; align-items: start; }
   .s { border-radius: 14px; padding: 14px 16px 16px; }
   .s .head { display: flex; align-items: flex-start; gap: 12px; }
@@ -44,6 +47,7 @@ const CSS = `
   .kids .kids > .s .title { font-size: 17px; }
   .s.m { display: flex; flex-direction: column; }
   .s .model { align-self: flex-end; font-size: 13px; line-height: 1; margin-top: auto; padding-top: 4px; opacity: ${MODEL_OPACITY}; }
+  .s.dimmed > .head, .s.dimmed > .model { opacity: ${DIM_OPACITY}; }
   .empty { padding: 18vh 18px 0; text-align: center; font-size: 48px; opacity: .6; }
   .error { font-size: 28px; word-break: break-word; }
   .foot { position: fixed; right: 14px; bottom: 8px; font-size: 13px; opacity: .45; }
@@ -65,6 +69,27 @@ function fillOf(session, isChild) {
   const status = statusOf(session, isChild);
   if (childrenActiveFor(session, status)) return { status: 'children', fill: BG_CHILDREN };
   return { status, fill: BG[status] ?? BG.idle };
+}
+
+/** `#rrggbb` -> [r, g, b]. */
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
+/**
+ * Фон погашенного блока: цвет статуса, смешанный с фоном страницы в доле
+ * `DIM_OPACITY` — как строка пикера с `opacity` поверх своего фона.
+ *
+ * Не `opacity` на блоке: дети лежат внутри него (`.kids`), и прозрачность
+ * родителя погасила бы их вместе с ним, а свежий ребёнок погашенного head
+ * должен остаться ярким. Не полупрозрачный фон: у ребёнка сквозь него
+ * просвечивал бы цвет родителя. Поэтому смесь считается заранее, а
+ * прозрачность получают только своя шапка и буква (`.s.dimmed > .head`,
+ * `> .model`) — прямые потомки, не шапки детей.
+ */
+function dimFill(fill) {
+  const [a, b] = [rgbOf(fill), rgbOf(PAGE_BG)];
+  if ([...a, ...b].some((n) => !Number.isFinite(n))) return fill;
+  const mix = a.map((v, i) => Math.round(v * DIM_OPACITY + b[i] * (1 - DIM_OPACITY)));
+  return `#${mix.map((n) => n.toString(16).padStart(2, '0')).join('')}`;
 }
 
 /**
@@ -119,10 +144,12 @@ function sameProject(child, parent) {
   return child === parent || child.startsWith(`${parent}.`);
 }
 
-function block({ session, children }, depth, parentProject) {
+function block({ session, children }, depth, parentProject, dim) {
   // Проект — владелец worktree, как у иконок окон (`iconFor`), иначе cwd.
   const project = basenameOfCwd(session.projectCwd || session.cwd);
   const { status, fill } = fillOf(session, depth > 0);
+  // Своё затемнение — только своё: ни от родителя, ни от детей (dimmed.js).
+  const dimmed = dim(session);
   const proj = project && !sameProject(project, parentProject) ? `<div class="proj">${esc(project)}</div>` : '';
   const title = `<div class="title">${esc(shortTitle(session.title))}</div>`;
   // Буква модели (`modelLetter`, правило доски) — в правом нижнем углу, как
@@ -136,9 +163,9 @@ function block({ session, children }, depth, parentProject) {
   const model = letter ? `<div class="model">${esc(letter)}</div>` : '';
   const size = RING_SIZES[Math.min(depth, RING_SIZES.length - 1)];
   const kids = children.length
-    ? `<div class="kids">${children.map((k) => block(k, depth + 1, project)).join('')}</div>`
+    ? `<div class="kids">${children.map((k) => block(k, depth + 1, project, dim)).join('')}</div>`
     : '';
-  return `<div class="s ${status}${model ? ' m' : ''}" style="background:${fill}">`
+  return `<div class="s ${status}${model ? ' m' : ''}${dimmed ? ' dimmed' : ''}" style="background:${dimmed ? dimFill(fill) : fill}">`
     + `<div class="head"><div class="txt">${proj}${title}</div>${ring(session.agentContextPct, size, markOf(session))}</div>`
     + `${kids}${model}</div>`;
 }
@@ -161,12 +188,17 @@ const clock = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.get
 /**
  * `roots` — дерево из `buildTree`. `error` — сессии не прочитаны: страница всё
  * равно отдаётся и перечитывается, причина видна вместо дерева.
+ * `staleHours` — порог затемнения (`claudeWt.dashboard.staleHours`).
  */
-function dashboardHtml(roots, { now = new Date(), host = '', error = '' } = {}) {
+function dashboardHtml(roots, {
+  now = new Date(), host = '', error = '', staleHours = STALE_HOURS,
+} = {}) {
+  const nowSec = now.getTime() / 1000;
+  const dim = (session) => isDimmed(session, nowSec, staleHours);
   let body;
   if (error) body = `<div class="empty error">сессии не прочитаны: ${esc(error)}</div>`;
   else if (!roots?.length) body = '<div class="empty">нет живых сессий</div>';
-  else body = `<div class="grid">${roots.map((n) => block(n, 0, null)).join('')}</div>`;
+  else body = `<div class="grid">${roots.map((n) => block(n, 0, null, dim)).join('')}</div>`;
   return [
     '<!DOCTYPE html>',
     '<html lang="ru">',

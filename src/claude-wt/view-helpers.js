@@ -78,7 +78,7 @@ function isWorking(id, progress, agents) {
 
 function buildSessionList({
   slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(), deploys = {}, heads = {}, leaves = {},
-  owners = {}, vendors = {},
+  owners = {}, vendors = {}, minimized = new Set(),
 }) {
   const working = Object.keys(slots ?? {}).filter((id) => openMap.has(id) && isWorking(id, progress, agents));
   const waiting = ancestorsOf(working, heads);
@@ -98,6 +98,10 @@ function buildSessionList({
       monitorBounds: monitor === null ? null : (mons[monitor]?.bounds ?? null),
       open: openMap.has(id),
       windowId: openMap.get(id) ?? null,
+      // Окно свёрнуто прямо сейчас — по живым bounds окна (`openSessionMap`),
+      // не по `bounds` выше: в слоте у свёрнутого окна стоит прежний
+      // прямоугольник. Дашборд гасит такую сессию (dashboard/dimmed.js).
+      minimized: openMap.has(id) && minimized.has(id),
       // Что делает агент внутри окна: active | question | review | idle, либо
       // null, когда хук состояний не установлен или ещё не сработал.
       agentState: agent?.state ?? null,

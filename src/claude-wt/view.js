@@ -1,5 +1,6 @@
 import { getWindows } from '../windows.js';
 import { getMons } from '../monitors.js';
+import { isMinimized } from '../windows-helpers.js';
 import { readState } from './state.js';
 import {
   loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadCodexChildIdsFor,
@@ -22,16 +23,33 @@ import { loadDockSkills, learnedFor } from './dock-skills.js';
  *
  * openSessionIds() answers the same question but throws the handle away, and
  * the picker cannot focus a window it has no handle for.
+ *
+ * `minimized` (Set) — куда сложить id сессий, чьё окно сейчас свёрнуто.
+ * Читается здесь, по живому окну: bounds слота трекер у свёрнутого окна не
+ * переписывает (`step` в tracker-helpers.js), и по ним свёрнутость не видна
+ * никогда. Правило — `isMinimized` из windows-helpers.js, своего порога нет.
+ * `getBounds()` — только у победивших окон, по одному на открытую сессию.
  */
-function openSessionMap(sessionIndex, state) {
+function openSessionMap(sessionIndex, state, minimized = null) {
   const map = new Map();
+  const wins = new Map();
   for (const w of getWindows().filter(isTerminalWindow)) {
     const resolved = resolveSession(stripTitleDecoration(w.getTitle()), sessionIndex, state.slots);
     if (!resolved) continue;
     // Same title on two windows: keep the larger hwnd (newest). Ties in the
     // dump no longer block — resolveSession already picked a best id.
     const prev = map.get(resolved.id);
-    if (prev === undefined || w.id > prev) map.set(resolved.id, w.id);
+    if (prev === undefined || w.id > prev) {
+      map.set(resolved.id, w.id);
+      wins.set(resolved.id, w);
+    }
+  }
+  if (minimized) {
+    for (const [id, w] of wins) {
+      let bounds = null;
+      try { bounds = w.getBounds(); } catch { bounds = null; }
+      if (isMinimized(bounds)) minimized.add(id);
+    }
   }
   return map;
 }
@@ -73,7 +91,8 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   //
   // Всё из дампов — одним проходом: каждый проход — сетевой stat.
   const { index, agents, shells, deploys, heads, leaves, owners, vendors } = loadSessionSourcesFor(cfg);
-  const openMap = openSessionMap(index, state);
+  const minimized = new Set();
+  const openMap = openSessionMap(index, state, minimized);
   mark('sessions:openMap');
   // Прогресс и мета читаются только здесь — то есть пока открыт пикер. Каталог
   // лежит на сетевом диске, и в тике демона им не место.
@@ -94,7 +113,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   mark('sessions:meta');
   const list = buildSessionList({
     slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells, deploys, heads, leaves, owners,
-    vendors,
+    vendors, minimized,
   });
   mark('sessions:build');
   // `heads` — полное дерево head-сессий из того же прохода: в `list` только
