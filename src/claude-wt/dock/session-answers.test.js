@@ -1,0 +1,435 @@
+import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import { createSessionAnswers, badPressBody, REPLY_HOLD_MS } from './session-answers.js';
+
+// Всё внешнее подменено: ни окон, ни wezterm, ни сети. Тексты придуманы.
+const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
+const RULE = '─'.repeat(40);
+const LINE = 'Придуманный ответ про выбор цвета кнопки?';
+const MARK = 'Придуманныйответпровыборцветакнопки';
+const DIALOG = fs.readFileSync(new URL('../fixtures/dialog-single.txt', import.meta.url), 'utf8');
+const MULTI = fs.readFileSync(new URL('../fixtures/dialog-multiselect.txt', import.meta.url), 'utf8');
+const choicesScreen = (box, line = LINE) => [`● ${line}`, '', `${RULE} demo ─`, `❯\u00a0${box}`, RULE, '  status', ''].join('\n');
+
+const choices = (id = 'c1') => ({
+  id, questions: [{ n: 1, options: ['a', 'b'] }, { n: 2, options: ['a', 'b', 'c'] }], marks: [MARK],
+});
+const ASKED = {
+  c1: {
+    questions: [
+      { n: 1, text: 'Поставить обход?', options: { a: 'Да (рекомендую)', b: 'Нет' }, recommended: 'a' },
+      { n: 2, text: 'Куда класть ноту?', options: { a: 'Notes', b: 'Notes/2026', c: 'Inbox' }, recommended: null },
+    ],
+  },
+};
+
+const row = (id, label, windowId, over = {}) => ({
+  id, label, title: label, windowId, open: true, agentState: 'review', agentSeen: false, agentAsks: true,
+  agentQuestionOpen: false, lastActivity: 100, ...over,
+});
+
+function setup() {
+  const world = {
+    rows: [row('s1', 'alpha', 10, { lastActivity: 200 }), row('s2', 'beta', 20, { lastActivity: 100 })],
+    windows: {
+      10: { path: WEZ, processId: 42, title: 'alpha' },
+      20: { path: WEZ, processId: 43, title: 'beta' },
+    },
+    found: {
+      alpha: { sessionId: 's1', title: 'alpha', state: 'review', choices: choices('c1'), questionText: '' },
+      beta: { sessionId: 's2', title: 'beta', state: 'review', choices: choices('c2'), questionText: '' },
+    },
+    fresh: {}, // title → ответ свежего чтения, если он должен отличаться
+    asked: { ...ASKED },
+    screens: { 42: choicesScreen(''), 43: choicesScreen('') },
+    paneTitles: { 42: '✳ alpha', 43: '✳ beta' },
+    sendResult: () => ({ ok: true }),
+    onSend: null, // что случится, пока send выполняется
+    time: 1_000_000,
+  };
+  const sent = [];
+  const logs = [];
+  let n = 0;
+  const winMan = {
+    claudeWtSessions: vi.fn(() => ({ ok: true, sessions: world.rows })),
+    getWindowById: vi.fn((hwnd) => {
+      const w = world.windows[hwnd];
+      return w ? { path: w.path, processId: w.processId, getTitle: () => w.title } : null;
+    }),
+    claudeWtWindowChoices: vi.fn(({ title }, { fresh = false } = {}) => (
+      fresh && world.fresh[title] !== undefined ? world.fresh[title] : world.found[title] ?? null)),
+    getClaudeWtConfig: () => ({ progressDir: 'p' }),
+  };
+  const wezterm = {
+    list: vi.fn(async (pid) => ({ ok: true, out: JSON.stringify([{ pane_id: 0, title: world.paneTitles[pid] }]) })),
+    getText: vi.fn(async (pid) => ({ ok: true, out: world.screens[pid] })),
+    send: vi.fn(async (pid, pane, text, opts) => {
+      sent.push([pid, text, opts.paste]);
+      await world.onSend?.();
+      const res = world.sendResult(text);
+      if (res.ok && opts.paste && world.lands !== false) world.screens[pid] = choicesScreen(text);
+      if (res.ok && text === '\r') world.screens[pid] = choicesScreen('');
+      return res;
+    }),
+  };
+  const answers = createSessionAnswers({
+    winMan, wezterm,
+    log: (msg, level = 'info') => logs.push(`${level}: ${msg}`),
+    now: () => world.time,
+    randomId: () => `v${++n}`,
+    sleep: async (ms) => { world.time += ms; },
+    readAsked: (dir, sessionId, choicesId) => world.asked[choicesId] ?? null,
+  });
+  return { world, sent, logs, winMan, wezterm, answers };
+}
+
+describe('createSessionAnswers: кадр', () => {
+  it('кадр choices с текстами из asked.json и waiting самой давней первой', async () => {
+    const { answers } = setup();
+    const frame = await answers.frame('s1');
+    expect(frame).toEqual({
+      version: 'v1', id: 's1', name: 'alpha', state: 'review', at: 200, kind: 'choices',
+      questions: [
+        { n: 1, text: 'Поставить обход?', options: [{ letter: 'a', text: 'Да (рекомендую)' }, { letter: 'b', text: 'Нет' }], recommended: 'a' },
+        {
+          n: 2, text: 'Куда класть ноту?',
+          options: [{ letter: 'a', text: 'Notes' }, { letter: 'b', text: 'Notes/2026' }, { letter: 'c', text: 'Inbox' }],
+          recommended: null,
+        },
+      ],
+      waiting: [{ id: 's2', name: 'beta' }, { id: 's1', name: 'alpha' }],
+    });
+  });
+
+  it('кадр без asked.json — textMissing и буквы без текстов', async () => {
+    const { answers, world } = setup();
+    world.asked = {};
+    const frame = await answers.frame('s1');
+    expect(frame.textMissing).toBe(true);
+    expect(frame.questions[0]).toEqual({
+      n: 1, text: null, options: [{ letter: 'a', text: null }, { letter: 'b', text: null }], recommended: null,
+    });
+  });
+
+  it('кривые тексты asked.json не доходят до кадра', async () => {
+    const { answers, world } = setup();
+    world.asked = { c1: { questions: [{ n: 1, text: 5, options: { a: { x: 1 }, b: 'Нет' }, recommended: 'z' }] } };
+    const frame = await answers.frame('s1');
+    expect(frame.textMissing).toBeUndefined();
+    expect(frame.questions[0]).toEqual({
+      n: 1, text: null, options: [{ letter: 'a', text: null }, { letter: 'b', text: 'Нет' }], recommended: null,
+    });
+    expect(frame.questions[1].text).toBeNull();
+  });
+
+  it('без id — самая давняя ждущая; ждущих нет — none «никто не ждёт»', async () => {
+    const { answers, world } = setup();
+    expect((await answers.frame()).id).toBe('s2');
+    world.rows = world.rows.map((r) => ({ ...r, agentSeen: true }));
+    expect(await answers.frame()).toEqual({
+      version: expect.any(String), id: null, name: '', state: '', at: 0, kind: 'none', reason: 'никто не ждёт', waiting: [],
+    });
+  });
+
+  it('waiting — только с вопросом: готовая без вопросов и разрешение не в списке', async () => {
+    const { answers, world } = setup();
+    world.rows.push(
+      row('s3', 'gamma', 30, { agentAsks: false }),
+      row('s4', 'delta', 40, { agentAsks: false, agentState: 'question', agentQuestionOpen: false }),
+      row('s5', 'eps', 50, { agentAsks: false, agentState: 'active', agentQuestionOpen: true, lastActivity: 50 }),
+    );
+    expect((await answers.frame('s1')).waiting.map((w) => w.id)).toEqual(['s5', 's2', 's1']);
+  });
+
+  it('просмотренную с вопросом можно открыть по id, в waiting её нет', async () => {
+    const { answers, world } = setup();
+    world.rows[0].agentSeen = true;
+    const frame = await answers.frame('s1');
+    expect(frame.kind).toBe('choices');
+    expect(frame.waiting.map((w) => w.id)).toEqual(['s2']);
+  });
+
+  it('диалог разрешения и multiSelect — none с причиной', async () => {
+    const { answers, world } = setup();
+    world.found.alpha = { sessionId: 's1', title: 'alpha', state: 'question', choices: null, questionText: '' };
+    expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'диалог разрешения не поддерживается' });
+    world.found.alpha = { ...world.found.alpha, question: true, questionText: 'Какие цвета выбрать для теста?' };
+    world.screens[42] = MULTI;
+    expect(await answers.frame('s1')).toMatchObject({
+      kind: 'none', reason: 'диалог с несколькими ответами не поддерживается',
+    });
+  });
+
+  it('кадр dialog: вопрос из state.json, пункты с экрана', async () => {
+    const { answers, world } = setup();
+    world.found.alpha = {
+      sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: 'Какой фрукт выбрать для теста?',
+    };
+    world.screens[42] = DIALOG;
+    const frame = await answers.frame('s1');
+    expect(frame).toMatchObject({
+      kind: 'dialog',
+      dialog: {
+        question: 'Какой фрукт выбрать для теста?',
+        options: [
+          { n: 1, text: 'Яблоко' }, { n: 2, text: 'Груша' }, { n: 3, text: 'Слива' },
+          { n: 4, text: 'Type something.' }, { n: 5, text: 'Chat about this' },
+        ],
+      },
+    });
+    expect(frame.questions).toBeUndefined();
+  });
+
+  it('работает, нет вопросов, окна нет, не WezTerm, в окне другая сессия', async () => {
+    const { answers, world } = setup();
+    world.found.alpha = { ...world.found.alpha, state: 'active', choices: null };
+    expect((await answers.frame('s1')).reason).toBe('агент работает');
+    world.found.alpha = { ...world.found.alpha, state: 'idle' };
+    expect((await answers.frame('s1')).reason).toBe('нет вопросов');
+    expect((await answers.frame('nope')).reason).toBe('окна нет');
+    world.windows[10].path = 'C:\\Windows\\notepad.exe';
+    expect((await answers.frame('s1')).reason).toBe('не WezTerm');
+    world.windows[10].path = WEZ;
+    world.found.alpha = { ...world.found.beta };
+    expect((await answers.frame('s1')).reason).toBe('окна нет');
+  });
+
+  it('на экране нет метки или поле не пустое — none с причиной', async () => {
+    const { answers, world } = setup();
+    world.screens[42] = choicesScreen('', 'Совсем другой текст');
+    expect((await answers.frame('s1')).reason).toBe('на экране не видно этого ответа');
+    world.screens[42] = choicesScreen('начал печатать');
+    expect((await answers.frame('s1')).reason).toBe('поле ввода не пустое');
+  });
+
+  it('версия не меняется без смены содержимого и меняется после принятого нажатия', async () => {
+    const { answers, world } = setup();
+    const a = await answers.frame('s1');
+    world.time += 1000;
+    world.rows[0].lastActivity = 300; // время и waiting в версию не входят
+    world.rows[1].agentSeen = true;
+    const b = await answers.frame('s1');
+    expect(b.version).toBe(a.version);
+    world.found.alpha = { ...world.found.alpha, choices: choices('c9') };
+    world.asked.c9 = ASKED.c1;
+    const c = await answers.frame('s1');
+    expect(c.version).not.toBe(a.version);
+    world.found.alpha = { ...world.found.alpha, choices: choices('c1') };
+    const d = await answers.frame('s1');
+    const res = await answers.press({ id: 's1', version: d.version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.status).toBe(200);
+    expect(res.body.frame.version).not.toBe(d.version);
+  });
+
+  it('свой кадр без id тоже с версией: none «никто не ждёт» по устаревшей — 409', async () => {
+    const { answers, world } = setup();
+    world.rows = [];
+    const frame = await answers.frame();
+    const res = await answers.press({ id: 's1', version: frame.version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.status).toBe(409);
+  });
+});
+
+describe('createSessionAnswers: нажатие', () => {
+  it('press choices печатает «1a 2b» вставкой и Enter после появления в поле', async () => {
+    const { answers, sent, logs } = setup();
+    const { version } = await answers.frame('s1');
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 2, letter: 'b' }, { n: 1, letter: 'a' }] });
+    expect(res.status).toBe(200);
+    expect(res.body.result).toBe('sent');
+    expect(sent).toEqual([[42, '1a 2b', true], [42, '\r', false]]);
+    expect(logs.some((l) => l.startsWith('info: session-answers:') && l.includes('s1') && l.includes('1a 2b') && l.includes('sent'))).toBe(true);
+  });
+
+  it('после отправки кадр той же сессии — none, пока хук не сменил ответ: второй раз не печатается', async () => {
+    const { answers, sent, world } = setup();
+    const { version } = await answers.frame('s1');
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.frame).toMatchObject({ kind: 'none', reason: 'ответ отправлен' });
+    world.time += REPLY_HOLD_MS * 10;
+    const again = await answers.frame('s1');
+    expect(again.kind).toBe('none');
+    const second = await answers.press({ id: 's1', version: again.version, picks: [{ n: 1, letter: 'a' }] });
+    expect(second.body.result).toBe('refused');
+    expect(sent).toHaveLength(2);
+    world.found.alpha = { ...world.found.alpha, choices: choices('c7') };
+    expect((await answers.frame('s1')).kind).toBe('choices');
+  });
+
+  it('отвеченная сессия выпадает из waiting на 3 с', async () => {
+    const { answers, world } = setup();
+    const { version } = await answers.frame('s2');
+    await answers.press({ id: 's2', version, picks: [{ n: 1, letter: 'a' }] });
+    expect((await answers.frame('s1')).waiting.map((w) => w.id)).toEqual(['s1']);
+    expect((await answers.frame()).id).toBe('s1');
+    world.time += REPLY_HOLD_MS;
+    expect((await answers.frame('s1')).waiting.map((w) => w.id)).toEqual(['s2', 's1']);
+  });
+
+  it('press по старой версии — 409 с новым кадром, ничего не напечатано', async () => {
+    const { answers, world, sent } = setup();
+    const { version } = await answers.frame('s1');
+    // Новый ответ агента, пикер кадр не перечитывал.
+    world.fresh.alpha = { ...world.found.alpha, choices: choices('c9') };
+    world.found.alpha = world.fresh.alpha;
+    world.asked.c9 = ASKED.c1;
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('stale');
+    expect(res.body.frame.kind).toBe('choices');
+    expect(res.body.frame.version).not.toBe(version);
+    expect(sent).toEqual([]);
+  });
+
+  it('двойное нажатие по одной версии — второе 409, напечатано один раз', async () => {
+    const { answers, sent } = setup();
+    const { version } = await answers.frame('s1');
+    const body = { id: 's1', version, picks: [{ n: 1, letter: 'a' }] };
+    const [a, b] = await Promise.all([answers.press(body), answers.press(body)]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(sent.filter(([, text]) => text === '1a')).toHaveLength(1);
+  });
+
+  it('поле ввода не пустое — refused, ничего не напечатано', async () => {
+    const { answers, world, sent } = setup();
+    const { version } = await answers.frame('s1');
+    world.screens[42] = choicesScreen('начал печатать');
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'поле ввода не пустое' });
+    expect(res.body.frame).toMatchObject({ kind: 'none', reason: 'поле ввода не пустое' });
+    expect(sent).toEqual([]);
+  });
+
+  it('тёзка: в окне другая сессия — refused', async () => {
+    const { answers, world, sent } = setup();
+    const { version } = await answers.frame('s1');
+    // Окно сессии s1 теперь сопоставлено тёзке с тем же заголовком.
+    world.fresh.alpha = { ...world.found.alpha, sessionId: 's-twin' };
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'в окне другая сессия' });
+    expect(sent).toEqual([]);
+  });
+
+  it('тёзка: панель окна с чужим заголовком — refused', async () => {
+    const { answers, world, sent } = setup();
+    const { version } = await answers.frame('s1');
+    world.paneTitles[42] = '✳ alpha-2';
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('refused');
+    expect(sent).toEqual([]);
+  });
+
+  it('метки не видно (ответ уехал за прокрутку) — refused', async () => {
+    const { answers, world, sent } = setup();
+    const { version } = await answers.frame('s1');
+    world.screens[42] = choicesScreen('', 'Совсем другой текст');
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'на экране не видно этого ответа' });
+    expect(sent).toEqual([]);
+  });
+
+  it('пары, которых нет в кадре, — 400, версия не сгорает', async () => {
+    const { answers, sent } = setup();
+    const { version } = await answers.frame('s1');
+    for (const picks of [[{ n: 3, letter: 'a' }], [{ n: 1, letter: 'c' }], [{ n: 1, letter: 'a' }, { n: 1, letter: 'b' }], [{ option: 1 }]]) {
+      const res = await answers.press({ id: 's1', version, picks });
+      expect(res.status, JSON.stringify(picks)).toBe(400);
+    }
+    expect((await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] })).status).toBe(200);
+    expect(sent[0][1]).toBe('1a');
+  });
+
+  it('press dialog печатает цифру без Enter после сверки экрана', async () => {
+    const { answers, world, sent } = setup();
+    world.found.alpha = {
+      sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: 'Какой фрукт выбрать для теста?',
+    };
+    world.screens[42] = DIALOG;
+    world.onSend = () => { world.screens[42] = choicesScreen(''); world.found.alpha = { ...world.found.alpha, state: 'active', question: false, questionText: '' }; };
+    const { version } = await answers.frame('s1');
+    const res = await answers.press({ id: 's1', version, picks: [{ option: 2 }] });
+    expect(res.body.result).toBe('sent');
+    expect(sent).toEqual([[42, '2', false]]);
+    expect(res.body.frame).toMatchObject({ kind: 'none', reason: 'агент работает' });
+  });
+
+  it('press dialog: на экране другой диалог — refused; два пункта — 400', async () => {
+    const { answers, world, sent } = setup();
+    world.found.alpha = {
+      sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: 'Какой фрукт выбрать для теста?',
+    };
+    world.screens[42] = DIALOG;
+    const { version } = await answers.frame('s1');
+    expect((await answers.press({ id: 's1', version, picks: [{ option: 1 }, { option: 2 }] })).status).toBe(400);
+    expect((await answers.press({ id: 's1', version, picks: [{ option: 9 }] })).status).toBe(400);
+    world.screens[42] = DIALOG.replace('Груша', 'Персик');
+    const res = await answers.press({ id: 's1', version, picks: [{ option: 2 }] });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'на экране не тот диалог' });
+    expect(sent).toEqual([]);
+  });
+
+  it('второй press во время печати — refused «идёт другая отправка»', async () => {
+    const { answers, world, sent } = setup();
+    const one = await answers.frame('s1');
+    const two = await answers.frame('s2');
+    let second;
+    world.onSend = async () => {
+      world.onSend = null;
+      second = await answers.press({ id: 's2', version: two.version, picks: [{ n: 1, letter: 'a' }] });
+    };
+    const first = await answers.press({ id: 's1', version: one.version, picks: [{ n: 1, letter: 'a' }] });
+    expect(first.body.result).toBe('sent');
+    expect(second.body).toMatchObject({ result: 'refused', reason: 'идёт другая отправка' });
+    expect(sent.map(([pid]) => pid)).toEqual([42, 42]);
+  });
+
+  it('send упал без ясности — unclear, без повтора', async () => {
+    const { answers, world, sent } = setup();
+    world.sendResult = () => ({ ok: false, unknown: true, reason: 'нет ответа за 2000 мс' });
+    const { version } = await answers.frame('s1');
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('unclear');
+    expect(res.body.reason).toEqual(expect.any(String));
+    expect(sent).toHaveLength(1);
+  });
+
+  it('send не запустился — refused, ничего не ушло', async () => {
+    const { answers, world } = setup();
+    world.sendResult = () => ({ ok: false, unknown: false, reason: 'нет сокета' });
+    const { version } = await answers.frame('s1');
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('refused');
+  });
+
+  it('пока ответ ложился в поле, пришёл новый ответ агента — unclear, Enter не нажат', async () => {
+    const { answers, world, sent } = setup();
+    const { version } = await answers.frame('s1');
+    world.onSend = () => { world.onSend = null; world.fresh.alpha = { ...world.found.alpha, choices: choices('c9') }; };
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('unclear');
+    expect(sent.map(([, t]) => t)).toEqual(['1a']);
+  });
+
+  it('текст не лёг в поле за 500 мс — unclear, Enter не нажат', async () => {
+    const { answers, world, sent } = setup();
+    world.lands = false;
+    const { version } = await answers.frame('s1');
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('unclear');
+    expect(sent.map(([, t]) => t)).toEqual(['1a']);
+  });
+});
+
+describe('badPressBody', () => {
+  it('нет id, version или picks не непустой массив — причина; правильное тело — null', () => {
+    expect(badPressBody(null)).toEqual(expect.any(String));
+    expect(badPressBody({ version: 'v', picks: [{ n: 1, letter: 'a' }] })).toEqual(expect.any(String));
+    expect(badPressBody({ id: 's', picks: [{ n: 1, letter: 'a' }] })).toEqual(expect.any(String));
+    expect(badPressBody({ id: 's', version: 'v', picks: 'x' })).toEqual(expect.any(String));
+    expect(badPressBody({ id: 's', version: 'v', picks: [] })).toEqual(expect.any(String));
+    expect(badPressBody({ id: 's', version: 'v', picks: [{ n: '1', letter: 'a' }] })).toEqual(expect.any(String));
+    expect(badPressBody({ id: 's', version: 'v', picks: [{ n: 1, letter: 'a' }] })).toBeNull();
+    expect(badPressBody({ id: 's', version: 'v', picks: [{ option: 1 }] })).toBeNull();
+  });
+});
