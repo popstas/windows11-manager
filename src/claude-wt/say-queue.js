@@ -156,8 +156,9 @@ function defaultDir() {
 /**
  * Очередь. `enqueue(job)` сразу отвечает `{ok: true, position}`: 1 —
  * звучит сейчас, 2 — после одного и т.д.; конца не ждёт. Задание:
- * `{audio: {format, data: Buffer}, text, id}` или `{segments, voices, text,
- * id}`. `idle()` — обещание пустой очереди.
+ * `{audio: {format, data: Buffer}, text, id, fallback?: {segments, voices}}`
+ * или `{segments, voices, text, id}`. Упал проигрыватель — `fallback` читает
+ * синтезатор в том же месте очереди. `idle()` — обещание пустой очереди.
  *
  * На старте удаляет аудио, оставшееся в своём каталоге от упавшего процесса.
  */
@@ -206,6 +207,16 @@ function createSayQueue({
         log(`say: прочитано ${label(current)}${out ? ` (${out})` : ''}`);
       } catch (e) {
         log(`say: не прочитано ${label(current)}: ${e.message}`, 'error');
+        // Плеер упал — текст того же сообщения читает SAPI, в том же месте
+        // очереди: вопрос должен прозвучать.
+        if (current.fallback) {
+          try {
+            const out = await speaker.speak(current.fallback);
+            log(`say: прочитано через SAPI вместо аудио ${label(current)}${out ? ` (${out})` : ''}`);
+          } catch (e2) {
+            log(`say: не прочитано и через SAPI ${label(current)}: ${e2.message}`, 'error');
+          }
+        }
       } finally {
         if (current.file) remove(current.file);
         current = null;
@@ -216,7 +227,9 @@ function createSayQueue({
     waiters.forEach((resolve) => resolve());
   }
 
-  function enqueue({ audio = null, segments = [], voices = {}, text = '', id = '' }) {
+  function enqueue({
+    audio = null, segments = [], voices = {}, text = '', id = '', fallback = null,
+  }) {
     if (size() >= maxQueue) return { ok: false, error: 'queue full' };
     let job;
     if (audio) {
@@ -229,7 +242,8 @@ function createSayQueue({
         log(`say: временный файл не записан ${file}: ${e.message}`, 'error');
         return { ok: false, error: 'cannot write temp file' };
       }
-      job = { file, format: audio.format, text, id };
+      const sapi = fallback ? { segments: fallback.segments, voices: fallback.voices } : null;
+      job = { file, format: audio.format, text, id, fallback: sapi };
     } else {
       job = { segments, voices, text, id };
     }

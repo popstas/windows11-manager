@@ -50,18 +50,47 @@ describe('claude-say', () => {
     const wav = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVE'), Buffer.alloc(20)]);
     expect(await cmd({ text: 'Вопрос', id: 'q2', audio: { format: 'mp3', data: mp3.toString('base64') } }))
       .toEqual({ ok: true, queued: true, position: 1 });
-    expect(queue.enqueue).toHaveBeenLastCalledWith({ audio: { format: 'mp3', data: mp3 }, text: 'Вопрос', id: 'q2' });
+    // Текст есть — запасное чтение на случай, если упадёт проигрыватель.
+    expect(queue.enqueue).toHaveBeenLastCalledWith({
+      audio: { format: 'mp3', data: mp3 },
+      text: 'Вопрос',
+      id: 'q2',
+      fallback: { segments: [{ lang: 'ru', text: 'Вопрос' }], voices: { ru: ['Irina'], en: ['Zira'] }, text: 'Вопрос', id: 'q2' },
+    });
     await cmd({ audio: { format: 'wav', data: wav.toString('base64') } });
-    expect(queue.enqueue.mock.calls[1][0]).toMatchObject({ audio: { format: 'wav' }, text: '' });
+    expect(queue.enqueue.mock.calls[1][0]).toMatchObject({ audio: { format: 'wav' }, text: '', fallback: null });
   });
 
-  it('кривое аудио — отказ, на синтез не откатывается', async () => {
+  it('кривое аудио при тексте — text читает SAPI, ответ говорит о подмене', async () => {
+    const { queue, log, cmd } = setup();
+    expect(await cmd({ text: 'Смержить PR?', id: 'q3', audio: { format: 'mp3', data: '%%%' } }))
+      .toEqual({ ok: true, queued: true, position: 1, fallback: 'sapi', why: 'audio data is not base64' });
+    expect(queue.enqueue).toHaveBeenCalledWith({
+      segments: [{ lang: 'ru', text: 'Смержить ' }, { lang: 'en', text: 'PR?' }],
+      voices: { ru: ['Irina'], en: ['Zira'] },
+      text: 'Смержить PR?',
+      id: 'q3',
+    });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('audio data is not base64'), 'warn');
+  });
+
+  it('кривое аудио без текста — отказ, очередь не тронута', async () => {
     const { queue, cmd } = setup();
-    expect(await cmd({ text: 'Вопрос', audio: { format: 'ogg', data: 'AAAA' } }))
+    expect(await cmd({ audio: { format: 'ogg', data: 'AAAA' } }))
       .toEqual({ ok: false, error: 'audio format must be mp3 or wav' });
-    expect(await cmd({ text: 'Вопрос', audio: { format: 'mp3', data: '%%%' } }))
+    expect(await cmd({ text: '', audio: { format: 'mp3', data: '%%%' } }))
       .toEqual({ ok: false, error: 'audio data is not base64' });
     expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('временный файл не записался — text читает SAPI', async () => {
+    const { queue, cmd } = setup();
+    queue.enqueue.mockReturnValueOnce({ ok: false, error: 'cannot write temp file' });
+    const mp3 = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(20, 7)]);
+    expect(await cmd({ text: 'Да?', audio: { format: 'mp3', data: mp3.toString('base64') } }))
+      .toEqual({ ok: true, queued: true, position: 1, fallback: 'sapi', why: 'cannot write temp file' });
+    expect(queue.enqueue).toHaveBeenCalledTimes(2);
+    expect(queue.enqueue.mock.calls[1][0]).toMatchObject({ segments: [{ lang: 'ru', text: 'Да?' }] });
   });
 
   it('выключено — say disabled и для аудио', async () => {

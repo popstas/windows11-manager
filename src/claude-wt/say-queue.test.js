@@ -170,6 +170,38 @@ describe('createSayQueue: готовое аудио', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('cannot open media'), 'error');
   });
 
+  it('плеер упал — тот же текст читает синтезатор, до следующего сообщения', async () => {
+    const fake = fakeSpeaker();
+    const log = vi.fn();
+    const q = makeQueue(fake, { log });
+    const fallback = { segments: [{ lang: 'ru', text: 'Вопрос' }], voices: { ru: ['Irina'], en: ['Zira'] }, text: 'x', id: 'y' };
+    q.enqueue({ audio: { format: 'mp3', data: MP3 }, text: 'Вопрос', fallback });
+    q.enqueue(job('следующий'));
+    await tick();
+    fake.calls[0].fail(new Error('cannot open media'));
+    await tick();
+    expect(fake.calls[1].req).toEqual({ segments: fallback.segments, voices: fallback.voices });
+    expect(fake.calls).toHaveLength(2);
+    fake.calls[1].finish('voices ru=Irina en=Zira');
+    await tick();
+    expect(fake.calls[2].req.segments[0].text).toBe('следующий');
+    fake.calls[2].finish();
+    await q.idle();
+    expect(fake.maxActive).toBe(1);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('через SAPI вместо аудио'));
+  });
+
+  it('плеер упал, без fallback — синтезатор не зовётся', async () => {
+    const fake = fakeSpeaker();
+    const q = makeQueue(fake);
+    q.enqueue({ audio: { format: 'mp3', data: MP3 } });
+    await tick();
+    fake.calls[0].fail(new Error('boom'));
+    await q.idle();
+    expect(fake.calls).toHaveLength(1);
+  });
+
   it('clear удаляет файлы ждущих', async () => {
     const fake = fakeSpeaker();
     const q = makeQueue(fake);

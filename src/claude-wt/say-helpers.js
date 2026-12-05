@@ -121,6 +121,10 @@ function normalizeSayConfig(raw) {
  *
  * С `audio` текст необязателен и не ограничен — он только для журнала;
  * `audio` в ответе — `{format, data: Buffer}` или `null`.
+ *
+ * Кривое аудио при непустом `text` — не отказ (решение head 05.12: вопрос
+ * должен прозвучать): `{ok: true, audio: null, fallback: 'sapi', why}`, текст
+ * прочитает SAPI. Без текста — отказ с причиной аудио.
  */
 function parseSayPayload(payload, { maxChars = MAX_SAY_CHARS, maxBytes = MAX_AUDIO_BYTES } = {}) {
   let body = payload;
@@ -137,12 +141,19 @@ function parseSayPayload(payload, { maxChars = MAX_SAY_CHARS, maxBytes = MAX_AUD
   const text = typeof body.text === 'string' ? body.text : '';
   if (body.audio !== undefined && body.audio !== null) {
     const audio = parseAudio(body.audio, { maxBytes });
-    if (!audio.ok) return audio;
-    return { ok: true, text, id, audio: { format: audio.format, data: audio.data } };
+    if (audio.ok) return { ok: true, text, id, audio: { format: audio.format, data: audio.data } };
+    if (!text.trim()) return audio;
+    if ([...text].length > maxChars) return { ok: false, error: `${audio.error}; text too long for fallback (max ${maxChars} chars)` };
+    return { ok: true, text, id, audio: null, fallback: 'sapi', why: audio.error };
   }
   if (!text.trim()) return { ok: false, error: 'empty text' };
   if ([...text].length > maxChars) return { ok: false, error: `text too long (max ${maxChars} chars)` };
   return { ok: true, text, id, audio: null };
+}
+
+/** Годится ли текст для запасного чтения SAPI: непустой и в пределе. */
+function textFitsTts(text, maxChars = MAX_SAY_CHARS) {
+  return typeof text === 'string' && Boolean(text.trim()) && [...text].length <= maxChars;
 }
 
 /** Начало текста для журнала одной строкой. */
@@ -153,5 +164,5 @@ function shortText(text, max = 80) {
 
 export {
   MAX_SAY_CHARS, MAX_AUDIO_BYTES, MAX_SAY_BODY_BYTES, AUDIO_FORMATS, DEFAULT_VOICES,
-  charLang, splitByScript, voiceChain, normalizeSayConfig, sniffAudio, parseAudio, parseSayPayload, shortText,
+  charLang, splitByScript, voiceChain, normalizeSayConfig, sniffAudio, parseAudio, parseSayPayload, textFitsTts, shortText,
 };

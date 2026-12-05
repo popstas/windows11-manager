@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   MAX_SAY_CHARS, MAX_AUDIO_BYTES, MAX_SAY_BODY_BYTES, DEFAULT_VOICES,
-  splitByScript, voiceChain, normalizeSayConfig, sniffAudio, parseAudio, parseSayPayload, shortText,
+  splitByScript, voiceChain, normalizeSayConfig, sniffAudio, parseAudio, parseSayPayload, textFitsTts, shortText,
 } from './say-helpers.js';
 import { CLAUDE_WT_DEFAULTS } from './daemon-helpers.js';
 import { CLAUDE_CONFIG_FIELDS } from '../commands/claude-config-fields.js';
@@ -133,8 +133,8 @@ describe('аудио в теле', () => {
     expect(parseSayPayload({ text: 'ж'.repeat(MAX_SAY_CHARS + 10), audio: { format: 'mp3', data: b64(MP3) } }).ok).toBe(true);
   });
 
-  it('отказы: формат, пустые данные, не base64, не тот формат, кривой audio', () => {
-    const err = (audio) => parseSayPayload({ text: 'x', audio }).error;
+  it('отказы без текста: формат, пустые данные, не base64, не тот формат, кривой audio', () => {
+    const err = (audio) => parseSayPayload({ text: '  ', audio }).error;
     expect(err({ format: 'ogg', data: b64(MP3) })).toBe('audio format must be mp3 or wav');
     expect(err({ data: b64(MP3) })).toBe('audio format must be mp3 or wav');
     expect(err({ format: 'mp3', data: '' })).toBe('no audio data');
@@ -146,6 +146,26 @@ describe('аудио в теле', () => {
     expect(err({ format: 'mp3', data: b64(Buffer.from('hello world!')) })).toBe('audio data is not mp3');
     expect(err('mp3')).toBe('bad audio');
     expect(err([1])).toBe('bad audio');
+  });
+
+  it('кривое аудио при непустом тексте — откат на SAPI с причиной', () => {
+    expect(parseSayPayload({ text: 'Смержить PR?', id: 'q', audio: { format: 'mp3', data: b64(WAV) } }))
+      .toEqual({ ok: true, text: 'Смержить PR?', id: 'q', audio: null, fallback: 'sapi', why: 'audio data is not mp3' });
+    expect(parseSayPayload({ text: 'Да?', audio: { format: 'ogg', data: 'AAAA' } }))
+      .toMatchObject({ ok: true, audio: null, fallback: 'sapi', why: 'audio format must be mp3 or wav' });
+    expect(parseSayPayload({ text: 'Да?', audio: { format: 'mp3', data: '%%%' } }).why).toBe('audio data is not base64');
+  });
+
+  it('кривое аудио и текст длиннее предела — отказ с обеими причинами', () => {
+    expect(parseSayPayload({ text: 'ж'.repeat(MAX_SAY_CHARS + 1), audio: { format: 'mp3', data: '%%%' } }))
+      .toEqual({ ok: false, error: `audio data is not base64; text too long for fallback (max ${MAX_SAY_CHARS} chars)` });
+  });
+
+  it('textFitsTts', () => {
+    expect(textFitsTts('Да')).toBe(true);
+    expect(textFitsTts(' ')).toBe(false);
+    expect(textFitsTts('ж'.repeat(MAX_SAY_CHARS + 1))).toBe(false);
+    expect(textFitsTts(undefined)).toBe(false);
   });
 
   it('слишком большое — отказ до декодирования и после', () => {
