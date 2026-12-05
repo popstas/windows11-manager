@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { slotSvg, textW, markFor, MARK_ASKS, MARK_DEPLOY } from './render.js';
+import { slotSvg, textW, markFor, modelLetter, MARK_ASKS, MARK_DEPLOY } from './render.js';
 
 const slot = (over = {}) => ({
   slot: 1,
@@ -357,5 +357,69 @@ describe('slotSvg', () => {
     it('у пустого слота метки нет', () => {
       expect(mark({ status: 'empty', asks: true, deploy: true, shell: true })).toBe(null);
     });
+  });
+});
+
+describe('modelLetter', () => {
+  const kid = { headId: 'h', leaf: true, agentModelFamily: 'sonnet' };
+
+  it('ребёнок head без своих детей с modelFamily — первая буква заглавной', () => {
+    expect(modelLetter(kid)).toBe('S');
+    expect(modelLetter({ ...kid, agentModelFamily: 'opus' })).toBe('O');
+    expect(modelLetter({ ...kid, agentModelFamily: 'haiku' })).toBe('H');
+    expect(modelLetter({ ...kid, agentModelFamily: 'fable' })).toBe('F');
+    // Незнакомое слово — его первая буква.
+    expect(modelLetter({ ...kid, agentModelFamily: 'mythos' })).toBe('M');
+  });
+
+  it('head (есть дети), самостоятельная сессия, без modelFamily, старый дамп — пусто', () => {
+    expect(modelLetter({ ...kid, leaf: false })).toBe('');
+    expect(modelLetter({ ...kid, headId: null })).toBe('');
+    expect(modelLetter({ ...kid, agentModelFamily: '' })).toBe('');
+    expect(modelLetter({ ...kid, agentModelFamily: undefined })).toBe('');
+    expect(modelLetter({ headId: 'h', agentModelFamily: 'opus' })).toBe('');
+    expect(modelLetter(undefined)).toBe('');
+  });
+});
+
+describe('slotSvg: буква модели', () => {
+  // Нижний край строки имени: база + выносные (0.22 кегля). Буква: правее
+  // MODEL_X - ширина - 3, ниже 121 - заглавная 0.7*15 - 3.
+  const overlaps = (svg, letter) => {
+    const left = 120 - textW(letter, 15) - 3;
+    const top = 121 - 0.7 * 15 - 3;
+    return [...svg.matchAll(/<text x="8" y="(\d+)"[^>]*font-size="(\d+)"[^>]*>([^<]*)</g)]
+      .filter((m) => m[1] !== '20')
+      .some(([, y, size, text]) => Number(y) + 0.22 * Number(size) > top && 8 + textW(text, Number(size)) > left);
+  };
+
+  it('буква в правом нижнем углу, полупрозрачная, тем же шрифтом', () => {
+    const svg = slotSvg(slot({ model: 'O' }));
+    expect(svg).toContain(`<text x="120" y="121" text-anchor="end" font-family="'Segoe UI', Roboto, sans-serif" font-size="15" fill="#ffffff" fill-opacity="0.55">O</text>`);
+  });
+
+  it('без буквы картинка байт-в-байт прежняя', () => {
+    expect(slotSvg(slot({ model: '' }))).toBe(slotSvg(slot()));
+    expect(slotSvg(slot({ title: 'MMMM MMMM MMMM', model: '' }))).toBe(slotSvg(slot({ title: 'MMMM MMMM MMMM' })));
+  });
+
+  it('буква экранируется', () => {
+    expect(slotSvg(slot({ model: '<' }))).toContain('>&lt;</text>');
+  });
+
+  it('длинная последняя строка у угла — кегль имени на ступень меньше, наезда нет', () => {
+    const title = 'MMMM MMMM MMMM';
+    const plain = slotSvg(slot({ title }));
+    const marked = slotSvg(slot({ title, model: 'S' }));
+    expect(overlaps(plain, 'S')).toBe(true);
+    expect(overlaps(marked, 'S')).toBe(false);
+    expect(titleLines(marked).map((l) => l.text)).toEqual(['MMMM', 'MMMM', 'MMMM']);
+    expect(titleLines(marked)[0].size).toBeLessThan(titleLines(plain)[0].size);
+  });
+
+  it('имя до угла не дотянулось — кегль прежний', () => {
+    for (const title of ['kid', 'wwwww wwwww wwwww', 'windows11-manager-exec-model']) {
+      expect(titleLines(slotSvg(slot({ title, model: 'S' }))), title).toEqual(titleLines(slotSvg(slot({ title }))));
+    }
   });
 });

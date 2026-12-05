@@ -806,3 +806,32 @@ describe('дети в тихих режимах звонка (решение С�
     expect(sessions.find((s) => s.id === 'kid').agentSeen).toBe(false);
   });
 });
+
+describe('буква модели на кнопке (решение Стаса 05.12)', () => {
+  const kid = { headId: 'h', leaf: true, agentModelFamily: 'sonnet' };
+  const modelOf = (over) => {
+    const dock = createDock({ winMan: fakeWinMan([session({ id: 'x', ...over })]), config: CONFIG, log: () => {} });
+    const slot = dock.slots().find((s) => s.id === 'x');
+    return { model: slot.model, svg: dock.svg(slot.slot) };
+  };
+
+  it('ребёнок head без своих детей с modelFamily — буква в слоте и на картинке', () => {
+    const { model, svg } = modelOf(kid);
+    expect(model).toBe('S');
+    expect(svg).toMatch(/text-anchor="end"[^>]*fill-opacity="0.55">S<\/text>/);
+  });
+
+  it('head, самостоятельная сессия, ребёнок без modelFamily, старый дамп без leaf — буквы нет', () => {
+    for (const over of [
+      { ...kid, headId: null, leaf: false },
+      { ...kid, leaf: false },
+      { ...kid, headId: null, leaf: true },
+      { ...kid, agentModelFamily: '' },
+      { headId: 'h', agentModelFamily: 'opus' },
+    ]) {
+      const { model, svg } = modelOf(over);
+      expect(model, JSON.stringify(over)).toBe('');
+      expect(svg).not.toContain('text-anchor="end"');
+    }
+  });
+});

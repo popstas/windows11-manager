@@ -77,8 +77,8 @@ function isWorking(id, progress, agents) {
 }
 
 function buildSessionList({
-  slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(), deploys = {}, heads = {}, owners = {},
-  vendors = {},
+  slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(), deploys = {}, heads = {}, leaves = {},
+  owners = {}, vendors = {},
 }) {
   const working = Object.keys(slots ?? {}).filter((id) => openMap.has(id) && isWorking(id, progress, agents));
   const waiting = ancestorsOf(working, heads);
@@ -179,6 +179,13 @@ function buildSessionList({
       // Родитель в дереве head-сессий (`heads`), null — корень или дерева нет.
       // Нужен дашборду (dashboard/tree.js), чтобы вложить блоки детей.
       headId: heads?.[id] ?? null,
+      // Нет детей и не head (`leaf` дампа ccfzf). Сырой признак: кому рисовать
+      // букву модели, решает `modelLetter` (dock/render.js). Дамп без поля —
+      // false, буквы нет.
+      leaf: leaves?.[id] === true,
+      // Семейство модели (`modelFamily` из state.json): `opus`, `sonnet`… Пусто
+      // — неизвестна.
+      agentModelFamily: agent?.modelFamily ?? '',
       // Каталог проекта-владельца (`projectCwd` дампа), только у worktree, чей
       // cwd от него отличается. Дашборд подписывает им проект, как иконки окон.
       projectCwd: owners?.[id] ?? null,

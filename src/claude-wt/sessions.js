@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexVendors, hasHookStamp,
+  indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, hasHookStamp,
   mergeIndexes, codexChildIds,
 } from './sessions-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
@@ -12,7 +12,7 @@ import { fileOps, netReads, runSync } from './net-reads.js';
 // `features.localSource`), и общий слот на двоих вытеснял бы один другим —
 // каждый тик перечитывался бы дамп в двести килобайт по сетевому диску.
 const caches = new Map();
-const EMPTY = Object.freeze({ index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, vendors: {} });
+const EMPTY = Object.freeze({ index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, leaves: {}, vendors: {} });
 let lastWarnedAt = 0;
 const WARN_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -197,14 +197,16 @@ function* dumpRules(cache, {
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump), deploys: indexDeploys(dump),
-      owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), vendors: indexVendors(dump),
+      owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), leaves: indexLeaves(dump),
+      vendors: indexVendors(dump),
       usesHookStamps: dumpNeedsHookStamps(dump),
     };
   } catch (e) {
     warnThrottled(`session dump unreadable (${filePath}): ${e.message}`);
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, index: {}, agents: {},
-      shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, vendors: {}, usesHookStamps: true,
+      shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, leaves: {}, vendors: {},
+      usesHookStamps: true,
     };
   }
 }
@@ -324,7 +326,8 @@ function loadSessionSourcesFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   return {
     index: mergeField(all, 'index'), agents: mergeField(all, 'agents'), shells: mergeShells(all),
     deploys: mergeField(all, 'deploys'),
-    heads: mergeField(all, 'heads'), owners: mergeField(all, 'owners'), vendors: mergeField(all, 'vendors'),
+    heads: mergeField(all, 'heads'), leaves: mergeField(all, 'leaves'), owners: mergeField(all, 'owners'),
+    vendors: mergeField(all, 'vendors'),
   };
 }
 

@@ -145,6 +145,21 @@ const MARK_SHELL = { text: '>', mid: 0.289, color: '#0e7f9c' };
 // влезает. Дашборд масштабирует её по своему кеглю.
 const MARK_DEPLOY = { text: '↑', mid: 0.333, size: 16, stroke: 1.2, color: '#c2185b' };
 
+// Буква модели у ребёнка head без своих детей (решение Стаса 05.12): `O` —
+// Opus, `S` — Sonnet. Подсказка, а не сигнал: видно её вблизи, издалека её
+// глушит прозрачность. На доске — правый нижний угол, там реже всего лежит
+// имя (оно выровнено влево); базовая линия у самого низа кнопки.
+const MODEL_SIZE = 15;
+const MODEL_OPACITY = 0.55;
+const MODEL_X = 128 - PAD;
+const MODEL_Y = 121;
+// Зазор между буквой и последней строкой имени, по горизонтали и вертикали.
+const MODEL_GAP = 3;
+// Доли кегля Segoe UI: высота заглавной над базовой линией и глубина
+// выносных элементов под ней (`g`, `y`, `р`).
+const CAP_EM = 0.7;
+const DESCENT_EM = 0.22;
+
 // Подпись проекта кончается, не доходя до кольца. Отдельно от TEXT_W: тот общий
 // с клавишами ответов, и у них кольца нет.
 const RING_GAP = 6;
@@ -293,6 +308,48 @@ function markFor({ asks, deploy, shell } = {}) {
   return (asks && MARK_ASKS) || (deploy && MARK_DEPLOY) || (shell && MARK_SHELL) || null;
 }
 
+/**
+ * Буква модели или '' (решение head 05.12, 1a): только у ребёнка head
+ * (`headId`), у которого своих детей нет (`leaf` дампа ccfzf). Семейство
+ * (`agentModelFamily`) неизвестно — буквы нет. Общая для доски и дашборда.
+ */
+function modelLetter({ headId, leaf, agentModelFamily } = {}) {
+  if (!headId || leaf !== true || typeof agentModelFamily !== 'string') return '';
+  const first = [...agentModelFamily.trim()][0];
+  return first ? first.toUpperCase() : '';
+}
+
+/** Базовые линии строк имени при данном кегле: имя начинается сразу под проектом. */
+function titleBaselines(size, count) {
+  const lh = Math.round(size * LINE_RATIO);
+  // 0.8 кегля — от верха полосы до базы буквы, это заглавная Segoe UI (0.7) и
+  // небольшой зазор.
+  const y0 = Math.round(TITLE_TOP + size * 0.8);
+  return Array.from({ length: count }, (_, i) => y0 + i * lh);
+}
+
+/**
+ * Имя, которое не заходит на букву модели в правом нижнем углу. Разметка
+ * прежняя; если какая-то строка дотянулась и вправо до буквы, и вниз до неё,
+ * кегль имени уменьшается на единицу, пока они не разойдутся. На `TITLE_MIN`
+ * три строки кончаются около y=70 — выше буквы, так что цикл конечен.
+ */
+function layoutBeside(text, letter) {
+  let title = layoutTitle(text);
+  if (!letter) return title;
+  const left = MODEL_X - textW(letter, MODEL_SIZE) - MODEL_GAP;
+  const top = MODEL_Y - CAP_EM * MODEL_SIZE - MODEL_GAP;
+  const hits = ({ size, lines }) => titleBaselines(size, lines.length)
+    .some((y, i) => y + DESCENT_EM * size > top && PAD + textW(lines[i], size) > left);
+  while (hits(title) && title.size > TITLE_MIN) title = layoutTitle(text, { max: title.size - 1 });
+  return title;
+}
+
+function modelMark(letter) {
+  if (!letter) return '';
+  return `<text x="${MODEL_X}" y="${MODEL_Y}" text-anchor="end" font-family="${FONT}" font-size="${MODEL_SIZE}" fill="#ffffff" fill-opacity="${MODEL_OPACITY}">${esc(letter)}</text>`;
+}
+
 function open(size) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 128 128">`;
 }
@@ -313,12 +370,12 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
   }
 
   const project = fit(basenameOfCwd(slot?.cwd), PROJECT_W, PROJECT_SIZE);
-  const title = layoutTitle(shortTitle(slot?.title));
-  const lh = Math.round(title.size * LINE_RATIO);
+  // `model` — буква модели (`modelLetter`), кладёт её `withMarks` (dock/slots.js).
+  const letter = typeof slot?.model === 'string' ? slot.model : '';
   // Имя начинается сразу под проектом: по центру полосы над коротким именем
-  // оставалась пустая строка. 0.8 кегля — от верха полосы до базы буквы, это
-  // заглавная Segoe UI (0.7) и небольшой зазор.
-  const y0 = Math.round(TITLE_TOP + title.size * 0.8);
+  // оставалась пустая строка.
+  const title = layoutBeside(shortTitle(slot?.title), letter);
+  const baselines = titleBaselines(title.size, title.lines.length);
   const pct = Number(slot?.contextPct) || 0;
 
   return [
@@ -326,10 +383,11 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
     bg,
     `<text x="${PAD}" y="20" font-family="${FONT}" font-size="${PROJECT_SIZE}" fill="#ffffff" fill-opacity="0.75">${esc(project)}</text>`,
     ...title.lines.map((line, i) => (
-      `<text x="${PAD}" y="${y0 + i * lh}" font-family="${FONT}" font-size="${title.size}" fill="#ffffff">${esc(line)}</text>`
+      `<text x="${PAD}" y="${baselines[i]}" font-family="${FONT}" font-size="${title.size}" fill="#ffffff">${esc(line)}</text>`
     )),
     ring(pct, contextLevels),
     ringMark(slot),
+    modelMark(letter),
     '</svg>',
   ].join('');
 }
@@ -340,4 +398,5 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
 export {
   slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO, TITLE_TOP, PAD,
   BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_DEPLOY, MARK_SHELL, MARK_SIZE, markFor, markStroke, contextLevel, shortTitle,
+  modelLetter, MODEL_OPACITY,
 };

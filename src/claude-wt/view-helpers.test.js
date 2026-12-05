@@ -274,6 +274,18 @@ describe('работа потомков в списке сессий', () => {
     expect(buildSessionList({ slots: { a: { titles: ['a'] } }, openMap: new Map(), mons: [] })[0].projectCwd).toBe(null);
   });
 
+  it('leaf и agentModelFamily: сырые поля из дампа и state.json, без записи — false и пусто', () => {
+    const rows = buildSessionList({
+      slots: { a: { titles: ['a'] }, b: { titles: ['b'] } },
+      openMap: new Map([['a', 1], ['b', 2]]), mons: [],
+      progress: { a: normalizeProgress({ state: 'idle', updated: 1, modelFamily: 'sonnet' }) },
+      leaves: { a: true, b: false },
+    });
+    expect(rows.map((r) => [r.id, r.leaf, r.agentModelFamily])).toEqual([['a', true, 'sonnet'], ['b', false, '']]);
+    const bare = buildSessionList({ slots: { a: { titles: ['a'] } }, openMap: new Map(), mons: [] })[0];
+    expect([bare.leaf, bare.agentModelFamily]).toEqual([false, '']);
+  });
+
   it('headId берётся из heads, без записи — null', () => {
     const byId = Object.fromEntries(rowsWith().map((r) => [r.id, r.headId]));
     expect(byId).toEqual({ head: null, coord: 'head', exec: 'coord' });
