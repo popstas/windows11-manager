@@ -44,6 +44,19 @@ const MIN_KEEP_MS = 60_000;
 const AHEAD_PERIODS = 1.5;
 
 /**
+ * Чтение через `r+`, мимо кеша клиента SMB: открытие с правом записи сервер
+ * обслуживает заново, и приходит настоящий файл (подробно — progress.js).
+ */
+function readBypassingCache(file) {
+  const fd = fs.openSync(file, 'r+');
+  try {
+    return fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
  * Операции, из которых собраны правила чтения. Правила — генератор: он отдаёт
  * операцию через `yield` и получает её результат или ошибку. Поэтому у
  * синхронного и фонового чтения правила одни и разойтись не могут.
@@ -60,6 +73,17 @@ const fileOps = {
   list: (dir) => ({
     sync: () => fs.readdirSync(dir),
     async: () => fs.promises.readdir(dir),
+  }),
+  readBypassingCache: (file) => ({
+    sync: () => readBypassingCache(file),
+    async: async () => {
+      const handle = await fs.promises.open(file, 'r+');
+      try {
+        return await handle.readFile('utf8');
+      } finally {
+        await handle.close();
+      }
+    },
   }),
 };
 
@@ -294,4 +318,4 @@ function startNetReads({
   };
 }
 
-export { startNetReads, netReads, keepMsFor, listDir, fileOps, runSync, runAsync };
+export { startNetReads, netReads, keepMsFor, listDir, fileOps, runSync, runAsync, readBypassingCache };

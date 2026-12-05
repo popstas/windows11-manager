@@ -179,7 +179,7 @@ function createSayQueue({
   }
 
   const label = (job) => [
-    job.file ? `${job.format}` : 'tts',
+    job.file ? job.format : 'tts',
     job.id && `id=${job.id}`,
     job.text && `«${shortText(job.text)}»`,
   ].filter(Boolean).join(' ');
@@ -268,6 +268,6 @@ function createSayQueue({
 }
 
 export {
-  createSayQueue, createSapiSpeaker, createMediaPlayer, encodedCommand,
-  PLAY_SCRIPT, SPEAK_SCRIPT, MAX_QUEUE, FILE_ENV, REQUEST_ENV,
+  createSayQueue, createSapiSpeaker, createMediaPlayer,
+  PLAY_SCRIPT, SPEAK_SCRIPT, FILE_ENV, REQUEST_ENV,
 };

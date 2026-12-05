@@ -11,6 +11,7 @@
  * терминала с сессией `tg-<имя>` (или по шаблону `sessionName`) — тем же путём, что проектный хоткей, только
  * без поиска уже открытого окна: каждая пересылка — своя сессия и своё окно.
  */
+import { hasControlChar } from './session-new-helpers.js';
 
 const STATE_VERSION = 1;
 
@@ -20,7 +21,6 @@ const STATE_VERSION = 1;
 // той стороне, `\` Windows разбирает в командной строке по-своему.
 // Управляющие символы — отдельной проверкой: в регулярке их не любит линтер.
 const UNSAFE_NAME = /[;"'`$\\]/;
-const hasControlChar = n => [...n].some(ch => ch.charCodeAt(0) < 0x20);
 
 /**
  * Почему файл не открывается — или `null`, если открывается.
@@ -406,7 +406,6 @@ export {
   normalizeInboxConfig,
   inboxStatePathNextTo,
   resolveInboxes,
-  sessionPrefixFor,
   planInboxTick,
   pruneProcessed,
   parseInboxState,

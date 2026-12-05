@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeProgress, settleStale } from './progress-helpers.js';
-import { fileOps, netReads, runSync, runAsync } from './net-reads.js';
+import { fileOps, netReads, runSync, runAsync, readBypassingCache } from './net-reads.js';
 
 // Кэш на файл: { mtimeMs, readAt, value }. Пикер опрашивает список раз в
 // секунду, а каталог состояний лежит на сетевом диске — перечитывать
@@ -41,27 +41,6 @@ const MAX_AGE_MS = 3000;
 // секунды. Расхождение больше STALE_CONTENT_S — перечитать через `r+`.
 const STALE_CONTENT_S = 5;
 
-function readBypassingCache(file) {
-  const fd = fs.openSync(file, 'r+');
-  try {
-    return fs.readFileSync(fd, 'utf8');
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-const bypassCache = (file) => ({
-  sync: () => readBypassingCache(file),
-  async: async () => {
-    const handle = await fs.promises.open(file, 'r+');
-    try {
-      return await handle.readFile('utf8');
-    } finally {
-      await handle.close();
-    }
-  },
-});
-
 const stateFile = (dir, id) => path.join(dir, `${id}.state.json`);
 
 /**
@@ -85,7 +64,7 @@ function* entryRules(hit, dir, id, nowMs, aheadMs = 0) {
     value = normalizeProgress(JSON.parse(yield fileOps.read(file)));
     if (value && stat.mtimeMs / 1000 - value.updated > STALE_CONTENT_S) {
       try {
-        const fresh = normalizeProgress(JSON.parse(yield bypassCache(file)));
+        const fresh = normalizeProgress(JSON.parse(yield fileOps.readBypassingCache(file)));
         if (fresh && fresh.updated > value.updated) {
           // Редкое событие и единственное живое доказательство, что кэш
           // клиента SMB снова соврал, — в журнал.

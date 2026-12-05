@@ -11,39 +11,19 @@
  * перечитывается по сроку и через `r+` (мимо кеша клиента SMB). Нет файла или
  * он кривой — выученных нет, остальной ряд работает.
  */
-import fs from 'node:fs';
 import path from 'node:path';
-import { netReads, runSync } from './net-reads.js';
+import { fileOps, netReads, runSync } from './net-reads.js';
 import { normalizeDockSkills } from './project-helpers.js';
 
 const MAX_AGE_MS = 30_000;
 const FILE_NAME = 'dock-skills.json';
-
-const readOp = (file) => ({
-  sync: () => {
-    const fd = fs.openSync(file, 'r+');
-    try {
-      return fs.readFileSync(fd, 'utf8');
-    } finally {
-      fs.closeSync(fd);
-    }
-  },
-  async: async () => {
-    const handle = await fs.promises.open(file, 'r+');
-    try {
-      return await handle.readFile('utf8');
-    } finally {
-      await handle.close();
-    }
-  },
-});
 
 /** Правила чтения (`net-reads.js`): прежняя запись, пока не вышел срок, иначе файл заново. */
 function* skillsRules(hit, file, nowMs, aheadMs = 0) {
   if (hit && nowMs - hit.readAt < MAX_AGE_MS - aheadMs) return hit;
   let value = {};
   try {
-    value = normalizeDockSkills(JSON.parse(yield readOp(file)));
+    value = normalizeDockSkills(JSON.parse(yield fileOps.readBypassingCache(file)));
   } catch {
     // Нет файла (ccfzf старше выученных списков) или он пишется — пусто.
   }
@@ -74,4 +54,4 @@ function learnedFor(skills, owner, phase) {
   return (owner && skills?.[owner]?.[phase]) || [];
 }
 
-export { loadDockSkills, learnedFor, skillsRules };
+export { loadDockSkills, learnedFor };

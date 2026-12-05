@@ -19,18 +19,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getConfig } from '../config.js';
+import { isRegistryEntry } from './bell-children-helpers.js';
 
 /** Неделя: дольше сессия-ребёнок не живёт, а hwnd Windows переиспользует. */
 const CHILD_TTL_MS = 7 * 24 * 3600 * 1000;
 
 const FILE_NAME = 'claude-wt-children.json';
 
-const isEntry = e => e && typeof e === 'object'
-  && typeof e.sessionId === 'string' && e.sessionId
-  && typeof e.headId === 'string' && e.headId
-  && Number.isInteger(e.windowId) && Number.isFinite(e.at);
-
-const alive = (e, nowMs) => isEntry(e) && nowMs - e.at <= CHILD_TTL_MS;
+const alive = (e, nowMs) => isRegistryEntry(e) && nowMs - e.at <= CHILD_TTL_MS;
 
 /** Добавить или заменить запись ребёнка, заодно выбросив протухшие. */
 function upsertChild(entries, entry, nowMs) {

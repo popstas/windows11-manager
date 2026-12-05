@@ -148,6 +148,11 @@ const CLAUDE_WT_DEFAULTS = {
 };
 
 /** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchSession / telegramInbox / restore / snapshots / say / features / windowIcons merged key by key. */
+/** Шаблон запуска: умолчание (со своей копией `args`), поверх — блок из конфига. */
+const launchBlock = (cfg, key) => ({
+  ...CLAUDE_WT_DEFAULTS[key], args: [...CLAUDE_WT_DEFAULTS[key].args], ...(cfg[key] ?? {}),
+});
+
 function mergeClaudeWtConfig(raw) {
   const cfg = raw ?? {};
   return {
@@ -155,37 +160,13 @@ function mergeClaudeWtConfig(raw) {
     ...cfg,
     terminals: normalizeTerminals(cfg.terminals),
     projects: normalizeProjects(cfg.projects ?? CLAUDE_WT_DEFAULTS.projects),
-    launch: { ...CLAUDE_WT_DEFAULTS.launch, args: [...CLAUDE_WT_DEFAULTS.launch.args], ...(cfg.launch ?? {}) },
-    launchNew: {
-      ...CLAUDE_WT_DEFAULTS.launchNew,
-      args: [...CLAUDE_WT_DEFAULTS.launchNew.args],
-      ...(cfg.launchNew ?? {}),
-    },
-    launchPrompt: {
-      ...CLAUDE_WT_DEFAULTS.launchPrompt,
-      args: [...CLAUDE_WT_DEFAULTS.launchPrompt.args],
-      ...(cfg.launchPrompt ?? {}),
-    },
-    launchCodex: {
-      ...CLAUDE_WT_DEFAULTS.launchCodex,
-      args: [...CLAUDE_WT_DEFAULTS.launchCodex.args],
-      ...(cfg.launchCodex ?? {}),
-    },
-    launchShell: {
-      ...CLAUDE_WT_DEFAULTS.launchShell,
-      args: [...CLAUDE_WT_DEFAULTS.launchShell.args],
-      ...(cfg.launchShell ?? {}),
-    },
-    launchInbox: {
-      ...CLAUDE_WT_DEFAULTS.launchInbox,
-      args: [...CLAUDE_WT_DEFAULTS.launchInbox.args],
-      ...(cfg.launchInbox ?? {}),
-    },
-    launchSession: {
-      ...CLAUDE_WT_DEFAULTS.launchSession,
-      args: [...CLAUDE_WT_DEFAULTS.launchSession.args],
-      ...(cfg.launchSession ?? {}),
-    },
+    launch: launchBlock(cfg, 'launch'),
+    launchNew: launchBlock(cfg, 'launchNew'),
+    launchPrompt: launchBlock(cfg, 'launchPrompt'),
+    launchCodex: launchBlock(cfg, 'launchCodex'),
+    launchShell: launchBlock(cfg, 'launchShell'),
+    launchInbox: launchBlock(cfg, 'launchInbox'),
+    launchSession: launchBlock(cfg, 'launchSession'),
     telegramInbox: { ...CLAUDE_WT_DEFAULTS.telegramInbox, ...(cfg.telegramInbox ?? {}) },
     restore: { ...CLAUDE_WT_DEFAULTS.restore, ...(cfg.restore ?? {}) },
     snapshots: { ...CLAUDE_WT_DEFAULTS.snapshots, ...(cfg.snapshots ?? {}) },
