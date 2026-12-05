@@ -190,9 +190,13 @@ function createSessionAnswers({
     if (answered && answered.sig === dialogSig(dialog) && now() - answered.at < REPLY_HOLD_MS) {
       return none('ответ отправлен', { ask, ctx });
     }
+    // Хук держит текст первого вопроса AskUserQuestion, пока вызов открыт; у
+    // следующих вкладок вопрос — только с экрана. Полный текст из state.json —
+    // когда на экране он и стоит (длинный вопрос экран переносит).
+    const shownQuestion = squash(dialog.body).includes(squash(ask.question)) ? ask.question : dialog.question;
     return {
       base, kind: 'dialog', ask, ctx, screen: dialog,
-      dialog: { question: ask.question, options: dialog.options },
+      dialog: { question: shownQuestion, options: dialog.options },
     };
   }
 

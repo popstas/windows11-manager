@@ -354,6 +354,29 @@ describe('createSessionAnswers: нажатие', () => {
     expect(res.body.frame).toMatchObject({ kind: 'none', reason: 'агент работает' });
   });
 
+  it('AskUserQuestion с двумя вопросами: после цифры на первом — кадр dialog со вторым, не «ответ отправлен»', async () => {
+    const { answers, world, sent } = setup();
+    // Хук держит в state.json текст первого вопроса, пока вызов не закрыт.
+    world.found.alpha = {
+      sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: 'Какой фрукт выбрать для теста?',
+    };
+    world.screens[42] = DIALOG;
+    const second = DIALOG.replace('☐ Фрукт', '☒ Фрукт  ☐ Цвет').replace('Какой фрукт выбрать для теста?', 'Какой цвет кнопки?')
+      .replace('Яблоко', 'Красный').replace('Груша', 'Синий').replace('Слива', 'Белый');
+    world.onSend = () => { world.onSend = null; world.screens[42] = second; };
+    const { version } = await answers.frame('s1');
+    const res = await answers.press({ id: 's1', version, picks: [{ option: 1 }] });
+    expect(res.body.result).toBe('sent');
+    expect(res.body.frame).toMatchObject({
+      kind: 'dialog',
+      dialog: { question: 'Какой цвет кнопки?', options: [{ n: 1, text: 'Красный' }, { n: 2, text: 'Синий' }, { n: 3, text: 'Белый' }, { n: 4, text: 'Type something.' }, { n: 5, text: 'Chat about this' }] },
+    });
+    // Второй вопрос отвечается по версии из ответа.
+    const next = await answers.press({ id: 's1', version: res.body.frame.version, picks: [{ option: 2 }] });
+    expect(next.body.result).toBe('sent');
+    expect(sent).toEqual([[42, '1', false], [42, '2', false]]);
+  });
+
   it('press dialog: на экране другой диалог — refused; два пункта — 400', async () => {
     const { answers, world, sent } = setup();
     world.found.alpha = {
