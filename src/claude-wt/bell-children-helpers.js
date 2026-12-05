@@ -154,6 +154,23 @@ function bellMutesChildren(exists) {
   return exists(BELL_FLAG_OFF) || exists(BELL_FLAG_CHILDREN_OFF);
 }
 
+/**
+ * Сессия глазами человека в тихих режимах звонка: ребёнок head не бывает
+ * «непросмотренным» концом хода нигде — на доске, в Home Assistant, на панели
+ * openHASP (решение Стаса 05.12, продолжение 02.12 для панели задач). Вид —
+ * `agentSeen: true`, как у тихого хода (`quiet` в dock/slots.js).
+ *
+ * Правила те же, что у кнопок панели задач (`childHidesButton`, «1a»): гасится
+ * только конец хода; вопрос ребёнка и явное «непросмотрено» (`agentUnread`)
+ * остаются. Ребёнок — по `createChildIds` (id сессии в `s.id`, строка
+ * `claudeWtSessions`). Не тихий режим или ребёнок не опознан — как было.
+ */
+function quietChildSession(s, children, muted) {
+  if (muted !== true || !s || children?.has(s.id) !== true) return s;
+  if (s.agentUnread === true || s.agentState === 'question' || s.agentSeen === true) return s;
+  return { ...s, agentSeen: true };
+}
+
 /** Текст файла списка; `header` — заголовок списка детей или тихих. */
 function bellChildrenText(keys, nowSec, header = BELL_HEADER) {
   return [`${header} ${nowSec}`, ...keys].join('\n') + '\n';
@@ -175,4 +192,5 @@ export {
   BELL_FLAG_OFF, BELL_FLAG_CHILDREN_OFF, BELL_CHILDREN_FILE, BELL_HEADER, BELL_QUIET_FILE, BELL_QUIET_HEADER,
   BELL_CHILDREN_TTL_S, BELL_HEARTBEAT_MS, REGISTRY_HWND_TTL_MS, GLYPH_RANGES,
   bellTitleKey, childSessionIds, bellChildKeys, bellQuietKeys, bellChildrenText, childrenDirFor, bellMutesChildren,
+  quietChildSession,
 };
