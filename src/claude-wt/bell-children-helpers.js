@@ -86,6 +86,7 @@ function bellTitleKey(title) {
   return s.replace(TRIM, '');
 }
 
+/** Запись реестра детей (`child-registry.js`): sessionId, headId, hwnd, время. */
 const isRegistryEntry = e => e && typeof e === 'object'
   && typeof e.sessionId === 'string' && e.sessionId
   && typeof e.headId === 'string' && e.headId
@@ -116,15 +117,22 @@ function bellChildKeys({ windows, sessions, children, registry, now }) {
     if (freshEntry(e, now) && !sessionOf.has(e.windowId)) sessionOf.set(e.windowId, e.sessionId);
   }
   const kids = childSessionIds(children, registry, now);
-  const child = new Set();
+  return keysOnlyOf(windows, (w) => {
+    const sid = sessionOf.get(w.id);
+    return Boolean(sid && kids.has(sid));
+  });
+}
+
+/** Ключи окон, у которых все окна с этим ключом подходят под `inGroup`; по алфавиту. */
+function keysOnlyOf(windows, inGroup) {
+  const group = new Set();
   const other = new Set();
   for (const w of windows ?? []) {
     const key = bellTitleKey(w?.title);
     if (!key) continue;
-    const sid = sessionOf.get(w.id);
-    (sid && kids.has(sid) ? child : other).add(key);
+    (inGroup(w) ? group : other).add(key);
   }
-  return [...child].filter(k => !other.has(k)).sort();
+  return [...group].filter(k => !other.has(k)).sort();
 }
 
 /**
@@ -134,14 +142,7 @@ function bellChildKeys({ windows, sessions, children, registry, now }) {
  * замолчал бы заодно.
  */
 function bellQuietKeys({ windows, quiet }) {
-  const hush = new Set();
-  const other = new Set();
-  for (const w of windows ?? []) {
-    const key = bellTitleKey(w?.title);
-    if (!key) continue;
-    (quiet?.has(w.id) ? hush : other).add(key);
-  }
-  return [...hush].filter(k => !other.has(k)).sort();
+  return keysOnlyOf(windows, (w) => Boolean(quiet?.has(w.id)));
 }
 
 /**
@@ -193,7 +194,7 @@ function childrenDirFor(cfg) {
 
 export {
   BELL_FLAG_OFF, BELL_FLAG_CHILDREN_OFF, BELL_CHILDREN_FILE, BELL_HEADER, BELL_QUIET_FILE, BELL_QUIET_HEADER,
-  BELL_CHILDREN_TTL_S, BELL_HEARTBEAT_MS, REGISTRY_HWND_TTL_MS, GLYPH_RANGES,
+  BELL_CHILDREN_TTL_S, BELL_HEARTBEAT_MS, GLYPH_RANGES, isRegistryEntry,
   bellTitleKey, childSessionIds, bellChildKeys, bellQuietKeys, bellChildrenText, childrenDirFor, bellMutesChildren,
   quietChildSession,
 };

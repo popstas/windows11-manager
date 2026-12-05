@@ -163,6 +163,6 @@ function shortText(text, max = 80) {
 }
 
 export {
-  MAX_SAY_CHARS, MAX_AUDIO_BYTES, MAX_SAY_BODY_BYTES, AUDIO_FORMATS, DEFAULT_VOICES,
-  charLang, splitByScript, voiceChain, normalizeSayConfig, sniffAudio, parseAudio, parseSayPayload, textFitsTts, shortText,
+  MAX_SAY_CHARS, MAX_AUDIO_BYTES, MAX_SAY_BODY_BYTES, DEFAULT_VOICES,
+  splitByScript, voiceChain, normalizeSayConfig, sniffAudio, parseAudio, parseSayPayload, textFitsTts, shortText,
 };

@@ -17,7 +17,7 @@ import { basenameOfCwd } from '../project-helpers.js';
 import { childrenActiveFor } from '../dock/slots.js';
 import {
   BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_SIZE, markFor, markStroke, CONTEXT_LEVELS,
-  contextLevel, shortTitle, esc, FONT, modelLetter, MODEL_OPACITY,
+  contextLevel, shortTitle, esc, FONT, modelLetter, MODEL_OPACITY, round2,
 } from '../dock/render.js';
 
 const REFRESH_SEC = 10;
@@ -49,7 +49,6 @@ const CSS = `
   .foot { position: fixed; right: 14px; bottom: 8px; font-size: 13px; opacity: .45; }
 `;
 
-const round2 = (n) => Math.round(n * 100) / 100;
 
 /**
  * Статус как на доске: тихий ход сессию непрочитанной не делает

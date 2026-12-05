@@ -341,6 +341,15 @@ async function resumeClaudeSession({ id, cwd = '', terminal, cursor = null } = {
   if (!command) {
     return { ok: false, reason: 'claudeWt: no terminal named by the request or the config' };
   }
+  const failed = spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, mark, cursor, deps, what: sessionId });
+  return failed ?? { ok: true, action: 'resume', sessionId };
+}
+
+/**
+ * Запустить терминал и хвостом поднять его новое окно. Не запустился —
+ * отказ `{ok: false, action: 'spawn'}`, иначе `null`.
+ */
+function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, mark, cursor, deps, what }) {
   // Список окон снимается до запуска: после него новое окно уже не отличить.
   const known = new Set(listWindows().map(w => w.id));
   mark('windows-list');
@@ -354,9 +363,9 @@ async function resumeClaudeSession({ id, cwd = '', terminal, cursor = null } = {
   // необработанное отклонение роняет процесс, в котором живут экспорт в Home
   // Assistant и сторож демона.
   focusNew(known, { ...deps, mark, cursor }).catch((e) => {
-    console.error(`[claude-wt] failed to focus ${sessionId}: ${e.message}`);
+    console.error(`[claude-wt] failed to focus ${what}: ${e.message}`);
   });
-  return { ok: true, action: 'resume', sessionId };
+  return null;
 }
 
 /**
@@ -420,18 +429,10 @@ async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, miss
   if (!command) {
     return { ok: false, reason: 'claudeWt: no terminal named by the request or the config' };
   }
-  const known = new Set(listWindows().map(w => w.id));
-  mark('windows-list');
-  try {
-    spawnProcess(command, args, { detached: true, stdio: 'ignore' }).unref();
-  } catch (e) {
-    return { ok: false, action: 'spawn', reason: e.message };
-  }
-  mark('spawn');
-  focusNew(known, { ...deps, mark, cursor }).catch((e) => {
-    console.error(`[claude-wt] failed to focus ${action} in ${dir}: ${e.message}`);
+  const failed = spawnAndFollow({
+    command, args, listWindows, spawnProcess, focusNew, mark, cursor, deps, what: `${action} in ${dir}`,
   });
-  return { ok: true, action };
+  return failed ?? { ok: true, action };
 }
 
 /**

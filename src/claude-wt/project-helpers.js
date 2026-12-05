@@ -147,9 +147,8 @@ function normalizeCommands(raw) {
   return out;
 }
 
-/** Видна ли команда сейчас: фаза, порог контекста, привязанная задача. */
-function commandVisible(c, { phase, contextPct = 0, hasTask = false }) {
-  if (phase && c.when && c.when !== phase) return false;
+/** Видна ли команда сейчас: порог контекста, привязанная задача. Фазу отсеивает `dockCommandsFor` раньше. */
+function commandVisible(c, { contextPct = 0, hasTask = false }) {
   const minContext = c.minContext ?? implicitMinContext(c.text);
   // Ноль — «данных нет» (`normalizeProgress`): с порогом такая команда не видна.
   if (minContext > 0 && !(contextPct >= minContext)) return false;
@@ -191,12 +190,13 @@ function dockCommandsFor(owner, cfg, {
   const pinned = take(project?.commands ?? []);
   const common = take(cfg?.dockCommands ?? []);
   const known = take(learned);
-  const shown = (list) => list.filter((c) => commandVisible(c, { phase, contextPct, hasTask }));
+  const shown = (list) => list.filter((c) => commandVisible(c, { contextPct, hasTask }));
+  const plain = ({ label, text }) => ({ label, text });
   const [p, c, l] = [shown(pinned), shown(common), shown(known)];
   const room = slots === undefined ? l.length : Math.max(0, slots - p.length - c.length);
   // Выученные помечены: на место последнего из них встаёт `копир.` доски.
   const learnedShown = l.slice(0, room).map(({ label, text }) => ({ label, text, learned: true }));
-  return [...p.map(({ label, text }) => ({ label, text })), ...learnedShown, ...c.map(({ label, text }) => ({ label, text }))];
+  return [...p.map(plain), ...learnedShown, ...c.map(plain)];
 }
 
 // Выученные скиллы (`dock-skills.json`, пишет ccfzf): до стольких на фазу.
@@ -441,17 +441,23 @@ const PROMPT_TAIL = ' -- "$(printf %s {promptB64} | base64 --decode)"';
  * @returns {{ args: string[], command?: string } | null}
  */
 function promptLaunch(cfg) {
-  const own = cfg?.launchPrompt;
-  if (Array.isArray(own?.args) && own.args.length) return own;
-  const base = cfg?.launchNew;
-  const args = Array.isArray(base?.args) ? base.args : [];
   const script = /(-ic\s+'[^']*\bclaude\b[^']*)'/;
-  const at = args.findIndex(a => script.test(String(a)));
+  return deriveLaunch(cfg, 'launchPrompt', 'launchNew', script, (_, body) => `${body}${PROMPT_TAIL}'`);
+}
+
+/**
+ * Свой блок `ownKey` с непустыми `args` — он. Иначе шаблон из блока `baseKey`:
+ * первый аргумент, где нашлось `re`, правится `replace` (как у
+ * `String.replace`), остальное как было. Не нашлось — `null`.
+ */
+function deriveLaunch(cfg, ownKey, baseKey, re, replace) {
+  const own = cfg?.[ownKey];
+  if (Array.isArray(own?.args) && own.args.length) return own;
+  const base = cfg?.[baseKey];
+  const args = Array.isArray(base?.args) ? base.args : [];
+  const at = args.findIndex(a => re.test(String(a)));
   if (at === -1) return null;
-  const derived = args.map((a, i) => (i === at
-    ? String(a).replace(script, (_, body) => `${body}${PROMPT_TAIL}'`)
-    : a));
-  return { ...base, args: derived };
+  return { ...base, args: args.map((a, i) => (i === at ? String(a).replace(re, replace) : a)) };
 }
 
 // Удалённая команда возобновления в `claudeWt.launch`: `ccfzf --session {id}`.
@@ -474,13 +480,7 @@ const SESSION_RESUME = /\bccfzf\s+--session\s+\{id\}/;
  * @returns {{ args: string[], command?: string } | null}
  */
 function codexLaunch(cfg) {
-  const own = cfg?.launchCodex;
-  if (Array.isArray(own?.args) && own.args.length) return own;
-  const base = cfg?.launch;
-  const args = Array.isArray(base?.args) ? base.args : [];
-  const at = args.findIndex(a => SESSION_RESUME.test(String(a)));
-  if (at === -1) return null;
-  return { ...base, args: args.map((a, i) => (i === at ? String(a).replace(SESSION_RESUME, "ccfzf --codex-new '{cwd}'") : a)) };
+  return deriveLaunch(cfg, 'launchCodex', 'launch', SESSION_RESUME, "ccfzf --codex-new '{cwd}'");
 }
 
 // `ccfzf --session {id}` вместе с `--kiosk`: у шелла его нет, это флаг ccfzf.
@@ -499,14 +499,8 @@ const SHELL_IN_DIR = `exec $SHELL -ic 'cd -- "$1" && exec $SHELL -i' claude-wt '
  * @returns {{ args: string[], command?: string } | null}
  */
 function shellLaunch(cfg) {
-  const own = cfg?.launchShell;
-  if (Array.isArray(own?.args) && own.args.length) return own;
-  const base = cfg?.launch;
-  const args = Array.isArray(base?.args) ? base.args : [];
-  const at = args.findIndex(a => SESSION_RESUME_KIOSK.test(String(a)));
-  if (at === -1) return null;
   // Функцией, а не строкой: в строке замены `$1` и `$S…` читались бы как ссылки.
-  return { ...base, args: args.map((a, i) => (i === at ? String(a).replace(SESSION_RESUME_KIOSK, () => SHELL_IN_DIR) : a)) };
+  return deriveLaunch(cfg, 'launchShell', 'launch', SESSION_RESUME_KIOSK, () => SHELL_IN_DIR);
 }
 
 /**
@@ -592,7 +586,6 @@ export {
   normalizeCommands,
   dockCommandsFor,
   normalizeDockSkills,
-  COMPACT_MIN_CONTEXT,
   normalizeProjectType,
   profileForTerminal,
   planWtLaunch,

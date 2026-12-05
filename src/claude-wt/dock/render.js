@@ -398,5 +398,5 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
 export {
   slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO, TITLE_TOP, PAD,
   BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_DEPLOY, MARK_SHELL, MARK_SIZE, markFor, markStroke, contextLevel, shortTitle,
-  modelLetter, MODEL_OPACITY,
+  modelLetter, MODEL_OPACITY, titleBaselines, round2,
 };

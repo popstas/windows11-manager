@@ -117,16 +117,14 @@ function badgeFor(title, project) {
 
 /** Регэкспы из проектных `badges`, которые не компилируются, — для предупреждения в журнал. */
 function badPatterns(cfg) {
-  const bad = [];
-  for (const p of cfg.projects ?? []) {
-    for (const { match } of p.badges ?? []) if (!compiled(match)) bad.push(match);
-  }
-  return bad;
+  return badIn((cfg.projects ?? []).flatMap(p => p.badges ?? []));
 }
+
+const badIn = (rules) => rules.filter(({ match }) => !compiled(match)).map(({ match }) => match);
 
 /** То же для общих правил `windowIcons.badges`: в журнале у них своё имя ключа. */
 function badCommonPatterns(cfg) {
-  return (cfg.windowIcons?.badges ?? []).filter(({ match }) => !compiled(match)).map(({ match }) => match);
+  return badIn(cfg.windowIcons?.badges ?? []);
 }
 
 /**
