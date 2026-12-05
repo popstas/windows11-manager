@@ -240,13 +240,14 @@ describe('createDock', () => {
     // Тоже через настоящий список сессий: признаки собираются в нём.
     const CHOICES = { id: 'c1', questions: [{ n: 1, options: ['a', 'b'] }], marks: ['придуманнаястрокаответа'] };
     const asking = { state: 'review', event: 'stop', updated: 100, choices: CHOICES };
-    const listed = (own, { shell = false, open = true, child = null } = {}) => buildSessionList({
+    const listed = (own, { shell = false, deploy = false, open = true, child = null } = {}) => buildSessionList({
       slots: { aaa: { titles: ['alpha'], cwd: '/x/alpha' } },
       openMap: new Map(open ? [['aaa', 1]] : []),
       mons: [],
       progress: { aaa: normalizeProgress(own), ...(child && { kid: normalizeProgress(child) }) },
       agents: child ? { aaa: [{ id: 'kid' }] } : {},
       shells: new Set(shell ? ['aaa'] : []),
+      deploys: deploy ? { aaa: [{ target: 'nb:ccfzf-picker', branch: 'b', pr: null, since: 's' }] } : {},
     });
     const frameOf = (sessions, over = {}) => createDock({
       winMan: fakeWinMan(sessions), config: { streamdock: { ...CONFIG.streamdock, ...over } }, log: () => {},
@@ -268,6 +269,15 @@ describe('createDock', () => {
     it('«>» — фоновая команда, но вопрос важнее', () => {
       expect(mark(listed({ ...asking, choices: null }, { shell: true }))).toBe('&gt;');
       expect(mark(listed(asking, { shell: true }))).toBe('?');
+    });
+
+    it('«↑» — держит цель выкатки: важнее «>», но не «?»', () => {
+      const plain = { ...asking, choices: null };
+      expect(mark(listed(plain, { deploy: true }))).toBe('↑');
+      expect(mark(listed(plain, { deploy: true, shell: true }))).toBe('↑');
+      expect(mark(listed(asking, { deploy: true }))).toBe('?');
+      expect(frameOf(listed(plain, { deploy: true })).slots[0].svg).toContain('fill="#c2185b"');
+      expect(frameOf(listed(plain)).slots[0].svg).not.toContain('#c2185b');
     });
 
     it('вопросы берутся у самой сессии, а не у фонового агента', () => {

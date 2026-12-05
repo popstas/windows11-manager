@@ -135,6 +135,7 @@ function withMarks(slots, sessions) {
     return {
       ...slot,
       asks: s?.agentAsks === true,
+      deploy: Array.isArray(s?.agentDeploy) && s.agentDeploy.length > 0,
       shell: s?.agentShell === true,
       childrenActive: childrenActiveFor(s, slot.status),
     };

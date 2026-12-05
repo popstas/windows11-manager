@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, indexTasks, indexHeads, indexVendors, codexChildIds, compareSessions, hasHookStamp } from './sessions-helpers.js';
+import { indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexVendors, codexChildIds, compareSessions, hasHookStamp } from './sessions-helpers.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 
@@ -274,6 +274,32 @@ describe('hasHookStamp', () => {
     expect(hasHookStamp({ activityAt: undefined })).toBe(false);
     expect(hasHookStamp({ activityAt: NaN })).toBe(false);
     expect(hasHookStamp(null)).toBe(false);
+  });
+});
+
+describe('indexDeploys', () => {
+  const d = (target, over = {}) => ({ target, branch: 'feat/x', pr: 7, since: '2026-12-05T10:00:00Z', ...over });
+
+  it('id живого держателя → его захваты по target, без лишних полей', () => {
+    const got = indexDeploys({ sessions: [
+      { id: 'a', live: true, deploy: [d('nb:ccfzf-picker', { extra: 1 }), d('mac:ccfzf-picker', { pr: null })] },
+      { id: 'b', live: true, deploy: [d('pc-virt:ccfzf')] },
+    ] });
+    expect(got).toEqual({
+      a: [d('mac:ccfzf-picker', { pr: null }), d('nb:ccfzf-picker')],
+      b: [d('pc-virt:ccfzf')],
+    });
+  });
+
+  it('без захватов, у мёртвой сессии и в дампе без поля — ключа нет', () => {
+    expect(indexDeploys({ sessions: [
+      { id: 'a', live: true },
+      { id: 'b', live: true, deploy: [] },
+      { id: 'c', live: false, deploy: [d('nb:windows11-manager')] },
+      { id: 'e', live: true, deploy: 'nb:windows11-manager' },
+      { id: 'f', live: true, deploy: [null, { branch: 'x' }, d('')] },
+    ] })).toEqual({});
+    expect(indexDeploys(null)).toEqual({});
   });
 });
 

@@ -11,7 +11,8 @@ import { basenameOfCwd } from '../project-helpers.js';
 // нет. Оттенки приглушены нарочно — пять горящих кнопок рядом не должны
 // сливаться в одно пятно. Отдельного знака состояния на кнопке нет: цвет уже
 // сказал всё, а угол дороже — он ушёл под кольцо контекста. Метка внутри
-// кольца (`ringMark`) — не состояние, цвет о ней не говорит.
+// кольца (`ringMark`: `?` вопрос, `↑` выкатка, `>` фоновая команда) — не
+// состояние, цвет фона о ней не говорит.
 //
 // Строчными: тесты обоих рендеров узнают фон по `#[0-9a-f]{6}`.
 const BG = {
@@ -130,6 +131,19 @@ function contextLevel(pct, levels) {
 const MARK_SIZE = 16;
 const MARK_ASKS = { text: '?', mid: 0.35, color: '#c2570c' };
 const MARK_SHELL = { text: '>', mid: 0.289, color: '#0e7f9c' };
+// Сессия держит цель выкатки (`claude-wt deploy`, ccfzf ADR 0002). Символ и
+// цвет — вопрос вкуса Стаса, меняются здесь одной строкой; дашборд берёт эту же
+// константу. Малиновый (Material Pink 700): белый на нём 5.9:1, и он не
+// путается с оранжевым `?`, фоном review и красным кольцом hot. Символ — `↑`
+// (U+2191, решение Стаса 05.12; глиф есть в segoeui/segoeuib на nb), в SVG
+// уходит как есть, UTF-8. `size` — кегль знака: у `↑` при 16 самая дальняя
+// точка в 5.4 от центра, как у `>`. Новому символу `mid` и `size` считать
+// заново по segoeuib.ttf: широкая `D` при 16 доходила до 7.7 и лезла на дугу
+// (круг — 7), ей нужен был кегль 12. `stroke` — белая обводка знака при этом
+// кегле: ножка `↑` в Segoe тонкая даже в Bold (1.0 против ~2.3 у штриха `?`),
+// обводка 1.2 доводит её до 2.2, а дальняя точка уходит до 6.0 — в круг
+// влезает. Дашборд масштабирует её по своему кеглю.
+const MARK_DEPLOY = { text: '↑', mid: 0.333, size: 16, stroke: 1.2, color: '#c2185b' };
 
 // Подпись проекта кончается, не доходя до кольца. Отдельно от TEXT_W: тот общий
 // с клавишами ответов, и у них кольца нет.
@@ -256,13 +270,27 @@ function ring(pct, levels) {
   return `${track}<path d="${d}" fill="none" ${stroke}/>`;
 }
 
-/** Метка одна: вопросы важнее фоновой команды. */
-function ringMark({ asks, shell }) {
-  const mark = (asks && MARK_ASKS) || (shell && MARK_SHELL);
+/** Метка одна (`markFor`). */
+function ringMark(slot) {
+  const mark = markFor(slot);
   if (!mark) return '';
-  const y = round2(RING_CY + mark.mid * MARK_SIZE);
+  const size = mark.size ?? MARK_SIZE;
+  const y = round2(RING_CY + mark.mid * size);
   const disc = `<circle cx="${RING_CX}" cy="${RING_CY}" r="${RING_R - RING_W / 2}" fill="${mark.color}"/>`;
-  return `${disc}<text x="${RING_CX}" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${MARK_SIZE}" font-weight="bold" fill="#ffffff">${esc(mark.text)}</text>`;
+  return `${disc}<text x="${RING_CX}" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${size}" font-weight="bold" fill="#ffffff"${markStroke(mark.stroke)}>${esc(mark.text)}</text>`;
+}
+
+/** Белая обводка знака метки (`stroke` у `MARK_DEPLOY`); нет ширины — нет и атрибутов. */
+function markStroke(width) {
+  return width ? ` stroke="#ffffff" stroke-width="${width}" stroke-linejoin="round" paint-order="stroke"` : '';
+}
+
+/**
+ * Какая метка в кольце, если поводов несколько: вопрос важнее выкатки, выкатка
+ * важнее фоновой команды. Общая для доски и дашборда.
+ */
+function markFor({ asks, deploy, shell } = {}) {
+  return (asks && MARK_ASKS) || (deploy && MARK_DEPLOY) || (shell && MARK_SHELL) || null;
 }
 
 function open(size) {
@@ -311,5 +339,5 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
 // (dashboard/render.js): он красит блоки теми же цветами, что и доска.
 export {
   slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO, TITLE_TOP, PAD,
-  BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_SHELL, contextLevel, shortTitle,
+  BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_DEPLOY, MARK_SHELL, MARK_SIZE, markFor, markStroke, contextLevel, shortTitle,
 };
