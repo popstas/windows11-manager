@@ -602,8 +602,11 @@ Home Assistant и openHASP, ни в `waiting` сводки `sensor.claude_sessio
 (`dock/answer-checks.js`, `wezterm-screen.js`); от блока `streamdock` не зависит,
 заводится в службе всегда.
 - **Маршруты.** `GET /claude-wt/session-answers[?id=<sessionId>]` → кадр
-  (`kind: choices|dialog|none`, `reason` у `none`, `waiting` — ждущие с
-  вопросом, самая давняя первой; без `id` — кадр самой давней). `POST
+  (`kind: choices|dialog|none`, `reason` у `none`, `waiting` — ждущие, на
+  которых можно ответить, самая давняя первой; без `id` — кадр первой из них).
+  В `waiting` — правила доски (`waitingSessions`), окно WezTerm, вопрос с
+  вариантами или диалог с текстом; у диалога экран читается тут же (только у
+  них и только по запросу), multiSelect и прочие `none` не в списке. `POST
   /claude-wt/session-answers/press` с телом `{id, version, picks}` → `200
   {result: sent|refused|unclear, reason?, frame}`, `409 {error: 'stale', frame}`,
   `400 {error}`. Доступ — как у `/claude-wt/answers`: 403 не с loopback или с
@@ -621,10 +624,15 @@ Home Assistant и openHASP, ни в `waiting` сводки `sensor.claude_sessio
   хук не сменит ответ; отвеченная сессия на 3 с выпадает из `waiting`.
 - **Печать.** Варианты — `1a 2b` вставкой в пустое поле, Enter, когда текст
   лёг (≤ 500 мс), с перепроверкой `choices.id` перед Enter. Диалог — цифра без
-  Enter, после неё ждём ухода диалога с экрана (≤ 1 с); у AskUserQuestion с
+  Enter, после неё ждём ухода диалога с экрана (≤ 1 с, не ушёл — `unclear`);
+  «Type something.» и «Chat about this» в кадре нет (вопрос не отвечают),
+  номера остальных — как на экране. Перед каждой отправкой state.json
+  перечитывается ещё раз, синхронно с `send`. У диалога тёзка с тем же
+  заголовком среди открытых — `none` (сверить окно нечем, у вариантов
+  сверяет метка). У AskUserQuestion с
   несколькими вопросами следующая вкладка — снова `dialog`, вопрос с экрана
   (state.json держит только первый). AskUserQuestion с
-  multiSelect (флажки `[ ]`, `dialogOptions().multi`) и диалог разрешения —
+  multiSelect (флажки `[ ]` и строка Submit, `dialogOptions().multi`) и диалог разрешения —
   `none`. Отправка одна за раз; неясная не повторяется. Лог — строки
   `session-answers: <имя> (<id>): ответ "1a 2b" — sent`. Фонового опроса нет.
 

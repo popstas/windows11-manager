@@ -88,6 +88,11 @@ function questionsOf(choices, asked) {
   });
 }
 
+// Пункты, которые на вопрос не отвечают: свой текст (цифра переводит курсор в
+// поле) и «Chat about this» (вопрос закрывается без ответа, дальше нужен
+// набор). В кадре их нет, номера остальных — как на экране.
+const AUX_OPTION = /^(?:\[.\]\s*)?(?:Type something\.?|Chat about this|Tell Claude what to change)$/u;
+
 /** Подпись диалога на экране: по ней узнаётся уже отвеченный. */
 const dialogSig = (d) => JSON.stringify([d.body, d.question, d.options.map((o) => o.text)]);
 
@@ -96,6 +101,17 @@ const dialogAction = (d, option) => ({
   text: String(option), option: d.options[option - 1]?.text, options: d.options.map((o) => o.text).join('\n'),
   body: d.body, question: d.question,
 });
+
+/** На что отвечают по state.json: `{kind, identity, …}` или `{reason}`, если отвечать не на что. */
+function askOf(found) {
+  if (canAnswer(found)) return { kind: 'choices', identity: `choices:${found.choices.id}`, choices: found.choices };
+  if (awaitsDialog(found)) {
+    const question = dialogQuestionText(found);
+    if (!question) return { reason: 'диалог разрешения не поддерживается' };
+    return { kind: 'dialog', identity: `dialog:${question}`, question };
+  }
+  return { reason: found.state === 'active' ? 'агент работает' : 'нет вопросов' };
+}
 
 function createSessionAnswers({
   winMan, wezterm, log = () => {}, childIds = () => new Set(), dimmedIds = () => new Set(),
@@ -110,6 +126,10 @@ function createSessionAnswers({
   const answeredChoices = new Map();
   const answeredDialog = new Map();
   let busy = false;
+  // Номер сборки кадра и последний записанный на сессию: медленная старая
+  // сборка не перебивает версию новой.
+  let frameSeq = 0;
+  const publishedSeq = new Map();
 
   const note = (text, level = 'info') => log(`session-answers: ${text}`, level);
   const held = (id) => now() - (repliedAt.get(id) ?? -Infinity) < REPLY_HOLD_MS;
@@ -126,11 +146,32 @@ function createSessionAnswers({
     return [];
   }
 
-  function waitingOf(rows) {
+  const inWezterm = (s) => {
+    const win = s?.windowId ? winMan.getWindowById(s.windowId) : null;
+    return Boolean(win) && isWeztermPath(win.path);
+  };
+
+  /**
+   * Ждущие, на которых можно ответить: правила доски (`waitingSessions`),
+   * вопрос с вариантами или диалог с текстом, окно WezTerm. У диалога экран
+   * читается тут же (только у них и только по запросу): multiSelect и прочие
+   * `none` не в списке. Прочитанное кладётся в `seen` — кадр его не читает
+   * второй раз.
+   */
+  async function waitingOf(rows, seen) {
     const byId = new Map(rows.map((s) => [s.id, s]));
-    return waitingSessions(rows, childIds(), dimmedIds())
-      .filter((w) => askable(byId.get(w.id)) && !held(w.id))
-      .map((w) => ({ id: w.id, name: w.label }));
+    const out = [];
+    for (const w of waitingSessions(rows, childIds(), dimmedIds())) {
+      const s = byId.get(w.id);
+      if (!askable(s) || held(w.id) || !inWezterm(s)) continue;
+      if (s.agentAsks !== true) {
+        const inspected = await inspect(w.id, rows);
+        seen.set(w.id, inspected);
+        if (inspected.kind === 'none') continue;
+      }
+      out.push({ id: w.id, name: w.label });
+    }
+    return out;
   }
 
   /**
@@ -150,17 +191,13 @@ function createSessionAnswers({
     if (!found || found.sessionId !== id) return none('окна нет', { windowFail: true, twin: Boolean(found) });
     if (found.state) base.state = found.state;
 
-    let ask;
-    if (canAnswer(found)) {
-      ask = { kind: 'choices', identity: `choices:${found.choices.id}`, choices: found.choices };
-      if (answeredChoices.get(id) === found.choices.id) return none('ответ отправлен', { ask });
-    } else if (awaitsDialog(found)) {
-      const question = dialogQuestionText(found);
-      if (!question) return none('диалог разрешения не поддерживается');
-      ask = { kind: 'dialog', identity: `dialog:${question}`, question };
-    } else {
-      return none(found.state === 'active' ? 'агент работает' : 'нет вопросов');
-    }
+    const ask = askOf(found);
+    if (!ask.kind) return none(ask.reason);
+    if (ask.kind === 'choices' && answeredChoices.get(id) === found.choices.id) return none('ответ отправлен', { ask });
+    // Окно тёзки сопоставлено по тому же заголовку: варианты сверяет метка
+    // ответа на экране, а у диалога сверить нечем.
+    const sameTitle = (o) => o.id !== id && o.open !== false && o.windowId && (o.title ?? o.label) === (r.title ?? r.label);
+    if (ask.kind === 'dialog' && rows.some(sameTitle)) return none('у сессии есть тёзка, окно не однозначно', { ask });
 
     const pid = win.processId;
     const list = await wezterm.list(pid);
@@ -194,14 +231,16 @@ function createSessionAnswers({
     // следующих вкладок вопрос — только с экрана. Полный текст из state.json —
     // когда на экране он и стоит (длинный вопрос экран переносит).
     const shownQuestion = squash(dialog.body).includes(squash(ask.question)) ? ask.question : dialog.question;
+    const options = dialog.options.filter((o) => !AUX_OPTION.test(o.text));
+    if (!options.length) return none('на экране не видно этого ответа', { ask, ctx });
     return {
       base, kind: 'dialog', ask, ctx, screen: dialog,
-      dialog: { question: shownQuestion, options: dialog.options },
+      dialog: { question: shownQuestion, options },
     };
   }
 
   /** Кадр по контракту и запись версии: новая, только если содержимое сменилось. */
-  function remember(key, seen, waiting) {
+  function remember(key, seen, waiting, seq) {
     const body = {
       id: seen.base.id, name: seen.base.name, state: seen.base.state, kind: seen.kind,
       ...(seen.reason ? { reason: seen.reason } : {}),
@@ -211,23 +250,35 @@ function createSessionAnswers({
     };
     const content = JSON.stringify([body, seen.ask?.identity ?? null, seen.screen ? dialogSig(seen.screen) : null]);
     const known = versions.get(key);
+    const { id, name, state, kind, ...rest } = body;
+    const out = (version) => ({ version, id, name, state, at: seen.base.at, kind, ...rest, waiting });
+    if (seq < (publishedSeq.get(key) ?? 0)) {
+      // Пока эта сборка читала экран, записали более новую: её версию не
+      // трогаем. Устаревший кадр получает версию, которую нажатие не примет.
+      return out(known?.content === content ? known.version : randomId());
+    }
+    publishedSeq.delete(key);
+    publishedSeq.set(key, seq);
+    trim(publishedSeq);
     versions.delete(key);
     const entry = known?.content === content ? known : { content, version: randomId() };
     entry.seen = seen;
     versions.set(key, entry);
     trim(versions);
-    const { id, name, state, kind, ...rest } = body;
-    return { version: entry.version, id, name, state, at: seen.base.at, kind, ...rest, waiting };
+    return out(entry.version);
   }
 
   async function frame(id, { fresh = false } = {}) {
+    const seq = ++frameSeq;
     const rows = readRows();
-    const waiting = waitingOf(rows);
+    const seen = new Map();
+    const waiting = await waitingOf(rows, seen);
     const target = id || waiting[0]?.id;
     if (!target) {
-      return remember('', { base: { id: null, name: '', state: '', at: 0 }, kind: 'none', reason: 'никто не ждёт' }, waiting);
+      return remember('', { base: { id: null, name: '', state: '', at: 0 }, kind: 'none', reason: 'никто не ждёт' }, waiting, seq);
     }
-    return remember(target, await inspect(target, rows, { fresh }), waiting);
+    const inspected = !fresh && seen.has(target) ? seen.get(target) : await inspect(target, rows, { fresh });
+    return remember(target, inspected, waiting, seq);
   }
 
   /** Пары `picks` есть в кадре — строка ответа или пункт, иначе причина для 400. */
@@ -246,7 +297,7 @@ function createSessionAnswers({
     }
     if (picks.length !== 1 || picks[0].option === undefined) return { error: 'у диалога нужен ровно один {option}' };
     const { option } = picks[0];
-    if (!seen.screen.options.some((o) => o.n === option)) return { error: `нет пункта ${option} в кадре` };
+    if (!seen.dialog.options.some((o) => o.n === option)) return { error: `нет пункта ${option} в кадре` };
     return { option, text: String(option) };
   }
 
@@ -295,25 +346,31 @@ function createSessionAnswers({
       if (!sameDialog(now1.screen, dialogAction(seen.screen, picked.option))) {
         return { result: 'refused', reason: 'на экране не тот диалог' };
       }
-      // Между сверкой экрана и `send` — ни одного `await`.
+      // Пока читался экран, вопрос мог смениться: state.json ещё раз, и от
+      // этой проверки до `send` — ни одного `await`.
+      const live = recheck(id, now1.ctx, seen.ask.identity);
+      if (live) return live;
       const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: false }));
       if (!sent.ok) return unsent(sent);
       repliedAt.set(id, now());
       answeredDialog.set(id, { sig: dialogSig(now1.screen), at: now() });
       trim(answeredDialog);
-      await dialogGone(pid, pane, dialogAction(now1.screen, picked.option));
+      if (!await dialogGone(pid, pane, dialogAction(now1.screen, picked.option))) {
+        return { result: 'unclear', reason: 'неясно, выбран ли пункт: посмотрите на окно сессии' };
+      }
       return { result: 'sent' };
     }
-    // Поле пустое и метка видна — проверено в `inspect`, отправка сразу за ним.
+    // Поле пустое и метка видна — проверено в `inspect`; вопрос — ещё раз по
+    // state.json, и от этой проверки до `send` — ни одного `await`.
+    const live = recheck(id, now1.ctx, seen.ask.identity);
+    if (live) return live;
     const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: true }));
     if (!sent.ok) return unsent(sent);
     const landed = await textLanded(pid, pane, picked.text);
     if (!landed.ok) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
-    const again = winMan.claudeWtWindowChoices({ id: now1.ctx.hwnd, title: now1.ctx.winTitle }, { fresh: true });
-    if (again?.sessionId !== id || again.choices?.id !== seen.ask.choices.id || !canAnswer(again)) {
-      return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: 'вопрос сменился' };
-    }
+    const changed = recheck(id, now1.ctx, seen.ask.identity);
+    if (changed) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: changed.reason ?? 'вопрос сменился' };
     const enter = await settle(wezterm.send(pid, pane, '\r', { paste: false }));
     if (!enter.ok) return { result: 'unclear', reason: 'ответ в поле ввода, Enter мог не дойти', detail: enter.reason };
     repliedAt.set(id, now());
@@ -321,6 +378,18 @@ function createSessionAnswers({
     trim(answeredChoices);
     trim(repliedAt);
     return { result: 'sent' };
+  }
+
+  /**
+   * Окно и вопрос сессии прямо перед отправкой, синхронно, мимо кешей:
+   * `null` — всё то же, иначе результат (`stale` или `refused`).
+   */
+  function recheck(id, ctx, identity) {
+    const win = winMan.getWindowById(ctx.hwnd);
+    if (!win || !isWeztermPath(win.path)) return { result: 'refused', reason: 'окна нет' };
+    const found = winMan.claudeWtWindowChoices({ id: ctx.hwnd, title: win.getTitle() }, { fresh: true });
+    if (found?.sessionId !== id) return { result: 'refused', reason: 'в окне другая сессия' };
+    return askOf(found).identity === identity ? null : { result: 'stale' };
   }
 
   function unsent(sent) {
@@ -342,13 +411,14 @@ function createSessionAnswers({
     }
   }
 
-  /** Подождать, пока с экрана уйдёт отвеченный диалог, не дольше `DIALOG_WAIT_MS`. */
+  /** Ушёл ли отвеченный диалог с экрана за `DIALOG_WAIT_MS`. Экран не прочитан — неизвестно, `false`. */
   async function dialogGone(pid, pane, action) {
     const startedAt = now();
     for (;;) {
       const shown = await wezterm.getText(pid, pane);
-      if (!shown.ok || !sameDialog(dialogOptions(shown.out), action)) return;
-      if (now() - startedAt >= DIALOG_WAIT_MS) return;
+      if (!shown.ok) return false;
+      if (!sameDialog(dialogOptions(shown.out), action)) return true;
+      if (now() - startedAt >= DIALOG_WAIT_MS) return false;
       await sleep(DIALOG_STEP_MS);
     }
   }

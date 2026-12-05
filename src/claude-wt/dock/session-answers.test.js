@@ -62,7 +62,10 @@ function setup() {
   };
   const wezterm = {
     list: vi.fn(async (pid) => ({ ok: true, out: JSON.stringify([{ pane_id: 0, title: world.paneTitles[pid] }]) })),
-    getText: vi.fn(async (pid) => ({ ok: true, out: world.screens[pid] })),
+    getText: vi.fn(async (pid) => {
+      await world.onGetText?.(pid);
+      return { ok: true, out: world.screens[pid] };
+    }),
     send: vi.fn(async (pid, pane, text, opts) => {
       sent.push([pid, text, opts.paste]);
       await world.onSend?.();
@@ -138,6 +141,10 @@ describe('createSessionAnswers: кадр', () => {
       row('s4', 'delta', 40, { agentAsks: false, agentState: 'question', agentQuestionOpen: false }),
       row('s5', 'eps', 50, { agentAsks: false, agentState: 'active', agentQuestionOpen: true, lastActivity: 50 }),
     );
+    world.windows[50] = { path: WEZ, processId: 46, title: 'eps' };
+    world.found.eps = { sessionId: 's5', title: 'eps', state: 'active', choices: null, question: true, questionText: 'Какой фрукт выбрать для теста?' };
+    world.screens[46] = DIALOG;
+    world.paneTitles[46] = '✳ eps';
     expect((await answers.frame('s1')).waiting.map((w) => w.id)).toEqual(['s5', 's2', 's1']);
   });
 
@@ -171,10 +178,8 @@ describe('createSessionAnswers: кадр', () => {
       kind: 'dialog',
       dialog: {
         question: 'Какой фрукт выбрать для теста?',
-        options: [
-          { n: 1, text: 'Яблоко' }, { n: 2, text: 'Груша' }, { n: 3, text: 'Слива' },
-          { n: 4, text: 'Type something.' }, { n: 5, text: 'Chat about this' },
-        ],
+        // Свой текст и «Chat about this» вопрос не отвечают — их в кадре нет.
+        options: [{ n: 1, text: 'Яблоко' }, { n: 2, text: 'Груша' }, { n: 3, text: 'Слива' }],
       },
     });
     expect(frame.questions).toBeUndefined();
@@ -369,9 +374,10 @@ describe('createSessionAnswers: нажатие', () => {
     expect(res.body.result).toBe('sent');
     expect(res.body.frame).toMatchObject({
       kind: 'dialog',
-      dialog: { question: 'Какой цвет кнопки?', options: [{ n: 1, text: 'Красный' }, { n: 2, text: 'Синий' }, { n: 3, text: 'Белый' }, { n: 4, text: 'Type something.' }, { n: 5, text: 'Chat about this' }] },
+      dialog: { question: 'Какой цвет кнопки?', options: [{ n: 1, text: 'Красный' }, { n: 2, text: 'Синий' }, { n: 3, text: 'Белый' }] },
     });
     // Второй вопрос отвечается по версии из ответа.
+    world.onSend = () => { world.onSend = null; world.screens[42] = choicesScreen(''); };
     const next = await answers.press({ id: 's1', version: res.body.frame.version, picks: [{ option: 2 }] });
     expect(next.body.result).toBe('sent');
     expect(sent).toEqual([[42, '1', false], [42, '2', false]]);
@@ -386,6 +392,9 @@ describe('createSessionAnswers: нажатие', () => {
     const { version } = await answers.frame('s1');
     expect((await answers.press({ id: 's1', version, picks: [{ option: 1 }, { option: 2 }] })).status).toBe(400);
     expect((await answers.press({ id: 's1', version, picks: [{ option: 9 }] })).status).toBe(400);
+    // «Type something.» и «Chat about this» не отвечают на вопрос.
+    expect((await answers.press({ id: 's1', version, picks: [{ option: 4 }] })).status).toBe(400);
+    expect((await answers.press({ id: 's1', version, picks: [{ option: 5 }] })).status).toBe(400);
     world.screens[42] = DIALOG.replace('Груша', 'Персик');
     const res = await answers.press({ id: 's1', version, picks: [{ option: 2 }] });
     expect(res.body).toMatchObject({ result: 'refused', reason: 'на экране не тот диалог' });
@@ -441,6 +450,96 @@ describe('createSessionAnswers: нажатие', () => {
     const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
     expect(res.body.result).toBe('unclear');
     expect(sent.map(([, t]) => t)).toEqual(['1a']);
+  });
+});
+
+describe('createSessionAnswers: ревью codex, раунд 1', () => {
+  const dialogFound = { sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: 'Какой фрукт выбрать для теста?' };
+
+  it('пока читался экран, пришёл новый ответ — 409, ничего не напечатано', async () => {
+    const { answers, world, sent } = setup();
+    const { version } = await answers.frame('s1');
+    world.asked.c9 = ASKED.c1;
+    world.onGetText = () => { world.onGetText = null; world.fresh.alpha = { ...world.found.alpha, choices: choices('c9') }; };
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.status).toBe(409);
+    expect(sent).toEqual([]);
+  });
+
+  it('пока читался экран диалога, агент закрыл вопрос — ничего не напечатано', async () => {
+    const { answers, world, sent } = setup();
+    world.found.alpha = dialogFound;
+    world.screens[42] = DIALOG;
+    const { version } = await answers.frame('s1');
+    world.onGetText = () => { world.onGetText = null; world.fresh.alpha = { ...dialogFound, question: false, questionText: '' }; };
+    const res = await answers.press({ id: 's1', version, picks: [{ option: 1 }] });
+    expect(res.status).toBe(409);
+    expect(sent).toEqual([]);
+  });
+
+  it('медленный старый кадр не перебивает версию нового', async () => {
+    const { answers, world } = setup();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    world.onGetText = async () => { world.onGetText = null; await gate; };
+    const slow = answers.frame('s1'); // читает экран с c1 и ждёт
+    await new Promise((r) => { setTimeout(r, 0); });
+    world.found.alpha = { ...world.found.alpha, choices: choices('c9') };
+    world.asked.c9 = ASKED.c1;
+    const fast = await answers.frame('s1');
+    release();
+    await slow;
+    const res = await answers.press({ id: 's1', version: fast.version, picks: [{ n: 1, letter: 'a' }] });
+    expect(res.status).toBe(200);
+    expect(res.body.result).toBe('sent');
+  });
+
+  it('у диалога тёзка с тем же заголовком среди открытых — none, окно не однозначно', async () => {
+    const { answers, world } = setup();
+    world.found.alpha = dialogFound;
+    world.screens[42] = DIALOG;
+    world.rows.push(row('s-twin', 'alpha', 30, { agentAsks: false }));
+    expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'у сессии есть тёзка, окно не однозначно' });
+  });
+
+  it('у вариантов тёзка не мешает: окно сверено меткой ответа', async () => {
+    const { answers, world } = setup();
+    world.rows.push(row('s-twin', 'alpha', 30, { agentAsks: false }));
+    expect((await answers.frame('s1')).kind).toBe('choices');
+  });
+
+  it('ждущие не в WezTerm и диалоги, на которые не ответить, — не в waiting; без id — первая из оставшихся', async () => {
+    const { answers, world } = setup();
+    world.windows[30] = { path: 'C:\\Program Files\\WindowsApps\\WindowsTerminal.exe', processId: 44, title: 'wt' };
+    world.rows.push(row('s3', 'wt', 30, { lastActivity: 10 }));
+    // Самая давняя WezTerm — с multiSelect: ответить нельзя, берётся следующая.
+    world.rows.push(row('s4', 'multi', 40, { lastActivity: 20, agentAsks: false, agentState: 'question', agentQuestionOpen: true }));
+    world.windows[40] = { path: WEZ, processId: 45, title: 'multi' };
+    world.found.multi = { sessionId: 's4', title: 'multi', state: 'question', choices: null, question: true, questionText: 'Какие цвета выбрать для теста?' };
+    world.screens[45] = MULTI;
+    world.paneTitles[45] = '✳ multi';
+    const frame = await answers.frame();
+    expect(frame.waiting.map((w) => w.id)).toEqual(['s2', 's1']);
+    expect(frame).toMatchObject({ id: 's2', kind: 'choices' });
+    // По id сессия с multiSelect открывается — с причиной.
+    expect(await answers.frame('s4')).toMatchObject({ kind: 'none', reason: 'диалог с несколькими ответами не поддерживается' });
+  });
+
+  it('без id: ни на одну ждущую ответить нельзя — кадр самой давней с причиной', async () => {
+    const { answers, world } = setup();
+    world.screens[42] = choicesScreen('печатаю');
+    world.screens[43] = choicesScreen('печатаю');
+    expect(await answers.frame()).toMatchObject({ id: 's2', kind: 'none', reason: 'поле ввода не пустое' });
+  });
+
+  it('после цифры диалог остался на экране — unclear', async () => {
+    const { answers, world, sent } = setup();
+    world.found.alpha = dialogFound;
+    world.screens[42] = DIALOG;
+    const { version } = await answers.frame('s1');
+    const res = await answers.press({ id: 's1', version, picks: [{ option: 1 }] });
+    expect(res.body.result).toBe('unclear');
+    expect(sent).toEqual([[42, '1', false]]);
   });
 });
 

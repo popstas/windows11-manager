@@ -270,6 +270,13 @@ describe('dialogOptions: multi — диалог с несколькими отв
     expect(dialogOptions(NB_ASK).multi).toBe(false);
   });
 
+  it('обычный диалог с подписями в скобках («[A] Яблоко») — не multi: нет строки Submit', () => {
+    const single = fixture('dialog-single.txt').replace('Яблоко', '[A] Яблоко').replace('Груша', '[B] Груша').replace('Слива', '[C] Слива');
+    const d = dialogOptions(single);
+    expect(d.options[0].text).toBe('[A] Яблоко');
+    expect(d.multi).toBe(false);
+  });
+
   it('прокрученный диалог в низком окне («↓ 3.», «↑ 1 more line») — не разбирается', () => {
     expect(dialogOptions(fixture('dialog-multiselect-scrolled.txt'))).toBe(null);
   });
