@@ -484,6 +484,19 @@ claudeWt:
       - -t
       - >-
         exec env CCFZF_CHILD_CWD_ROOT='{childCwdRoot}' ~/bin/claude-wt-new '{cwd}' '{name}' '{sessionId}' '{promptFile}' '{permissionMode}' '{head}' '{headId}'
+  # Read session questions aloud on this machine, one message at a time,
+  # without a window: `claude-wt say` (ccfzf on pc-virt) sends
+  # POST /claude-wt/say {text, id?, audio?: {format: mp3|wav, data: base64}}.
+  # Audio (up to 5 MB) is played as is, text then only goes to the log.
+  # Without audio the built-in Windows TTS (System.Speech) reads the text:
+  # Russian (Cyrillic) and English (Latin) parts get their own voices. Voice
+  # lists are comma-separated names, first installed (substring) wins, then
+  # any voice of the language. Off: the route refuses with `say disabled`.
+  # Re-read on every request. Also in the settings window, Claude tab.
+  # say:
+  #   enabled: true
+  #   ruVoices: Irina
+  #   enVoices: Zira
   # Watch a local folder (synced by syncthing) and open a new window with
   # session `tg-<file name>` (or by sessionName) for every new *.md in its root — every file its
   # own session and window, the open one is never reused. Off by default.

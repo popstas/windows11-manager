@@ -4,6 +4,7 @@ import net from 'node:net';
 import { startHttpServer, routeToCommand, isLocalRequest } from './http-server.js';
 import { createAnswersWait } from './claude-wt/dock/answers-wait.js';
 import { DROPPED } from './commands/press-throttle.js';
+import { MAX_SAY_BODY_BYTES } from './claude-wt/say-helpers.js';
 
 describe('routeToCommand', () => {
   it('переводит путь в команду', () => {
@@ -886,5 +887,76 @@ describe('кнопки ответов: долгий опрос (?wait=)', () => 
     });
     expect(status).toBe(403);
     expect(answersWait.size()).toBe(0);
+  });
+});
+
+describe('озвучка: POST /claude-wt/say', () => {
+  async function listenSay(dispatch) {
+    const router = { dispatch };
+    const server = startHttpServer({ router, port: 0, log: () => {} });
+    await new Promise((resolve) => server.once('listening', resolve));
+    return { server, base: `http://127.0.0.1:${server.address().port}/claude-wt/say` };
+  }
+
+  it('путь ведёт в claude-say', () => {
+    expect(routeToCommand('/claude-wt/say')).toBe('claude-say');
+    expect(routeToCommand('/claude-wt/audio')).toBe(null);
+  });
+
+  it('тело доходит до команды, ответ — сразу с позицией', async () => {
+    let got;
+    const { server, base } = await listenSay(async (command, body) => {
+      got = { command, body };
+      return { ok: true, result: { ok: true, queued: true, position: 1 } };
+    });
+    const res = await fetch(base, { method: 'POST', body: JSON.stringify({ text: 'Смержить PR #81?', id: 'q1' }) });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, queued: true, position: 1 });
+    expect(got).toEqual({ command: 'claude-say', body: { text: 'Смержить PR #81?', id: 'q1' } });
+    server.close();
+  });
+
+  it('аудио под пределом доходит до команды', async () => {
+    let got;
+    const { server, base } = await listenSay(async (command, body) => {
+      got = body;
+      return { ok: true, result: { ok: true, queued: true, position: 1 } };
+    });
+    const data = 'A'.repeat(4 * 1024 * 1024);
+    const res = await fetch(base, { method: 'POST', body: JSON.stringify({ text: 'Вопрос', audio: { format: 'mp3', data } }) });
+    expect(res.status).toBe(200);
+    expect(got.audio.data.length).toBe(data.length);
+    server.close();
+  });
+
+  it('отказ команды — 200 с {ok:false, error}', async () => {
+    const { server, base } = await listenSay(async () => ({ ok: true, result: { ok: false, error: 'say disabled' } }));
+    const res = await fetch(base, { method: 'POST', body: '{"text":"x"}' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: false, error: 'say disabled' });
+    server.close();
+  });
+
+  it('тело больше предела (аудио > 5 МБ в base64) — 413 до разбора, команда не зовётся', async () => {
+    const dispatch = vi.fn();
+    const { server, base } = await listenSay(dispatch);
+    const res = await fetch(base, { method: 'POST', body: JSON.stringify({ audio: { format: 'mp3', data: 'A'.repeat(MAX_SAY_BODY_BYTES) } }) });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ ok: false, error: 'too large' });
+    expect(dispatch).not.toHaveBeenCalled();
+    server.close();
+  });
+
+  it('предел только у озвучки: большое тело другой команды доходит', async () => {
+    const dispatch = vi.fn(async () => ({ ok: true }));
+    const router = { dispatch };
+    const server = startHttpServer({ router, port: 0, log: () => {} });
+    await new Promise((resolve) => server.once('listening', resolve));
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/claude-wt/cache-warn`, {
+      method: 'POST', body: JSON.stringify({ pad: 'x'.repeat(200 * 1024) }),
+    });
+    expect(res.status).toBe(200);
+    expect(dispatch).toHaveBeenCalled();
+    server.close();
   });
 });

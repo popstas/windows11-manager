@@ -315,6 +315,27 @@ c2, c3 — в свободные зоны
         <small>Ctrl+Win+F10 раскладывает группу по этому же режиму. H — head, c1, c2, c3 — его дети. Сами зоны — <code>claudeWt.headZones</code> в YAML-конфиге; без них дети открываются как раньше.</small>
       </div>
 
+      <h3 class="group">Voice questions</h3>
+      <p class="tab-note">Session questions read aloud on this machine, one message at a time: <code>claude-wt say</code> sends <code>POST /claude-wt/say</code> with ready audio (mp3/wav from pc-virt), played as is. Without audio the built-in Windows TTS (System.Speech) reads the text, Russian and English parts with their own voices. A voice list is comma-separated names; the first installed one (substring match) wins, otherwise any voice of the language.</p>
+
+      <div class="field checkbox">
+        <label>
+          <input type="checkbox" id="cfg_say_enabled" data-cfg="claudeWt.say.enabled" data-cfg-default="true" data-cfg-type="boolean">
+          claudeWt.say.enabled — read session questions aloud
+        </label>
+        <small>Off: <code>/claude-wt/say</code> refuses with <code>say disabled</code>.</small>
+      </div>
+
+      <div class="field">
+        <label for="cfg_say_ru_voices">claudeWt.say.ruVoices — Russian TTS voices</label>
+        <input type="text" id="cfg_say_ru_voices" data-cfg="claudeWt.say.ruVoices" data-cfg-default="Irina" data-cfg-type="string" placeholder="Irina">
+      </div>
+
+      <div class="field">
+        <label for="cfg_say_en_voices">claudeWt.say.enVoices — English TTS voices</label>
+        <input type="text" id="cfg_say_en_voices" data-cfg="claudeWt.say.enVoices" data-cfg-default="Zira" data-cfg-type="string" placeholder="Zira">
+      </div>
+
       <h3 class="group">Telegram inbox</h3>
       <p class="tab-note">Keys of the <code>claudeWt.telegramInbox</code> block. The block itself (<code>dir</code>, <code>cwd</code>, <code>script</code>) is written in the YAML config by hand — without it these fields refuse to save.</p>
 

@@ -130,6 +130,9 @@ const CLAUDE_WT_DEFAULTS = {
   // доски (src/claude-wt/dock/answers.js): `ctrl+space`, `win+h`… Пусто —
   // удержание работает как короткое нажатие.
   dockDictation: 'ctrl+space',
+  // Озвучка вопросов (`claude-wt say` → /claude-wt/say, src/commands/say-commands.js):
+  // голоса запасного синтеза SAPI — цепочки через запятую, ищутся подстрокой.
+  say: { enabled: true, ruVoices: 'Irina', enVoices: 'Zira' },
   windowIcons: {
     enabled: true,
     headsDir: '',
@@ -144,7 +147,7 @@ const CLAUDE_WT_DEFAULTS = {
   },
 };
 
-/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchSession / telegramInbox / restore / snapshots / features / windowIcons merged key by key. */
+/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchSession / telegramInbox / restore / snapshots / say / features / windowIcons merged key by key. */
 function mergeClaudeWtConfig(raw) {
   const cfg = raw ?? {};
   return {
@@ -186,6 +189,7 @@ function mergeClaudeWtConfig(raw) {
     telegramInbox: { ...CLAUDE_WT_DEFAULTS.telegramInbox, ...(cfg.telegramInbox ?? {}) },
     restore: { ...CLAUDE_WT_DEFAULTS.restore, ...(cfg.restore ?? {}) },
     snapshots: { ...CLAUDE_WT_DEFAULTS.snapshots, ...(cfg.snapshots ?? {}) },
+    say: { ...CLAUDE_WT_DEFAULTS.say, ...(cfg.say ?? {}) },
     features: { localSource: cfg.features?.localSource === true },
     dockCommands: normalizeCommands(cfg.dockCommands),
     dockMenu: normalizeDockMenu(cfg.dockMenu),

@@ -31,6 +31,7 @@ import { startDaemonWatchdog } from './daemon-watchdog.js';
 import { startInboxes } from './telegram-inbox.js';
 import { pauseLine } from '../claude-wt/inbox-pause-helpers.js';
 import { startHttpServer } from '../http-server.js';
+import { createSayQueue, createSapiSpeaker, createMediaPlayer } from '../claude-wt/say-queue.js';
 import { createDock } from '../claude-wt/dock/slots.js';
 import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
@@ -59,6 +60,8 @@ const FOREIGN_COMMANDS = new Set(['sleep', 'restart', 'restart_restore', 'shutdo
 // перезапуск.
 const HTTP_ONLY_COMMANDS = new Set([
   'claude-taskbar-release', 'inbox-pause', 'inbox-resume', 'inbox-status',
+  // Озвучку шлёт только `claude-wt say` по http: второй дороги не нужно.
+  'claude-say',
 ]);
 
 function startService({
@@ -172,11 +175,17 @@ function startService({
   const inboxes = startInboxes({ winMan, log, deps: { onPause: (state) => writeLink(pauseLine(state)) } });
   writeLink(pauseLine({ paused: false, until: null }));
 
+  // Озвучка вопросов (`claude-wt say` → /claude-wt/say): очередь без
+  // наложений; готовое аудио играет WPF MediaPlayer, запасной синтез —
+  // встроенный TTS Windows (System.Speech) на этой машине.
+  const sayQueue = createSayQueue({ speaker: createSapiSpeaker(), player: createMediaPlayer(), log });
+
   const router = createRouter(buildCommandMap({
     winMan, config: withBase, log, notify, haExport, publishDone, dock, answers, taskbar,
     sessionIcons: { store: sessionIconStore, icons: () => windowIcons },
     taskbarHide: { store: taskbarHideStore, service: taskbarHide },
     inboxes,
+    say: { queue: sayQueue },
   }));
 
   // Брокер этим троим не нужен, и ждать подключения они не должны: расстановка
@@ -252,6 +261,7 @@ function startService({
       autoplacer.stop();
       daemonWatchdog.stop();
       inboxes.stop();
+      sayQueue.clear();
       taskbarHide.stop();
       taskbar.stop();
       windowIcons.stop();

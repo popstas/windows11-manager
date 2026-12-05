@@ -11,6 +11,7 @@ import { createDelayedSlotOff } from './delayed-slot-off.js';
 import { sessionIconCommands } from './session-icon-commands.js';
 import { taskbarHideCommands } from './taskbar-hide-commands.js';
 import { inboxCommands } from './inbox-commands.js';
+import { sayCommands } from './say-commands.js';
 
 const SLOT_COUNT_DEFAULT = 10;
 
@@ -25,7 +26,7 @@ const SLOT_COUNT_DEFAULT = 10;
  */
 function buildCommandMap({
   winMan, config, log, notify, haExport, publishDone = () => {}, dock = null, taskbar = null, sessionIcons = null, taskbarHide = null, inboxes = null,
-  answers = null,
+  answers = null, say = null,
 }) {
   const windows = windowCommands({ winMan, config, log, notify });
   const claude = claudeCommands({ winMan, log, notify, slots: () => haExport.slots() });
@@ -166,6 +167,8 @@ function buildCommandMap({
     ...(taskbarHide ? taskbarHideCommands({ store: taskbarHide.store, service: taskbarHide.service, log }) : {}),
     // Пауза входящих (наблюдатель — у service.js; без него команд нет).
     ...(inboxes ? inboxCommands({ inboxes }) : {}),
+    // Озвучка вопросов (очередь и синтезатор — у service.js; без них команды нет).
+    ...(say ? sayCommands({ queue: say.queue, getCfg: () => winMan.getClaudeWtConfig(), log }) : {}),
     'claude-session-open': withRefresh(claude['claude-session-open']),
     'claude-session-new': claude['claude-session-new'],
     // «Открыть в codex» из пикера: http /claude-wt/codex-new, MQTT <base>/claude-codex-new.

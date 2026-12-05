@@ -1,5 +1,5 @@
 /**
- * Тело просьбы для журнала — без промпта целиком.
+ * Тело просьбы для журнала — без промпта и текста озвучки целиком.
  *
  * `terminal-prompt` везёт первый промпт новой сессии (до 8 КБ), а журнал
  * службы пишет входящее целиком — и по http, и по MQTT. Промпт — приватный
@@ -11,30 +11,42 @@
 
 const HEAD = 80;
 
-function shortPrompt(prompt) {
+function shortPrompt(prompt, label = 'prompt') {
   const bytes = Buffer.byteLength(prompt, 'utf8');
   const head = [...prompt].slice(0, HEAD).join('');
   const cut = head.length < prompt.length ? '…' : '';
-  return `<prompt ${bytes} bytes: ${head}${cut}>`;
+  return `<${label} ${bytes} bytes: ${head}${cut}>`;
 }
 
-/** Объект тела с укороченным `prompt`; прочее — как было. */
+/**
+ * Объект тела с укороченными `prompt`, `text` и `audio.data` (озвучка
+ * `claude-say`: текст до 2000 символов, аудио в base64 до мегабайтов);
+ * прочее — как было.
+ */
 function redactBody(body) {
-  if (!body || typeof body !== 'object' || typeof body.prompt !== 'string') return body;
-  return { ...body, prompt: shortPrompt(body.prompt) };
+  if (!body || typeof body !== 'object') return body;
+  const hasPrompt = typeof body.prompt === 'string';
+  const hasText = typeof body.text === 'string';
+  const hasAudio = typeof body.audio?.data === 'string';
+  if (!hasPrompt && !hasText && !hasAudio) return body;
+  const out = { ...body };
+  if (hasPrompt) out.prompt = shortPrompt(body.prompt);
+  if (hasText) out.text = shortPrompt(body.text, 'text');
+  if (hasAudio) out.audio = { ...body.audio, data: `<${body.audio.data.length} base64 chars>` };
+  return out;
 }
 
-/** Сырой payload MQTT строкой для журнала: JSON с `prompt` укорачивается, прочее — как пришло. */
+/** Сырой payload MQTT строкой для журнала: JSON с `prompt`, `text` или `audio` укорачивается, прочее — как пришло. */
 function redactPayload(payload) {
   const raw = Buffer.isBuffer(payload) ? payload.toString() : String(payload ?? '');
-  if (!raw.includes('"prompt"')) return raw;
+  if (!['"prompt"', '"text"', '"audio"'].some((key) => raw.includes(key))) return raw;
   try {
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && typeof parsed.prompt === 'string'
-      ? JSON.stringify(redactBody(parsed))
-      : raw;
+    const redacted = redactBody(parsed);
+    return redacted === parsed ? raw : JSON.stringify(redacted);
   } catch {
-    return raw;
+    // Битый JSON с аудио целиком не пишется: мегабайты base64 в журнале.
+    return raw.length > 1000 ? `${raw.slice(0, 200)}… <${raw.length} chars>` : raw;
   }
 }
 

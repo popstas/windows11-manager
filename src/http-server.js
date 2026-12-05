@@ -14,6 +14,7 @@ import http from 'node:http';
 import { DROPPED } from './commands/press-throttle.js';
 import { redactBody } from './log-redact.js';
 import { MAX_WAIT_MS, WAIT_HEADER } from './claude-wt/dock/answers-wait.js';
+import { MAX_SAY_BODY_BYTES } from './claude-wt/say-helpers.js';
 
 const ROUTES = {
   '/place': 'place',
@@ -45,6 +46,7 @@ const ROUTES = {
   '/claude-wt/window-taskbar': 'claude-window-taskbar',
   '/claude-wt/taskbar-show-all': 'claude-taskbar-show-all',
   '/claude-wt/taskbar-release': 'claude-taskbar-release',
+  '/claude-wt/say': 'claude-say',
   '/inbox/pause': 'inbox-pause',
   '/inbox/resume': 'inbox-resume',
   '/inbox/status': 'inbox-status',
@@ -55,6 +57,14 @@ const ROUTES = {
  * меняет поведение службы, а порт открыт в сеть без авторизации.
  */
 const LOCAL_ONLY_COMMANDS = new Set(['inbox-pause', 'inbox-resume', 'inbox-status']);
+
+/**
+ * Предел тела по команде. Озвучка везёт аудио в base64 (до 5 МБ после
+ * декодирования) — её предел с запасом на base64 и JSON; больше него тело не
+ * копится в памяти, ответ 413 приходит сразу. Остальные команды предела не
+ * имеют, как и раньше.
+ */
+const BODY_LIMITS = { 'claude-say': MAX_SAY_BODY_BYTES };
 
 function routeToCommand(url) {
   const clean = String(url ?? '').replace(/\/+$/, '') || '/';
@@ -237,11 +247,26 @@ function slotNumber(url, re) {
   return match ? Number(match[1]) : null;
 }
 
-function readBody(req) {
+function readBody(req, limit = Infinity) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (chunk) => chunks.push(chunk));
+    let size = 0;
+    let tooLarge = false;
+    req.on('data', (chunk) => {
+      if (tooLarge) return;
+      size += chunk.length;
+      if (size > limit) {
+        tooLarge = true;
+        chunks.length = 0;
+        const err = new Error('too large');
+        err.code = 'TOO_LARGE';
+        reject(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on('end', () => {
+      if (tooLarge) return;
       try {
         const raw = Buffer.concat(chunks).toString();
         resolve(raw ? JSON.parse(raw) : {});
@@ -387,8 +412,16 @@ function startHttpServer({
     }
     let body;
     try {
-      body = await readBody(req);
+      body = await readBody(req, BODY_LIMITS[command]);
     } catch (err) {
+      if (err.code === 'TOO_LARGE') {
+        // Остаток тела читается вхолостую: клиент дошлёт и получит ответ, а
+        // не обрыв соединения.
+        log(`POST ${req.url}: тело больше ${BODY_LIMITS[command]} байт`, 'warn');
+        res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
+        res.end(JSON.stringify({ ok: false, error: 'too large' }));
+        return;
+      }
       // Ответ 400 видит только тот, кто послал запрос; на машине, где сервер
       // работает, о битом теле не оставалось никакого следа.
       log(`POST ${req.url}: тело не разобрано — ${err.message}`, 'error');

@@ -161,6 +161,7 @@ describe('buildCommandMap', () => {
     sessionIcons: { store: { get: vi.fn(), set: vi.fn(), touch: vi.fn(), version: 0 }, icons: () => null },
     taskbarHide: { store: { set: vi.fn() }, service: { tick: vi.fn() } },
     inboxes: { pause: vi.fn(), resume: vi.fn(), pauseState: vi.fn() },
+    say: { queue: { enqueue: vi.fn() } },
   });
 
   // Маршрут без команды в карте отвечает 500 «unknown command» уже на живой
