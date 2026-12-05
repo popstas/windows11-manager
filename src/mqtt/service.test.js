@@ -147,6 +147,14 @@ describe('startService', () => {
     expect(logged.filter(l => l.startsWith('warn:') || l.startsWith('error:'))).toHaveLength(1);
   });
 
+  it('claude-say по MQTT не исполняется: только http, текст в журнале укорочен', async () => {
+    expect(HTTP_ONLY_COMMANDS.has('claude-say')).toBe(true);
+    const { logged, args } = setup();
+    await args().onCommand('claude-say', JSON.stringify({ text: `секрет ${'ж'.repeat(500)}` }), 'home/room/pc/windows/claude-say');
+    expect(logged).toContain('warn: MQTT claude-say: только по http — пропущено');
+    expect(logged.join('\n')).not.toContain('ж'.repeat(200));
+  });
+
   it('команды паузы входящих только по http: набор и MQTT-отказ', async () => {
     // Retained-сообщение на <base>/# повторяло бы паузу на каждом старте.
     for (const command of ['inbox-pause', 'inbox-resume', 'inbox-status']) {

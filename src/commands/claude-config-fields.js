@@ -74,6 +74,12 @@ const CLAUDE_CONFIG_FIELDS = [
     createSection: true,
   },
 
+  // Озвучка вопросов (src/commands/say-commands.js). Голоса запасного синтеза
+  // SAPI — цепочка имён через запятую, первое установленное (подстрокой) побеждает.
+  { name: 'claudeWt.say.enabled', section: 'claudeWt.say', key: 'enabled', type: 'boolean', default: true, createSection: true },
+  { name: 'claudeWt.say.ruVoices', section: 'claudeWt.say', key: 'ruVoices', type: 'string', default: 'Irina', createSection: true },
+  { name: 'claudeWt.say.enVoices', section: 'claudeWt.say', key: 'enVoices', type: 'string', default: 'Zira', createSection: true },
+
   // Входящие из Telegram. Умолчания — из `normalizeInboxConfig`
   // (`src/claude-wt/telegram-inbox-helpers.js`), тест сверяет.
   { name: 'claudeWt.telegramInbox.gapMs', section: 'claudeWt.telegramInbox', key: 'gapMs', type: 'number', default: 1000 },

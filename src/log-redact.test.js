@@ -38,3 +38,32 @@ describe('redactPayload', () => {
     expect(redactPayload('{"prompt": broken')).toBe('{"prompt": broken');
   });
 });
+
+describe('текст озвучки (claude-say)', () => {
+  it('text в журнал — длиной и началом, по http и по MQTT', () => {
+    const out = redactBody({ text: LONG, id: 'q1' });
+    expect(out.id).toBe('q1');
+    expect(out.text.startsWith('<text ')).toBe(true);
+    expect(out.text).toContain('секрет');
+    expect(out.text.length).toBeLessThan(120);
+    const mqtt = redactPayload(JSON.stringify({ text: LONG }));
+    expect(mqtt).not.toContain('ж'.repeat(200));
+  });
+});
+
+describe('аудио озвучки (claude-say)', () => {
+  const B64 = 'A'.repeat(100000);
+
+  it('audio.data в журнал — длиной, формат остаётся', () => {
+    const out = redactBody({ text: 'Вопрос', audio: { format: 'mp3', data: B64 } });
+    expect(out.audio).toEqual({ format: 'mp3', data: '<100000 base64 chars>' });
+    expect(out.text).toBe('<text 12 bytes: Вопрос>');
+  });
+
+  it('по MQTT: целый JSON и битый — без base64 целиком', () => {
+    expect(redactPayload(JSON.stringify({ audio: { format: 'wav', data: B64 } }))).not.toContain('A'.repeat(1000));
+    const broken = `{"audio":{"data":"${B64}`;
+    expect(redactPayload(broken)).not.toContain('A'.repeat(1000));
+    expect(redactPayload(broken)).toContain(`${broken.length} chars`);
+  });
+});
