@@ -736,3 +736,63 @@ describe('ряд группы при меню «ещё» (setMenuSession)', () =
     expect(dock.resolveAt(1, nav.version)).toEqual({ id: 'kid', nav: true });
   });
 });
+
+describe('дети в тихих режимах звонка (решение Стаса 05.12)', () => {
+  // Через настоящий список сессий, как «тихий конец хода»: id сессии в `s.id`.
+  const FOCUSED = 1000;
+  const listed = (kidAgent, kidSlot = {}) => buildSessionList({
+    slots: {
+      head: { titles: ['head'], cwd: '/x/head', focusedAt: FOCUSED },
+      kid: { titles: ['kid'], cwd: '/x/kid', focusedAt: FOCUSED, ...kidSlot },
+    },
+    openMap: new Map([['head', 1], ['kid', 2]]),
+    mons: [],
+    progress: {
+      head: normalizeProgress({ state: 'active', updated: FOCUSED + 1 }),
+      kid: normalizeProgress({ state: 'review', event: 'stop', updated: FOCUSED + 50, ...kidAgent }),
+    },
+    heads: { kid: 'head' },
+  });
+  const KIDS = () => new Set(['kid']);
+  const dockOf = (sessions, muted, over = {}) => createDock({
+    winMan: fakeWinMan(sessions), config: { streamdock: { ...CONFIG.streamdock, ...over } }, log: () => {},
+    childIds: KIDS, childrenMuted: () => muted,
+  });
+  const navStatus = (sessions, muted) => {
+    const dock = dockOf(sessions, muted);
+    dock.setMenuSession('head', 1);
+    return dock.slots().find((s) => s.id === 'kid')?.status;
+  };
+
+  it('ряд группы: готовый ребёнок в тихом режиме не review, в all — review', () => {
+    expect(navStatus(listed(), true)).toBe('idle');
+    expect(navStatus(listed({ state: 'idle', event: 'attention' }), true)).toBe('idle');
+    expect(navStatus(listed(), false)).toBe('review');
+    expect(navStatus(listed({ state: 'idle', event: 'attention' }), false)).toBe('review');
+  });
+
+  it('ряд группы: вопрос ребёнка и «непросмотрено» горят и в тихом режиме', () => {
+    expect(navStatus(listed({ state: 'question', event: 'attention' }), true)).toBe('question');
+    const sessions = listed({}, { unreadAt: FOCUSED + 10 });
+    expect(sessions.find((s) => s.id === 'kid').agentUnread).toBe(true);
+    expect(navStatus(sessions, true)).toBe('review');
+  });
+
+  it('hideChildren: false — обычный ряд гасит ребёнка так же', () => {
+    const status = (muted) => dockOf(listed(), muted, { hideChildren: false })
+      .slots().find((s) => s.id === 'kid')?.status;
+    expect(status(true)).toBe('idle');
+    expect(status(false)).toBe('review');
+  });
+
+  it('head не ребёнок: его конец хода горит и в тихом режиме', () => {
+    const sessions = listed().map((s) => (s.id === 'head' ? { ...s, agentState: 'review', agentSeen: false } : s));
+    expect(dockOf(sessions, true).slots().find((s) => s.id === 'head')?.status).toBe('review');
+  });
+
+  it('строки списка не правятся: HA и openHASP читают свои', () => {
+    const sessions = listed();
+    dockOf(sessions, true).slots();
+    expect(sessions.find((s) => s.id === 'kid').agentSeen).toBe(false);
+  });
+});

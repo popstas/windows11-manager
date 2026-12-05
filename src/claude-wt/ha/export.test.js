@@ -312,4 +312,51 @@ describe('createHaExport', () => {
 
     expect(publish).not.toHaveBeenCalled();
   });
+  describe('дети в тихих режимах звонка (решение Стаса 05.12)', () => {
+    const FAMILY = [
+      { id: 'head', title: 'head', open: true, agentState: 'review', lastActivity: 300 },
+      { id: 'kid', title: 'kid', open: true, agentState: 'review', lastActivity: 200 },
+      { id: 'asks', title: 'asks', open: true, agentState: 'question', lastActivity: 100 },
+    ];
+    function run(muted, sessions = FAMILY) {
+      const publish = vi.fn();
+      const childIds = vi.fn(() => new Set(['kid', 'asks']));
+      createHaExport({
+        winMan: { claudeWtSessions: () => ({ ok: true, sessions }) },
+        publish,
+        log: vi.fn(),
+        config: { base: 'b', homeassistant: { slots: 3, interval: 15 } },
+        childIds,
+        childrenMuted: () => muted,
+      }).start();
+      const bodies = publish.mock.calls
+        .filter(([t, p]) => p && (/\/claude\/slot\/\d+$/.test(t) || t.endsWith('/summary')))
+        .map(([t, p]) => [t, JSON.parse(p)]);
+      const slots = Object.fromEntries(bodies
+        .filter(([t]) => !t.endsWith('/summary')).map(([, b]) => [b.session_id, b.status]));
+      const summary = bodies.find(([t]) => t.endsWith('/summary'))[1];
+      return { slots, summary, childIds };
+    }
+
+    it('тихий режим: ребёнок в review не горит в слоте и не считается в waiting', () => {
+      const { slots, summary } = run(true);
+      expect(slots).toEqual({ head: 'review', kid: 'idle', asks: 'question' });
+      expect(summary.waiting).toBe(2);
+    });
+
+    it('режим all — как раньше', () => {
+      const { slots, summary, childIds } = run(false);
+      expect(slots).toEqual({ head: 'review', kid: 'review', asks: 'question' });
+      expect(summary.waiting).toBe(3);
+      // Список детей в режиме all не нужен.
+      expect(childIds).not.toHaveBeenCalled();
+    });
+
+    it('«непросмотрено» ребёнка горит и в тихом режиме', () => {
+      const sessions = FAMILY.map((s) => (s.id === 'kid' ? { ...s, agentUnread: true } : s));
+      const { slots, summary } = run(true, sessions);
+      expect(slots.kid).toBe('review');
+      expect(summary.waiting).toBe(3);
+    });
+  });
 });

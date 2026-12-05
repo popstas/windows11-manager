@@ -16,6 +16,8 @@ import {
   discoveryMessages, namesFingerprint, removalMessages, stateMessages, topics,
 } from './discovery.js';
 import { sessionEntity, buildSessionEntities, buildSummaryEntity } from './entities.js';
+import { quietChildSession } from '../bell-children-helpers.js';
+import { childrenMutedNow } from '../child-ids.js';
 
 // Два тика демона claude-wt (у него интервал 1000 мс). Отметку «просмотрено»
 // ставит демон, а не мы в момент перевода фокуса, — значит сразу после
@@ -30,7 +32,15 @@ const REFRESH_DELAY_MS = 2000;
 // подключение, не поток.
 const STALE_SLOT_SWEEP = 20;
 
-function createHaExport({ winMan, publish, log, config }) {
+/**
+ * `childIds` — id дочерних сессий (`createChildIds`, общий с доской),
+ * `childrenMuted` — тихий ли режим звонка для детей (`off` / `no children`).
+ * В тихом режиме конец хода ребёнка не горит ни в слоте, ни в `waiting`
+ * сводки (`quietChildSession`, решение Стаса 05.12).
+ */
+function createHaExport({
+  winMan, publish, log, config, childIds = () => new Set(), childrenMuted = childrenMutedNow,
+}) {
   const ha = config?.homeassistant ?? {};
   // Выключенный на машине claude-wt (popstas-pc без V:) — экспорту нечего
   // экспортировать: без этого отказ «claudeWt.enabled is false» шёл в лог
@@ -69,6 +79,11 @@ function createHaExport({ winMan, publish, log, config }) {
       log(`claude-wt sessions failed: ${e.message}`, 'error');
       return;
     }
+    // Дети в тихом режиме звонка — без «непросмотренного» конца хода. Список
+    // детей нужен только тогда; он в памяти (`createChildIds`).
+    const muted = childrenMuted() === true;
+    const kids = muted ? childIds() : new Set();
+    sessions = sessions.map((s) => quietChildSession(s, kids, muted));
     // Сводка считается по всем сессиям, слоты — только по живым: total в
     // сводке должен оставаться total.
     const slotSessions = cfg.openOnly ? sessions.filter((s) => s.open) : sessions;
