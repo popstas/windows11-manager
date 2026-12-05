@@ -277,6 +277,15 @@ describe('dialogOptions: multi — диалог с несколькими отв
     expect(d.multi).toBe(false);
   });
 
+  it('живой AskUserQuestion с двумя вопросами: обычная первая вкладка — не multi, вторая с multiSelect — multi', () => {
+    const first = dialogOptions(fixture('dialog-two-questions-tab1.txt'));
+    expect(first.multi).toBe(false);
+    expect(first.question).toBe('Какой фрукт выбрать для второго теста?');
+    const second = dialogOptions(fixture('dialog-two-questions-tab2-multi.txt'));
+    expect(second.multi).toBe(true);
+    expect(second.question).toBe('Какие цвета выбрать для второго теста?');
+  });
+
   it('прокрученный диалог в низком окне («↓ 3.», «↑ 1 more line») — не разбирается', () => {
     expect(dialogOptions(fixture('dialog-multiselect-scrolled.txt'))).toBe(null);
   });
