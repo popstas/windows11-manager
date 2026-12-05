@@ -192,5 +192,6 @@ describe('файл окон по двум адресам', () => {
     expect(due).toBeGreaterThan(-1);
     expect(tryAt).toBeGreaterThan(due);
     expect(call).toBeGreaterThan(tryAt);
+    expect(body.indexOf('} catch', tryAt)).toBeGreaterThan(call);
   });
 });
