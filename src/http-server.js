@@ -14,6 +14,7 @@ import http from 'node:http';
 import { DROPPED } from './commands/press-throttle.js';
 import { redactBody } from './log-redact.js';
 import { MAX_WAIT_MS, WAIT_HEADER } from './claude-wt/dock/answers-wait.js';
+import { badPressBody } from './claude-wt/dock/session-answers.js';
 import { MAX_SAY_BODY_BYTES } from './claude-wt/say-helpers.js';
 
 const ROUTES = {
@@ -98,6 +99,18 @@ const ANSWER_RESULT = `${ANSWERS}/result`;
 // Меню «ещё…»: без `slot` — открыть или закрыть для активного окна, со
 // `slot=N&v=<версия слотов>` — открыть для сессии слота (долгое нажатие).
 const ANSWER_MORE = `${ANSWERS}/more`;
+
+/**
+ * Ответы из пикера по sessionId (ccfzf-picker, режим ответов,
+ * dock/session-answers.js): `GET ?id=` — кадр сессии (без id — самой давней
+ * ждущей), `POST /press` с телом `{id, version, picks}` — ответ. Печатают в
+ * терминал, поэтому только этой машине (`isLocalRequest`), доступ — по
+ * префиксу, как у кнопок доски. От блока `streamdock` не зависят.
+ */
+const SESSION_ANSWERS = '/claude-wt/session-answers';
+const SESSION_ANSWERS_PRESS = `${SESSION_ANSWERS}/press`;
+// Тело нажатия — id, версия и несколько пар `{n, letter}`.
+const SESSION_ANSWERS_BODY_LIMIT = 4096;
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
@@ -242,6 +255,47 @@ async function handleAnswers(req, res, answers, log, answersWait = null) {
   return true;
 }
 
+/** `/claude-wt/session-answers*`: доступ, кадр и нажатие. */
+async function handleSessionAnswers(req, res, sessionAnswers, log) {
+  const url = cleanPath(req.url);
+  const json = (status, body) => {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+  if (!isLocalRequest({ remoteAddress: req.socket.remoteAddress, host: req.headers.host })) {
+    json(403, { error: 'Forbidden' });
+    return;
+  }
+  try {
+    if (req.method === 'GET' && url === SESSION_ANSWERS) {
+      const query = new URLSearchParams(String(req.url ?? '').split('?').slice(1).join('?'));
+      json(200, await sessionAnswers.frame(query.get('id') || undefined));
+      return;
+    }
+    if (req.method === 'POST' && url === SESSION_ANSWERS_PRESS) {
+      let body;
+      try {
+        body = await readBody(req, SESSION_ANSWERS_BODY_LIMIT);
+      } catch (e) {
+        json(e.code === 'TOO_LARGE' ? 413 : 400, { error: e.code === 'TOO_LARGE' ? 'тело слишком большое' : 'тело не JSON' });
+        return;
+      }
+      const bad = badPressBody(body);
+      if (bad) {
+        json(400, { error: bad });
+        return;
+      }
+      const { status, body: out } = await sessionAnswers.press(body);
+      json(status, out);
+      return;
+    }
+    json(404, { error: 'Not found' });
+  } catch (e) {
+    log(`${req.method} ${url}: ${e.message}`, 'error');
+    if (!res.headersSent) json(500, { error: 'Internal error' });
+  }
+}
+
 function slotNumber(url, re) {
   const match = re.exec(cleanPath(url));
   return match ? Number(match[1]) : null;
@@ -312,13 +366,18 @@ function replyResult(res, log, url, result) {
 }
 
 function startHttpServer({
-  router, port = 9722, log, dock = null, answers = null, answersWait = null, dashboard = null,
+  router, port = 9722, log, dock = null, answers = null, answersWait = null, dashboard = null, sessionAnswers = null,
 }) {
   const inDockRange = (n) => Boolean(dock) && Number.isInteger(n) && n >= 1 && n <= dock.count;
   const isAnswers = (url) => url === ANSWERS || url.startsWith(`${ANSWERS}/`);
   const server = http.createServer(async (req, res) => {
     // Первым делом, до любого другого разбора: здесь же проверка доступа.
     if (answers && isAnswers(cleanPath(req.url)) && await handleAnswers(req, res, answers, log, answersWait)) return;
+    const reqPath = cleanPath(req.url);
+    if (sessionAnswers && (reqPath === SESSION_ANSWERS || reqPath.startsWith(`${SESSION_ANSWERS}/`))) {
+      await handleSessionAnswers(req, res, sessionAnswers, log);
+      return;
+    }
 
     const notFound = () => {
       res.writeHead(404, { 'Content-Type': 'application/json' });
