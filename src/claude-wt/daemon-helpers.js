@@ -147,12 +147,12 @@ const CLAUDE_WT_DEFAULTS = {
   },
 };
 
-/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchSession / telegramInbox / restore / snapshots / say / features / windowIcons merged key by key. */
 /** Шаблон запуска: умолчание (со своей копией `args`), поверх — блок из конфига. */
 const launchBlock = (cfg, key) => ({
   ...CLAUDE_WT_DEFAULTS[key], args: [...CLAUDE_WT_DEFAULTS[key].args], ...(cfg[key] ?? {}),
 });
 
+/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchSession / telegramInbox / restore / snapshots / say / features / windowIcons merged key by key. */
 function mergeClaudeWtConfig(raw) {
   const cfg = raw ?? {};
   return {

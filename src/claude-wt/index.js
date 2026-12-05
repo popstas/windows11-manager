@@ -136,12 +136,16 @@ function localWindowsFile() {
   return path.join(os.homedir(), '.ccfzf', 'windows', localWindowsFileName(os.hostname()));
 }
 
-/** Записать файл окон по адресу `target`, если пора; отказ — строка в лог, отметка прежняя. */
-function writeWindowsIfDue(target, file, payload, fingerprint, nowMs, what) {
+/**
+ * Записать файл окон по адресу `target`, если пора; отказ — строка в лог,
+ * отметка прежняя. Путь (`fileOf`) вычисляется только когда пора и внутри
+ * `try`: его отказ не должен ронять тик и запись по второму адресу.
+ */
+function writeWindowsIfDue(target, fileOf, payload, fingerprint, nowMs, what) {
   const last = windowsPublished[target];
   if (!shouldWriteWindowsFile({ fingerprint, lastFingerprint: last.fingerprint, lastWriteMs: last.at, nowMs })) return;
   try {
-    writeWindowsFile(file, payload);
+    writeWindowsFile(fileOf(), payload);
     windowsPublished[target] = { fingerprint, at: nowMs };
   } catch (e) {
     console.error(`[claude-wt] ${what} failed: ${e.message}`);
@@ -542,9 +546,9 @@ function publishWindows(cfg, windows, slots) {
   // только оттуда окно доедет до сессии, которая работает здесь. Отказ одной
   // записи не отменяет другую: адреса и читатели разные.
   if (cfg.features?.localSource) {
-    writeWindowsIfDue('local', localWindowsFile(), payload, fingerprint, nowMs, 'local windows file write');
+    writeWindowsIfDue('local', localWindowsFile, payload, fingerprint, nowMs, 'local windows file write');
   }
-  writeWindowsIfDue('remote', cfg.windowsFile, payload, fingerprint, nowMs, 'windows file write');
+  writeWindowsIfDue('remote', () => cfg.windowsFile, payload, fingerprint, nowMs, 'windows file write');
 }
 
 /**

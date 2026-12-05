@@ -175,3 +175,22 @@ describe('saveState: отказ записи состояния не роняе�
     expect(src.match(/saveState\(cfg\.statePath/g)).toHaveLength(2);
   });
 });
+
+describe('файл окон по двум адресам', () => {
+  // Текстовый, как соседние: тик в юнит-тесте не поднять. Правило — путь
+  // местной копии вычисляется только когда пора писать и внутри `try`:
+  // иначе отказ `os.homedir()`/`os.hostname()` ронял бы тик до записи на V:
+  // (замечание codex-ревью рефакторинга 05.12).
+  const src = fs.readFileSync(new URL('./index.js', import.meta.url), 'utf8');
+
+  it('путь адреса — функция, её зовут внутри try после проверки «пора»', () => {
+    expect(src).toMatch(/writeWindowsIfDue\('local', localWindowsFile, /);
+    const body = src.slice(src.indexOf('function writeWindowsIfDue('));
+    const due = body.indexOf('shouldWriteWindowsFile(');
+    const tryAt = body.indexOf('try {');
+    const call = body.indexOf('writeWindowsFile(fileOf(), payload)');
+    expect(due).toBeGreaterThan(-1);
+    expect(tryAt).toBeGreaterThan(due);
+    expect(call).toBeGreaterThan(tryAt);
+  });
+});
