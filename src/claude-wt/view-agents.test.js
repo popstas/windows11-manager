@@ -94,7 +94,7 @@ describe('claudeWtWindowChoices', () => {
     readOne.mockReturnValue({ state: 'review', updated: 40, choices });
     expect(claudeWtWindowChoices({ id: 1, title: 'work | ✳ quiet-head' })).toEqual({
       sessionId: 'q1', title: 'quiet-head', state: 'review', choices, cwd: '/home-wt', projectCwd: '/home',
-      question: false, freeQuestion: false, apiError: false, fresh: false, contextPct: 0, task: false,
+      question: false, questionText: '', freeQuestion: false, apiError: false, fresh: false, contextPct: 0, task: false,
       codeBlock: null, afterSddCompact: false,
       commands: [
         { label: 'log', text: '/worklog' }, { label: 'close', text: '/close-task', learned: true },
@@ -143,6 +143,13 @@ describe('claudeWtWindowChoices', () => {
     readOne.mockReturnValue({ state: 'idle', updated: 40, choices: null });
     claudeWtWindowChoices({ id: 1, title: 'quiet-head' }, { fresh: true });
     expect(readOne).toHaveBeenCalledWith('p', 'q1', { fresh: true });
+  });
+
+  it('questionText — текст вопроса AskUserQuestion для пикера', () => {
+    readOne.mockReturnValue({ state: 'active', updated: 40, choices: null, question: 'Что выбрать?' });
+    expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' })).toMatchObject({
+      question: true, questionText: 'Что выбрать?',
+    });
   });
 
   it('поля хука доходят до доски; question — только признак', () => {
