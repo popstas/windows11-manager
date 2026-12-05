@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeProgress, settleStale } from './progress-helpers.js';
-import { fileOps, netReads, runSync } from './net-reads.js';
+import { fileOps, netReads, runSync, runAsync } from './net-reads.js';
 
 // Кэш на файл: { mtimeMs, readAt, value }. Пикер опрашивает список раз в
 // секунду, а каталог состояний лежит на сетевом диске — перечитывать
@@ -237,24 +237,19 @@ function progressStamp(dir) {
  * сетевом диске в разы дешевле. Вызывается только для сессий, чей заголовок
  * делят несколько кандидатов, — то есть обычно ни разу за тик.
  */
-function activityAt(dir, id) {
+function* activityRules(dir, id) {
   if (!dir || !id) return 0;
   try {
-    return Math.floor(fs.statSync(stateFile(dir, id)).mtimeMs / 1000);
+    return Math.floor((yield fileOps.stat(stateFile(dir, id))).mtimeMs / 1000);
   } catch {
     return 0;
   }
 }
 
+const activityAt = (dir, id) => runSync(activityRules(dir, id));
+
 /** То же без блокировки — для фоновой сборки индекса. */
-async function activityProbe(dir, id) {
-  if (!dir || !id) return 0;
-  try {
-    return Math.floor((await fs.promises.stat(stateFile(dir, id))).mtimeMs / 1000);
-  } catch {
-    return 0;
-  }
-}
+const activityProbe = (dir, id) => runAsync(activityRules(dir, id));
 
 export * from './progress-helpers.js';
 export { loadProgress, createProgressReader, progressStamp, activityAt, activityProbe };

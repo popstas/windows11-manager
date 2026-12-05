@@ -315,6 +315,6 @@ function quietFlags(slot, progress) {
 }
 
 export {
-  AGENT_STATES, TURN_FROM, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
+  AGENT_STATES, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
   quietFlags, settleStale, canAnswer, withVendorAgents, normalizeCodeBlocks, PR_URL_RE,
 };

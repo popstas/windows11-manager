@@ -142,19 +142,18 @@ function buildWindowsFile({
     // то есть новые записи старому читателю ничего не ломают.
     projects: (projects ?? [])
       .filter(p => typeof p?.cwd === 'string' && p.cwd)
-      .map(p => ({
-        p,
-        hotkey: typeof p?.hotkey === 'string' ? p.hotkey.trim() : '',
-        icon: typeof projectIcons?.[p.cwd] === 'string' ? projectIcons[p.cwd] : '',
-        type: normalizeProjectType(p?.type),
-      }))
-      .map(({ p, hotkey, icon, type }) => ({
-        cwd: typeof p.cwd === 'string' ? p.cwd : '',
-        name: typeof p.name === 'string' ? p.name : '',
-        ...(hotkey ? { hotkey } : {}),
-        ...(icon ? { icon } : {}),
-        ...(type ? { type } : {}),
-      })),
+      .map((p) => {
+        const hotkey = typeof p.hotkey === 'string' ? p.hotkey.trim() : '';
+        const icon = typeof projectIcons?.[p.cwd] === 'string' ? projectIcons[p.cwd] : '';
+        const type = normalizeProjectType(p.type);
+        return {
+          cwd: p.cwd,
+          name: typeof p.name === 'string' ? p.name : '',
+          ...(hotkey ? { hotkey } : {}),
+          ...(icon ? { icon } : {}),
+          ...(type ? { type } : {}),
+        };
+      }),
     // Значок head абсолютным путём — для закрытой head-сессии в истории
     // читателя. Ключа нет, когда пути нет: то же правило, что у `http`.
     ...(typeof headIcon === 'string' && headIcon ? { headIcon } : {}),

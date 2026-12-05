@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, hasHookStamp,
-  mergeIndexes, codexChildIds,
+  mergeIndexes, codexChildIds, dumpSessions,
 } from './sessions-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
 import { fileOps, netReads, runSync } from './net-reads.js';
@@ -12,7 +12,11 @@ import { fileOps, netReads, runSync } from './net-reads.js';
 // `features.localSource`), и общий слот на двоих вытеснял бы один другим —
 // каждый тик перечитывался бы дамп в двести килобайт по сетевому диску.
 const caches = new Map();
-const EMPTY = Object.freeze({ index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, leaves: {}, vendors: {} });
+/** Пустые индексы дампа; новый индекс дописывается сюда и в `dumpRules`. */
+const emptyIndexes = () => ({
+  index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, leaves: {}, vendors: {},
+});
+const EMPTY = Object.freeze(emptyIndexes());
 let lastWarnedAt = 0;
 const WARN_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -125,7 +129,7 @@ function warnThrottled(message) {
  * стоило пятнадцати минут потерянных окон (см. MAX_AGE_MS выше).
  */
 function dumpNeedsHookStamps(dump) {
-  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const sessions = dumpSessions(dump);
   return sessions.length === 0 || !sessions.every(hasHookStamp);
 }
 
@@ -203,25 +207,13 @@ function* dumpRules(cache, {
     };
   } catch (e) {
     warnThrottled(`session dump unreadable (${filePath}): ${e.message}`);
-    return {
-      path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, index: {}, agents: {},
-      shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, leaves: {}, vendors: {},
-      usesHookStamps: true,
-    };
+    return { path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, ...emptyIndexes(), usesHookStamps: true };
   }
 }
 
 /** Title -> session, for binding a window to the session running in it. */
 function loadSessionIndex(filePath, progressDir = '', nowMs = Date.now(), wanted = false) {
   return loadDump(filePath, progressDir, nowMs, wanted).index;
-}
-
-/**
- * Родитель -> его фоновые агенты. Из того же дампа и того же кэша: тик демона
- * этого не спрашивает, а view-слой всё равно читает индекс рядом.
- */
-function loadBackgroundAgents(filePath, progressDir = '', nowMs = Date.now()) {
-  return loadDump(filePath, progressDir, nowMs).agents;
 }
 
 /**
@@ -354,10 +346,8 @@ function loadProjectOwnersFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   return mergeField(loadAll(cfg, nowMs, false, home), 'owners');
 }
 
-export { indexSessions, indexBackgroundAgents, indexShellSessions, indexProjectOwners, compareSessions } from './sessions-helpers.js';
-export { mergeIndexes } from './sessions-helpers.js';
 export {
-  loadSessionIndex, loadBackgroundAgents, loadShellSessions, invalidateSessionIndex,
+  loadSessionIndex, loadShellSessions, invalidateSessionIndex,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
   loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor, loadCodexChildIdsFor,
 };

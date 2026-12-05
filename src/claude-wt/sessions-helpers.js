@@ -101,6 +101,9 @@ function memoize(probe) {
   };
 }
 
+/** Сессии дампа; дампа нет или в нём не массив — пусто. */
+const dumpSessions = (dump) => (Array.isArray(dump?.sessions) ? dump.sessions : []);
+
 /**
  * Build a title -> session index out of a ccfzf dump.
  * A title shared by two equally good sessions is still marked ambiguous for
@@ -113,7 +116,7 @@ function memoize(probe) {
  * function, so the two always line up. `title` keeps the dump's own spelling.
  */
 function indexSessions(dump, activityAt) {
-  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const sessions = dumpSessions(dump);
   const byTitle = new Map();
   for (const s of sessions) {
     if (!s?.id || !s?.title) continue;
@@ -164,7 +167,7 @@ function indexSessions(dump, activityAt) {
  * решает, показывать ли такую строку, тот, у кого есть слоты.
  */
 function indexBackgroundAgents(dump) {
-  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const sessions = dumpSessions(dump);
   const byParent = new Map();
   for (const s of sessions) {
     if (!s?.id || s.kind !== 'background' || !s.parent) continue;
@@ -189,7 +192,7 @@ function indexBackgroundAgents(dump) {
  * дамп обязан читаться как прежде — без единой такой сессии.
  */
 function indexShellSessions(dump) {
-  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const sessions = dumpSessions(dump);
   return new Set(sessions.filter(s => s?.id && s.live === true && s.shell === true).map(s => s.id));
 }
 
@@ -201,7 +204,7 @@ function indexShellSessions(dump) {
  * Сам `~/.ccfzf/deploy/` менеджер не читает, как и с `headId`.
  */
 function indexDeploys(dump) {
-  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const sessions = dumpSessions(dump);
   const deploys = {};
   for (const s of sessions) {
     if (!s?.id || s.live !== true || !Array.isArray(s.deploy)) continue;
@@ -223,7 +226,7 @@ function indexDeploys(dump) {
  * без поля (ccfzf до worktree) даёт пусто — всё ищется по cwd, как раньше.
  */
 function indexProjectOwners(dump) {
-  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const sessions = dumpSessions(dump);
   const owners = {};
   for (const s of sessions) {
     if (!s?.id || typeof s.projectCwd !== 'string' || !s.projectCwd || s.projectCwd === s.cwd) continue;
@@ -239,7 +242,7 @@ function indexProjectOwners(dump) {
  * пусто, и `/sess2task` виден всегда.
  */
 function indexTasks(dump) {
-  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const sessions = dumpSessions(dump);
   const tasks = {};
   for (const s of sessions) {
     if (!s?.id) continue;
@@ -257,7 +260,7 @@ function indexTasks(dump) {
  * Дамп без поля (старый ccfzf) даёт пусто.
  */
 function indexHeads(dump) {
-  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const sessions = dumpSessions(dump);
   const heads = {};
   for (const s of sessions) {
     if (!s?.id || typeof s.headId !== 'string' || !s.headId || s.headId === s.id) continue;
@@ -273,7 +276,7 @@ function indexHeads(dump) {
  * даёт пусто — «не знаем», а не «лист».
  */
 function indexLeaves(dump) {
-  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const sessions = dumpSessions(dump);
   const leaves = {};
   for (const s of sessions) {
     if (!s?.id || typeof s.leaf !== 'boolean') continue;
@@ -300,7 +303,7 @@ const VENDORS = new Set(['codex']);
  * состояния — файл хука, и дамп его не перебивает.
  */
 function indexVendors(dump) {
-  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const sessions = dumpSessions(dump);
   const out = {};
   for (const s of sessions) {
     if (!s?.id || !VENDORS.has(s.vendor)) continue;
@@ -335,6 +338,6 @@ function mergeIndexes(local = [], remote = []) {
 }
 
 export {
-  compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
+  dumpSessions, compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
   indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, mergeIndexes,
 };

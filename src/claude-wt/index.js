@@ -124,17 +124,28 @@ let lastWritten = '';
 // Причина последнего отказа записи состояния — чтобы серия отказов давала одну
 // строку в журнале, а не строку на тик (saveState).
 let stateWriteError = '';
-let lastWindowsFingerprint = '';
-let lastWindowsWrite = 0;
-// Местная копия файла окон (`features.localSource`) — свой отпечаток и своё
+// Отпечаток и время последней удачной записи файла окон, у каждого адреса
+// свои. Местная копия (`features.localSource`) — свой отпечаток и своё
 // сердцебиение: отвалившийся V: (частая беда nb) не должен глушить местную
 // запись, а удачная местная — притворяться, что удалённая дошла.
-let lastLocalFingerprint = '';
-let lastLocalWrite = 0;
+const unpublished = () => ({ remote: { fingerprint: '', at: 0 }, local: { fingerprint: '', at: 0 } });
+let windowsPublished = unpublished();
 
 /** `~/.ccfzf/windows/<host>.json` — умолчание `CCFZF_WINDOWS_DIR` у ccfzf. */
-function localWindowsFile(host) {
-  return path.join(os.homedir(), '.ccfzf', 'windows', localWindowsFileName(host));
+function localWindowsFile() {
+  return path.join(os.homedir(), '.ccfzf', 'windows', localWindowsFileName(os.hostname()));
+}
+
+/** Записать файл окон по адресу `target`, если пора; отказ — строка в лог, отметка прежняя. */
+function writeWindowsIfDue(target, file, payload, fingerprint, nowMs, what) {
+  const last = windowsPublished[target];
+  if (!shouldWriteWindowsFile({ fingerprint, lastFingerprint: last.fingerprint, lastWriteMs: last.at, nowMs })) return;
+  try {
+    writeWindowsFile(file, payload);
+    windowsPublished[target] = { fingerprint, at: nowMs };
+  } catch (e) {
+    console.error(`[claude-wt] ${what} failed: ${e.message}`);
+  }
 }
 // Отпечаток последнего сигнала пикеру (см. signalPrint) — своя, узкая копия
 // расклада без сердцебиения: строка пишется на смену отпечатка и только на неё.
@@ -437,8 +448,10 @@ function takeUnreadRequests(statePath) {
   // переход на окно и есть просмотр.
   const unread = ids.filter(id => marks[id].unreadAt > 0);
   const seen = ids.filter(id => !(marks[id].unreadAt > 0));
-  if (unread.length) focusMarks = suppressFocus(focusMarks, unread, Date.now());
-  if (unread.length) console.log(`[claude-wt] marked unread by request: ${unread.join(', ')}`);
+  if (unread.length) {
+    focusMarks = suppressFocus(focusMarks, unread, Date.now());
+    console.log(`[claude-wt] marked unread by request: ${unread.join(', ')}`);
+  }
   if (seen.length) console.log(`[claude-wt] marked seen by request: ${seen.join(', ')}`);
 }
 
@@ -525,34 +538,13 @@ function publishWindows(cfg, windows, slots) {
     }
   }
   const fingerprint = windowsFingerprint(payload.windows, payload.snapshots, payload.projects, payload.headIcon);
-  const due = shouldWriteWindowsFile({
-    fingerprint, lastFingerprint: lastWindowsFingerprint, lastWriteMs: lastWindowsWrite, nowMs,
-  });
   // Второй адрес — свой же каталог: там файл читает агрегатор этой машины, и
   // только оттуда окно доедет до сессии, которая работает здесь. Отказ одной
   // записи не отменяет другую: адреса и читатели разные.
   if (cfg.features?.localSource) {
-    const localDue = shouldWriteWindowsFile({
-      fingerprint, lastFingerprint: lastLocalFingerprint, lastWriteMs: lastLocalWrite, nowMs,
-    });
-    if (localDue) {
-      try {
-        writeWindowsFile(localWindowsFile(os.hostname()), payload);
-        lastLocalFingerprint = fingerprint;
-        lastLocalWrite = nowMs;
-      } catch (e) {
-        console.error(`[claude-wt] local windows file write failed: ${e.message}`);
-      }
-    }
+    writeWindowsIfDue('local', localWindowsFile(), payload, fingerprint, nowMs, 'local windows file write');
   }
-  if (!due) return;
-  try {
-    writeWindowsFile(cfg.windowsFile, payload);
-    lastWindowsFingerprint = fingerprint;
-    lastWindowsWrite = nowMs;
-  } catch (e) {
-    console.error(`[claude-wt] windows file write failed: ${e.message}`);
-  }
+  writeWindowsIfDue('remote', cfg.windowsFile, payload, fingerprint, nowMs, 'windows file write');
 }
 
 /**
@@ -581,10 +573,7 @@ function startClaudeWt({ skipCrashCheck = false } = {}) {
   lastWritten = '';
   // Свежий демон обязан опубликовать файл первым же тиком: pid в нём сменился,
   // а по старому сторож демона снял бы мёртвый процесс — то есть ничей.
-  lastWindowsFingerprint = '';
-  lastWindowsWrite = 0;
-  lastLocalFingerprint = '';
-  lastLocalWrite = 0;
+  windowsPublished = unpublished();
   prevActiveWindowId = 0;
   focusMarks = {};
   pendingUnread = {};
@@ -650,14 +639,11 @@ function stopClaudeWt() {
     // пока демон работал, а оставленный файл местный агрегатор читал бы
     // до WINDOWS_TTL как живой.
     try {
-      removeWindowsFile(localWindowsFile(os.hostname()));
+      removeWindowsFile(localWindowsFile());
     } catch (e) {
       console.error(`[claude-wt] local windows file remove failed: ${e.message}`);
     }
-    lastWindowsFingerprint = '';
-    lastWindowsWrite = 0;
-    lastLocalFingerprint = '';
-    lastLocalWrite = 0;
+    windowsPublished = unpublished();
   }
 }
 
@@ -722,10 +708,7 @@ function markSession(id, kind) {
   if (!liveState) liveState = readState(cfg.statePath);
   if (!liveState.slots[id]) return { ok: false, reason: `unknown session ${id}` };
 
-  const mark = sessionMark(kind, {
-    updated: kind === 'unread' ? agentUpdatedFor(cfg, id) : 0,
-    nowSec: Math.floor(Date.now() / 1000),
-  });
+  const mark = markFor(cfg, id, kind);
   // Без записи хука сессия и так не «прочитана»: гасить нечего.
   if (!mark) return { ok: false, reason: 'no agent record yet' };
 
@@ -743,6 +726,14 @@ function markSession(id, kind) {
   // увидит разницу отпечатков и запишет сам.
   if (saveState(cfg.statePath, liveState)) lastWritten = layoutFingerprint(liveState);
   return { ok: true, ids, ...mark };
+}
+
+/** Отметки `kind` (`unread` | `seen`) для сессии `id` «сейчас»; без записи хука у `unread` — `null`. */
+function markFor(cfg, id, kind) {
+  return sessionMark(kind, {
+    updated: kind === 'unread' ? agentUpdatedFor(cfg, id) : 0,
+    nowSec: Math.floor(Date.now() / 1000),
+  });
 }
 
 /** Запись хука, относительно которой отматывается «просмотрено». */
@@ -767,10 +758,7 @@ function agentUpdatedFor(cfg, id) {
 function requestMark(cfg, id, kind) {
   const state = readState(cfg.statePath);
   if (!state.slots[id]) return { ok: false, reason: `unknown session ${id}` };
-  const mark = sessionMark(kind, {
-    updated: kind === 'unread' ? agentUpdatedFor(cfg, id) : 0,
-    nowSec: Math.floor(Date.now() / 1000),
-  });
+  const mark = markFor(cfg, id, kind);
   if (!mark) return { ok: false, reason: 'no agent record yet' };
   const file = unreadSidecarPath(cfg.statePath);
   if (!file) return { ok: false, reason: 'claudeWt.statePath has no directory' };
