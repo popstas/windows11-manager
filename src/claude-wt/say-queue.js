@@ -12,7 +12,7 @@
  * - Проигрыватель — WPF `MediaPlayer` (PresentationCore, есть в любой Windows
  *   11). Окна нет, фокус не трогается. Без цикла сообщений он открывает файл и
  *   двигает `Position`, и `Position` доходит ровно до длительности — по этому
- *   ловится конец. WMPlayer.OCX без цикла сообщений стоит в «transitioning» и
+ *   ловится конец; 250 мс после него — чтобы буфер вывода не срезал хвост. WMPlayer.OCX без цикла сообщений стоит в «transitioning» и
  *   не играет (пробы на nb 2026-12-05, mp3 и wav).
  * - Синтезатор — System.Speech (SAPI). OneCore (Windows.Media.SpeechSynthesis)
  *   на nb знает только русских Irina и Pavel, английского голоса там нет, а
@@ -55,6 +55,7 @@ $dur = $p.NaturalDuration.TimeSpan
 $p.Play()
 $limit = [DateTime]::Now.Add($dur).AddSeconds(5)
 while ($p.Position -lt $dur -and [DateTime]::Now -lt $limit) { Start-Sleep -Milliseconds 100 }
+Start-Sleep -Milliseconds 250
 $p.Close()
 [Console]::Out.WriteLine('played ' + [int]$dur.TotalMilliseconds + ' ms')
 `;
