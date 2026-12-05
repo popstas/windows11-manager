@@ -229,11 +229,18 @@ describe('буква модели (решение Стаса 05.12)', () => {
     return html.slice(from, end) + tail;
   };
 
-  it('ребёнок head без своих детей с modelFamily — буква под заголовком', () => {
+  it('ребёнок head без своих детей с modelFamily — буква после шапки блока', () => {
     const html = tree(kid());
     const block = blockWithModel(html, 'kid');
     expect(block).toMatch(/^<div class="s [a-z]+ m"/);
     expect(block).toMatch(/<div class="title">kid<\/div><\/div><svg[^]*<\/svg><\/div><div class="model">O<\/div>$/);
+  });
+
+  it('буква — своей строкой в правом нижнем углу блока', () => {
+    const css = page([node(kid())]).match(/\.s \.model \{[^}]*\}/)[0];
+    expect(css).toContain('align-self: flex-end');
+    expect(css).toContain('margin-top: auto');
+    expect(page([node(kid())])).toMatch(/\.s\.m \{ display: flex; flex-direction: column; \}/);
   });
 
   it('у head буквы нет', () => {
