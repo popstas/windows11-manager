@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { dashboardHtml } from './render.js';
-import { BG, BG_CHILDREN, MARK_ASKS, MARK_SHELL } from '../dock/render.js';
+import { BG, BG_CHILDREN, MARK_ASKS, MARK_DEPLOY, MARK_SHELL } from '../dock/render.js';
 
 const NOW = new Date(2026, 11, 2, 14, 32, 5);
 const sess = (over = {}) => ({
@@ -64,6 +64,33 @@ describe('dashboardHtml', () => {
     expect(shell).toContain(`fill="${MARK_SHELL.color}"`);
     expect(shell).toContain('&gt;</text>');
     expect(shell).not.toContain(MARK_ASKS.color);
+  });
+
+  it('выкатка — малиновая «D» у держателя, у соседа её нет', () => {
+    const deploy = [{ target: 'nb:windows11-manager', branch: 'feat/x', pr: 104, since: '2026-12-05T10:00:00Z' }];
+    const html = page([node(sess({ id: 'h', title: 'holder', agentDeploy: deploy })), node(sess({ id: 'o', title: 'other' }))]);
+    const holder = html.slice(html.indexOf('>holder</div>'), html.indexOf('>other</div>'));
+    const other = html.slice(html.indexOf('>other</div>'));
+    expect(MARK_DEPLOY.color).toBe('#c2185b');
+    expect(holder).toContain(`fill="${MARK_DEPLOY.color}"`);
+    expect(holder).toContain(`>${MARK_DEPLOY.text}</text>`);
+    expect(other).not.toContain(MARK_DEPLOY.color);
+    expect(other).not.toContain(`>${MARK_DEPLOY.text}</text>`);
+    // Пустой массив — не держит.
+    expect(page([node(sess({ agentDeploy: [] }))])).not.toContain(MARK_DEPLOY.color);
+  });
+
+  it('метка ? важнее выкатки, выкатка важнее >', () => {
+    const deploy = [{ target: 'nb:ccfzf-picker', branch: 'b', pr: null, since: 's' }];
+    const asks = page([node(sess({ agentAsks: true, agentDeploy: deploy }))]);
+    expect(asks).toContain(`fill="${MARK_ASKS.color}"`);
+    expect(asks).not.toContain(MARK_DEPLOY.color);
+
+    const shell = page([node(sess({ agentShell: true, agentDeploy: deploy }))]);
+    expect(shell).toContain(`fill="${MARK_DEPLOY.color}"`);
+    expect(shell).toContain(`>${MARK_DEPLOY.text}</text>`);
+    expect(shell).not.toContain(MARK_SHELL.color);
+    expect(shell).not.toContain('&gt;</text>');
   });
 
   it('без меток — ни круга метки, ни знака', () => {

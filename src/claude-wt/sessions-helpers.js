@@ -194,6 +194,27 @@ function indexShellSessions(dump) {
 }
 
 /**
+ * id → захваты целей выкатки (`deploy` дампа ccfzf, `claude-wt deploy`, ADR 0002):
+ * массив `[{target, branch, pr, since}]`, по `target`. Захватов нет — ключа нет.
+ * Поле ccfzf даёт только живому держателю; здесь тоже только живой сессии и
+ * только записям со строковым `target`. Дамп без поля (ccfzf старше) — пусто.
+ * Сам `~/.ccfzf/deploy/` менеджер не читает, как и с `headId`.
+ */
+function indexDeploys(dump) {
+  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const deploys = {};
+  for (const s of sessions) {
+    if (!s?.id || s.live !== true || !Array.isArray(s.deploy)) continue;
+    const list = s.deploy
+      .filter(d => d && typeof d.target === 'string' && d.target)
+      .map(d => ({ target: d.target, branch: d.branch ?? null, pr: d.pr ?? null, since: d.since ?? null }))
+      .sort((a, b) => a.target.localeCompare(b.target));
+    if (list.length) deploys[s.id] = list;
+  }
+  return deploys;
+}
+
+/**
  * id → projectCwd: каталог проекта-владельца у сессий, чей владелец — не их
  * собственный каталог. Поле пишет ccfzf (worktree рядом с основным репо,
  * подкаталог, подмодуль); по нему менеджер ищет иконку, значки и профиль
@@ -299,5 +320,5 @@ function mergeIndexes(local = [], remote = []) {
 
 export {
   compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
-  indexShellSessions, indexProjectOwners, indexTasks, indexHeads, indexVendors, codexChildIds, mergeIndexes,
+  indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexVendors, codexChildIds, mergeIndexes,
 };

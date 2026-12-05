@@ -77,7 +77,7 @@ function isWorking(id, progress, agents) {
 }
 
 function buildSessionList({
-  slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(), heads = {}, owners = {},
+  slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(), deploys = {}, heads = {}, owners = {},
   vendors = {},
 }) {
   const working = Object.keys(slots ?? {}).filter((id) => openMap.has(id) && isWorking(id, progress, agents));
@@ -169,6 +169,10 @@ function buildSessionList({
       agentAsks: openMap.has(id) && canAnswer(progress[id]),
       // Ход закончен, а фоновая команда идёт (`shell` в дампе ccfzf).
       agentShell: shells.has(id),
+      // Цели выкатки, которые держит сессия (`deploy` дампа ccfzf):
+      // `[{target, branch, pr, since}]`, пусто — не держит. Метка на доске и
+      // дашборде (dock/slots.js, dashboard/render.js).
+      agentDeploy: deploys?.[id] ?? [],
       // Работает хоть один потомок в дереве head-сессий. Сырой признак: что
       // важнее — своё состояние или потомки — решает доска (dock/slots.js).
       agentChildrenActive: waiting.has(id),

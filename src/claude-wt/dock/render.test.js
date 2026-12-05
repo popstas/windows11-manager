@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { slotSvg, textW } from './render.js';
+import { slotSvg, textW, markFor, MARK_ASKS, MARK_DEPLOY } from './render.js';
 
 const slot = (over = {}) => ({
   slot: 1,
@@ -280,15 +280,33 @@ describe('slotSvg', () => {
     const mark = (over) => slotSvg(slot(over))
       .match(/<circle cx="109" cy="16" r="7" fill="(#[0-9a-f]{6})"\/><text x="109" y="([\d.]+)" ([^>]*)>([^<]*)<\/text>/);
 
-    it('вопросы — «?», фоновая команда — «>», вместе — только «?»', () => {
+    it('вопросы — «?», выкатка — «D», фоновая команда — «>»', () => {
       expect(mark({})).toBe(null);
       expect(mark({ asks: true })[4]).toBe('?');
+      expect(mark({ deploy: true })[4]).toBe(MARK_DEPLOY.text);
       expect(mark({ shell: true })[4]).toBe('&gt;'); // сырой `>` в картинку не попадает
-      expect(slotSvg(slot({ asks: true, shell: true }))).toBe(slotSvg(slot({ asks: true })));
     });
 
-    it('белая на круге внутри кольца: вопросы — на оранжевом, фоновая команда — на голубом', () => {
-      for (const [over, color] of [[{ asks: true }, '#c2570c'], [{ shell: true }, '#0e7f9c']]) {
+    it('метка одна: вопрос важнее выкатки, выкатка важнее фоновой команды', () => {
+      expect(slotSvg(slot({ asks: true, shell: true }))).toBe(slotSvg(slot({ asks: true })));
+      expect(slotSvg(slot({ asks: true, deploy: true }))).toBe(slotSvg(slot({ asks: true })));
+      expect(slotSvg(slot({ deploy: true, shell: true }))).toBe(slotSvg(slot({ deploy: true })));
+      expect(slotSvg(slot({ asks: true, deploy: true, shell: true }))).toBe(slotSvg(slot({ asks: true })));
+      expect(markFor({ asks: true, deploy: true, shell: true })).toBe(MARK_ASKS);
+      expect(markFor({ deploy: true, shell: true })).toBe(MARK_DEPLOY);
+      expect(markFor({})).toBe(null);
+    });
+
+    it('без захвата выкатки ни малинового круга, ни «D»', () => {
+      for (const over of [{}, { asks: true }, { shell: true }]) {
+        const svg = slotSvg(slot(over));
+        expect(svg).not.toContain('#c2185b');
+        expect(svg).not.toContain('>D</text>');
+      }
+    });
+
+    it('белая на круге внутри кольца: вопросы — на оранжевом, выкатка — на малиновом, фоновая команда — на голубом', () => {
+      for (const [over, color] of [[{ asks: true }, '#c2570c'], [{ deploy: true }, '#c2185b'], [{ shell: true }, '#0e7f9c']]) {
         expect(mark(over)[1]).toBe(color);
         expect(mark(over)[3]).toContain('fill="#ffffff"');
       }
@@ -296,12 +314,17 @@ describe('slotSvg', () => {
 
     it('жирным того же шрифта, по центру кольца и не касается его', () => {
       // Габариты знаков в долях кегля — из segoeuib.ttf (жирный): низ, верх и половина ширины.
-      const GLYPHS = [[{ asks: true }, -0.0112, 0.7119, 0.1995], [{ shell: true }, 0.0371, 0.541, 0.2285]];
-      for (const [over, bottom, top, halfW] of GLYPHS) {
+      // `D` широкий, у него свой кегль 12: при 16 угол габарита в 7.7, на дуге.
+      const GLYPHS = [
+        [{ asks: true }, 16, -0.0112, 0.7119, 0.1995],
+        [{ deploy: true }, 12, 0, 0.7002, 0.3325],
+        [{ shell: true }, 16, 0.0371, 0.541, 0.2285],
+      ];
+      for (const [over, fontSize, bottom, top, halfW] of GLYPHS) {
         const [, , y, attrs] = mark(over);
         expect(attrs).toContain('text-anchor="middle"');
         expect(attrs).toContain(`font-family="'Segoe UI', Roboto, sans-serif"`);
-        expect(attrs).toContain('font-size="16" font-weight="bold"');
+        expect(attrs).toContain(`font-size="${fontSize}" font-weight="bold"`);
         const size = Number(attrs.match(/font-size="(\d+)"/)[1]);
         expect(Math.abs(Number(y) - ((top + bottom) / 2) * size - 16)).toBeLessThan(0.1);
         // Внутренний радиус кольца — 7; берётся угол габарита, он дальше самого знака.
@@ -312,7 +335,7 @@ describe('slotSvg', () => {
     it('на любом фоне и при любом кольце добавляет только себя', () => {
       for (const status of ['active', 'question', 'review', 'idle', 'closed']) {
         for (const contextPct of [0, 50, 100]) {
-          for (const over of [{ asks: true }, { shell: true }]) {
+          for (const over of [{ asks: true }, { deploy: true }, { shell: true }]) {
             const base = { status, contextPct };
             expect(slotSvg(slot({ ...base, ...over })).replace(mark({ ...base, ...over })[0], ''))
               .toBe(slotSvg(slot(base)));
@@ -322,7 +345,7 @@ describe('slotSvg', () => {
     });
 
     it('у пустого слота метки нет', () => {
-      expect(mark({ status: 'empty', asks: true, shell: true })).toBe(null);
+      expect(mark({ status: 'empty', asks: true, deploy: true, shell: true })).toBe(null);
     });
   });
 });

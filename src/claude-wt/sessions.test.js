@@ -446,7 +446,8 @@ describe('loadSessionSourcesFor', () => {
     const p = freshPath();
     const local = localDumpPath(dir);
     const dump = (id, title) => ({ sessions: [
-      { id, title, live: true, shell: true, headId: `h-${id}`, cwd: `/p/${id}.wt`, projectCwd: `/p/${id}` },
+      { id, title, live: true, shell: true, headId: `h-${id}`, cwd: `/p/${id}.wt`, projectCwd: `/p/${id}`,
+        deploy: [{ target: `nb:${id}`, branch: 'b', pr: 1, since: 's' }] },
       { id: `${id}-bg`, kind: 'background', parent: id, title },
     ] });
     writeDump(p, dump('r1', 'remote'), T0);
@@ -461,6 +462,10 @@ describe('loadSessionSourcesFor', () => {
       index: loadSessionIndexFor(cfg, 1, false, dir),
       agents: loadBackgroundAgentsFor(cfg, 1, dir),
       shells: loadShellSessionsFor(cfg, 1, dir),
+      deploys: {
+        r1: [{ target: 'nb:r1', branch: 'b', pr: 1, since: 's' }],
+        l1: [{ target: 'nb:l1', branch: 'b', pr: 1, since: 's' }],
+      },
       heads: { r1: 'h-r1', l1: 'h-l1' },
       owners: loadProjectOwnersFor(cfg, 1, dir),
       vendors: loadVendorsFor(cfg, 1, dir),

@@ -16,7 +16,7 @@ import { quietHidesButton } from '../taskbar-helpers.js';
 import { basenameOfCwd } from '../project-helpers.js';
 import { childrenActiveFor } from '../dock/slots.js';
 import {
-  BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_SHELL, CONTEXT_LEVELS,
+  BG, BG_CHILDREN, RING_FILL, RING_DISC, markFor, CONTEXT_LEVELS,
   contextLevel, shortTitle, esc, FONT,
 } from '../dock/render.js';
 
@@ -94,9 +94,13 @@ function ring(pct, size, mark) {
     + `<circle cx="${c}" cy="${c}" r="${round2(r + w / 2 + 1)}" fill="${RING_DISC}"/>${arc}${label}</svg>`;
 }
 
-/** Метка одна: вопросы важнее фоновой команды (как `ringMark` доски). */
+/** Метка одна, порядок доски (`markFor`): вопрос > выкатка > фоновая команда. */
 function markOf(session) {
-  return (session.agentAsks === true && MARK_ASKS) || (session.agentShell === true && MARK_SHELL) || null;
+  return markFor({
+    asks: session.agentAsks === true,
+    deploy: Array.isArray(session.agentDeploy) && session.agentDeploy.length > 0,
+    shell: session.agentShell === true,
+  });
 }
 
 /**

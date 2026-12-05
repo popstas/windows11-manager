@@ -30,7 +30,7 @@ beforeAll(() => {
   const session = (id, title, over = {}) => ({ id, title, cwd: `/x/${id}`, live: true, mtime: 1, activityAt: updated, ...over });
   fs.writeFileSync(dumpPath, JSON.stringify({
     sessions: [
-      session('ask', 'asking'),
+      session('ask', 'asking', { deploy: [{ target: 'nb:windows11-manager', branch: 'feat/x', pr: 104, since: 's' }] }),
       session('build', 'building', { shell: true, headId: 'mid' }),
       // Ни слота, ни окна: для дерева хватает записи в дампе.
       session('mid', 'middle', { headId: 'ask' }),
@@ -67,6 +67,15 @@ describe('claudeWtSessions — признаки для меток доски', (
       // Вопросы задал фоновый агент, а кнопки ответов читают запись самой сессии.
       ['fork', 'bg', false, false],
     ]);
+  });
+
+  it('захват выкатки — из дампа, у остальных пусто', () => {
+    const rows = claudeWtSessions({ openOnly: true }).sessions;
+    expect(Object.fromEntries(rows.map((s) => [s.id, s.agentDeploy]))).toEqual({
+      ask: [{ target: 'nb:windows11-manager', branch: 'feat/x', pr: 104, since: 's' }],
+      build: [],
+      fork: [],
+    });
   });
 
   it('работа внука доходит до head через сессию без слота', () => {
