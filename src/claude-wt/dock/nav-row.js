@@ -45,18 +45,17 @@ function descendantsOf(id, parents) {
     if (!kids.has(parent)) kids.set(parent, []);
     kids.get(parent).push(child);
   }
-  const out = new Set();
   const seen = new Set([id]);
   const stack = [id];
   while (stack.length) {
     for (const child of kids.get(stack.pop()) ?? []) {
       if (seen.has(child)) continue;
       seen.add(child);
-      out.add(child);
       stack.push(child);
     }
   }
-  return out;
+  seen.delete(id);
+  return seen;
 }
 
 /**

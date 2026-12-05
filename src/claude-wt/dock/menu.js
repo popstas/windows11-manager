@@ -105,4 +105,4 @@ function menuItems(session, cfg = {}) {
   ];
 }
 
-export { MENU_IDS, DEFAULT_TIMEOUT_MS, normalizeDockMenu, mapPath, localPathOf, menuItems };
+export { normalizeDockMenu, mapPath, localPathOf, menuItems };

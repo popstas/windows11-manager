@@ -6,7 +6,7 @@
  * нельзя, а на остальных он обязан быть.
  */
 import {
-  textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO as TITLE_LINE_RATIO, TITLE_TOP, PAD, shortTitle,
+  textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO as TITLE_LINE_RATIO, PAD, shortTitle, titleBaselines,
 } from './render.js';
 
 // Синий и фиолетовый: у слотов таких нет, и ряд ответов не спутать с рядом
@@ -51,12 +51,11 @@ function commandParts(label) {
 function gotoParts(label) {
   const name = shortTitle(String(label ?? '').replace(/^→\s*/, ''));
   const { size, lines } = layoutTitle(name);
-  const lh = Math.round(size * TITLE_LINE_RATIO);
-  const y0 = Math.round(TITLE_TOP + size * 0.8);
+  const ys = titleBaselines(size, lines.length);
   return [
     `<text x="${PAD}" y="${GOTO_ARROW_Y}" font-family="${FONT}" font-size="${GOTO_ARROW_SIZE}" font-weight="bold" fill="#ffffff">→</text>`,
     ...lines.map((line, i) => (
-      `<text x="${PAD}" y="${y0 + i * lh}" font-family="${FONT}" font-size="${size}" fill="#ffffff">${esc(line)}</text>`
+      `<text x="${PAD}" y="${ys[i]}" font-family="${FONT}" font-size="${size}" fill="#ffffff">${esc(line)}</text>`
     )),
   ];
 }
@@ -105,26 +104,27 @@ function dialogParts(label) {
   return out;
 }
 
+/** Надпись ответа, Enter, пункта меню: одна строка по центру, кегль от `LABEL_MAX` до своего минимума. */
+function labelParts(rawLabel, kind) {
+  const label = fitLabel(rawLabel, LABEL_MIN[kind]);
+  let size = LABEL_MAX;
+  while (size > LABEL_MIN[kind] && textW(label, size) > TEXT_W) size -= 1;
+  // Треть кегля — поправка на то, что y у <text> это база буквы.
+  const y = Math.round(64 + size * 0.35);
+  return [`<text x="64" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${size}" fill="#ffffff">${esc(label)}</text>`];
+}
+
+function partsOf(rawLabel, kind) {
+  if (kind === 'dialog') return dialogParts(rawLabel);
+  if (kind === 'command') return commandParts(rawLabel);
+  if (kind === 'goto') return gotoParts(rawLabel);
+  return kind in LABEL_MIN ? labelParts(rawLabel, kind) : [];
+}
+
 function answerSvg(rawLabel, kind) {
-  const parts = [open(128), `<rect width="128" height="128" fill="${BG[kind] ?? BG.blank}"/>`];
-  if (kind === 'dialog') {
-    parts.push(...dialogParts(rawLabel), '</svg>');
-    return parts.join('');
-  }
-  if (kind === 'command' || kind === 'goto') {
-    parts.push(...(kind === 'command' ? commandParts(rawLabel) : gotoParts(rawLabel)), '</svg>');
-    return parts.join('');
-  }
-  if (kind in LABEL_MIN) {
-    const label = fitLabel(rawLabel, LABEL_MIN[kind]);
-    let size = LABEL_MAX;
-    while (size > LABEL_MIN[kind] && textW(label, size) > TEXT_W) size -= 1;
-    // Треть кегля — поправка на то, что y у <text> это база буквы.
-    const y = Math.round(64 + size * 0.35);
-    parts.push(`<text x="64" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${size}" fill="#ffffff">${esc(label)}</text>`);
-  }
-  parts.push('</svg>');
-  return parts.join('');
+  return [
+    open(128), `<rect width="128" height="128" fill="${BG[kind] ?? BG.blank}"/>`, ...partsOf(rawLabel, kind), '</svg>',
+  ].join('');
 }
 
 export { answerSvg };

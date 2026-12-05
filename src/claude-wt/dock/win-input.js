@@ -127,11 +127,14 @@ function createWinInput({ spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, keysTimeout
     });
   }
 
+  /** Скрипт ответил `ok`; иначе — отказ с началом его ответа. */
+  const expectOk = (res) => (res.out === 'ok' ? { ok: true } : { ok: false, reason: `ответ ${JSON.stringify(res.out.slice(0, 80))}` });
+
   /** Текст в буфер обмена. */
   async function copy(text) {
     const res = await run(COPY_SCRIPT, Buffer.from(crlf(text), 'utf8').toString('base64'));
     if (!res.ok) return res;
-    return res.out === 'ok' ? { ok: true } : { ok: false, reason: `ответ ${JSON.stringify(res.out.slice(0, 80))}` };
+    return expectOk(res);
   }
 
   /** Нажать комбинацию, если переднее окно — `hwnd`. `foreground: false` — окно сменилось, ничего не нажато. */
@@ -145,10 +148,10 @@ function createWinInput({ spawn = nodeSpawn, timeoutMs = TIMEOUT_MS, keysTimeout
     const res = await run(script, '', keysTimeoutMs);
     if (!res.ok) return res;
     if (res.out === 'foreground') return { ok: false, foreground: false, reason: 'переднее окно сменилось' };
-    return res.out === 'ok' ? { ok: true } : { ok: false, reason: `ответ ${JSON.stringify(res.out.slice(0, 80))}` };
+    return expectOk(res);
   }
 
   return { copy, sendKeys };
 }
 
-export { createWinInput, parseCombo, keysScript, crlf, encode, COPY_SCRIPT };
+export { createWinInput, parseCombo, keysScript, crlf };

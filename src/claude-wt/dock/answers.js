@@ -202,11 +202,37 @@ class Refusal extends Error {
   }
 }
 
+/**
+ * Причина отказа из исключения: готовая фраза `reason` и хвост для журнала
+ * `tail`. Чужое исключение — `fallback`, его текст попадает только в хвост.
+ */
+function refusalOf(e, fallback = 'проверка сорвалась') {
+  const { message: reason, detail } = e instanceof Refusal ? e : new Refusal(fallback, e.message);
+  return { reason, tail: detail ? `: ${detail}` : '' };
+}
+
 const refuseIf = (bad, reason, detail) => {
   if (bad) throw new Refusal(reason, detail);
 };
 
 const squash = (text) => String(text).replace(/\s+/g, '');
+
+/** Отправка началась: исключение — уже не отказ, а неясно, ушёл ли текст. */
+async function settle(sending) {
+  try {
+    return await sending;
+  } catch (e) {
+    return { ok: false, unknown: true, reason: e.message };
+  }
+}
+
+/** Нажатие отправляет поле Enter'ом: ответ, `compact →`, команда удержанием. */
+const sendsEnter = (action) => action.kind === 'reply' || action.kind === 'compact' || Boolean(action.submit);
+
+/** Забыть самую давнюю запись, если их больше `max`. Записи в порядке вставки. */
+function trimOldest(map, max) {
+  if (map.size > max) map.delete(map.keys().next().value);
+}
 
 /**
  * Что делают клавиши на этом шаге: первая в списке — клавиша 1, у пустой `null`
@@ -235,6 +261,8 @@ const commandActions = (commands) => (commands ?? []).slice(0, KEYS.length)
   }));
 
 const hashOf = (text) => createHash('sha256').update(String(text)).digest('hex').slice(0, 16);
+
+const copyAction = (block) => ({ kind: 'copy', label: 'копир.', block });
 
 /**
  * Текст блока, годный для вставки промптом, или `null`. Переводы строк — `\n`.
@@ -266,7 +294,7 @@ function blockAction(found, sent) {
     // (замер 03.12), и меню подсказок slash-команд Enter не перехватит.
     return { kind: 'compact', label: 'compact →', text: '/compact\n', paste: true, block };
   }
-  return { kind: 'copy', label: 'копир.', block };
+  return copyAction(block);
 }
 
 /**
@@ -309,15 +337,13 @@ function idleActions(found, sent = null) {
  */
 function withCopy(actions, found) {
   if (!found.codeBlock || actions[KEYS.length - 1]) return actions;
-  const out = [...actions];
-  while (out.length < KEYS.length) out.push(null);
-  out[KEYS.length - 1] = { kind: 'copy', label: 'копир.', block: hashOf(found.codeBlock.text) };
-  return out;
+  // У ответов выученных скиллов нет: `placeBlock` ставит клавишу на пятую.
+  return placeBlock(actions, copyAction(hashOf(found.codeBlock.text)));
 }
 
-/** Ход закончен, вопросов нет, и на клавишах есть что показать. */
-const canCommand = (found, sent = null) => (
-  COMMAND_STATES.includes(found?.state) && !found.choices && idleActions(found, sent).length > 0);
+/** Ряд законченного хода без вопросов; ход не закончен или есть вопросы — пусто. */
+const commandRow = (found, sent = null) => (
+  COMMAND_STATES.includes(found?.state) && !found.choices ? idleActions(found, sent) : []);
 
 /**
  * Сессия ждёт человека в диалоге: запрос разрешения или плана (`question` от
@@ -420,6 +446,12 @@ function createAnswers({
   // снимается, если ничего не ушло (`refused`).
   const compactSent = new Map();
   const sentFor = (sessionId) => compactSent.get(sessionId) ?? null;
+  // Синхронно: между этой проверкой и `send` не должно быть ни одного `await`.
+  const refuseIfInactive = (hwnd) => refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+  /** Ответ с Enter этой сессии ушёл или уходит, и срок `REPLY_HOLD_MS` не вышел. */
+  const replyHeld = (sessionId) => lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
+  /** Нажатие не принято: 409 и кадр для него (`pressFrame`). */
+  const stale = (version) => ({ status: 409, body: pressFrame(version) });
 
   /** Подтверждённый шаг сессии и его `key`. Новый `choices.id` начинает с первого вопроса. */
   function stepOf(sessionId, choices) {
@@ -428,7 +460,7 @@ function createAnswers({
     memory.delete(sessionId);
     const entry = choices && known?.choicesId !== choices.id ? { choicesId: choices.id, step: 0 } : known;
     if (entry) memory.set(sessionId, entry);
-    if (memory.size > MAX_SESSIONS) memory.delete(memory.keys().next().value);
+    trimOldest(memory, MAX_SESSIONS);
     return entry ?? { step: 0 };
   }
 
@@ -509,7 +541,8 @@ function createAnswers({
     const hwnd = winMan.getActiveWindowId();
     const win = readWindow(hwnd);
     const found = win?.found;
-    if (!awaitsDialog(found)) dropScreen();
+    const asks = awaitsDialog(found);
+    if (!asks) dropScreen();
     // Активное окно — не сессия Claude: ряд пуст, кроме «Ждёт меня».
     if (!found) return gotoView({ hwnd }, null) ?? { hwnd, actions: [] };
     const { sessionId, state, choices } = found;
@@ -519,25 +552,24 @@ function createAnswers({
     const confirmed = stepOf(sessionId, choices);
     const last = queue.last();
     const { step, key } = last && sameAnswer(last, answer) ? shownAfter(last) : confirmed;
+    const base = { ...answer, state, step };
     // Ответ с Enter ушёл или уходит: агент вот-вот начнёт работу, а state.json
     // ещё говорит review. Клавиши пустые, пока срок не выйдет.
-    const replied = lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
+    const replied = replyHeld(sessionId);
     if (canAnswer(found)) {
       // Скилл с Enter отправил поле вместе с ответами: отвечать уже нечего.
-      if (replied && lastReplyPress.choicesId === choices.id) return { ...answer, state, step, actions: [] };
-      return { ...answer, state, step, actions: withCopy(actionsAt(choices, step, key), found) };
+      if (replied && lastReplyPress.choicesId === choices.id) return { ...base, actions: [] };
+      return { ...base, actions: withCopy(actionsAt(choices, step, key), found) };
     }
-    if (awaitsDialog(found)) {
+    if (asks) {
       const dialog = dialogOf(hwnd, win.pid, found);
-      return { ...answer, state, step, mode: 'dialog', actions: dialog ? dialogActions(dialog) : [] };
+      return { ...base, mode: 'dialog', actions: dialog ? dialogActions(dialog) : [] };
     }
-    const sent = sentFor(sessionId);
-    if (canCommand(found, sent) && !replied) {
-      return { ...answer, state, step, mode: 'commands', actions: idleActions(found, sent) };
-    }
+    const row = commandRow(found, sentFor(sessionId));
+    if (row.length > 0 && !replied) return { ...base, mode: 'commands', actions: row };
     // Агент работает: ряд пуст, кроме «Ждёт меня».
-    const goto = state === 'active' ? gotoView({ ...answer, state, step }, sessionId) : null;
-    return goto ?? { ...answer, state, step, actions: [] };
+    const goto = state === 'active' ? gotoView(base, sessionId) : null;
+    return goto ?? { ...base, actions: [] };
   }
 
   function frame() {
@@ -611,7 +643,7 @@ function createAnswers({
     menuChanged();
   }
 
-  const menuName = (kind) => (kind === 'skills' ? 'экран скиллов' : 'меню «ещё»');
+  const MENU_CLOSED = { items: 'меню «ещё» закрыто', skills: 'экран скиллов закрыт' };
 
   function openMenu(session) {
     const cfg = menuConfig();
@@ -642,7 +674,7 @@ function createAnswers({
     clearTimer(menu.timer);
     menu = null;
     menuChanged();
-    log(`streamdock: ${menuName(kind)} закрыт${kind === 'skills' ? '' : 'о'} — ${why}`);
+    log(`streamdock: ${MENU_CLOSED[kind]} — ${why}`);
   }
 
   /**
@@ -705,7 +737,7 @@ function createAnswers({
   function pressMenu(key, version) {
     const action = KEYS.includes(key) ? current.view.actions[key - 1] : null;
     if (!action || version !== current.version || now() < pausedUntil) {
-      return { status: 409, body: pressFrame(version) };
+      return stale(version);
     }
     const { session, cfg } = menu;
     closeMenu(`нажат пункт ${action.item.id}`);
@@ -715,7 +747,7 @@ function createAnswers({
 
   function keepResult(version, promise) {
     directResults.set(version, promise);
-    if (directResults.size > KEEP_MENU_RESULTS) directResults.delete(directResults.keys().next().value);
+    trimOldest(directResults, KEEP_MENU_RESULTS);
   }
 
   /**
@@ -737,8 +769,8 @@ function createAnswers({
       log(`streamdock: ${what}: буфер не записан — ${res?.reason ?? 'нет ответа'}`, 'warn');
       return { result: 'refused', reason: 'буфер обмена не записан' };
     } catch (e) {
-      const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('проверка сорвалась', e.message);
-      log(`streamdock: ${what}: отказ — ${reason}${detail ? `: ${detail}` : ''}`, 'warn');
+      const { reason, tail } = refusalOf(e);
+      log(`streamdock: ${what}: отказ — ${reason}${tail}`, 'warn');
       return { result: 'refused', reason };
     }
   }
@@ -800,16 +832,19 @@ function createAnswers({
 
   /** Всё то же, что при приёме нажатия? Читает state.json мимо кеша. */
   function checkSession({ hwnd, sessionId, choicesId, step, key, action }) {
-    refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+    refuseIfInactive(hwnd);
     const win = readWindow(hwnd, { fresh: true });
     refuseIf(!win, 'окно закрыто или это не WezTerm');
     const { pid, found } = win;
     refuseIf(!found, 'состояние сессии не прочитано');
     refuseIf(found.sessionId !== sessionId, 'в окне другая сессия');
+    const ok = (extra) => ({ pid, title: found.title, marks: null, ...extra });
+    const refuseIfSkillChanged = () => refuseIf(
+      !isSame(commandActions(found.commands)[key - 1], action), 'список скиллов изменился');
     if (action.kind === 'dialog') {
       // Пункт сверяется с экраном (`checkScreen`), здесь — что сессия всё ещё ждёт.
       refuseIf(!awaitsDialog(found), 'агент не ждёт выбора в диалоге');
-      return { pid, title: found.title, marks: null };
+      return ok();
     }
     if (action.busy) {
       // Скилл во время хода: `choices` у хода нет, сверять ответ не с чем.
@@ -818,31 +853,32 @@ function createAnswers({
       // вставка легла бы посреди серии ответов. На клавише тот же скилл.
       refuseIf(awaitsDialog(found), 'агент ждёт выбора в диалоге');
       refuseIf(found.state !== 'active', 'агент закончил ход');
-      refuseIf(!isSame(commandActions(found.commands)[key - 1], action), 'список скиллов изменился');
-      return { pid, title: found.title, marks: null };
+      refuseIfSkillChanged();
+      return ok();
     }
     refuseIf(found.choices?.id !== choicesId, 'пришёл новый ответ');
     if (action.amid) {
       // Скилл при ответах: агент всё ещё ждёт ответов, на клавише тот же скилл.
       refuseIf(!canAnswer(found), 'агент не ждёт ответа');
-      refuseIf(!isSame(commandActions(found.commands)[key - 1], action), 'список скиллов изменился');
-      return { pid, title: found.title, marks: null };
+      refuseIfSkillChanged();
+      return ok();
     }
     if (action.kind === 'command' || action.kind === 'reply' || action.kind === 'compact') {
       // Своя отметка `compact →` поставлена при приёме: ряд сверяется без неё.
       const sent = action.kind === 'compact' ? null : sentFor(sessionId);
-      refuseIf(!canCommand(found, sent), action.kind === 'command' ? 'агент не ждёт команды' : 'агент не ждёт ответа');
-      refuseIf(!isSame(idleActions(found, sent)[key - 1], action), 'список команд изменился');
+      const row = commandRow(found, sent);
+      refuseIf(row.length === 0, action.kind === 'command' ? 'агент не ждёт команды' : 'агент не ждёт ответа');
+      refuseIf(!isSame(row[key - 1], action), 'список команд изменился');
       // Меток нет: у сессии без вопросов сверять на экране нечего.
-      if (action.kind !== 'compact') return { pid, title: found.title, marks: null };
+      if (action.kind !== 'compact') return ok();
       const prompt = promptText(found.codeBlock?.text);
       refuseIf(!prompt || hashOf(found.codeBlock.text) !== action.block, 'блок кода изменился');
-      return { pid, title: found.title, marks: null, prompt };
+      return ok({ prompt });
     }
     refuseIf(!canAnswer(found), 'агент не ждёт ответа');
     // Место Enter проверено при приёме, здесь важно только, что шаг — всё ещё он.
     refuseIf(!isSame(actionsAt(found.choices, step, key)[key - 1], action), 'вопрос изменился');
-    return { pid, title: found.title, marks: found.choices.marks };
+    return ok({ marks: found.choices.marks });
   }
 
   /**
@@ -860,7 +896,7 @@ function createAnswers({
     // поля не показывает.
     if (action.kind === 'command' && !action.submit) return true;
     // Ответ с Enter отправит всё поле, поэтому только в пустое.
-    if (action.kind === 'reply' || action.kind === 'compact' || action.submit) {
+    if (sendsEnter(action)) {
       refuseIf(box !== '', 'поле ввода не пустое');
       return true;
     }
@@ -980,24 +1016,19 @@ function createAnswers({
       // этими проверками и отправкой не должно быть ни одного `await`. После
       // ожидания это же верно, начиная с повторного `check`.
       refuseIf(now() - acceptedAt > MAX_AGE_MS, 'нажатие ждало слишком долго');
-      refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+      refuseIfInactive(hwnd);
       sending = timed('send', () => wezterm.send(pid, pane, action.text, { paste: action.paste }));
     } catch (e) {
-      const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('проверка сорвалась', e.message);
-      note(`отказ — ${reason}${detail ? `: ${detail}` : ''}`, 'warn');
+      const { reason, tail } = refusalOf(e);
+      note(`отказ — ${reason}${tail}`, 'warn');
       return { result: 'refused', reason };
     }
 
     // Отправка началась: отсюда исключение — уже не отказ, текст мог уйти.
-    let sent;
-    try {
-      sent = await sending;
-    } catch (e) {
-      sent = { ok: false, unknown: true, reason: e.message };
-    }
+    const sent = await settle(sending);
     // Цифра могла выбрать пункт: экран прошлого диалога больше не показывать.
     if (action.kind === 'dialog') dropScreen();
-    if (sent.ok && (action.kind === 'reply' || action.kind === 'compact' || action.submit)) {
+    if (sent.ok && sendsEnter(action)) {
       return sendEnter(target, pid, pane, { note, timed, check, prompt });
     }
     if (sent.ok) {
@@ -1050,19 +1081,14 @@ function createAnswers({
         await sleep(WAIT_STEP_MS);
       }
       check();
-      refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+      refuseIfInactive(hwnd);
       sending = timed('send', () => wezterm.send(pid, pane, '\r', { paste: false }));
     } catch (e) {
-      const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('проверка сорвалась', e.message);
-      note(`текст в поле, Enter не нажат — ${reason}${detail ? `: ${detail}` : ''}`, 'warn');
+      const { reason, tail } = refusalOf(e);
+      note(`текст в поле, Enter не нажат — ${reason}${tail}`, 'warn');
       return { result: 'unclear', reason: 'ответ напечатан, Enter не нажат: посмотрите на поле ввода' };
     }
-    let sent;
-    try {
-      sent = await sending;
-    } catch (e) {
-      sent = { ok: false, unknown: true, reason: e.message };
-    }
+    const sent = await settle(sending);
     if (sent.ok && action.kind === 'compact') return sendPrompt(target, pid, pane, prompt, { note, timed });
     if (sent.ok) {
       note('отправлено с Enter');
@@ -1070,6 +1096,20 @@ function createAnswers({
     }
     note(`текст в поле, Enter ${sent.unknown ? 'неясно, ушёл ли' : 'не ушёл'} — ${sent.reason}`, 'error');
     return { result: 'unclear', reason: 'ответ напечатан, Enter неясен: посмотрите на поле ввода' };
+  }
+
+  /**
+   * Перечитывать поле ввода, пока `done(box)` не скажет «да», не дольше
+   * `WAIT_MS`. Экран не прочитан — поля нет (`box` — `null`).
+   */
+  async function waitBox(pid, pane, done, timeoutReason) {
+    const startedAt = now();
+    for (;;) {
+      const shown = await keepPause(() => wezterm.getText(pid, pane));
+      if (done(shown.ok ? inputBox(shown.out) : null)) return;
+      refuseIf(now() - startedAt >= WAIT_MS, timeoutReason);
+      await sleep(WAIT_STEP_MS);
+    }
   }
 
   /**
@@ -1086,31 +1126,24 @@ function createAnswers({
       // `/compact` должен уйти: иначе вставка допишется к нему, и блок уйдёт
       // аргументом сжатия. Поле с `/compact` — отказ; пустое поле или экран
       // без поля (идёт сжатие) — дальше.
-      const startedAt = now();
-      for (;;) {
-        const shown = await keepPause(() => wezterm.getText(pid, pane));
-        const box = shown.ok ? inputBox(shown.out) : null;
-        if (box === null || squash(box) !== squash(target.action.text)) break;
-        refuseIf(now() - startedAt >= WAIT_MS, '/compact остался в поле');
-        await sleep(WAIT_STEP_MS);
-      }
-      refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+      await waitBox(pid, pane, (box) => box === null || squash(box) !== squash(target.action.text), '/compact остался в поле');
+      refuseIfInactive(hwnd);
       const pasted = await timed('send', () => wezterm.send(pid, pane, prompt, { paste: true }));
       refuseIf(!pasted.ok, pasted.unknown ? 'неясно, ушла ли вставка' : 'вставка не ушла', pasted.reason);
       stage = 'Enter';
       await sleep(PROMPT_ENTER_MS);
-      refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+      refuseIfInactive(hwnd);
       const entered = await timed('send', () => wezterm.send(pid, pane, '\r', { paste: false }));
       refuseIf(!entered.ok, entered.unknown ? 'неясно, ушёл ли Enter' : 'Enter не ушёл', entered.reason);
     } catch (e) {
-      const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('отправка сорвалась', e.message);
+      const { reason, tail } = refusalOf(e, 'отправка сорвалась');
       let saved = false;
       try {
         saved = Boolean((await input?.copy?.(prompt))?.ok);
       } catch {
         saved = false;
       }
-      note(`/compact ушёл, промпт (${size}) — ${stage}: ${reason}${detail ? `: ${detail}` : ''}`
+      note(`/compact ушёл, промпт (${size}) — ${stage}: ${reason}${tail}`
         + `${saved ? ', блок в буфере обмена' : ''}`, 'error');
       return {
         result: 'unclear',
@@ -1136,23 +1169,16 @@ function createAnswers({
       return;
     }
     try {
-      const startedAt = now();
-      for (;;) {
-        const shown = await keepPause(() => wezterm.getText(pid, pane));
-        const box = shown.ok ? inputBox(shown.out) : null;
-        if (box !== null && endsWithText(box, action.text)) break;
-        refuseIf(now() - startedAt >= WAIT_MS, 'ответа не видно в поле');
-        await sleep(WAIT_STEP_MS);
-      }
-      refuseIf(winMan.getActiveWindowId() !== hwnd, 'активно другое окно');
+      await waitBox(pid, pane, (box) => box !== null && endsWithText(box, action.text), 'ответа не видно в поле');
+      refuseIfInactive(hwnd);
       refuseIf(readWindow(hwnd)?.found?.sessionId !== sessionId, 'в окне другая сессия');
       refuseIf(!input?.sendKeys, 'нажатие клавиш недоступно');
       const res = await input.sendKeys(combo, hwnd);
       refuseIf(!res?.ok, res?.foreground === false ? 'активно другое окно' : 'комбинация не нажата', res?.reason);
       note(`диктовка: ${raw} нажата`);
     } catch (e) {
-      const { message: reason, detail } = e instanceof Refusal ? e : new Refusal('проверка сорвалась', e.message);
-      note(`диктовка не включена — ${reason}${detail ? `: ${detail}` : ''}`, 'warn');
+      const { reason, tail } = refusalOf(e);
+      note(`диктовка не включена — ${reason}${tail}`, 'warn');
     }
   }
 
@@ -1162,8 +1188,8 @@ function createAnswers({
     try {
       const outcome = await type(target, loop);
       // Ответ не ушёл — клавиши не должны стоять пустыми весь `REPLY_HOLD_MS`.
-      const { kind, block, submit } = target.action;
-      if ((kind === 'reply' || kind === 'compact' || submit) && outcome.result === 'refused') lastReplyPress = null;
+      const { kind, block } = target.action;
+      if (sendsEnter(target.action) && outcome.result === 'refused') lastReplyPress = null;
       // `compact →` не ушёл вовсе — клавиша возвращается.
       if (kind === 'compact' && outcome.result === 'refused' && compactSent.get(target.sessionId) === block) {
         compactSent.delete(target.sessionId);
@@ -1241,7 +1267,7 @@ function createAnswers({
     const action = KEYS.includes(key) ? current?.view.actions[key - 1] : undefined;
     const last = queue.last();
     if (!action || version !== current.version || now() < pausedUntil || !isStepCurrent(current.view, last)) {
-      return { status: 409, body: pressFrame(version) };
+      return stale(version);
     }
     if (action.kind === 'goto' || action.kind === 'copy') {
       // Одна версия — одно нажатие: второе по тому же кадру — 409.
@@ -1258,28 +1284,27 @@ function createAnswers({
       : action.busy ? memory.get(sessionId) ?? { step: 0 } : current.view;
     // Удержание команды — отправка с Enter. Копия: действие из кадра остаётся
     // прежним, иначе и короткие нажатия по нему ушли бы с Enter.
-    const submit = hold && action.kind === 'command';
+    const sentAction = hold && action.kind === 'command' ? { ...action, submit: true } : action;
     if (action.kind === 'command') {
       const bounce = lastCommandPress?.sessionId === sessionId && lastCommandPress.key === key
         && now() - lastCommandPress.at < COMMAND_REPEAT_MS;
-      if (bounce) return { status: 409, body: pressFrame(version) };
+      if (bounce) return stale(version);
       lastCommandPress = { sessionId, key, at: now() };
     }
-    if (action.kind === 'reply' || action.kind === 'compact' || submit) {
+    if (sendsEnter(sentAction)) {
       // Ответ отправляет поле целиком: ни после команд в очереди, ни вторым подряд.
-      const held = lastReplyPress?.sessionId === sessionId && now() - lastReplyPress.at < REPLY_HOLD_MS;
-      if (last || held) return { status: 409, body: pressFrame(version) };
-      if (action.kind === 'compact' && sentFor(sessionId) === action.block) return { status: 409, body: pressFrame(version) };
+      if (last || replyHeld(sessionId)) return stale(version);
+      if (action.kind === 'compact' && sentFor(sessionId) === action.block) return stale(version);
       lastReplyPress = { sessionId, at: now(), ...(action.amid ? { choicesId } : {}) };
       if (action.kind === 'compact') {
         compactSent.delete(sessionId);
         compactSent.set(sessionId, action.block);
-        if (compactSent.size > MAX_SESSIONS) compactSent.delete(compactSent.keys().next().value);
+        trimOldest(compactSent, MAX_SESSIONS);
       }
     }
     if (action.kind === 'dialog') dropScreen();
     const target = {
-      hwnd, sessionId, choicesId, step, key, action: submit ? { ...action, submit: true } : action, acceptedAt: now(), first: !last,
+      hwnd, sessionId, choicesId, step, key, action: sentAction, acceptedAt: now(), first: !last,
       ...(action.amid || action.busy ? { enterKey } : {}),
     };
     // Диктовка — только у ответа на вопрос с буквами (спека c).

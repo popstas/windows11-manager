@@ -52,19 +52,17 @@ function launch(spawnProcess, command, args) {
 
 /** Открывашки пунктов: `{terminal, zed, explorer, codex, pr}`, каждая — `(item, cfg) => Promise`. */
 function createMenuOpeners({ winMan, spawnProcess = spawn }) {
+  const opened = async (exe, args, action) => ({ ...await launch(spawnProcess, exe, args), action });
   return {
     terminal: (item) => winMan.openShellInDir({ cwd: item.target }),
     codex: (item) => winMan.openCodexInDir({ cwd: item.target }),
     zed: async (item, cfg) => {
       const exe = cfg?.zedExe || findZed(cfg);
       if (!exe) return { ok: false, reason: 'Zed.exe не найден' };
-      return { ...await launch(spawnProcess, exe, [item.target]), action: 'zed' };
+      return opened(exe, [item.target], 'zed');
     },
-    explorer: async (item) => ({ ...await launch(spawnProcess, 'explorer.exe', [item.target]), action: 'explorer' }),
-    pr: async (item) => ({
-      ...await launch(spawnProcess, 'rundll32.exe', ['url.dll,FileProtocolHandler', item.target]),
-      action: 'pr',
-    }),
+    explorer: (item) => opened('explorer.exe', [item.target], 'explorer'),
+    pr: (item) => opened('rundll32.exe', ['url.dll,FileProtocolHandler', item.target], 'pr'),
   };
 }
 
