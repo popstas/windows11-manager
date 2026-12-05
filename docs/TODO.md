@@ -13,3 +13,8 @@
   - `openSessionIds` (`session-new.js`) без своего теста; сбой чтения сессий (`ok: false`) выдаётся как «no window» — нужна своя причина.
   - Отказ 403 показывает настроенный `childCwdRoot` вызывающему без авторизации — корень писать в журнал, а не в ответ.
   - Относительный `headCwd` получает 403, а не 400.
+
+# simplify 05.12
+
+Найдено при /simplify 05.12 (coord co-simplify), вне рефакторинга, не чинилось:
+- [ ] **Дубли claude-wt в `src/mqtt/`.** `src/mqtt/taskbar.js:57` повторяет `childrenMutedNow()` из `src/claude-wt/child-ids.js`; `src/mqtt/bell-children.js:87-88` заново собирает детей из каталога и codex, как `createChildIds`. Вне зоны рефакторинга (только `src/claude-wt/`) - свести к общему коду отдельно.
