@@ -16,7 +16,7 @@ import { quietHidesButton } from '../taskbar-helpers.js';
 import { basenameOfCwd } from '../project-helpers.js';
 import { childrenActiveFor } from '../dock/slots.js';
 import {
-  BG, BG_CHILDREN, RING_FILL, RING_DISC, markFor, CONTEXT_LEVELS,
+  BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_SIZE, markFor, markStroke, CONTEXT_LEVELS,
   contextLevel, shortTitle, esc, FONT,
 } from '../dock/render.js';
 
@@ -86,9 +86,12 @@ function ring(pct, size, mark) {
     const y = round2(c - r * Math.cos(angle));
     arc = `<path d="M ${c} ${round2(c - r)} A ${r} ${r} 0 ${p > 50 ? 1 : 0} 1 ${x} ${y}" ${stroke}/>`;
   }
+  const fontSize = round2(size * 0.4);
+  // Обводка задана при кегле доски — здесь в той же доле кегля.
+  const markWidth = mark?.stroke ? round2((mark.stroke * fontSize) / (mark.size ?? MARK_SIZE)) : 0;
   const label = mark
     ? `<circle cx="${c}" cy="${c}" r="${round2(r - w / 2 - 1)}" fill="${mark.color}"/>`
-      + `<text x="${c}" y="${c}" dy=".35em" text-anchor="middle" font-weight="700" font-size="${round2(size * 0.4)}" fill="#fff">${esc(mark.text)}</text>`
+      + `<text x="${c}" y="${c}" dy=".35em" text-anchor="middle" font-weight="700" font-size="${fontSize}" fill="#fff"${markStroke(markWidth)}>${esc(mark.text)}</text>`
     : '';
   return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">`
     + `<circle cx="${c}" cy="${c}" r="${round2(r + w / 2 + 1)}" fill="${RING_DISC}"/>${arc}${label}</svg>`;

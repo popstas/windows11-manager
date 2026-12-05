@@ -139,8 +139,11 @@ const MARK_SHELL = { text: '>', mid: 0.289, color: '#0e7f9c' };
 // уходит как есть, UTF-8. `size` — кегль знака: у `↑` при 16 самая дальняя
 // точка в 5.4 от центра, как у `>`. Новому символу `mid` и `size` считать
 // заново по segoeuib.ttf: широкая `D` при 16 доходила до 7.7 и лезла на дугу
-// (круг — 7), ей нужен был кегль 12.
-const MARK_DEPLOY = { text: '↑', mid: 0.333, size: 16, color: '#c2185b' };
+// (круг — 7), ей нужен был кегль 12. `stroke` — белая обводка знака при этом
+// кегле: ножка `↑` в Segoe тонкая даже в Bold (1.0 против ~2.3 у штриха `?`),
+// обводка 1.2 доводит её до 2.2, а дальняя точка уходит до 6.0 — в круг
+// влезает. Дашборд масштабирует её по своему кеглю.
+const MARK_DEPLOY = { text: '↑', mid: 0.333, size: 16, stroke: 1.2, color: '#c2185b' };
 
 // Подпись проекта кончается, не доходя до кольца. Отдельно от TEXT_W: тот общий
 // с клавишами ответов, и у них кольца нет.
@@ -274,7 +277,12 @@ function ringMark(slot) {
   const size = mark.size ?? MARK_SIZE;
   const y = round2(RING_CY + mark.mid * size);
   const disc = `<circle cx="${RING_CX}" cy="${RING_CY}" r="${RING_R - RING_W / 2}" fill="${mark.color}"/>`;
-  return `${disc}<text x="${RING_CX}" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${size}" font-weight="bold" fill="#ffffff">${esc(mark.text)}</text>`;
+  return `${disc}<text x="${RING_CX}" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${size}" font-weight="bold" fill="#ffffff"${markStroke(mark.stroke)}>${esc(mark.text)}</text>`;
+}
+
+/** Белая обводка знака метки (`stroke` у `MARK_DEPLOY`); нет ширины — нет и атрибутов. */
+function markStroke(width) {
+  return width ? ` stroke="#ffffff" stroke-width="${width}" stroke-linejoin="round" paint-order="stroke"` : '';
 }
 
 /**
@@ -331,5 +339,5 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
 // (dashboard/render.js): он красит блоки теми же цветами, что и доска.
 export {
   slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO, TITLE_TOP, PAD,
-  BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_DEPLOY, MARK_SHELL, markFor, contextLevel, shortTitle,
+  BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_DEPLOY, MARK_SHELL, MARK_SIZE, markFor, markStroke, contextLevel, shortTitle,
 };

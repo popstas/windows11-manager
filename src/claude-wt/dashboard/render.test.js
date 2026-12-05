@@ -60,7 +60,10 @@ describe('dashboardHtml', () => {
     expect(both).not.toContain(MARK_SHELL.color);
     expect(both).not.toContain('&gt;</text>');
 
+    expect(both).not.toContain('stroke="#ffffff"');
+
     const shell = page([node(sess({ agentShell: true }))]);
+    expect(shell).not.toContain('stroke="#ffffff"');
     expect(shell).toContain(`fill="${MARK_SHELL.color}"`);
     expect(shell).toContain('&gt;</text>');
     expect(shell).not.toContain(MARK_ASKS.color);
@@ -74,6 +77,8 @@ describe('dashboardHtml', () => {
     expect(MARK_DEPLOY).toMatchObject({ text: '↑', color: '#c2185b' });
     expect(holder).toContain(`fill="${MARK_DEPLOY.color}"`);
     expect(holder).toContain(`>${MARK_DEPLOY.text}</text>`);
+    // Обводка в той же доле кегля, что на доске: 1.2 / 16 от 0.4 · 76.
+    expect(holder).toContain('stroke="#ffffff" stroke-width="2.28" stroke-linejoin="round" paint-order="stroke"');
     expect(other).not.toContain(MARK_DEPLOY.color);
     expect(other).not.toContain(`>${MARK_DEPLOY.text}</text>`);
     // Пустой массив — не держит.

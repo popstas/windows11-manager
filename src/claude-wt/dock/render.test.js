@@ -298,6 +298,16 @@ describe('slotSvg', () => {
       expect(markFor({})).toBe(null);
     });
 
+    it('«↑» обведён белым, чтобы ножка была как штрих «?»; у «?» и «>» обводки нет', () => {
+      expect(mark({ deploy: true })[3])
+        .toContain('stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round" paint-order="stroke"');
+      for (const over of [{ asks: true }, { shell: true }]) expect(mark(over)[3]).not.toContain('stroke');
+      // Ножка Segoe UI Bold — 1.04 при кегле 16, дальняя точка — 5.44; обводка
+      // добавляет по половине ширины с каждой стороны, круг — 7.
+      expect(1.04 + MARK_DEPLOY.stroke).toBeGreaterThan(2);
+      expect(5.44 + MARK_DEPLOY.stroke / 2).toBeLessThan(6.7);
+    });
+
     it('без захвата выкатки ни малинового круга, ни «↑»', () => {
       for (const over of [{}, { asks: true }, { shell: true }]) {
         const svg = slotSvg(slot(over));
