@@ -167,7 +167,10 @@ function bellMutesChildren(exists) {
  */
 function quietChildSession(s, children, muted) {
   if (muted !== true || !s || children?.has(s.id) !== true) return s;
-  if (s.agentUnread === true || s.agentState === 'question' || s.agentSeen === true) return s;
+  // Только конец хода: `active` с открытым вопросом (AskUserQuestion) — тоже
+  // вопрос, и `agentSeen` погасил бы его у следующего потребителя.
+  if (s.agentState !== 'review' && s.agentState !== 'idle') return s;
+  if (s.agentUnread === true || s.agentSeen === true) return s;
   return { ...s, agentSeen: true };
 }
 

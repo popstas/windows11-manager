@@ -318,9 +318,9 @@ describe('createHaExport', () => {
       { id: 'kid', title: 'kid', open: true, agentState: 'review', lastActivity: 200 },
       { id: 'asks', title: 'asks', open: true, agentState: 'question', lastActivity: 100 },
     ];
-    function run(muted, sessions = FAMILY) {
+    function run(muted, sessions = FAMILY, kids = ['kid', 'asks']) {
       const publish = vi.fn();
-      const childIds = vi.fn(() => new Set(['kid', 'asks']));
+      const childIds = vi.fn(() => new Set(kids));
       createHaExport({
         winMan: { claudeWtSessions: () => ({ ok: true, sessions }) },
         publish,
@@ -350,6 +350,21 @@ describe('createHaExport', () => {
       expect(summary.waiting).toBe(3);
       // Список детей в режиме all не нужен.
       expect(childIds).not.toHaveBeenCalled();
+    });
+
+    it('тихий режим: idle с attention у ребёнка тоже не ждёт', () => {
+      const sessions = FAMILY.map((s) => (s.id === 'kid' ? { ...s, agentState: 'idle', agentEvent: 'attention' } : s));
+      const { slots, summary } = run(true, sessions);
+      expect(slots.kid).toBe('idle');
+      expect(summary.waiting).toBe(2);
+      // В режиме all тот же ребёнок ждёт.
+      expect(run(false, sessions).summary.waiting).toBe(3);
+    });
+
+    it('тихий режим, но список детей пуст (не прочитан) — как раньше', () => {
+      const { slots, summary } = run(true, FAMILY, []);
+      expect(slots.kid).toBe('review');
+      expect(summary.waiting).toBe(3);
     });
 
     it('«непросмотрено» ребёнка горит и в тихом режиме', () => {

@@ -259,6 +259,13 @@ describe('quietChildSession', () => {
     expect(quietChildSession(unread, KIDS, true)).toBe(unread);
   });
 
+  it('не конец хода — как есть: работа и вопрос AskUserQuestion при active', () => {
+    const asks = kid({ agentState: 'active', agentQuestionOpen: true });
+    expect(quietChildSession(asks, KIDS, true)).toBe(asks);
+    const working = kid({ agentState: 'active' });
+    expect(quietChildSession(working, KIDS, true)).toBe(working);
+  });
+
   it('режим all или неизвестен — как есть', () => {
     const s = kid();
     expect(quietChildSession(s, KIDS, false)).toBe(s);
