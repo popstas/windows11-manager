@@ -447,7 +447,7 @@ describe('loadSessionSourcesFor', () => {
     const local = localDumpPath(dir);
     const dump = (id, title) => ({ sessions: [
       { id, title, live: true, shell: true, headId: `h-${id}`, cwd: `/p/${id}.wt`, projectCwd: `/p/${id}`,
-        deploy: [{ target: `nb:${id}`, branch: 'b', pr: 1, since: 's' }] },
+        leaf: id === 'r1', deploy: [{ target: `nb:${id}`, branch: 'b', pr: 1, since: 's' }] },
       { id: `${id}-bg`, kind: 'background', parent: id, title },
     ] });
     writeDump(p, dump('r1', 'remote'), T0);
@@ -467,6 +467,8 @@ describe('loadSessionSourcesFor', () => {
         l1: [{ target: 'nb:l1', branch: 'b', pr: 1, since: 's' }],
       },
       heads: { r1: 'h-r1', l1: 'h-l1' },
+      // false тоже хранится: удалённый источник перебивает местный булевым.
+      leaves: { r1: true, l1: false },
       owners: loadProjectOwnersFor(cfg, 1, dir),
       vendors: loadVendorsFor(cfg, 1, dir),
     });

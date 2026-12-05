@@ -17,7 +17,7 @@ import { basenameOfCwd } from '../project-helpers.js';
 import { childrenActiveFor } from '../dock/slots.js';
 import {
   BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_SIZE, markFor, markStroke, CONTEXT_LEVELS,
-  contextLevel, shortTitle, esc, FONT,
+  contextLevel, shortTitle, esc, FONT, modelLetter, MODEL_OPACITY,
 } from '../dock/render.js';
 
 const REFRESH_SEC = 10;
@@ -42,6 +42,8 @@ const CSS = `
   .kids > .s .proj { font-size: 13px; }
   .kids .kids > .s { flex: 1 1 150px; padding: 8px 10px 10px; }
   .kids .kids > .s .title { font-size: 17px; }
+  .s.m { display: flex; flex-direction: column; }
+  .s .model { font-size: 13px; line-height: 1; margin-top: auto; padding-top: 4px; opacity: ${MODEL_OPACITY}; }
   .empty { padding: 18vh 18px 0; text-align: center; font-size: 48px; opacity: .6; }
   .error { font-size: 28px; word-break: break-word; }
   .foot { position: fixed; right: 14px; bottom: 8px; font-size: 13px; opacity: .45; }
@@ -124,13 +126,20 @@ function block({ session, children }, depth, parentProject) {
   const { status, fill } = fillOf(session, depth > 0);
   const proj = project && !sameProject(project, parentProject) ? `<div class="proj">${esc(project)}</div>` : '';
   const title = `<div class="title">${esc(shortTitle(session.title))}</div>`;
+  // Буква модели (`modelLetter`, правило доски) — последней строкой блока,
+  // прижатой к низу (`.s.m`, `margin-top: auto`): блок в ряду детей тянется
+  // по высоте соседа, а буква остаётся в левом нижнем углу. Поверх заголовка
+  // (position: absolute) она легла бы на последнюю строку длинного имени.
+  // Детей у такого блока нет (`leaf`), так что `.kids` её не сдвинет.
+  const letter = modelLetter(session);
+  const model = letter ? `<div class="model">${esc(letter)}</div>` : '';
   const size = RING_SIZES[Math.min(depth, RING_SIZES.length - 1)];
   const kids = children.length
     ? `<div class="kids">${children.map((k) => block(k, depth + 1, project)).join('')}</div>`
     : '';
-  return `<div class="s ${status}" style="background:${fill}">`
+  return `<div class="s ${status}${model ? ' m' : ''}" style="background:${fill}">`
     + `<div class="head"><div class="txt">${proj}${title}</div>${ring(session.agentContextPct, size, markOf(session))}</div>`
-    + `${kids}</div>`;
+    + `${kids}${model}</div>`;
 }
 
 // Единственный JS на странице (решение Стаса 02.12): не дать экрану смотрящей

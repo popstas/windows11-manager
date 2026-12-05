@@ -216,3 +216,37 @@ describe('dashboardHtml', () => {
     expect(html.indexOf('http-equiv="refresh"')).toBeLessThan(html.indexOf('<script'));
   });
 });
+
+describe('буква модели (решение Стаса 05.12)', () => {
+  const kid = (over = {}) => sess({ id: 'k', title: 'kid', headId: 'h', leaf: true, agentModelFamily: 'opus', ...over });
+  const tree = (k) => page([node(sess({ id: 'h', title: 'head-x', leaf: false, agentModelFamily: 'sonnet' }), [node(k)])]);
+  // Блок от открывающего тега до конца своей шапки (у листа детей нет).
+  const blockWithModel = (html, title) => {
+    const at = html.indexOf(`>${title}</div>`);
+    const from = html.lastIndexOf('<div class="s ', at);
+    const end = html.indexOf('</svg></div>', at) + '</svg></div>'.length;
+    const tail = html.slice(end).match(/^<div class="model">[^<]*<\/div>/)?.[0] ?? '';
+    return html.slice(from, end) + tail;
+  };
+
+  it('ребёнок head без своих детей с modelFamily — буква под заголовком', () => {
+    const html = tree(kid());
+    const block = blockWithModel(html, 'kid');
+    expect(block).toMatch(/^<div class="s [a-z]+ m"/);
+    expect(block).toMatch(/<div class="title">kid<\/div><\/div><svg[^]*<\/svg><\/div><div class="model">O<\/div>$/);
+  });
+
+  it('у head буквы нет', () => {
+    expect(blockWithModel(tree(kid()), 'head-x')).not.toContain('class="model"');
+  });
+
+  it('самостоятельная сессия, ребёнок без modelFamily, старый дамп без leaf — буквы нет', () => {
+    expect(page([node(sess({ leaf: true, agentModelFamily: 'opus' }))])).not.toContain('<div class="model">');
+    expect(tree(kid({ agentModelFamily: '' }))).not.toContain('<div class="model">');
+    expect(tree(kid({ leaf: undefined }))).not.toContain('<div class="model">');
+  });
+
+  it('ребёнок закрытого head — корень страницы, но буква у него есть', () => {
+    expect(page([node(kid())])).toContain('<div class="model">O</div>');
+  });
+});

@@ -21,7 +21,7 @@ import { labelSessions, normalizeSort } from '../ha/session-groups.js';
 import { quietHidesButton } from '../taskbar-helpers.js';
 import { quietChildSession } from '../bell-children-helpers.js';
 import { childrenMutedNow } from '../child-ids.js';
-import { slotSvg, CONTEXT_LEVELS } from './render.js';
+import { slotSvg, CONTEXT_LEVELS, modelLetter } from './render.js';
 import { waitingSessions } from './waiting.js';
 import { navRow } from './nav-row.js';
 
@@ -138,6 +138,8 @@ function withMarks(slots, sessions) {
       deploy: Array.isArray(s?.agentDeploy) && s.agentDeploy.length > 0,
       shell: s?.agentShell === true,
       childrenActive: childrenActiveFor(s, slot.status),
+      // Буква модели у ребёнка без детей, '' — нет (`modelLetter`).
+      model: modelLetter(s),
     };
   });
 }

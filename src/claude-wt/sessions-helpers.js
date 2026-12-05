@@ -266,6 +266,22 @@ function indexHeads(dump) {
   return heads;
 }
 
+/**
+ * id → `leaf` дампа: true — у сессии нет детей и она не помечена head
+ * (ccfzf считает по всему дереву). Булев хранится и `false`: удалённый
+ * источник перебивает местный (`mergeIndexes`). Дамп без поля (старый ccfzf)
+ * даёт пусто — «не знаем», а не «лист».
+ */
+function indexLeaves(dump) {
+  const sessions = Array.isArray(dump?.sessions) ? dump.sessions : [];
+  const leaves = {};
+  for (const s of sessions) {
+    if (!s?.id || typeof s.leaf !== 'boolean') continue;
+    leaves[s.id] = s.leaf;
+  }
+  return leaves;
+}
+
 // Вендоры, которых менеджер знает кроме Claude. У строк Claude поля `vendor`
 // в дампе нет вовсе (план «Codex в связке claude-wt», Global Constraints).
 const VENDORS = new Set(['codex']);
@@ -320,5 +336,5 @@ function mergeIndexes(local = [], remote = []) {
 
 export {
   compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
-  indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexVendors, codexChildIds, mergeIndexes,
+  indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, mergeIndexes,
 };

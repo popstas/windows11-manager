@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexVendors, codexChildIds, compareSessions, hasHookStamp } from './sessions-helpers.js';
+import { indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, compareSessions, hasHookStamp } from './sessions-helpers.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 
@@ -364,6 +364,21 @@ describe('indexHeads', () => {
     ] })).toEqual({ kid: 'head' });
     expect(indexHeads(null)).toEqual({});
     expect(indexHeads({ sessions: 'x' })).toEqual({});
+  });
+});
+
+describe('indexLeaves', () => {
+  it('хранит булев leaf как есть, и false тоже; без поля и не булев — пропуск', () => {
+    expect(indexLeaves({ sessions: [
+      { id: 'kid', leaf: true }, { id: 'head', leaf: false }, { id: 'old' }, { id: 'str', leaf: 'true' },
+      { leaf: true }, null,
+    ] })).toEqual({ kid: true, head: false });
+  });
+
+  it('старый дамп без leaf — пусто', () => {
+    expect(indexLeaves({ sessions: [{ id: 'a', headId: 'h' }] })).toEqual({});
+    expect(indexLeaves(null)).toEqual({});
+    expect(indexLeaves({ sessions: 'x' })).toEqual({});
   });
 });
 
