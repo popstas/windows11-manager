@@ -66,12 +66,12 @@ describe('dashboardHtml', () => {
     expect(shell).not.toContain(MARK_ASKS.color);
   });
 
-  it('выкатка — малиновая «D» у держателя, у соседа её нет', () => {
+  it('выкатка — малиновая «↑» у держателя, у соседа её нет', () => {
     const deploy = [{ target: 'nb:windows11-manager', branch: 'feat/x', pr: 104, since: '2026-12-05T10:00:00Z' }];
     const html = page([node(sess({ id: 'h', title: 'holder', agentDeploy: deploy })), node(sess({ id: 'o', title: 'other' }))]);
     const holder = html.slice(html.indexOf('>holder</div>'), html.indexOf('>other</div>'));
     const other = html.slice(html.indexOf('>other</div>'));
-    expect(MARK_DEPLOY.color).toBe('#c2185b');
+    expect(MARK_DEPLOY).toMatchObject({ text: '↑', color: '#c2185b' });
     expect(holder).toContain(`fill="${MARK_DEPLOY.color}"`);
     expect(holder).toContain(`>${MARK_DEPLOY.text}</text>`);
     expect(other).not.toContain(MARK_DEPLOY.color);

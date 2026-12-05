@@ -271,10 +271,10 @@ describe('createDock', () => {
       expect(mark(listed(asking, { shell: true }))).toBe('?');
     });
 
-    it('«D» — держит цель выкатки: важнее «>», но не «?»', () => {
+    it('«↑» — держит цель выкатки: важнее «>», но не «?»', () => {
       const plain = { ...asking, choices: null };
-      expect(mark(listed(plain, { deploy: true }))).toBe('D');
-      expect(mark(listed(plain, { deploy: true, shell: true }))).toBe('D');
+      expect(mark(listed(plain, { deploy: true }))).toBe('↑');
+      expect(mark(listed(plain, { deploy: true, shell: true }))).toBe('↑');
       expect(mark(listed(asking, { deploy: true }))).toBe('?');
       expect(frameOf(listed(plain, { deploy: true })).slots[0].svg).toContain('fill="#c2185b"');
       expect(frameOf(listed(plain)).slots[0].svg).not.toContain('#c2185b');

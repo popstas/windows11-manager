@@ -280,10 +280,11 @@ describe('slotSvg', () => {
     const mark = (over) => slotSvg(slot(over))
       .match(/<circle cx="109" cy="16" r="7" fill="(#[0-9a-f]{6})"\/><text x="109" y="([\d.]+)" ([^>]*)>([^<]*)<\/text>/);
 
-    it('вопросы — «?», выкатка — «D», фоновая команда — «>»', () => {
+    it('вопросы — «?», выкатка — «↑», фоновая команда — «>»', () => {
       expect(mark({})).toBe(null);
       expect(mark({ asks: true })[4]).toBe('?');
-      expect(mark({ deploy: true })[4]).toBe(MARK_DEPLOY.text);
+      expect(MARK_DEPLOY.text).toBe('↑');
+      expect(mark({ deploy: true })[4]).toBe('↑'); // UTF-8 как есть, без сущности
       expect(mark({ shell: true })[4]).toBe('&gt;'); // сырой `>` в картинку не попадает
     });
 
@@ -297,11 +298,11 @@ describe('slotSvg', () => {
       expect(markFor({})).toBe(null);
     });
 
-    it('без захвата выкатки ни малинового круга, ни «D»', () => {
+    it('без захвата выкатки ни малинового круга, ни «↑»', () => {
       for (const over of [{}, { asks: true }, { shell: true }]) {
         const svg = slotSvg(slot(over));
         expect(svg).not.toContain('#c2185b');
-        expect(svg).not.toContain('>D</text>');
+        expect(svg).not.toContain('↑');
       }
     });
 
@@ -314,10 +315,9 @@ describe('slotSvg', () => {
 
     it('жирным того же шрифта, по центру кольца и не касается его', () => {
       // Габариты знаков в долях кегля — из segoeuib.ttf (жирный): низ, верх и половина ширины.
-      // `D` широкий, у него свой кегль 12: при 16 угол габарита в 7.7, на дуге.
       const GLYPHS = [
         [{ asks: true }, 16, -0.0112, 0.7119, 0.1995],
-        [{ deploy: true }, 12, 0, 0.7002, 0.3325],
+        [{ deploy: true }, 16, -0.0059, 0.6709, 0.1628],
         [{ shell: true }, 16, 0.0371, 0.541, 0.2285],
       ];
       for (const [over, fontSize, bottom, top, halfW] of GLYPHS) {
