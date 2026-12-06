@@ -11,8 +11,8 @@
  * терминала с сессией `tg-<имя>` (или по шаблону `sessionName`) — тем же путём, что проектный хоткей, только
  * без поиска уже открытого окна: каждая пересылка — своя сессия и своё окно.
  */
-import { hasControlChar } from './session-new-helpers.js';
 import {
+  hasControlChar,
   DEFAULT_DUPLICATES_DIR,
   DEFAULT_INBOX_LOG,
   DEFAULT_PROCESSED_DIR,

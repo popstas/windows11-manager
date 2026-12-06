@@ -266,16 +266,20 @@ function startInboxes({ winMan, log, deps = {} }) {
       defer();
       return;
     }
+    if (live) {
+      // Живая сессия — повтора не будет, и на диск это не пишется: файл
+      // состояния остаётся таким, каким его писала прошлая версия. Проверяется
+      // файл один раз за жизнь службы (запись уходит вместе с файлом из корня).
+      r.hold.set(name, Infinity);
+      log(`${r.tag} ${name}: still in the inbox, but session ${sessionName} is alive, no retry`);
+      return;
+    }
     const before = r.state.retried;
     r.state.retried = { ...before, [name]: now() };
     if (!persist(r)) {
       r.state.retried = before;
       log(`${r.tag} ${name}: retry skipped, the mark could not be saved`, 'error');
       defer();
-      return;
-    }
-    if (live) {
-      log(`${r.tag} ${name}: still in the inbox, but session ${sessionName} is alive, no retry`);
       return;
     }
     await openOne(r, name, cfg, { retry: true });
@@ -355,6 +359,9 @@ function startInboxes({ winMan, log, deps = {} }) {
       r.state.retried = keepRetriedOf(r.state.retried, pruned);
       persist(r);
     }
+
+    // Отложенное и «сессия жива» помнится, пока файл лежит в корне.
+    for (const held of r.hold.keys()) if (!plan.present.has(held)) r.hold.delete(held);
 
     // Окно потерялось: файл всё ещё в корне через 10 минут. Один раз на файл —
     // отметка пишется до очереди, как и отметка об открытии.
@@ -456,13 +463,14 @@ function startInboxes({ winMan, log, deps = {} }) {
     // вредит, файл всё равно открывается по settleMs, а не по числу проходов.
     let next = Infinity;
     const active = new Set();
-    // Без шаблона `launchInboxSpec` окно не откроется, а файл уже был бы
+    // Без шаблона `launchInboxSpec` (или без `{specB64}` в нём) окно не откроется, а файл уже был бы
     // записан открытым: inbox со skill не стартует, пока шаблона нет.
-    const specTemplate = Array.isArray(claude?.launchInboxSpec?.args) && claude.launchInboxSpec.args.length > 0;
+    const specArgs = claude?.launchInboxSpec?.args;
+    const specTemplate = Array.isArray(specArgs) && specArgs.some(a => String(a).includes('{specB64}'));
     for (const { name, cfg, problem: configProblem } of inboxes) {
       active.add(name);
       const r = recordOf(name);
-      const problem = configProblem ?? (!cfg.script && !specTemplate ? 'claudeWt.launchInboxSpec.args is empty' : null);
+      const problem = configProblem ?? (!cfg.script && !specTemplate ? 'claudeWt.launchInboxSpec.args is empty or has no {specB64}' : null);
       try {
         next = Math.min(next, tickOne(r, cfg, problem));
       } catch (e) {

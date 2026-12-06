@@ -156,6 +156,8 @@ describe('retry of a lost window (once, after 10 minutes)', () => {
     expect(opened).toHaveLength(1);
     expect(winMan.isInboxSessionLive).toHaveBeenCalledTimes(1);
     expect(winMan.isInboxSessionLive).toHaveBeenCalledWith(opened[0].name);
+    // «Сессия жива» на диск не пишется: файл состояния как у прошлой версии.
+    expect(JSON.parse(fs.readFileSync(stateFile('tg'), 'utf8')).retried).toBeUndefined();
     expect(logged).toContain(`[inbox:tg] a.md: still in the inbox, but session ${opened[0].name} is alive, no retry`);
   });
 
@@ -335,8 +337,16 @@ describe('retry of a lost window (once, after 10 minutes)', () => {
     put('a.md');
     await pass(); await pass(); await pass();
     expect(opened).toEqual([]);
-    expect(logged).toContain('warn: [inbox:tg] not started: claudeWt.launchInboxSpec.args is empty');
+    expect(logged).toContain('warn: [inbox:tg] not started: claudeWt.launchInboxSpec.args is empty or has no {specB64}');
     expect(fs.existsSync(stateFile('tg'))).toBe(false);
+  });
+
+  it('a launchInboxSpec without {specB64} does not start a skill inbox either', async () => {
+    const { opened, logged, pass } = setup({ claudeExtra: { launchInboxSpec: { args: ['ssh', 'host'] } } });
+    put('a.md');
+    await pass(); await pass(); await pass();
+    expect(opened).toEqual([]);
+    expect(logged).toContain('warn: [inbox:tg] not started: claudeWt.launchInboxSpec.args is empty or has no {specB64}');
   });
 
   it('empty launchInboxSpec.args does not touch a script inbox', async () => {

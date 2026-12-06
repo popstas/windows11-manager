@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   inboxSkillFor,
+  inboxSkipReason,
   inboxSessionName,
   keepRetriedOf,
   normalizeInboxConfig,
@@ -128,6 +129,13 @@ describe('inboxSkillFor', () => {
   it('constructor as a sender does not find a foreign skill', () => {
     const { cfg: n } = normalizeInboxConfig({ ...base, skill: 's', skillByUser: { a: 'b' } }, { statePath: STATE });
     expect(inboxSkillFor(n, '2026-12-06_10-00-00_constructor_1.md')).toBe('s');
+  });
+});
+
+describe('inboxSkipReason: DEL and C1 characters', () => {
+  it('such a file is skipped with a reason, not opened and rejected later by the command', () => {
+    for (const name of ['a\u007f.md', 'a\u0085b.md']) expect(inboxSkipReason(name), JSON.stringify(name)).toContain('cannot carry');
+    expect(inboxSkipReason('Оля 日本.md')).toBeNull();
   });
 });
 

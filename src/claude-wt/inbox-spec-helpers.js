@@ -17,7 +17,14 @@
  *   duplicatesDir   то же, умолчание `duplicates`
  *   log             путь лога на pc-virt: абсолютный или `~/…`
  */
-import { hasControlChar } from './session-new-helpers.js';
+// Управляющие: C0, DEL и C1 (0x00-0x1f, 0x7f-0x9f). У общего hasControlChar
+// только C0, а команда на той стороне отказала бы и остальным уже после того,
+// как менеджер записал файл открытым.
+const hasControlChar = v => [...String(v)].some((ch) => {
+  const c = ch.charCodeAt(0);
+  return c < 0x20 || (c >= 0x7f && c <= 0x9f);
+});
+
 
 const INBOX_SPEC_VERSION = 1;
 const DEFAULT_PROCESSED_DIR = 'processed';
@@ -97,6 +104,7 @@ function decodeInboxSpec(b64) {
 }
 
 export {
+  hasControlChar,
   INBOX_SPEC_VERSION,
   DEFAULT_PROCESSED_DIR,
   DEFAULT_DUPLICATES_DIR,

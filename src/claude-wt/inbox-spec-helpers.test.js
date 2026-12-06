@@ -8,6 +8,7 @@ import {
   isDirName,
   isFileDir,
   isLogPath,
+  hasControlChar,
 } from './inbox-spec-helpers.js';
 
 describe('buildInboxSpec', () => {
@@ -87,5 +88,12 @@ describe('isFileDir', () => {
 
   it('absolute, drive, home, .. and quotes do not', () => {
     for (const bad of ['/etc', 'C:/x', 'C:x', '~/x', '../x', 'a/../b', './a', 'a//b', "a'b", 'a;b', 7]) expect(isFileDir(bad), String(bad)).toBe(false);
+  });
+});
+
+describe('hasControlChar', () => {
+  it('C0, DEL and C1 count, ordinary and non-ASCII text do not', () => {
+    for (const bad of ['a\n', 'a\u007f', 'a\u0085', 'a\u009f']) expect(hasControlChar(bad), JSON.stringify(bad)).toBe(true);
+    for (const ok of ['abc', 'Оля', '日本', 'a\u00a0b']) expect(hasControlChar(ok), ok).toBe(false);
   });
 });
