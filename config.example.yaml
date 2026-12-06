@@ -463,7 +463,7 @@ claudeWt:
   # `exec $SHELL -ic 'cd -- "$1" && exec $SHELL -i' claude-wt '{cwd}'`.
   # launchShell:
   #   args: ['ssh', '-A', 'popstas@pc-virt.popstas.pro', '-t', "exec $SHELL -ic 'cd -- \"$1\" && exec $SHELL -i' claude-wt '{cwd}'"]
-  # Session per incoming file (telegramInbox and inboxes below). Same shape as
+  # Session per incoming file (claudeWt.inboxes below). Same shape as
   # launchNew, but the remote side runs a vault script, which in turn calls
   # `claude -n <name> ...`. {cwd}, {script}, {file}, {name} are positional
   # args for the same reason as above. The script must pass {name} to
@@ -521,9 +521,13 @@ claudeWt:
   #   enabled: true
   #   ruVoices: Irina
   #   enVoices: Zira
-  # Watch a local folder (synced by syncthing) and open a new window with
-  # session `tg-<file name>` (or by sessionName) for every new *.md in its root — every file its
-  # own session and window, the open one is never reused. Off by default.
+  # Inboxes: each element watches a local folder (synced by syncthing) and
+  # opens a new window with a session for every new *.md in its root — every
+  # file its own session and window, the open one is never reused. Telegram is
+  # the element `name: telegram` (session `tg-<file name>`, or by sessionName).
+  # Off by default. The old `claudeWt.telegramInbox` block is no longer read:
+  # move it here as `name: telegram`, the log warns while it is still in the
+  # config. Elements have no defaults: `script` or `skill` is required.
   # Ignored: hidden files, `*.sync-conflict-*`, subfolders (processed/);
   # syncthing temp files (`.syncthing.*.tmp`, `~syncthing~*`) silently. A file is opened once it
   # stopped growing for settleMs, and exactly once: opened names are kept in
@@ -537,52 +541,50 @@ claudeWt:
   # `dir` is this machine's path; `cwd` and `fileDir` are on the ssh side
   # ({file} = fileDir/<name>.md, relative to cwd) and cannot be derived from
   # `dir`. Profile: by `cwd` from `projects`, as for project hotkeys.
-  telegramInbox:
-    enabled: false
-    dir: 'C:/projects/text/obsidian/ExpertizeMe/files/incoming-telegram'
-    cwd: /home/popstas/projects/text/obsidian/ExpertizeMe
-    script: .scripts/telegram-incoming
-    fileDir: files/incoming-telegram
-    # Session name. {base} is the file name without .md; files named
-    # <date>_<time>_<user>_<id>.md (telegram-resender) also give {date}
-    # {time} {user} {id} — `_` inside {user} is fine. A file of another shape
-    # falls back to tg-{base}. A repeated name gets -2, -3: the window is found
-    # by its title, two windows of one name would fight for focus.
-    sessionName: '{user}-tg-{date}'   # default: tg-{base}
-    # Per-sender template ({user} of the file name, case-insensitive) over
-    # sessionName. {task} is the first Planfix task id in the file text
-    # (`.../task/<id>`); no such link -> the name by sessionName above.
-    # sessionNameByUser:
-    #   planfix_bot: 'planfix-{task}-{date}'
-    # Instead of `script`: a skill for `claude-wt inbox open` (launchInboxSpec).
-    # Exactly one of script and skill; both or none is an error in the log.
-    # skill: telegram-message-analyze            # no slash
-    # skillByUser:                                # {user} of the file name, case-insensitive
-    #   planfix_bot: planfix-inbox-analyze
-    # once: false                # true: one run per file key, a repeat goes to duplicatesDir
-    # processedDir: processed    # one folder name next to the file
-    # duplicatesDir: duplicates
-    # log: ~/log/inbox.log       # on the ssh side, absolute or ~/...
-    # terminal: wt      # default: claudeWt.terminal
-    # statePath: ''     # default: next to claudeWt.statePath
-    background: true    # default: true
-    pollMs: 3000
-    settleMs: 2000
-    gapMs: 1000
-  # More inboxes of the same shape as telegramInbox, plus `name` (latin
-  # letters, digits, - or _): the log line is `[inbox:<name>]`, the default
-  # state file is `<name>-inbox.json` next to claudeWt.statePath, a file not
-  # matching sessionName falls back to `<name>-{base}`. telegramInbox above is
-  # read as the element `name: telegram` (its state file stays
-  # telegram-inbox.json); it may also be moved here under that name. Elements
-  # do not inherit telegramInbox defaults: `script` or `skill` is required. A repeated
-  # name, or two enabled inboxes on one dir or one statePath, is an error in
-  # the log and the later one is skipped. Windows of all inboxes open one by
-  # one through a single queue.
+  # Each element has a `name` (latin letters, digits, - or _): the log line is
+  # `[inbox:<name>]`, the default state file is `<name>-inbox.json` next to
+  # claudeWt.statePath (telegram-inbox.json for `telegram`: rename it and the
+  # watcher reopens everything lying in the folder), a file not matching
+  # sessionName falls back to `<name>-{base}` (`tg-{base}` for `telegram`). A
+  # repeated name, or two enabled inboxes on one dir or one statePath, is an
+  # error in the log and the later one is skipped. Windows of all inboxes open
+  # one by one through a single queue.
   # A window whose file is still in the folder 10 minutes after opening (the
   # script never ran) is opened once more, unless a window with that session
   # name is alive; later than a day after opening, never.
   inboxes:
+    - name: telegram
+      enabled: false
+      dir: 'C:/projects/text/obsidian/ExpertizeMe/files/incoming-telegram'
+      cwd: /home/popstas/projects/text/obsidian/ExpertizeMe
+      script: .scripts/telegram-incoming
+      fileDir: files/incoming-telegram
+      # Session name. {base} is the file name without .md; files named
+      # <date>_<time>_<user>_<id>.md (telegram-resender) also give {date}
+      # {time} {user} {id} — `_` inside {user} is fine. A file of another shape
+      # falls back to tg-{base}. A repeated name gets -2, -3: the window is found
+      # by its title, two windows of one name would fight for focus.
+      sessionName: '{user}-tg-{date}'   # default: tg-{base}
+      # Per-sender template ({user} of the file name, case-insensitive) over
+      # sessionName. {task} is the first Planfix task id in the file text
+      # (`.../task/<id>`); no such link -> the name by sessionName above.
+      # sessionNameByUser:
+      #   planfix_bot: 'planfix-{task}-{date}'
+      # Instead of `script`: a skill for `claude-wt inbox open` (launchInboxSpec).
+      # Exactly one of script and skill; both or none is an error in the log.
+      # skill: telegram-message-analyze            # no slash
+      # skillByUser:                                # {user} of the file name, case-insensitive
+      #   planfix_bot: planfix-inbox-analyze
+      # once: false                # true: one run per file key, a repeat goes to duplicatesDir
+      # processedDir: processed    # one folder name next to the file
+      # duplicatesDir: duplicates
+      # log: ~/log/inbox.log       # on the ssh side, absolute or ~/...
+      # terminal: wt      # default: claudeWt.terminal
+      # statePath: ''     # default: next to claudeWt.statePath
+      background: true    # default: true
+      pollMs: 3000
+      settleMs: 2000
+      gapMs: 1000
     # Mail to the agent's mailbox, saved as <date>_<time>_<user>_<uid>.md by
     # the mail poller ({user} is the sender's local part, {id} the IMAP UID).
     - name: email

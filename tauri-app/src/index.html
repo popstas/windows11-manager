@@ -336,8 +336,8 @@ c2, c3 — в свободные зоны
         <input type="text" id="cfg_say_en_voices" data-cfg="claudeWt.say.enVoices" data-cfg-default="Zira" data-cfg-type="string" placeholder="Zira">
       </div>
 
-      <h3 class="group">Telegram inbox</h3>
-      <p class="tab-note">Keys of the <code>claudeWt.telegramInbox</code> block. The block itself (<code>dir</code>, <code>cwd</code>, <code>script</code>) is written in the YAML config by hand — without it these fields refuse to save.</p>
+      <h3 class="group">Inboxes</h3>
+      <p class="tab-note">Inboxes (telegram, email, …) are the <code>claudeWt.inboxes</code> list — edit it in the YAML config (Open config).</p>
 
       <div class="field checkbox">
         <label>
@@ -345,20 +345,6 @@ c2, c3 — в свободные зоны
           Pause all inboxes (until the service restarts)
         </label>
         <small id="inbox_pause_note"></small>
-      </div>
-
-      <div class="field">
-        <label for="cfg_tg_inbox_gap_ms">claudeWt.telegramInbox.gapMs (ms)</label>
-        <input type="number" id="cfg_tg_inbox_gap_ms" data-cfg="claudeWt.telegramInbox.gapMs" data-cfg-default="1000" data-cfg-type="number" min="0" placeholder="1000">
-        <small>Pause between two inbox windows when several files arrive at once.</small>
-      </div>
-
-      <div class="field checkbox">
-        <label>
-          <input type="checkbox" id="cfg_tg_inbox_background" data-cfg="claudeWt.telegramInbox.background" data-cfg-default="true" data-cfg-type="boolean">
-          claudeWt.telegramInbox.background — open windows without taking focus
-        </label>
-        <small>Off: the new window is raised and its virtual desktop is switched to, as before.</small>
       </div>
 
       <h3 class="group">Session slots on the Home Assistant panel</h3>

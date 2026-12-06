@@ -136,17 +136,11 @@ describe('planWtLaunch: one pass over the template', () => {
   });
 });
 
-describe('mergeClaudeWtConfig: the legacy telegramInbox block', () => {
-  it('skill instead of script drops the default script, so the block is valid', () => {
-    const merged = mergeClaudeWtConfig({ telegramInbox: { enabled: true, skill: 'telegram-message-analyze' } }).telegramInbox;
-    expect(merged.script).toBe('');
-    expect(merged.skill).toBe('telegram-message-analyze');
-  });
-
-  it('own script stays, and with no skill the default script is kept as before', () => {
-    expect(mergeClaudeWtConfig({ telegramInbox: { skill: 's', script: '.scripts/x' } }).telegramInbox.script).toBe('.scripts/x');
-    expect(mergeClaudeWtConfig({ telegramInbox: { enabled: true } }).telegramInbox.script).toBe('.scripts/telegram-incoming');
-    expect(mergeClaudeWtConfig({}).telegramInbox.script).toBe('.scripts/telegram-incoming');
+describe('mergeClaudeWtConfig: telegramInbox', () => {
+  it('no default block: telegram is an element of inboxes, nothing is merged for the old key', () => {
+    expect(mergeClaudeWtConfig({})).not.toHaveProperty('telegramInbox');
+    expect(mergeClaudeWtConfig({}).inboxes).toEqual([]);
+    expect(mergeClaudeWtConfig({ inboxes: [{ name: 'telegram' }] }).inboxes).toEqual([{ name: 'telegram' }]);
   });
 });
 

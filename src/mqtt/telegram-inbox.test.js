@@ -19,15 +19,18 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-function setup({ inbox = {}, clock = { t: 0 }, extra = {}, legacy = undefined, deps = {} } = {}) {
+function setup({ inbox = {}, clock = { t: 0 }, extra = {}, telegram = undefined, deps = {} } = {}) {
   const logged = [];
   const opened = [];
   const winMan = {
     // `extra` читается на каждом проходе: тест может поменять его на ходу.
     getClaudeWtConfig: () => ({
       statePath,
-      ...(legacy === null ? {} : {
-        telegramInbox: {
+      // telegram — обычный элемент `inboxes`, первым; `extra.inboxes` — остальные.
+      ...extra,
+      inboxes: [
+        ...(telegram === null ? [] : [{
+          name: 'telegram',
           enabled: true,
           dir,
           cwd: '/home/popstas/projects/text/obsidian/ExpertizeMe',
@@ -36,9 +39,9 @@ function setup({ inbox = {}, clock = { t: 0 }, extra = {}, legacy = undefined, d
           settleMs: 0,
           gapMs: 0,
           ...inbox,
-        },
-      }),
-      ...extra,
+        }]),
+        ...(extra.inboxes ?? []),
+      ],
     }),
     openInboxSession: vi.fn(async (req) => {
       opened.push(req);
@@ -254,7 +257,7 @@ describe('startInboxes', () => {
     const bad = setup({ inbox: { cwd: '' } });
     await bad.pass(); await bad.pass();
     expect(bad.opened).toEqual([]);
-    expect(bad.logged).toEqual(['warn: [inbox:telegram] not started: claudeWt.telegramInbox.cwd is not set']);
+    expect(bad.logged).toEqual(['warn: [inbox:telegram] not started: claudeWt.inboxes[telegram].cwd is not set']);
   });
 
   it('a failed launch is logged and not retried at once', async () => {
@@ -288,7 +291,7 @@ describe('startInboxes', () => {
     const { logged, pass } = setup({ extra: { inboxes: [{ name: 'email', enabled: true, dir, cwd: '/v', script: '.scripts/email-incoming' }] } });
     await pass(); await pass(); await pass();
     expect(logged.filter(l => l.startsWith('error: [inbox]'))).toEqual([
-      `error: [inbox] claudeWt.inboxes[email]: dir ${dir} is already watched by claudeWt.telegramInbox, skipped`,
+      `error: [inbox] claudeWt.inboxes[email]: dir ${dir} is already watched by claudeWt.inboxes[telegram], skipped`,
     ]);
   });
 });
@@ -331,8 +334,8 @@ describe('startInboxes: несколько inbox', () => {
     expect(Object.keys(mailState.processed).sort()).toEqual(['2026-11-21_18-40-12_wyrtensi_123.md', 'odd.md']);
   });
 
-  it('только новая форма: без telegramInbox в конфиге работает один email', async () => {
-    const { opened, pass } = setup({ legacy: null, extra: { inboxes: [emailInbox()] } });
+  it('без элемента telegram в конфиге работает один email', async () => {
+    const { opened, pass } = setup({ telegram: null, extra: { inboxes: [emailInbox()] } });
     put('a.md');
     fs.writeFileSync(path.join(mailDir, 'm.md'), 'mail');
     await pass(); await pass(); await pass();
@@ -608,5 +611,39 @@ describe('startInboxes: пауза', () => {
     first.watcher.pause();
     first.watcher.stop();
     expect(setup().watcher.pauseState()).toEqual({ paused: false, until: null });
+  });
+});
+
+describe('startInboxes: удалённый блок telegramInbox', () => {
+  it('предупреждает один раз, а не на каждом проходе; блок не читается', async () => {
+    const extra = { telegramInbox: { enabled: true, dir, cwd: '/v', script: '.scripts/telegram-incoming' } };
+    const { opened, logged, pass } = setup({ telegram: null, extra });
+    put('a.md');
+    await pass(); await pass(); await pass();
+    expect(logged.filter(l => l.includes('telegramInbox'))).toEqual([
+      'warn: [inbox] claudeWt.telegramInbox больше не читается, перенеси в inboxes как name: telegram',
+    ]);
+    expect(opened).toEqual([]);
+
+    // Убрали блок и вписали снова — предупреждение вернулось.
+    delete extra.telegramInbox;
+    await pass();
+    extra.telegramInbox = {};
+    await pass();
+    expect(logged.filter(l => l.includes('telegramInbox'))).toHaveLength(2);
+  });
+
+  it('без блока предупреждения нет', async () => {
+    const { logged, pass } = setup();
+    await pass(); await pass();
+    expect(logged.filter(l => l.includes('telegramInbox'))).toEqual([]);
+  });
+
+  it('элемент telegram работает рядом с оставшимся блоком, блок только предупреждение', async () => {
+    const { opened, logged, pass } = setup({ extra: { telegramInbox: { enabled: true } } });
+    put('a.md');
+    await pass(); await pass(); await pass();
+    expect(opened.map(r => r.name)).toEqual(['tg-a']);
+    expect(logged.filter(l => l.startsWith('warn: [inbox] claudeWt.telegramInbox'))).toHaveLength(1);
   });
 });

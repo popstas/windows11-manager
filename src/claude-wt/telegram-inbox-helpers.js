@@ -2,8 +2,10 @@
  * Входящие (Telegram, почта, …): чистая часть наблюдателя. Без I/O.
  *
  * Входящих может быть несколько: список `claudeWt.inboxes`, у каждого своя
- * папка, свой скрипт и свой файл состояния (`resolveInboxes`). Старый блок
- * `claudeWt.telegramInbox` читается как элемент `{ name: 'telegram' }`.
+ * папка, свой скрипт и свой файл состояния (`resolveInboxes`). Telegram — тоже
+ * элемент списка, `name: telegram`: приставка сессии `tg` и файл состояния
+ * `telegram-inbox.json` выводятся из этого имени (`sessionPrefixFor`,
+ * `inboxStatePathNextTo`). Блок `claudeWt.telegramInbox` не читается.
  *
  * Цепочка у Telegram: telegram-resender на pc-virt кладёт файл на каждую
  * пересылку в `files/incoming-telegram/` vault'а, syncthing довозит его сюда,
@@ -60,12 +62,11 @@ function isSyncthingTemp(name) {
 }
 
 const DEFAULT_SESSION_NAME = 'tg-{base}';
-const LEGACY_NAME = 'telegram';
-const LEGACY_LABEL = 'claudeWt.telegramInbox';
+const TELEGRAM_NAME = 'telegram';
 
 /** Приставка имени сессии по умолчанию: `tg` у telegram (как было), иначе имя inbox. */
-function sessionPrefixFor(name = LEGACY_NAME) {
-  return name === LEGACY_NAME ? 'tg' : name;
+function sessionPrefixFor(name = TELEGRAM_NAME) {
+  return name === TELEGRAM_NAME ? 'tg' : name;
 }
 
 // Имя файла от telegram-resender: `2026-11-06_06-04-22_Olgazdez_424254.md`.
@@ -83,7 +84,7 @@ function parseInboxFileName(name) {
 }
 
 /**
- * Имя сессии по шаблону `claudeWt.telegramInbox.sessionName`.
+ * Имя сессии по шаблону `sessionName` inbox'а.
  *
  * Подстановки: `{base}` (имя без `.md`) у любого файла, `{date}`, `{time}`,
  * `{user}`, `{id}` — у файла формата `<date>_<time>_<user>_<id>.md`, `{task}` —
@@ -215,10 +216,10 @@ const str = v => (typeof v === 'string' ? v.trim() : '');
 /**
  * Один inbox после умолчаний — с проверкой, хватает ли его для запуска.
  * `problem` — строка для журнала, `null` — можно работать. `name` — имя
- * inbox (`telegram` у старого блока), `label` — как он назван в конфиге, для
+ * inbox (`telegram` по умолчанию), `label` — как он назван в конфиге, для
  * текста проблемы.
  */
-function normalizeInboxConfig(raw = {}, { statePath = '', name = LEGACY_NAME, label = LEGACY_LABEL } = {}) {
+function normalizeInboxConfig(raw = {}, { statePath = '', name = TELEGRAM_NAME, label = `claudeWt.inboxes[${name}]` } = {}) {
   const prefix = sessionPrefixFor(name);
   const cfg = {
     name,
@@ -269,12 +270,23 @@ function normalizeInboxConfig(raw = {}, { statePath = '', name = LEGACY_NAME, la
  * `<name>-inbox.json`. У telegram это прежний `telegram-inbox.json` — смени
  * его имя, и после деплоя наблюдатель заново открыл бы всё, что лежит в папке.
  */
-function inboxStatePathNextTo(statePath, name = LEGACY_NAME) {
+function inboxStatePathNextTo(statePath, name = TELEGRAM_NAME) {
   const p = typeof statePath === 'string' ? statePath.trim() : '';
   if (!p) return '';
   const file = `${name}-inbox.json`;
   const cut = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
   return cut < 0 ? file : `${p.slice(0, cut + 1)}${file}`;
+}
+
+/**
+ * Строка для журнала, если в конфиге остался удалённый блок
+ * `claudeWt.telegramInbox`: он больше не читается, и без предупреждения
+ * наблюдатель telegram пропал бы молча. Нет блока — `null`.
+ */
+function legacyTelegramInboxWarning(claude) {
+  const block = claude?.telegramInbox;
+  if (block === undefined || block === null) return null;
+  return 'claudeWt.telegramInbox больше не читается, перенеси в inboxes как name: telegram';
 }
 
 // Имя inbox идёт в имя файла состояния и в журнал: латиница, цифры, `-`, `_`.
@@ -286,13 +298,9 @@ function samePathKey(p) {
 }
 
 /**
- * Список inbox'ов из `claudeWt`: старый блок `telegramInbox` (как
- * `{ name: 'telegram' }`) и элементы `claudeWt.inboxes` — в таком порядке.
- *
- * Старый блок есть в слитом конфиге всегда (`mergeClaudeWtConfig` кладёт
- * умолчания), поэтому в список он попадает, только если его настроили:
- * `enabled: true` или непустой `dir`. Элементы списка умолчаний telegram не
- * наследуют: inbox без `script` — проблема в журнале, а не чужой скрипт.
+ * Список inbox'ов из `claudeWt.inboxes`, в порядке списка. Умолчаний у
+ * элементов нет: inbox без `script` или `skill` — проблема в журнале, а не
+ * чужой скрипт.
  *
  * Повтор — ошибка, первый побеждает: живой telegram не должен пропасть из-за
  * неудачной добавки. Повтором считается то же имя (у любых элементов) и, у
@@ -305,10 +313,6 @@ function resolveInboxes(claude = {}) {
   const c = claude ?? {};
   const errors = [];
   const candidates = [];
-  const legacy = c.telegramInbox;
-  if (legacy && typeof legacy === 'object' && (legacy.enabled === true || str(legacy.dir))) {
-    candidates.push({ name: LEGACY_NAME, label: LEGACY_LABEL, raw: legacy });
-  }
   const list = c.inboxes;
   if (list != null && !Array.isArray(list)) {
     errors.push('claudeWt.inboxes is not a list, ignored');
@@ -493,6 +497,8 @@ export {
   inboxRemoteFile,
   normalizeInboxConfig,
   inboxStatePathNextTo,
+  sessionPrefixFor,
+  legacyTelegramInboxWarning,
   resolveInboxes,
   planInboxTick,
   pruneProcessed,

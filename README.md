@@ -194,9 +194,11 @@ sessions on boot is too visible to do silently.
 
 ### Telegram inbox
 
-`claudeWt.telegramInbox` watches a local folder and opens a new terminal window with
-a Claude session for every new `*.md` that lands in its root — the folder is synced by
-syncthing from the host where a bot drops one file per forwarded message. Each file
+The `claudeWt.inboxes` element `name: telegram` watches a local folder and opens a new
+terminal window with a Claude session for every new `*.md` that lands in its root — the
+folder is synced by syncthing from the host where a bot drops one file per forwarded
+message. (The old `claudeWt.telegramInbox` block is no longer read: move it to `inboxes`
+as `name: telegram`; the log warns while it is still in the config.) Each file
 gets its own session and its own window, even if the previous one is still open. The
 session is named `tg-<file name>`, or by the `sessionName` template: for
 `2026-11-06_06-04-22_Olgazdez_424254.md`, `'{user}-tg-{date}'` gives
@@ -217,15 +219,16 @@ subfolders, waits until a file stops growing (`settleMs`), and remembers opened 
 in a state file next to `claudeWt.statePath`, so a restart does not reopen anything.
 Files already there on start are opened one by one, `gapMs` (1000 ms) apart. Windows
 open in the background: they are placed as usual but take no focus and do not switch the
-virtual desktop (`background: false` raises them, as before). Every opened and every skipped
+virtual desktop (`background: false` raises them, as before). `gapMs` and `background`
+are edited in the YAML (Settings → Open config), not in the form. Every opened and every skipped
 file gets an `[inbox:telegram]` line in the app log. Off by default; see the example in
 [config.example.yaml](config.example.yaml).
 
-More inboxes of the same shape go to the `claudeWt.inboxes` list, each with a `name`
+More inboxes go to the same `claudeWt.inboxes` list next to `telegram`, each with a `name`
 (`email`, for mail saved as files by a poller): its own folder, script and session name
-template, log lines `[inbox:<name>]` and state file `<name>-inbox.json`.
-`telegramInbox` keeps working and is read as the element `name: telegram`, with the
-same `telegram-inbox.json` as before. A repeated name, or two enabled inboxes on one
+template, log lines `[inbox:<name>]` and state file `<name>-inbox.json` (for `telegram`
+it stays `telegram-inbox.json`, session prefix `tg`). Elements have no defaults: `script`
+or `skill` is required. A repeated name, or two enabled inboxes on one
 folder or one state file, is an `[inbox]` error in the log and the later one is
 skipped. Windows of all inboxes open one at a time through a single queue.
 
@@ -246,7 +249,7 @@ and no window with that name is alive; the retry mark lives in the state file
 
 #### Pausing the inboxes
 
-All inboxes (`telegramInbox` and `inboxes`) can be paused at once: tray menu
+All inboxes (`claudeWt.inboxes`) can be paused at once: tray menu
 `Pause inbox` (`Paused` checkbox, or `10 min` ... `240 min`), the "Pause all inboxes
 (until the service restarts)" checkbox in the settings window, or the CLI:
 

@@ -4,7 +4,6 @@ import { CLAUDE_CONFIG_FIELDS, SESSIONS_SORT_MODES, coerceFieldValue } from './c
 import { CHILD_PLACEMENTS, normalizeChildPlacement } from '../claude-wt/head-zones-helpers.js';
 import { CLAUDE_WT_DEFAULTS } from '../claude-wt/daemon-helpers.js';
 import { normalizeSort } from '../claude-wt/ha/session-groups.js';
-import { normalizeInboxConfig } from '../claude-wt/telegram-inbox-helpers.js';
 
 describe('CLAUDE_CONFIG_FIELDS', () => {
   it('несёт только скаляры — структуры формой не выражаются', () => {
@@ -38,11 +37,8 @@ describe('CLAUDE_CONFIG_FIELDS', () => {
     for (const f of fields) expect(f.default).toBe(CLAUDE_WT_DEFAULTS.windowIcons[f.key]);
   });
 
-  it('умолчания claudeWt.telegramInbox совпадают с normalizeInboxConfig', () => {
-    const { cfg } = normalizeInboxConfig({});
-    const fields = CLAUDE_CONFIG_FIELDS.filter((f) => f.section === 'claudeWt.telegramInbox');
-    expect(fields.map((f) => f.key).sort()).toEqual(['background', 'gapMs']);
-    for (const f of fields) expect(f.default).toBe(cfg[f.key]);
+  it('на форме нет полей telegramInbox: inbox\'ы правятся в YAML', () => {
+    expect(CLAUDE_CONFIG_FIELDS.filter((f) => /telegramInbox|inboxes/.test(f.name) || /telegramInbox|inboxes/.test(f.section))).toEqual([]);
   });
 
   // Переключатель «как ставить ребёнка head» на вкладке Claude.

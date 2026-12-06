@@ -1,9 +1,9 @@
 /**
  * Точечная правка одного скалярного ключа в секции YAML-конфига:
  * `claudeWt.interval`, `homeassistant.slots` и прочие поля вкладки Claude.
- * Секция — путь через точку: `claudeWt.telegramInbox` правит ключ третьего
+ * Секция — путь через точку: `claudeWt.<блок>` правит ключ третьего
  * уровня. Отсутствующую секцию верхнего уровня патчер дописывает сам, а
- * вложенную — нет: блоку вроде `telegramInbox` без `dir`/`cwd`/`script` толку
+ * вложенную — нет: блоку вроде inbox'а без `dir`/`cwd`/`script` толку
  * нет, и собирать его по одному полю формы значило бы молча плодить
  * неработающий конфиг.
  *
@@ -208,7 +208,7 @@ function patchConfigScalar(raw, section, key, value, { render = renderScalar, cr
     while (start > 0 && (raw[start - 1] === ' ' || raw[start - 1] === '\t')) start--;
     const end = topPair.value.range[1];
     // Отступ — от ключа секции: у `claudeWt:` это 0 + 2, у вложенного
-    // `telegramInbox:` уже 2 + 2.
+    // блока (`claudeWt:` → `<блок>:`) уже 2 + 2.
     const pad = ' '.repeat(indentAt(raw, topPair.key.range[0]) + 2);
     // Перевод строки после `{}` в тексте уже есть — свой второй дал бы пустую
     // строку посреди секции.

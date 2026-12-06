@@ -40,15 +40,16 @@ describe('writeClaudeConfig — claudeWt.childPlacement', () => {
   });
 });
 
-// Поля третьего уровня: `claudeWt.telegramInbox.*`.
-const INBOX_YAML = `claudeWt:
-  telegramInbox:
-    enabled: true
-    sessionName: '{user}-tg-{date}'
-`;
-
-describe('claudeWt.telegramInbox на вкладке Claude', () => {
+// Входящие (telegram, почта) — элементы `claudeWt.inboxes`, правятся в YAML
+// (Open config): на вкладке Claude полей `telegramInbox` нет.
+describe('вкладка Claude не знает telegramInbox', () => {
   let dir;
+  const INBOX_YAML = `claudeWt:
+  inboxes:
+    - name: telegram
+      enabled: true
+      gapMs: 2000
+`;
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-config-'));
     file = path.join(dir, 'windows11-manager.config.yaml');
@@ -59,43 +60,14 @@ describe('claudeWt.telegramInbox на вкладке Claude', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('читает вложенное значение, незаданное — null', () => {
-    config = { claudeWt: { telegramInbox: { gapMs: 1500 } } };
-    const got = readClaudeConfig();
-    expect(got['claudeWt.telegramInbox.gapMs']).toBe(1500);
-    expect(got['claudeWt.telegramInbox.background']).toBeNull();
+  it('readClaudeConfig не отдаёт ключей telegramInbox, даже если блок остался в конфиге', () => {
+    config = { claudeWt: { telegramInbox: { gapMs: 1500, background: false } } };
+    expect(Object.keys(readClaudeConfig()).filter((k) => k.includes('telegramInbox'))).toEqual([]);
   });
 
-  it('пишет gapMs внутрь блока', () => {
-    expect(writeClaudeConfig({ 'claudeWt.telegramInbox.gapMs': '1000' })).toEqual(['claudeWt.telegramInbox.gapMs']);
-    expect(fs.readFileSync(file, 'utf8')).toBe(INBOX_YAML + '    gapMs: 1000\n');
-  });
-
-  it('список inboxes рядом не мешает: правится только telegramInbox, элементы списка не тронуты', () => {
-    const yaml = `claudeWt:
-  inboxes:
-    - name: email
-      enabled: false
-      gapMs: 500
-  telegramInbox:
-    enabled: true
-    gapMs: 2000
-  interval: 1000
-`;
-    fs.writeFileSync(file, yaml);
-    expect(writeClaudeConfig({ 'claudeWt.telegramInbox.gapMs': '1000' })).toEqual(['claudeWt.telegramInbox.gapMs']);
-    expect(fs.readFileSync(file, 'utf8')).toBe(yaml.replace('gapMs: 2000', 'gapMs: 1000'));
-
-    const tail = `claudeWt:
-  telegramInbox:
-    enabled: true
-  inboxes:
-    - name: email
-      enabled: false
-`;
-    fs.writeFileSync(file, tail);
-    writeClaudeConfig({ 'claudeWt.telegramInbox.background': false });
-    expect(fs.readFileSync(file, 'utf8')).toBe(tail.replace('    enabled: true\n', '    enabled: true\n    background: false\n'));
+  it('writeClaudeConfig отвергает claudeWt.telegramInbox.*, файл не тронут', () => {
+    expect(() => writeClaudeConfig({ 'claudeWt.telegramInbox.gapMs': '1000' })).toThrow(/claudeWt\.telegramInbox\.gapMs/);
+    expect(fs.readFileSync(file, 'utf8')).toBe(INBOX_YAML);
   });
 });
 

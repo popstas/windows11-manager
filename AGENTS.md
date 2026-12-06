@@ -660,8 +660,8 @@ Home Assistant и openHASP, ни в `waiting` сводки `sensor.claude_sessio
 
 **Входящие (Telegram, почта) — третий житель службы без брокера.**
 `src/mqtt/telegram-inbox.js` (чистая часть — `src/claude-wt/telegram-inbox-helpers.js`)
-опрашивает `claudeWt.telegramInbox.dir` и на каждый новый `*.md` в корне открывает
-окно сессии `tg-<имя>` (или по шаблону `telegramInbox.sessionName`, у
+опрашивает `dir` элемента `claudeWt.inboxes` с `name: telegram` и на каждый новый
+`*.md` в корне открывает окно сессии `tg-<имя>` (или по шаблону `sessionName`, у
 отправителя из `sessionNameByUser` — по его шаблону; `{task}` там — первый
 `/task/<id>` из текста файла, единственное место, где наблюдатель читает
 содержимое) через `openInboxSession` (`src/claude-wt/inbox.js`): дорога
@@ -670,7 +670,7 @@ Home Assistant и openHASP, ни в `waiting` сводки `sensor.claude_sessio
 проходе, так что включение не требует перезапуска. Имя файла пишется в
 состояние (`telegram-inbox.json` рядом с `claudeWt.statePath`) **до** запуска
 терминала: упавший запуск не повторяется, зато и пачкой на рестарте ничего не
-откроется. Окна открываются в фоне (`telegramInbox.background`, по умолчанию
+откроется. Окна открываются в фоне (`background` элемента, по умолчанию
 `true` → `raise: false` у `focusSpawnedWindow`): место как у всех, фокуса и
 переключения стола нет — входящее приходит само, без просьбы человека. Очередь
 всё равно ждёт окно предыдущего файла и `gapMs` (1000) после него: окна не
@@ -681,18 +681,20 @@ Home Assistant и openHASP, ни в `waiting` сводки `sensor.claude_sessio
 управляющими символами пропускаются: до удалённого шелла через wt → ssh они не
 доживут.
 
-**Inbox'ов несколько: список `claudeWt.inboxes`.** Элемент той же формы, что
-`telegramInbox`, плюс `name`; старый блок читается как `{ name: 'telegram' }`,
-и его файл состояния остаётся `telegram-inbox.json` — у остальных
-`<name>-inbox.json`. Сменить это имя у telegram значит после деплоя заново
-открыть всё, что лежит в папке. Список собирает `resolveInboxes`: старый блок
-есть в слитом конфиге всегда (умолчания), поэтому в счёт идёт только
-настроенный (`enabled` или `dir`); элементы списка умолчаний telegram не
-наследуют. Повтор имени, а у включённых — папки или файла состояния — ошибка
+**Inbox'ов несколько: список `claudeWt.inboxes`, telegram — его элемент.** Элемент
+— карта с `name` (`telegram`, `email`, …); `name: telegram` даёт приставку сессии
+`tg` и файл состояния `telegram-inbox.json` (`sessionPrefixFor`,
+`inboxStatePathNextTo`), у остальных `<name>-inbox.json`. Сменить имя telegram
+значит после деплоя заново открыть всё, что лежит в папке. Блок
+`claudeWt.telegramInbox` не читается (решение Стаса 06.12): наблюдатель пишет
+`warn` «claudeWt.telegramInbox больше не читается, перенеси в inboxes как
+name: telegram» один раз, пока блок лежит в конфиге
+(`legacyTelegramInboxWarning`). Список собирает `resolveInboxes`; умолчаний у
+элементов нет (нужен `script` или `skill`). Повтор имени, а у включённых — папки или файла состояния — ошибка
 `[inbox]` в журнале, первый побеждает. Очередь открытия общая на все inbox'ы,
 и выданные имена сессий тоже общие: окна ищутся по заголовку. Журнал —
-`[inbox:<name>]`. На вкладке Claude по-прежнему только два поля
-`telegramInbox`; список правится в YAML.
+`[inbox:<name>]`. На вкладке Claude полей inbox'ов нет (`gapMs` и `background`
+убраны с формы): список правится в YAML, Settings → Open config.
 
 **У элемента `script` ИЛИ `skill`** (`normalizeInboxConfig`: оба или ни одного —
 `problem`, inbox не стартует). Со `script` всё как раньше (`launchInbox`, три
