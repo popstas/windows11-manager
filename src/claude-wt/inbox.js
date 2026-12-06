@@ -40,7 +40,7 @@ import { startTiming } from './timing.js';
  */
 async function openInboxSession({
   file, name, cwd, script, terminal, background = false,
-  inbox, skill, canonicalName, once, processedDir, duplicatesDir, log,
+  inbox, skill, canonicalName, once, processedDir, duplicatesDir, log, retry,
 } = {}, deps = {}) {
   const {
     cfg = getClaudeWtConfig(),
@@ -60,7 +60,7 @@ async function openInboxSession({
     return { ok: false, reason: `claudeWt.${block}.args is empty` };
   }
   const specB64 = viaSpec
-    ? encodeInboxSpec(buildInboxSpec({ inbox, file, name, canonicalName, skill, once, processedDir, duplicatesDir, log }))
+    ? encodeInboxSpec(buildInboxSpec({ inbox, file, name, canonicalName, skill, once, processedDir, duplicatesDir, log, retry }))
     : '';
   const { command, args } = planWtLaunch({
     launch: cfg[block],

@@ -242,7 +242,7 @@ spec contract is in [docs/adr/0002-inbox-open.md](docs/adr/0002-inbox-open.md).
 A window that never came up leaves its file in the folder. Ten minutes after opening,
 the watcher opens it once more (same session name) if the file is still in the root
 and no window with that name is alive; the retry mark lives in the state file
-(`retried`) and nothing is retried a day after opening. Applies to `script` inboxes too.
+(`retried`) and nothing is retried a day after opening. Applies to `script` inboxes too; a `skill` inbox sends `retry: true` in the spec, so the command does not reopen a file already moved to `processed/`.
 
 #### Pausing the inboxes
 

@@ -481,7 +481,7 @@ claudeWt:
   # (ccfzf on pc-virt). It moves the file to processed/, writes the log line
   # and does `exec claude -n <name> "/<skill> @<file>"`. {specB64} is base64 of
   # the JSON {v:1, inbox, file, name, canonicalName, skill, once, processedDir,
-  # duplicatesDir, log}: no quotes, `;` or `$`, so a new field never touches
+  # duplicatesDir, log[, retry]}: no quotes, `;` or `$`, so a new field never touches
   # this template. Contract: docs/adr/0002-inbox-open.md. Empty args -> an
   # inbox with `skill` opens no windows, the log says why.
   # launchInboxSpec:

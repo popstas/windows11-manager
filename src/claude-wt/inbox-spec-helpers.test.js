@@ -30,6 +30,13 @@ describe('buildInboxSpec', () => {
     expect(INBOX_SPEC_VERSION).toBe(1);
   });
 
+  it('retry is in the spec only as true; a first launch has no such field', () => {
+    expect('retry' in buildInboxSpec({ inbox: 'x' })).toBe(false);
+    expect('retry' in buildInboxSpec({ inbox: 'x', retry: false })).toBe(false);
+    expect('retry' in buildInboxSpec({ inbox: 'x', retry: 'yes' })).toBe(false);
+    expect(buildInboxSpec({ inbox: 'x', retry: true }).retry).toBe(true);
+  });
+
   it('once is true only for exactly true', () => {
     expect(buildInboxSpec({ once: 'yes' }).once).toBe(false);
     expect(buildInboxSpec({}).once).toBe(false);

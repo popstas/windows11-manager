@@ -137,6 +137,9 @@ describe('retry of a lost window (once, after 10 minutes)', () => {
     expect(opened).toHaveLength(2);
     expect(opened[1].name).toBe(opened[0].name);
     expect(opened[1].skill).toBe('telegram-message-analyze');
+    // Повтор несёт retry: true, первый запуск — без поля.
+    expect(opened[1].retry).toBe(true);
+    expect('retry' in opened[0]).toBe(false);
     expect(logged.some(l => l.startsWith('warn: [inbox:tg] a.md: still in the inbox, opened 11 min ago, retrying once'))).toBe(true);
     expect(logged).toContain(`[inbox:tg] retry a.md as ${opened[0].name} (files/incoming/a.md)`);
 

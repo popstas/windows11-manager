@@ -222,6 +222,8 @@ function startInboxes({ winMan, log, deps = {} }) {
         processedDir: cfg.processedDir,
         duplicatesDir: cfg.duplicatesDir,
         log: cfg.log,
+        // Повтор: команда не откроет файл, которого уже нет в корне pc-virt.
+        ...(retry ? { retry: true } : {}),
       });
     }
     let res;

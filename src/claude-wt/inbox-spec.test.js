@@ -69,6 +69,12 @@ describe('openInboxSession: skill → launchInboxSpec', () => {
     expect(focusByTitle).toHaveBeenCalledWith('yesterday-2026-12-05', expect.any(Object));
   });
 
+  it('retry: true reaches the spec; the first launch has no retry field', async () => {
+    const specOf = r => decodeInboxSpec(/'([A-Za-z0-9+/=]+)'$/.exec(r.spawned[0].args.at(-1))[1]);
+    expect('retry' in specOf(await run(SPEC_REQ))).toBe(false);
+    expect(specOf(await run({ ...SPEC_REQ, retry: true })).retry).toBe(true);
+  });
+
   it('missing optional spec fields get the defaults', async () => {
     const { spawned } = await run({ file: SPEC_REQ.file, name: SPEC_REQ.name, cwd: '/vault', skill: 's', inbox: 'x' });
     const spec = decodeInboxSpec(/'([A-Za-z0-9+/=]+)'$/.exec(spawned[0].args.at(-1))[1]);

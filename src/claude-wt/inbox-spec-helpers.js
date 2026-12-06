@@ -16,6 +16,9 @@
  *   processedDir    одно имя каталога рядом с файлом, умолчание `processed`
  *   duplicatesDir   то же, умолчание `duplicates`
  *   log             путь лога на pc-virt: абсолютный или `~/…`
+ *   retry           необязательное: `true` только у повторного запуска потерянного
+ *                   окна; команда тогда не открывает файл, которого нет в корне
+ *                   (унесён в processed/). У первого запуска поля нет
  */
 // Управляющие: C0, DEL и C1 (0x00-0x1f, 0x7f-0x9f). У общего hasControlChar
 // только C0, а команда на той стороне отказала бы и остальным уже после того,
@@ -73,13 +76,13 @@ function isLogPath(v) {
 }
 
 /**
- * Собрать spec. Пустые `processedDir`/`duplicatesDir`/`log` — умолчания.
+ * Собрать spec. Пустые `processedDir`/`duplicatesDir`/`log` — умолчания; `retry` попадает в spec только как `true`.
  * Не проверяет значения: это делает конфиг (`normalizeInboxConfig`) и команда.
  */
 function buildInboxSpec({
-  inbox, file, name, canonicalName = '', skill, once = false, processedDir, duplicatesDir, log,
+  inbox, file, name, canonicalName = '', skill, once = false, processedDir, duplicatesDir, log, retry = false,
 } = {}) {
-  return {
+  const spec = {
     v: INBOX_SPEC_VERSION,
     inbox: String(inbox ?? ''),
     file: String(file ?? ''),
@@ -91,6 +94,8 @@ function buildInboxSpec({
     duplicatesDir: duplicatesDir || DEFAULT_DUPLICATES_DIR,
     log: log || DEFAULT_INBOX_LOG,
   };
+  if (retry === true) spec.retry = true;
+  return spec;
 }
 
 /** Стандартный base64 (с паддингом) от JSON в utf8: в алфавите нет кавычек, `;` и `$`. */
