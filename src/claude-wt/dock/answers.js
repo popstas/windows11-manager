@@ -66,7 +66,9 @@
  * по-прежнему меню. Кадр экрана — снимок при открытии и наружу отдаёт
  * `mode: 'menu'`: плагин подсвечивает «ещё», как при меню. Короткое нажатие
  * скилла вставляет его, как команду, без Enter, удержание — с Enter
- * (`submit`; во время хода Claude Code ставит промпт в очередь); любое
+ * (`submit`; во время хода Claude Code ставит промпт в очередь). Повторное
+ * короткое нажатие того же скилла, пока поле кончается вставленной командой,
+ * жмёт Enter вместо второй вставки (решение Стаса 06.12); любое
  * принятое нажатие, вторая «ещё» и `dockMenu.timeoutMs` возвращают прежний
  * ряд. Скилл при ответах (`amid`) проверяется по `choices.id` и своему месту
  * в `commands`, шаг ответов не сдвигает и дописывается в серию: Enter после
@@ -153,8 +155,9 @@ const GOTO_AFTER_PRESS_MS = 1500;
 const COMMAND_STATES = ['review', 'idle'];
 
 // Повтор той же клавиши команды в той же сессии раньше этого срока после
-// принятого нажатия — дребезг: отбрасывается, а не вставляется второй раз.
-const COMMAND_REPEAT_MS = 500;
+// принятого нажатия — дребезг: отбрасывается. Позже повтор — Enter, если поле
+// всё ещё кончается вставленной командой, иначе вставка (`lastPaste`).
+const COMMAND_REPEAT_MS = 100;
 
 // Ответ с Enter в той же сессии раньше этого срока после принятого — отказ:
 // хук переводит сессию в active с задержкой (запись state.json, кеш SMB), и
@@ -372,6 +375,9 @@ function createAnswers({
   let lastError = '';
   // Последнее принятое нажатие команды: { sessionId, key, at } — для дребезга.
   let lastCommandPress = null;
+  // Что вставило последнее нажатие команды без Enter: { sessionId, text }.
+  // Повтор того же скилла, пока поле кончается этой командой, жмёт Enter.
+  let lastPaste = null;
   // Последний принятый ответ с Enter: { sessionId, choicesId, at }. `choicesId`
   // есть только у скилла, отправленного удержанием при ответах.
   let lastReplyPress = null;
@@ -750,6 +756,7 @@ function createAnswers({
    */
   function rollback() {
     current = null;
+    lastPaste = null;
     try {
       frame();
     } finally {
@@ -894,6 +901,24 @@ function createAnswers({
     }
   }
 
+  /** Запомнить вставку команды без Enter: повтор того же скилла жмёт Enter. */
+  function rememberPaste({ sessionId, action }) {
+    lastPaste = action.kind === 'command' && !action.submit ? { sessionId, text: action.text } : null;
+  }
+
+  /**
+   * Повтор скилла: то же нажатие, что прошлая вставка, и поле на экране всё ещё
+   * кончается её текстом (с учётом перевода строки вставки)? Тогда вместо второй
+   * вставки жмётся Enter. Поле изменилось — обычная вставка. Остальные проверки
+   * (окно, сессия, панель, поле ввода) идут как у вставки.
+   */
+  function repeatsPaste({ sessionId, action }, screen) {
+    if (action.kind !== 'command' || action.submit) return false;
+    if (lastPaste?.sessionId !== sessionId || lastPaste.text !== action.text) return false;
+    const box = screen.ok ? inputBox(screen.out) : null;
+    return box !== null && endsWithText(box, action.text);
+  }
+
   /** Проверить и отправить одно нажатие. Возвращает его результат. */
   async function type(target, loop) {
     const { hwnd, action, acceptedAt } = target;
@@ -933,6 +958,8 @@ function createAnswers({
     let pane;
     let sending;
     let prompt = null;
+    // Повтор скилла, пока поле кончается его вставкой: Enter вместо второй вставки.
+    let repeatEnter = false;
     try {
       const checked = check();
       pid = checked.pid;
@@ -950,6 +977,7 @@ function createAnswers({
       };
       const screen = await timed('get-text', readScreen);
       const readAt = now();
+      repeatEnter = repeatsPaste(target, screen);
       if (!isReady(screen)) {
         try {
           do {
@@ -968,7 +996,10 @@ function createAnswers({
       // ожидания это же верно, начиная с повторного `check`.
       refuseIf(now() - acceptedAt > MAX_AGE_MS, 'нажатие ждало слишком долго');
       refuseIfInactive(hwnd);
-      sending = timed('send', () => wezterm.send(pid, pane, action.text, { paste: action.paste }));
+      if (repeatEnter) note('повтор скилла: поле кончается им, жму Enter вместо вставки');
+      sending = repeatEnter
+        ? timed('send', () => wezterm.send(pid, pane, '\r', { paste: false }))
+        : timed('send', () => wezterm.send(pid, pane, action.text, { paste: action.paste }));
     } catch (e) {
       const { reason, tail } = refusalOf(e);
       note(`отказ — ${reason}${tail}`, 'warn');
@@ -977,13 +1008,26 @@ function createAnswers({
 
     // Отправка началась: отсюда исключение — уже не отказ, текст мог уйти.
     const sent = await settle(sending);
+    if (repeatEnter) {
+      lastPaste = null;
+      if (sent.ok) {
+        note('отправлено с Enter');
+        return { result: 'sent' };
+      }
+      note(`Enter ${sent.unknown ? 'неясно, ушёл ли' : 'не ушёл'} — ${sent.reason}`, 'error');
+      return sent.unknown
+        ? { result: 'unclear', reason: 'Enter неясен: посмотрите на поле ввода' }
+        : { result: 'refused', reason: 'WezTerm не запустился, ничего не отправлено' };
+    }
     // Цифра могла выбрать пункт: экран прошлого диалога больше не показывать.
     if (action.kind === 'dialog') dropScreen();
     if (sent.ok && sendsEnter(action)) {
+      lastPaste = null;
       return sendEnter(target, pid, pane, { note, timed, check, prompt });
     }
     if (sent.ok) {
       advance(target);
+      rememberPaste(target);
       note('отправлено');
       if (target.dictate) await dictate(target, pid, pane, note);
       return { result: 'sent' };
@@ -1003,6 +1047,7 @@ function createAnswers({
     }
     if (arrived(box, action)) {
       advance(target);
+      rememberPaste(target);
       note(`отправлено, видно по полю — ${sent.reason}`, 'warn');
       return { result: 'sent' };
     }
@@ -1141,6 +1186,8 @@ function createAnswers({
       // Ответ не ушёл — клавиши не должны стоять пустыми весь `REPLY_HOLD_MS`.
       const { kind, block } = target.action;
       if (sendsEnter(target.action) && outcome.result === 'refused') lastReplyPress = null;
+      // Вставка не подтверждена — повтор скилла не должен жать Enter вслепую.
+      if (outcome.result !== 'sent' && lastPaste?.sessionId === target.sessionId) lastPaste = null;
       // `compact →` не ушёл вовсе — клавиша возвращается.
       if (kind === 'compact' && outcome.result === 'refused' && compactSent.get(target.sessionId) === block) {
         compactSent.delete(target.sessionId);
