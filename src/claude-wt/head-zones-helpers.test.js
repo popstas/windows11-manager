@@ -281,6 +281,37 @@ describe('pickGroup', () => {
   it('ни то ни другое — null', () => expect(pickGroup({ groups: G, selected: null, activeId: 'zz' })).toBeNull());
 });
 
+// Решение Стаса 06.12.2026: tile с любой сессии дерева — группа корня.
+describe('pickGroup: подъём к корню', () => {
+  // root → co → e; root → d. Группы от самого глубокого head.
+  const CO = ['co', 'e1', 'e2'];
+  const ROOT = ['root', 'co', 'd'];
+  const T = [CO, ROOT];
+  it('лист (ребёнок coord) — группа корня', () => expect(pickGroup({ groups: T, selected: 'e1', activeId: null })).toBe(ROOT));
+  it('coord — группа корня', () => expect(pickGroup({ groups: T, selected: 'co', activeId: null })).toBe(ROOT));
+  it('корень — его группа', () => expect(pickGroup({ groups: T, selected: 'root', activeId: null })).toBe(ROOT));
+  it('прямой ребёнок корня — его группа', () => expect(pickGroup({ groups: T, selected: 'd', activeId: null })).toBe(ROOT));
+  it('хоткей: активный лист и coord — группа корня', () => {
+    expect(pickGroup({ groups: T, selected: null, activeId: 'e2' })).toBe(ROOT);
+    expect(pickGroup({ groups: T, selected: null, activeId: 'co' })).toBe(ROOT);
+  });
+  it('три уровня подряд — до самого корня', () => {
+    const g = [['c2', 'leaf'], ['c1', 'c2'], ['r', 'c1']];
+    expect(pickGroup({ groups: g, selected: 'leaf', activeId: null })).toBe(g[2]);
+  });
+  it('selected важнее активного и после подъёма', () => {
+    const g = [CO, ROOT, ['other', 'z']];
+    expect(pickGroup({ groups: g, selected: 'z', activeId: 'e1' })).toBe(g[2]);
+  });
+  it('id нигде нет — null', () => expect(pickGroup({ groups: T, selected: 'zz', activeId: 'yy' })).toBeNull());
+  it('цикл в groups не зависает', () => {
+    const g = [['a', 'b'], ['b', 'a']];
+    expect(g).toContain(pickGroup({ groups: g, selected: 'a', activeId: null }));
+    const self = [['a', 'a']];
+    expect(pickGroup({ groups: self, selected: 'a', activeId: null })).toBe(self[0]);
+  });
+});
+
 describe('groupPlan', () => {
   const FIRST = { x: -8, y: 0, width: 916, height: 1208 };
   const SECOND = { x: 892, y: 0, width: 838, height: 1208 };

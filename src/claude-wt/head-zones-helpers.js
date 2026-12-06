@@ -287,15 +287,30 @@ function pickFreeZone({ candidates, occupancy }) {
 }
 
 /**
- * Группа для раскладки: первая по порядку `groups`, где есть `selected`,
- * иначе первая, где есть сессия активного окна (`activeId`).
+ * Группа для раскладки — группа корня дерева head (решение Стаса 06.12.2026:
+ * tile с любой сессии дерева раскладывает всё дерево корня).
  *
- * «Первая» — именно первая: пикер кладёт группы от самого глубокого head
- * (защита от вложенности), и лучшую здесь не выбирают.
+ * Исходная группа — первая по порядку `groups`, где есть `selected`, иначе
+ * первая, где есть сессия активного окна (`activeId`). «Первая» — именно
+ * первая: пикер кладёт группы от самого глубокого head, и лучшую здесь не
+ * выбирают. Затем подъём к корню: пока в `groups` есть другая группа, где head
+ * найденной стоит ребёнком (не первым), берётся она — первая такая по порядку.
+ * Head, которого нет ничьим ребёнком, — корень: его группа и возвращается.
+ * Циклы в `groups` режутся множеством посещённых групп.
  */
 function pickGroup({ groups, selected, activeId }) {
-  const find = id => (id ? (groups ?? []).find(g => g.includes(id)) ?? null : null);
-  return find(selected) ?? find(activeId);
+  const list = groups ?? [];
+  const find = id => (id ? list.find(g => g.includes(id)) ?? null : null);
+  let group = find(selected) ?? find(activeId);
+  const seen = new Set();
+  while (group && !seen.has(group)) {
+    seen.add(group);
+    const head = group[0];
+    const parent = list.find(g => g !== group && g.indexOf(head) > 0);
+    if (!parent || seen.has(parent)) break;
+    group = parent;
+  }
+  return group;
 }
 
 /**

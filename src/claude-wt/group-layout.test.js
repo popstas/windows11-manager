@@ -69,7 +69,8 @@ function harness({ headBounds = R['3:4'], kids = 4, kidOverrides = {}, current =
 describe('arrangeGroup', () => {
   it('4 ребёнка — head в 3:1, дети в 3:4, четвёртый на месте первого', async () => {
     const h = harness();
-    const res = await arrangeGroup({ groups: [h.group], selected: 'c2', log: h.log }, h.deps);
+    // Выбран head: монитор раскладки — монитор его окна (дети фикстуры стоят на мониторе 1).
+    const res = await arrangeGroup({ groups: [h.group], selected: 'h', log: h.log }, h.deps);
     expect(res).toEqual({ ok: true, placed: 5 });
     const Z = R['3:4'];
     expect(h.placed).toEqual([
@@ -88,7 +89,7 @@ describe('arrangeGroup', () => {
     const h = harness({ kids: 3 });
     const zones = LAYOUT.zones.map(z => ({ ...z, overlap: 8 }));
     h.deps.layout = () => ({ ...LAYOUT, zones });
-    await arrangeGroup({ groups: [h.group], selected: 'c0', log: h.log }, h.deps);
+    await arrangeGroup({ groups: [h.group], selected: 'h', log: h.log }, h.deps);
     const kids = h.placed.filter(p => p.id >= 10).map(p => p.pos);
     expect(kids[0].y + kids[0].height - 8).toBe(kids[1].y);
     expect(kids[1].y + kids[1].height - 8).toBe(kids[2].y);
@@ -314,12 +315,19 @@ describe('coord в группе', () => {
     expect(h.log).toHaveBeenCalledWith('claude-place group: head head-session, coord co-x, детей 3 из 3');
   });
 
-  it('нажатие из окна coord раскладывает группу coord, head не двигается', async () => {
+  // Решение Стаса 06.12.2026: из окна coord раскладывается всё дерево корня, на
+  // мониторе окна coord (монитор 1), а не на мониторе head (3).
+  it('нажатие из окна coord раскладывает дерево корня на мониторе coord', async () => {
     const h = coordHarness({ active: 20 });
     await arrangeGroup({ groups: h.groups, selected: null, log: h.log }, h.deps);
-    expect(h.placed.map(p => p.id)).toEqual([20, 21, 22]);
-    // Окно coord стоит на мониторе 1 — его группа раскладывается там.
-    expect(h.placed[0].pos).toEqual(R['1:3']);
+    const Z1 = R['1:4'];
+    expect(h.placed).toEqual([
+      { id: 20, pos: R['1:3'] },
+      { id: 1, pos: R['1:3'] },
+      { id: 10, pos: third(Z1, 0) },
+      { id: 21, pos: third(Z1, 1) },
+      { id: 22, pos: third(Z1, 2) },
+    ]);
   });
 
   // Единственный случай, когда coord оказывается над head: фокус по прежнему
@@ -437,11 +445,83 @@ describe('живое дерево head → coord → исполнители', ()
     expect(h.log).toHaveBeenCalledWith('claude-place group: head head-a, coord coord-a, детей 3 из 3');
   });
 
-  it('из окна coord: раскладывается группа coord, head и прямой ребёнок на месте', async () => {
+  it('из окна coord: раскладывается всё дерево корня', async () => {
     const h = liveHarness(S.coord.wid);
     await arrangeGroup({ groups, selected: null, log: h.log }, h.deps);
     expect(h.placed.map(p => [p.окно, p.зона])).toEqual([
-      ['coord-a', '3:1'], ['kid-1', '3:4'], ['kid-2', '3:4'],
+      ['coord-a', '3:1'], ['head-a', '3:1'], ['kid-direct', '3:4'], ['kid-1', '3:4'], ['kid-2', '3:4'],
     ]);
+  });
+});
+
+// Монитор раскладки — «текущий»: окно выбранной сессии, с хоткея — активное окно
+// (решение Стаса 06.12.2026). Фикстура: head на мониторе 3, дети c* на мониторе 1,
+// чужая x на мониторе 1.
+describe('монитор раскладки', () => {
+  const posOf = h => Object.fromEntries(h.placed.map(p => [p.id, p.pos]));
+
+  it('tile с сессии на другом мониторе — всё дерево на мониторе выбранной', async () => {
+    const h = harness({ kids: 2 });
+    const res = await arrangeGroup({ groups: [h.group], selected: 'c1', log: h.log }, h.deps);
+    expect(res).toEqual({ ok: true, placed: 3 });
+    const Z = R['1:4'];
+    const half = Math.floor(Z.height / 2);
+    expect(h.placed).toEqual([
+      { id: 1, pos: R['1:3'] },
+      { id: 10, pos: { ...Z, height: half } },
+      { id: 11, pos: { ...Z, y: Z.y + half, height: Z.height - half } },
+    ]);
+    expect(h.log).toHaveBeenCalledWith('claude-place group: монитор окна c1 (1), не head (3)');
+  });
+
+  it('хоткей без selected — монитор активного окна', async () => {
+    const h = harness({ kids: 1, active: 10 });
+    await arrangeGroup({ groups: [h.group], selected: null, log: h.log }, h.deps);
+    expect(posOf(h)[1]).toEqual(R['1:3']);
+    expect(posOf(h)[10]).toEqual(R['1:4']);
+  });
+
+  it('хоткей: активное окно не окно сессии — отказ, как раньше', async () => {
+    const h = harness({ kids: 1, active: 777 });
+    const res = await arrangeGroup({ groups: [h.group], selected: null, log: h.log }, h.deps);
+    expect(res.ok).toBe(false);
+    expect(h.placed).toEqual([]);
+  });
+
+  it('selected — head: монитор head, активное окно на другом мониторе не влияет', async () => {
+    const h = harness({ kids: 1, active: 10 });
+    await arrangeGroup({ groups: [h.group], selected: 'h', log: h.log }, h.deps);
+    expect(posOf(h)[1]).toEqual(R['3:1']);
+    expect(posOf(h)[10]).toEqual(R['3:4']);
+  });
+
+  it('монитор выбранной не в headZones — монитор head, без warn', async () => {
+    const h = harness({ kids: 1, kidOverrides: { 0: { bounds: { x: -1000, y: 0, width: 500, height: 500 } } } });
+    await arrangeGroup({ groups: [h.group], selected: 'c0', log: h.log }, h.deps);
+    expect(posOf(h)[1]).toEqual(R['3:1']);
+    expect(h.log).not.toHaveBeenCalledWith(expect.stringContaining('не в claudeWt.headZones'), 'warn');
+  });
+
+  it('монитор выбранной и head вне headZones — warn про head и наименьший монитор', async () => {
+    const h = harness({
+      kids: 1,
+      headBounds: { x: -1000, y: 0, width: 500, height: 500 },
+      kidOverrides: { 0: { bounds: { x: -900, y: 0, width: 400, height: 400 } } },
+    });
+    await arrangeGroup({ groups: [h.group], selected: 'c0', log: h.log }, h.deps);
+    expect(posOf(h)[1]).toEqual(R['1:3']);
+    expect(h.log).toHaveBeenCalledWith(expect.stringContaining('монитор head (2) не в claudeWt.headZones'), 'warn');
+  });
+
+  it('окно выбранной свёрнуто — монитор head', async () => {
+    const h = harness({ kids: 1, kidOverrides: { 0: { bounds: { x: -32000, y: -32000, width: 160, height: 28 } } } });
+    await arrangeGroup({ groups: [h.group], selected: 'c0', log: h.log }, h.deps);
+    expect(posOf(h)[1]).toEqual(R['3:1']);
+  });
+
+  it('выбранная сессия не открыта здесь — монитор head', async () => {
+    const h = harness({ kids: 1, kidOverrides: { 0: { closed: true } } });
+    await arrangeGroup({ groups: [h.group], selected: 'c0', log: h.log }, h.deps);
+    expect(posOf(h)[1]).toEqual(R['3:1']);
   });
 });
