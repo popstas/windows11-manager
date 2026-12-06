@@ -9,7 +9,7 @@ vi.mock('./placement.js', () => ({ placeWindow: vi.fn() }));
 vi.mock('./claude-wt/view.js', () => ({ claudeWtSessions: vi.fn() }));
 vi.mock('./virtual-desktop.js', () => ({ virtualDesktop: {} }));
 vi.mock('./monitors.js', () => ({ getMonitorByPoint: vi.fn(), getPrimaryMonitor: vi.fn() }));
-vi.mock('./fancyzones.js', () => ({ fancyZonesToPos: vi.fn() }));
+vi.mock('./fancyzones.js', () => ({ fancyZonesToPos: vi.fn(), fancyZoneFrameBottom: vi.fn(() => 0) }));
 vi.mock('./config.js', () => ({ getConfig: () => ({}) }));
 
 const { arrangeClaudeWindows } = await import('./claude-layout.js');

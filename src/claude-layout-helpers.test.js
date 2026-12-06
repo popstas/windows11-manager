@@ -149,6 +149,20 @@ describe('tileByZones', () => {
     ]);
   });
 
+  // Невидимая нижняя рамка окна: без overlap между половинами зоны оставалась
+  // полоса обоев шириной в рамку (тот же дефект, что у стопки детей head).
+  it('overlap зоны: половины встают видимыми частями встык', () => {
+    const out = tileByZones(ZONES, 6, [8, 8, 8, 0]);
+    expect(out.slice(2, 4)).toEqual([
+      { x: 1000, y: 0, width: 500, height: 504 },
+      { x: 1000, y: 496, width: 500, height: 504 },
+    ]);
+    expect(out.slice(4)).toEqual([
+      { x: 1500, y: 0, width: 500, height: 500 },
+      { x: 1500, y: 500, width: 500, height: 500 },
+    ]);
+  });
+
   it('ноль окон и ноль зон — пусто', () => {
     expect(tileByZones(ZONES, 0)).toEqual([]);
     expect(tileByZones([], 3)).toEqual([]);
@@ -264,6 +278,12 @@ describe('arrange', () => {
   it('плитка идёт по зонам, когда они есть', () => {
     expect(arrange({ mode: 'tile', zones: ZONES, work: WORK, n: 1 }))
       .toEqual([{ x: 100, y: 0, width: 700, height: 1040 }]);
+  });
+
+  it('плитка по зонам передаёт overlap зоны', () => {
+    const out = arrange({ mode: 'tile', zones: ZONES, overlaps: [8], work: WORK, n: 2 });
+    expect(out[0].y + out[0].height - 8).toBe(out[1].y);
+    expect(out[1].y + out[1].height).toBe(1040);
   });
 
   it('без зон плитка считается своей сеткой', () => {
