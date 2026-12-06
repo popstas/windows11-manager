@@ -333,6 +333,17 @@ describe('startService', () => {
     expect((await fetch(start({}))).status).toBe(405);
   });
 
+  it('ответы пикера отвечают и без блока streamdock: никто не ждёт — none', async () => {
+    const service = startService({
+      winMan: { claudeWtSessions: () => ({ ok: true, sessions: [] }), getActiveWindowId: () => 0 },
+      config: { httpPort: 0 }, log: () => {}, env: {},
+    });
+    startedServices.push(service);
+    const res = await fetch(`http://127.0.0.1:${service.httpPort()}/claude-wt/session-answers`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: null, kind: 'none', reason: 'никто не ждёт', waiting: [] });
+  });
+
   it('долгий опрос кнопок ответов: признак, ожидание до смены окна, stop() отпускает ждущих', async () => {
     // Проводка answersWait: модуль и обработчик проверены отдельно, а забытый
     // параметр в одном из вызовов не виден ни одному из них.

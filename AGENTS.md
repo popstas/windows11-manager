@@ -76,6 +76,7 @@ Node.js CLI (ESM) и трей на Tauri v2, которые раскладыва
 - Config: copy `config.example.yaml` to `config.yaml` (YAML data, no code); settings in Tauri stored via `tauri-plugin-store`
 
 ## Conventions
+- Перед правкой области прочитай решения в `docs/adr/`. Видишь новое крупное решение - предложи ADR head или пользователю, сам не пиши
 - Tray menu items call node CLI commands via shell plugin, not direct FFI
 - Use `get_project_path(app)` to resolve the node project path from settings
 - Время в пункте версии трея — `running_stamp()`: позднее из штампа сборки (`WM_BUILD_UNIX`) и последней записи рефлога `<project_path>/.git/logs/HEAD`, считанное один раз на старте. Одна сборка Rust о js-выкатке не знает, поэтому `build_time()` напрямую в подпись не подставлять
@@ -592,6 +593,48 @@ Home Assistant и openHASP, ни в `waiting` сводки `sensor.claude_sessio
   `wezterm-screen.js` — копия `ccfzf/cli/lib/type.mjs`; если изменится экран
   Claude Code, править обе. Сокет WezTerm ищется по списку каталога, а не
   `existsSync`: на Windows `stat` на таком сокете может отказать.
+
+**Ответы из пикера по sessionId — `/claude-wt/session-answers`** (решение
+Стаса 06.12, ADR `docs/adr/0001-picker-answers-via-manager.md`, контракт — план
+`docs/superpowers/plans/2026-12-06-session-answers.md`). ccfzf-picker в режиме
+ответов показывает вопросы любой сессии этой машины и отвечает, не поднимая её
+окно. Модуль `src/claude-wt/dock/session-answers.js`, проверки — общие с доской
+(`dock/answer-checks.js`, `wezterm-screen.js`); от блока `streamdock` не зависит,
+заводится в службе всегда.
+- **Маршруты.** `GET /claude-wt/session-answers[?id=<sessionId>]` → кадр
+  (`kind: choices|dialog|none`, `reason` у `none`, `waiting` — ждущие, на
+  которых можно ответить, самая давняя первой; без `id` — кадр первой из них).
+  В `waiting` — правила доски (`waitingSessions`), окно WezTerm, вопрос с
+  вариантами или диалог с текстом; у диалога экран читается тут же (только у
+  них и только по запросу), multiSelect и прочие `none` не в списке. `POST
+  /claude-wt/session-answers/press` с телом `{id, version, picks}` → `200
+  {result: sent|refused|unclear, reason?, frame}`, `409 {error: 'stale', frame}`,
+  `400 {error}`. Доступ — как у `/claude-wt/answers`: 403 не с loopback или с
+  чужим `Host`, проверка по префиксу и первой.
+- **409 или refused.** Сменилось то, на что отвечают (`choices.id`, вопрос
+  диалога в state.json, агент работает или вопросов нет), — 409 с новым кадром.
+  Вопрос тот же, а не прошла проверка окна или экрана (тёзка в окне, метки не
+  видно, поле не пустое, не та панель, не тот диалог, идёт другая отправка) —
+  `refused`. Пары не из кадра — 400, версия не сгорает.
+- **Окно** — по `windowId` строки сессии, а не активное; `claudeWtWindowChoices`
+  должен вернуть ту же сессию, иначе окно у тёзки. Проверки «активно другое
+  окно» нет. Версия кадра своя (не доски), на сессию, новая — только при смене
+  содержимого (время и `waiting` не в счёт); принятое нажатие гасит её
+  синхронно. Отвеченный `choices.id` дальше — `none` «ответ отправлен», пока
+  хук не сменит ответ; отвеченная сессия на 3 с выпадает из `waiting`.
+- **Печать.** Варианты — `1a 2b` вставкой в пустое поле, Enter, когда текст
+  лёг (≤ 500 мс), с перепроверкой `choices.id` перед Enter. Диалог — цифра без
+  Enter, после неё ждём ухода диалога с экрана (≤ 1 с, не ушёл — `unclear`);
+  «Type something.» и «Chat about this» в кадре нет (вопрос не отвечают),
+  номера остальных — как на экране. Перед каждой отправкой state.json
+  перечитывается ещё раз, синхронно с `send`. У диалога тёзка с тем же
+  заголовком среди открытых — `none` (сверить окно нечем, у вариантов
+  сверяет метка). У AskUserQuestion с
+  несколькими вопросами следующая вкладка — снова `dialog`, вопрос с экрана
+  (state.json держит только первый). AskUserQuestion с
+  multiSelect (флажки `[ ]` и строка Submit, `dialogOptions().multi`) и диалог разрешения —
+  `none`. Отправка одна за раз; неясная не повторяется. Лог — строки
+  `session-answers: <имя> (<id>): ответ "1a 2b" — sent`. Фонового опроса нет.
 
 **Входящие (Telegram, почта) — третий житель службы без брокера.**
 `src/mqtt/telegram-inbox.js` (чистая часть — `src/claude-wt/telegram-inbox-helpers.js`)

@@ -36,6 +36,7 @@ import { createDock } from '../claude-wt/dock/slots.js';
 import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
 import { createAnswersWait } from '../claude-wt/dock/answers-wait.js';
+import { createSessionAnswers } from '../claude-wt/dock/session-answers.js';
 import { createWinInput } from '../claude-wt/dock/win-input.js';
 import { createDashboard } from '../claude-wt/dashboard/index.js';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
@@ -133,6 +134,15 @@ function startService({
     frame: () => answers.frame(),
     activeWindowId: () => winMan.getActiveWindowId(),
   }) : null;
+  // Ответы из пикера по sessionId (GET/POST /claude-wt/session-answers): от
+  // блока `streamdock` не зависят — пикеру доска не нужна. Ждущие — по тем же
+  // правилам, что у доски (дети, погашенные); служба кнопок панели задач
+  // заводится ниже, отсюда замыкание.
+  const sessionAnswers = createSessionAnswers({
+    winMan, wezterm: createWezterm(), log,
+    childIds,
+    dimmedIds: () => taskbarHide.dimmedSessions(),
+  });
   // Дашборд агентов в браузере (GET /claude-wt/dashboard). От блока
   // `streamdock` не зависит: страница нужна и без доски.
   const dashboard = createDashboard({ winMan, log });
@@ -194,7 +204,7 @@ function startService({
   // он про поломку, которая случается сама по себе, — а http-транспорт и есть
   // причина, по которой служба теперь поднимается без брокера вовсе.
   const httpServer = startHttpServer({
-    router, port: config?.httpPort ?? 9722, log, dock, answers, answersWait, dashboard,
+    router, port: config?.httpPort ?? 9722, log, dock, answers, answersWait, dashboard, sessionAnswers,
   });
   const autoplacer = startAutoplacer({ winMan, config: withBase, log });
   const daemonWatchdog = startDaemonWatchdog({ winMan, log, notify });

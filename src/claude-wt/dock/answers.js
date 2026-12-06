@@ -110,6 +110,9 @@ import { startLoopWatch } from '../../loop-watch.js';
 import { canAnswer } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
 import { pickPane, inputBox, hasMark, dialogOptions } from '../wezterm-screen.js';
+import {
+  refusalOf, refuseIf, squash, settle, awaitsDialog, sameDialog, endsWithText,
+} from './answer-checks.js';
 import { createPressQueue } from './press-queue.js';
 import { answerSvg } from './render-answers.js';
 import { menuItems, normalizeDockMenu } from './menu.js';
@@ -188,43 +191,6 @@ const WAIT_MS = 500;
 const WAIT_STEP_MS = 50;
 
 const MAX_SESSIONS = 100;
-
-/**
- * Проверка не прошла, ничего не отправлено. `message` уходит в результат нажатия,
- * поэтому он всегда из этого файла. Чужой текст (заголовок панели, stderr
- * wezterm, исключение) может нести id сессии или путь — он в `detail`, только
- * для лога.
- */
-class Refusal extends Error {
-  constructor(message, detail = '') {
-    super(message);
-    this.detail = detail;
-  }
-}
-
-/**
- * Причина отказа из исключения: готовая фраза `reason` и хвост для журнала
- * `tail`. Чужое исключение — `fallback`, его текст попадает только в хвост.
- */
-function refusalOf(e, fallback = 'проверка сорвалась') {
-  const { message: reason, detail } = e instanceof Refusal ? e : new Refusal(fallback, e.message);
-  return { reason, tail: detail ? `: ${detail}` : '' };
-}
-
-const refuseIf = (bad, reason, detail) => {
-  if (bad) throw new Refusal(reason, detail);
-};
-
-const squash = (text) => String(text).replace(/\s+/g, '');
-
-/** Отправка началась: исключение — уже не отказ, а неясно, ушёл ли текст. */
-async function settle(sending) {
-  try {
-    return await sending;
-  } catch (e) {
-    return { ok: false, unknown: true, reason: e.message };
-  }
-}
 
 /** Нажатие отправляет поле Enter'ом: ответ, `compact →`, команда удержанием. */
 const sendsEnter = (action) => action.kind === 'reply' || action.kind === 'compact' || Boolean(action.submit);
@@ -345,12 +311,6 @@ function withCopy(actions, found) {
 const commandRow = (found, sent = null) => (
   COMMAND_STATES.includes(found?.state) && !found.choices ? idleActions(found, sent) : []);
 
-/**
- * Сессия ждёт человека в диалоге: запрос разрешения или плана (`question` от
- * уведомления) или AskUserQuestion (`active`, хук держит текст вопроса).
- */
-const awaitsDialog = (found) => found?.state === 'question' || (found?.state === 'active' && Boolean(found.question));
-
 /** Агент работает и не ждёт выбора в диалоге: «ещё» открывает экран скиллов во время хода. */
 const busy = (found) => found?.state === 'active' && !awaitsDialog(found);
 
@@ -362,12 +322,6 @@ const dialogActions = (dialog) => (dialog.typing ? [] : dialog.options.slice(0, 
   kind: 'dialog', label: `${n} ${text}`, text: String(n), paste: false,
   question: dialog.question, body: dialog.body, option: text, options: dialog.options.map((o) => o.text).join('\n'),
 })));
-
-/** На экране тот же диалог (тело, вопрос, пункты), курсор не в поле ввода, под цифрой тот же пункт? */
-const sameDialog = (dialog, action) => Boolean(dialog) && !dialog.typing
-  && dialog.body === action.body && dialog.question === action.question
-  && dialog.options.map((o) => o.text).join('\n') === action.options
-  && dialog.options[Number(action.text) - 1]?.text === action.option;
 
 /** То же окно, сессия и ответ? Показанный шаг и очередь действуют только для них. */
 const sameAnswer = (a, b) => a.hwnd === b.hwnd && a.sessionId === b.sessionId && a.choicesId === b.choicesId;
@@ -383,9 +337,6 @@ const shownAfter = (target) => (target.action.amid || target.action.busy
 
 const isSame = (a, b) => Boolean(a && b) && a.kind === b.kind && a.text === b.text && a.label === b.label
   && a.block === b.block;
-
-/** Поле заканчивается этим текстом? Пробелы не считаются: длинный ввод переносится на новую строку. */
-const endsWithText = (box, text) => squash(box).endsWith(squash(text));
 
 /**
  * Дошёл ли текст, судя по полю ввода после неясной отправки. Команда — как

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
 import { normTitle, pickPane, plainScreen, inputBox, hasMark, dialogOptions } from './wezterm-screen.js';
 
 // Тесты скопированных функций перенесены из ccfzf/tests/cli/session-type.test.mjs,
@@ -247,5 +248,45 @@ describe('dialogOptions: диалог выбора Claude Code внизу экр
   it('пустой экран — null', () => {
     expect(dialogOptions('')).toBe(null);
     expect(dialogOptions(undefined)).toBe(null);
+  });
+});
+
+describe('dialogOptions: multi — диалог с несколькими ответами', () => {
+  // Живые экраны nb 06.12 (get-text --escapes, 2.1.x), обрезаны до диалога.
+  const fixture = (name) => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
+
+  it('AskUserQuestion с multiSelect — multi, пункты с флажком «[ ]»', () => {
+    const d = dialogOptions(fixture('dialog-multiselect.txt'));
+    expect(d.multi).toBe(true);
+    expect(d.question).toBe('Какие цвета выбрать для теста?');
+    expect(d.options[0].text).toBe('[ ] Красный');
+  });
+
+  it('обычный AskUserQuestion и разрешение — не multi', () => {
+    const single = dialogOptions(fixture('dialog-single.txt'));
+    expect(single.multi).toBe(false);
+    expect(single.options.map((o) => o.text)).toEqual(['Яблоко', 'Груша', 'Слива', 'Type something.', 'Chat about this']);
+    expect(dialogOptions(PERMISSION).multi).toBe(false);
+    expect(dialogOptions(NB_ASK).multi).toBe(false);
+  });
+
+  it('обычный диалог с подписями в скобках («[A] Яблоко») — не multi: нет строки Submit', () => {
+    const single = fixture('dialog-single.txt').replace('Яблоко', '[A] Яблоко').replace('Груша', '[B] Груша').replace('Слива', '[C] Слива');
+    const d = dialogOptions(single);
+    expect(d.options[0].text).toBe('[A] Яблоко');
+    expect(d.multi).toBe(false);
+  });
+
+  it('живой AskUserQuestion с двумя вопросами: обычная первая вкладка — не multi, вторая с multiSelect — multi', () => {
+    const first = dialogOptions(fixture('dialog-two-questions-tab1.txt'));
+    expect(first.multi).toBe(false);
+    expect(first.question).toBe('Какой фрукт выбрать для второго теста?');
+    const second = dialogOptions(fixture('dialog-two-questions-tab2-multi.txt'));
+    expect(second.multi).toBe(true);
+    expect(second.question).toBe('Какие цвета выбрать для второго теста?');
+  });
+
+  it('прокрученный диалог в низком окне («↓ 3.», «↑ 1 more line») — не разбирается', () => {
+    expect(dialogOptions(fixture('dialog-multiselect-scrolled.txt'))).toBe(null);
   });
 });

@@ -572,6 +572,108 @@ describe('кнопки ответов', () => {
   });
 });
 
+describe('ответы пикера: /claude-wt/session-answers', () => {
+  const FRAME = { version: 'v1', id: 's1', name: 'alpha', state: 'review', at: 1, kind: 'none', reason: 'нет вопросов', waiting: [] };
+  const PICKS = { id: 's1', version: 'v1', picks: [{ n: 1, letter: 'a' }] };
+  let sessionAnswers;
+  let dispatch;
+  let servers;
+
+  beforeEach(() => {
+    sessionAnswers = {
+      frame: vi.fn(async () => FRAME),
+      press: vi.fn(async () => ({ status: 200, body: { result: 'sent', frame: FRAME } })),
+    };
+    dispatch = vi.fn(async () => ({ ok: true }));
+    servers = [];
+  });
+  afterEach(() => servers.forEach((server) => server.close()));
+
+  // Без доски: блока `streamdock` нет, answers и dock — null.
+  async function listen() {
+    const server = startHttpServer({ router: { dispatch }, port: 0, log: () => {}, sessionAnswers });
+    servers.push(server);
+    await new Promise((resolve) => server.once('listening', resolve));
+    return { server, base: `http://127.0.0.1:${server.address().port}/claude-wt/session-answers` };
+  }
+
+  const post = (url, body) => fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+
+  it('GET без id — кадр самой давней, с id — этой сессии; без доски маршруты отвечают', async () => {
+    const { base } = await listen();
+    let res = await fetch(base);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual(FRAME);
+    res = await fetch(`${base}?id=s1`);
+    expect(res.status).toBe(200);
+    expect(sessionAnswers.frame.mock.calls).toEqual([[undefined], ['s1']]);
+  });
+
+  it('POST /press — тело уходит модулю, его код и тело — как есть (200, 409, 400)', async () => {
+    const { base } = await listen();
+    let res = await post(`${base}/press`, PICKS);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ result: 'sent', frame: FRAME });
+    expect(sessionAnswers.press).toHaveBeenCalledWith(PICKS);
+    sessionAnswers.press.mockResolvedValueOnce({ status: 409, body: { error: 'stale', frame: FRAME } });
+    res = await post(`${base}/press`, PICKS);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'stale', frame: FRAME });
+    // У диалога два пункта — модуль знает вид кадра и отвечает 400.
+    sessionAnswers.press.mockResolvedValueOnce({ status: 400, body: { error: 'у диалога нужен ровно один {option}' } });
+    res = await post(`${base}/press`, { id: 's1', version: 'v1', picks: [{ option: 1 }, { option: 2 }] });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /press с кривым телом — 400, модуль не вызван', async () => {
+    const { base } = await listen();
+    for (const body of ['{не json', { id: 's1', picks: [{ n: 1, letter: 'a' }] }, { id: 's1', version: 'v1', picks: 'x' }, { id: 's1', version: 'v1', picks: [] }]) {
+      const res = await post(`${base}/press`, body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect((await res.json()).error).toEqual(expect.any(String));
+    }
+    expect(sessionAnswers.press).not.toHaveBeenCalled();
+  });
+
+  /** Запрос со своим Host: fetch его подменяет. */
+  const withHost = (url, method, host) => new Promise((resolve, reject) => {
+    const req = http.request(url, { method, headers: { Host: host } }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  const fromAddress = (server, method, url, remoteAddress) => new Promise((resolve) => {
+    const res = { writeHead(status) { this.status = status; }, end() { resolve(this.status); } };
+    server.emit('request', { method, url, headers: { host: '127.0.0.1:9722' }, socket: { remoteAddress } }, res);
+  });
+
+  it.each([['GET', ''], ['GET', '?id=s1'], ['POST', '/press'], ['GET', '/x']])('%s %s не с loopback или с чужим Host — 403, модуль не вызван', async (method, path) => {
+    const { server, base } = await listen();
+    expect(await withHost(`${base}${path}`, method, 'evil.test')).toBe(403);
+    expect(await fromAddress(server, method, `/claude-wt/session-answers${path}`, '192.168.1.5')).toBe(403);
+    expect(sessionAnswers.frame).not.toHaveBeenCalled();
+    expect(sessionAnswers.press).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('чужой путь под префиксом и GET /press — 404', async () => {
+    const { base } = await listen();
+    expect((await fetch(`${base}/x`)).status).toBe(404);
+    expect((await fetch(`${base}/press`)).status).toBe(404);
+  });
+
+  it('модуль упал — 500', async () => {
+    sessionAnswers.frame.mockRejectedValueOnce(new Error('boom'));
+    const { base } = await listen();
+    expect((await fetch(base)).status).toBe(500);
+  });
+});
+
 describe('пауза входящих: /inbox/*', () => {
   const COMMANDS = { pause: 'inbox-pause', resume: 'inbox-resume', status: 'inbox-status' };
   let dispatch;

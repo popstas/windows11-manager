@@ -213,7 +213,8 @@ let choicesReader = null;
  * закреплённые команды проекта, выученные скиллы (`dock-skills.json`), общие
  * `dockCommands`; порог контекста и задача уже учтены (`dockCommandsFor`).
  * `question` — открыт ли вопрос AskUserQuestion (хук держит его текст, пока
- * вызов не закрыт); сам текст доске не нужен.
+ * вызов не закрыт); сам текст доске не нужен, его берёт пикер — `questionText`
+ * (`''`, если вопроса нет).
  *
  * `codeBlock` — последний блок кода финального ответа (`codeBlocks` хука),
  * если он не обрезан, иначе `null`: `копир.` и `compact →` доски. Текст живёт
@@ -241,6 +242,7 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
   return {
     sessionId: found.sessionId, title: found.title, state: progress.state, choices: progress.choices,
     question: Boolean(progress.question),
+    questionText: typeof progress.question === 'string' ? progress.question : '',
     freeQuestion: progress.freeQuestion === true, apiError: progress.apiError === true, fresh: isFresh,
     contextPct, task: Boolean(task),
     cwd, projectCwd,
