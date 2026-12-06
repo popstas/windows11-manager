@@ -1226,7 +1226,7 @@ Head-сессия открывает детей через `POST /claude-wt/sess
   `featureFromBody()`, `releaseTitle()` покрыты `scripts/release-title.test.js`.
 - Вручную: `node scripts/release-title.js [--all] [--dry-run] [tag...]`
   (без аргументов — последний релиз). Нужен залогиненный `gh`.
-- В CI: шаг в `release-please.yml` сразу после выпуска (событий от
+- В CI: шаг `Set release title` в `release.yml` сразу после выпуска (событий от
   GITHUB_TOKEN GitHub в workflow не пускает, поэтому именно шаг) и
   `release-title.yml` на `release: edited` — правка тела переименовывает релиз.
 

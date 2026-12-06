@@ -267,7 +267,7 @@ The **tauri-app** subfolder contains a system tray application that wraps the CL
 - **Place Windows**: Runs `node src place` in the configured project directory
 - **Autoplacer**: Starts or stops `node examples/autoplace-server.js` to automatically place new windows
 - **claude-wt**: Starts or stops `node src/index.js claude-wt watch`; "Restore claude sessions" runs `claude-wt restore` (see [Claude Windows Terminals sessions restore](#claude-windows-terminals-sessions-restore))
-- **Global hotkey**: Ctrl+Alt+Shift+P triggers "Place Windows"
+- **Global hotkey**: Ctrl+Alt+Win+0 (default, the `place_hotkey` setting) triggers "Place Windows"
 - **Settings**: Project path, autoplacer interval, run on startup, notifications
 
 ### Requirements
