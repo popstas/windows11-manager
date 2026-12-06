@@ -349,7 +349,7 @@ async function start() {
 
   claudeWt
     .command('config <action> [json]')
-    .description('read/write скалярные поля claudeWt/homeassistant в живом конфиге: get | set <json>')
+    .description('read/write скалярные поля claudeWt/homeassistant в живом конфиге: get | set <json> | open')
     // Спрашивает и пишет окно настроек трея (вкладка Claude): YAML Rust не
     // разбирает вовсе, как и в случае с tile-zones рядом. На stdout у `get` —
     // только JSON, без пометок: его читает программа.
@@ -367,8 +367,13 @@ async function start() {
           }
           const names = mod.writeClaudeConfig(patch);
           console.log(`[claude-wt] config сохранён: ${names.length ? names.join(', ') : 'менять было нечего'}`);
+        } else if (action === 'open') {
+          // Кнопка «Open config» окна настроек: файл открывает системная
+          // ассоциация, на stdout — открытый путь для статуса окна.
+          const { openConfig } = await import('./commands/open-config.js');
+          console.log(await openConfig());
         } else {
-          console.error(`unknown action: ${action} (ожидается get или set)`);
+          console.error(`unknown action: ${action} (ожидается get, set или open)`);
           process.exit(1);
         }
       } catch (e) {

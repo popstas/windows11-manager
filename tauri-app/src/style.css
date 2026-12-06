@@ -102,6 +102,16 @@ button:hover {
   background: #b4befe;
 }
 
+/* Действие рядом с Save, не сохраняющее форму: тише основной кнопки. */
+button.secondary {
+  background: #313244;
+  color: #cdd6f4;
+}
+
+button.secondary:hover {
+  background: #45475a;
+}
+
 #status {
   color: #a6e3a1;
   font-size: 13px;

@@ -453,6 +453,12 @@ c2, c3 — в свободные зоны
 
     <div class="actions">
       <button type="submit">Save</button>
+      <!--
+        Конфиг правят руками чаще, чем полями этих вкладок (в нём то, чего форма
+        не знает), и путь к нему приходилось вспоминать. Кнопка открывает живой
+        файл, который читает служба, — и стоит рядом с Save, на всех вкладках.
+      -->
+      <button type="button" id="open-config" class="secondary">Open config</button>
       <span id="status"></span>
     </div>
   </form>
