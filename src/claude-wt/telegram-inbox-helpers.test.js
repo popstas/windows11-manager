@@ -326,7 +326,7 @@ describe('resolveInboxes', () => {
 
   it('элемент списка не наследует скрипт telegram: без script — проблема с именем inbox', () => {
     const { inboxes } = resolveInboxes({ statePath, inboxes: [{ ...email, script: undefined, fileDir: undefined }] });
-    expect(inboxes[0].problem).toBe('claudeWt.inboxes[email].script is not set');
+    expect(inboxes[0].problem).toBe('claudeWt.inboxes[email].script is not set (or set claudeWt.inboxes[email].skill)');
     expect(inboxes[0].cfg.fileDir).toBe('');
   });
 

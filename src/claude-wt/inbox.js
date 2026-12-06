@@ -11,12 +11,17 @@
  * `launchNew` — на той стороне запускается скрипт vault'а, а уже он зовёт
  * `claude -n <имя> …`. Имя сессии он обязан передать без изменений: по нему
  * здесь ищется окно.
+ *
+ * Без `script`, но со `skill` — шаблон `claudeWt.launchInboxSpec`: на той
+ * стороне `claude-wt inbox open --spec <base64>` (ccfzf), всё остальное та же
+ * дорога. Параметры — один base64-JSON (`inbox-spec-helpers.js`).
  */
 import { spawn } from 'node:child_process';
 import { getClaudeWtConfig } from './index.js';
 import { planWtLaunch, profileForTerminal } from './project-helpers.js';
 import { chooseTerminal } from './terminal-helpers.js';
-import { focusSpawnedWindow } from './project.js';
+import { findOpenTerminalByTitle, focusSpawnedWindow } from './project.js';
+import { buildInboxSpec, encodeInboxSpec } from './inbox-spec-helpers.js';
 import { startTiming } from './timing.js';
 
 /**
@@ -33,24 +38,33 @@ import { startTiming } from './timing.js';
  *
  * @returns {Promise<{ ok: boolean, action?: string, reason?: string, sessionName?: string, focused?: boolean }>}
  */
-async function openInboxSession({ file, name, cwd, script, terminal, background = false } = {}, deps = {}) {
+async function openInboxSession({
+  file, name, cwd, script, terminal, background = false,
+  inbox, skill, canonicalName, once, processedDir, duplicatesDir, log, retry,
+} = {}, deps = {}) {
   const {
     cfg = getClaudeWtConfig(),
     spawnProcess = spawn,
     focusByTitle = focusSpawnedWindow,
   } = deps;
-  if (![file, name, cwd, script].every(v => typeof v === 'string' && v)) {
-    return { ok: false, reason: 'file, name, cwd and script are required' };
+  // Скрипт — как раньше; нет скрипта — spec со скиллом.
+  const viaSpec = !script;
+  if (![file, name, cwd, viaSpec ? skill : script].every(v => typeof v === 'string' && v)) {
+    return { ok: false, reason: `file, name, cwd and ${viaSpec ? 'skill' : 'script'} are required` };
   }
   const mark = deps.mark ?? startTiming(`inbox ${name}`);
-  const { chosen, message } = chooseTerminal(terminal, cfg, 'launchInbox');
+  const block = viaSpec ? 'launchInboxSpec' : 'launchInbox';
+  const { chosen, message } = chooseTerminal(terminal, cfg, block);
   if (message) console.error(message);
-  if (!Array.isArray(cfg.launchInbox?.args) || !cfg.launchInbox.args.length) {
-    return { ok: false, reason: 'claudeWt.launchInbox.args is empty' };
+  if (!Array.isArray(cfg[block]?.args) || !cfg[block].args.length) {
+    return { ok: false, reason: `claudeWt.${block}.args is empty` };
   }
+  const specB64 = viaSpec
+    ? encodeInboxSpec(buildInboxSpec({ inbox, file, name, canonicalName, skill, once, processedDir, duplicatesDir, log, retry }))
+    : '';
   const { command, args } = planWtLaunch({
-    launch: cfg.launchInbox,
-    vars: { cwd, name, file, script },
+    launch: cfg[block],
+    vars: { cwd, name, file, script, specB64 },
     profile: profileForTerminal(cwd, chosen.name, cfg),
     terminal: chosen.entry,
   });
@@ -73,4 +87,13 @@ async function openInboxSession({ file, name, cwd, script, terminal, background 
   return { ok: true, action: 'spawn', sessionName: name, focused };
 }
 
-export { openInboxSession };
+/**
+ * Есть ли открытое окно терминала с таким заголовком (имя сессии). Для
+ * повтора потерянного окна: живая сессия — окно уже есть, повторять нечего.
+ */
+function isInboxSessionLive(name, deps = {}) {
+  const { findWindow = findOpenTerminalByTitle } = deps;
+  return Boolean(findWindow(name));
+}
+
+export { openInboxSession, isInboxSessionLive };

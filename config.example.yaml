@@ -476,6 +476,23 @@ claudeWt:
       - -t
       - >-
         exec $SHELL -ic 'cd -- "$1" && exec "$2" "$3" "$4"' claude-wt '{cwd}' '{script}' '{file}' '{name}'
+  # The same incoming file for an inbox with `skill` instead of `script`: the
+  # remote side runs one command, `claude-wt inbox open --spec <base64>`
+  # (ccfzf on pc-virt). It moves the file to processed/, writes the log line
+  # and does `exec claude -n <name> "/<skill> @<file>"`. {specB64} is base64 of
+  # the JSON {v:1, inbox, file, name, canonicalName, skill, once, processedDir,
+  # duplicatesDir, log[, retry]}: no quotes, `;` or `$`, so a new field never touches
+  # this template. Contract: docs/adr/0002-inbox-open.md. Empty args -> an
+  # inbox with `skill` opens no windows, the log says why.
+  # launchInboxSpec:
+  #   args:
+  #     - ssh
+  #     - -A
+  #     - popstas@pc-virt.popstas.pro
+  #     - -t
+  #     - >-
+  #       printf '\033]1337\073SetUserVar=wt_profile=%s\007' '{profileB64}' && exec
+  #       $SHELL -ic 'cd -- "$1" && exec ~/bin/claude-wt inbox open --spec "$2"' claude-wt '{cwd}' '{specB64}'
   # New session window on request from head-session: POST /claude-wt/session-new
   # {cwd, name, promptFile, sessionId?, permissionMode?, head?, headId?,
   # terminal?, cursor?}. cwd must be one of `projects` (exact match), else 403.
@@ -537,6 +554,15 @@ claudeWt:
     # (`.../task/<id>`); no such link -> the name by sessionName above.
     # sessionNameByUser:
     #   planfix_bot: 'planfix-{task}-{date}'
+    # Instead of `script`: a skill for `claude-wt inbox open` (launchInboxSpec).
+    # Exactly one of script and skill; both or none is an error in the log.
+    # skill: telegram-message-analyze            # no slash
+    # skillByUser:                                # {user} of the file name, case-insensitive
+    #   planfix_bot: planfix-inbox-analyze
+    # once: false                # true: one run per file key, a repeat goes to duplicatesDir
+    # processedDir: processed    # one folder name next to the file
+    # duplicatesDir: duplicates
+    # log: ~/log/inbox.log       # on the ssh side, absolute or ~/...
     # terminal: wt      # default: claudeWt.terminal
     # statePath: ''     # default: next to claudeWt.statePath
     background: true    # default: true
@@ -549,10 +575,13 @@ claudeWt:
   # matching sessionName falls back to `<name>-{base}`. telegramInbox above is
   # read as the element `name: telegram` (its state file stays
   # telegram-inbox.json); it may also be moved here under that name. Elements
-  # do not inherit telegramInbox defaults: `script` is required. A repeated
+  # do not inherit telegramInbox defaults: `script` or `skill` is required. A repeated
   # name, or two enabled inboxes on one dir or one statePath, is an error in
   # the log and the later one is skipped. Windows of all inboxes open one by
   # one through a single queue.
+  # A window whose file is still in the folder 10 minutes after opening (the
+  # script never ran) is opened once more, unless a window with that session
+  # name is alive; later than a day after opening, never.
   inboxes:
     # Mail to the agent's mailbox, saved as <date>_<time>_<user>_<uid>.md by
     # the mail poller ({user} is the sender's local part, {id} the IMAP UID).
