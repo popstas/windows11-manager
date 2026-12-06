@@ -1230,6 +1230,16 @@ async fn save_claude_config(app: tauri::AppHandle, json: String) -> Result<(), S
     Ok(())
 }
 
+/// Открыть живой YAML-конфиг node-части в программе по умолчанию.
+///
+/// Кнопка «Open config» окна настроек. Какой файл живой, знает только node
+/// (`resolveConfigPath`), поэтому и путь выбирает он, и открывает сам; здесь
+/// ответ — открытый путь для статуса окна, отказ — его текст.
+#[tauri::command]
+async fn open_config(app: tauri::AppHandle) -> Result<String, String> {
+    node_config_command(&app, &["src/index.js", "claude-wt", "config", "open"]).await
+}
+
 /// Картинка иконки окна для превью в окне настроек — строкой `data:` URL.
 ///
 /// Webview локальных путей не открывает (CSP `img-src 'self' data:`), поэтому
@@ -2071,7 +2081,7 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Mutex::new(AppState::new()))
-        .invoke_handler(tauri::generate_handler![get_settings, save_settings, get_dashboard_data, get_app_version, read_log, save_store_match_list, get_tile_zones, save_tile_zones, get_head_zones, save_head_zones, get_claude_config, save_claude_config, read_icon_preview, get_inbox_pause, set_inbox_pause])
+        .invoke_handler(tauri::generate_handler![get_settings, save_settings, get_dashboard_data, get_app_version, read_log, save_store_match_list, get_tile_zones, save_tile_zones, get_head_zones, save_head_zones, get_claude_config, save_claude_config, open_config, read_icon_preview, get_inbox_pause, set_inbox_pause])
         .setup(|app| {
             let project_path = get_project_path(app.handle());
             logging::init(&project_path);

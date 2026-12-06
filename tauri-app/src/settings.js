@@ -467,6 +467,24 @@ form.addEventListener('submit', async (e) => {
   }
 });
 
+// «Open config»: какой файл живой и чем его открыть, решает node-часть (через
+// трей), здесь только статус. Форму не трогает и не сохраняет.
+const openConfigButton = document.getElementById('open-config');
+openConfigButton.addEventListener('click', async () => {
+  openConfigButton.disabled = true;
+  try {
+    const opened = await invoke('open_config');
+    status.style.color = '#a6e3a1';
+    status.textContent = 'Opened ' + opened;
+  } catch (e) {
+    status.style.color = '#f38ba8';
+    status.textContent = 'Open config: ' + e;
+  } finally {
+    openConfigButton.disabled = false;
+    setTimeout(() => { status.textContent = ''; }, 8000);
+  }
+});
+
 // Вкладки. `data-tab` стоит и на кнопке, и на её странице, поэтому показ
 // переключается одним обходом по обоим спискам разом.
 const LOG_TAB = 'log';
