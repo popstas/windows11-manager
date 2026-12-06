@@ -2218,11 +2218,11 @@ describe('команды: сессия без вопросов в review или 
       expect(ctx.sends()).toHaveLength(1);
     });
 
-    it('дребезг той же клавиши: до 500 мс — 409 и одна вставка, с 500 мс — снова вставка', async () => {
+    it('дребезг той же клавиши: до 100 мс — 409 и одна вставка, с 100 мс — снова вставка', async () => {
       const { answers, world, sends, settle } = withCommands();
       const first = await answers.press(1, answers.frame().version);
       expect(first.status).toBe(200);
-      world.time += 499;
+      world.time += 99;
       const bounce = await answers.press(1, first.body.version);
       expect(bounce.status).toBe(409);
       await settle();
@@ -3437,6 +3437,233 @@ describe('экран скиллов во время хода: «...» у раб�
       const again = open(ctx);
       expect(labels(again)[0]).toBe('log');
       expect((await ctx.answers.press(2, again.version, { hold: true })).status).toBe(409);
+    });
+  });
+});
+
+describe('повтор скилла: Enter вместо второй вставки (Стас 06.12)', () => {
+  const SKILLS = [{ label: 'log', text: '/worklog' }, { label: 'close', text: '/close-task' }];
+  const typing = (world) => (text) => {
+    world.box = text === '\r' ? '' : `${world.box}${text}`;
+    return { ok: true };
+  };
+  const texts = (ctx) => ctx.sends().map(([, , , text]) => text);
+  /** Ряд «сделано»: ход закончен, вопросов нет. */
+  const done = (over = {}) => {
+    const ctx = setup();
+    Object.assign(ctx.world.sessions.demo, { state: 'idle', choices: null, commands: SKILLS, ...over });
+    ctx.world.send = typing(ctx.world);
+    return ctx;
+  };
+  /** Короткое нажатие и конец печати, выждав паузу: повтор дальше 100 мс. */
+  const tap = (ctx, key) => ctx.pressNow(key);
+
+  describe('a: поле кончается вставленной командой — Enter, не печать', () => {
+    it('второе нажатие: вставка, потом один Enter, поле ушло целиком', async () => {
+      const ctx = done();
+      expect((await tap(ctx, 1)).outcome).toEqual(SENT);
+      expect(ctx.world.box).toBe('/worklog\n');
+      expect((await tap(ctx, 1)).outcome).toEqual(SENT);
+      expect(ctx.sends()).toEqual([['send', 42, 0, '/worklog\n', { paste: true }], ['send', 42, 0, '\r', { paste: false }]]);
+      expect(ctx.world.box).toBe('');
+      expect(ctx.logs.some((l) => /повтор скилла.*Enter вместо вставки/.test(l))).toBe(true);
+      expect(ctx.logs.some((l) => /команда, сессия sess-demo, клавиша 1.*отправлено с Enter/.test(l))).toBe(true);
+    });
+
+    it('после Enter следующее нажатие снова вставляет', async () => {
+      const ctx = done();
+      await tap(ctx, 1);
+      await tap(ctx, 1);
+      await tap(ctx, 1);
+      expect(texts(ctx)).toEqual(['/worklog\n', '\r', '/worklog\n']);
+    });
+
+    it('поле с чужим текстом перед командой тоже кончается ею — Enter', async () => {
+      const ctx = done();
+      ctx.world.box = 'свой текст\n';
+      await tap(ctx, 1);
+      await tap(ctx, 1);
+      expect(texts(ctx)).toEqual(['/worklog\n', '\r']);
+    });
+
+    it('повтор сразу в очереди за первым (дальше 100 мс): Enter, а не вторая вставка', async () => {
+      const ctx = done();
+      const { versions } = await ctx.pressSeries([1, 1], 150);
+      expect(await ctx.finish(versions)).toEqual([SENT, SENT]);
+      expect(texts(ctx)).toEqual(['/worklog\n', '\r']);
+    });
+
+    it('Enter не ушёл (неясно) — unclear, запись сброшена: следующее нажатие вставляет', async () => {
+      const ctx = done();
+      await tap(ctx, 1);
+      ctx.world.send = () => ({ ok: false, unknown: true, reason: 'таймаут' });
+      expect((await tap(ctx, 1)).outcome).toEqual(UNCLEAR);
+      ctx.world.send = typing(ctx.world);
+      expect((await tap(ctx, 1)).outcome).toEqual(SENT);
+      expect(texts(ctx)).toEqual(['/worklog\n', '\r', '/worklog\n']);
+    });
+  });
+
+  describe('b: поле изменилось — обычная вставка', () => {
+    it('дописан аргумент после команды', async () => {
+      const ctx = done();
+      await tap(ctx, 1);
+      ctx.world.box += 'аргумент';
+      await tap(ctx, 1);
+      expect(texts(ctx)).toEqual(['/worklog\n', '/worklog\n']);
+    });
+
+    it('легла другая команда', async () => {
+      const ctx = done();
+      await tap(ctx, 1);
+      await tap(ctx, 2);
+      await tap(ctx, 1);
+      expect(texts(ctx)).toEqual(['/worklog\n', '/close-task\n', '/worklog\n']);
+    });
+
+    it('человек очистил поле', async () => {
+      const ctx = done();
+      await tap(ctx, 1);
+      ctx.world.box = '';
+      await tap(ctx, 1);
+      expect(texts(ctx)).toEqual(['/worklog\n', '/worklog\n']);
+    });
+
+    it('команда в поле не последняя — вставка', async () => {
+      const ctx = done();
+      await tap(ctx, 1);
+      ctx.world.box = '/worklog\nпотом текст';
+      await tap(ctx, 1);
+      expect(texts(ctx)).toEqual(['/worklog\n', '/worklog\n']);
+    });
+
+    it('в поле тот же текст, но прошлого нажатия не было — вставка', async () => {
+      const ctx = done();
+      ctx.world.box = '/worklog';
+      await tap(ctx, 1);
+      expect(texts(ctx)).toEqual(['/worklog\n']);
+    });
+
+    it('удержание не жмёт Enter повтором: идёт как раньше, в пустое поле', async () => {
+      const ctx = done();
+      await tap(ctx, 1);
+      ctx.world.time += 1000;
+      const { version } = ctx.answers.frame();
+      const accepted = await ctx.answers.press(1, version, { hold: true });
+      ctx.flush();
+      expect(accepted.status).toBe(200);
+      expect(await ctx.outcomeOf(version)).toEqual(REFUSED);
+      expect(texts(ctx)).toEqual(['/worklog\n']);
+    });
+
+    it('другая сессия в том же окне — запись не действует', async () => {
+      const ctx = done();
+      await tap(ctx, 1);
+      ctx.world.sessions.demo = session('sess-new', 'demo', { state: 'idle', choices: null, commands: SKILLS });
+      expect((await tap(ctx, 1)).outcome).toEqual(SENT);
+      expect(texts(ctx)).toEqual(['/worklog\n', '/worklog\n']);
+    });
+  });
+
+  describe('c: везде, где на клавише скилл', () => {
+    it('экран скиллов при вопросах: Enter отправляет поле целиком', async () => {
+      const ctx = setup();
+      Object.assign(ctx.world.sessions.demo, { commands: SKILLS });
+      ctx.world.send = typing(ctx.world);
+      const reopen = async () => {
+        const { body } = ctx.answers.more();
+        ctx.world.time += 1000;
+        const accepted = await ctx.answers.press(1, body.version);
+        expect(accepted.status).toBe(200);
+        ctx.flush();
+        return ctx.outcomeOf(body.version);
+      };
+      expect(await reopen()).toEqual(SENT);
+      expect(await reopen()).toEqual(SENT);
+      expect(texts(ctx)).toEqual(['/worklog\n', '\r']);
+      expect(ctx.world.box).toBe('');
+    });
+
+    it('экран скиллов во время хода: Enter ставит промпт в очередь хода', async () => {
+      const ctx = setup();
+      Object.assign(ctx.world.sessions.demo, { state: 'active', choices: null, commands: SKILLS });
+      ctx.world.send = typing(ctx.world);
+      const press = async () => {
+        const { body } = ctx.answers.more();
+        ctx.world.time += 1000;
+        const accepted = await ctx.answers.press(2, body.version);
+        expect(accepted.status).toBe(200);
+        ctx.flush();
+        return ctx.outcomeOf(body.version);
+      };
+      expect(await press()).toEqual(SENT);
+      expect(await press()).toEqual(SENT);
+      expect(texts(ctx)).toEqual(['/close-task\n', '\r']);
+    });
+
+    it('свободный вопрос: скилл рядом с да / делай сам тоже жмёт Enter', async () => {
+      const ctx = done({ state: 'review', freeQuestion: true });
+      await tap(ctx, 3);
+      await tap(ctx, 3);
+      expect(texts(ctx)).toEqual(['/worklog\n', '\r']);
+    });
+  });
+
+  describe('d: те же проверки перед Enter', () => {
+    const cases = {
+      'активно другое окно': ({ world }) => { world.active = 20; },
+      'окно сменилось, пока читался экран': ({ world }) => { world.on.getText = () => { world.active = 20; }; },
+      'в окне другая сессия': ({ world }) => { world.fresh = session('sess-new', 'demo', { state: 'idle', choices: null, commands: SKILLS }); },
+      'агент начал работу': ({ world }) => { world.fresh = session('sess-demo', 'demo', { state: 'active', choices: null, commands: SKILLS }); },
+      'на клавише уже другой скилл': ({ world }) => { world.fresh = session('sess-demo', 'demo', { state: 'idle', choices: null, commands: SKILLS.slice(1) }); },
+      'на экране нет поля ввода': ({ world }) => { world.box = null; },
+      'чужой заголовок панели': ({ world }) => { world.panes = [{ pane_id: 0, title: '✳ чужая' }]; },
+    };
+
+    it.each(Object.entries(cases))('отказ без Enter: %s', async (_name, change) => {
+      const ctx = done();
+      await tap(ctx, 1);
+      change(ctx);
+      expect((await tap(ctx, 1)).outcome).toEqual(REFUSED);
+      expect(texts(ctx)).toEqual(['/worklog\n']);
+    });
+
+    it('после отказа запись сброшена: следующее нажатие вставляет, а не жмёт Enter', async () => {
+      const ctx = done();
+      await tap(ctx, 1);
+      ctx.world.active = 20;
+      expect((await tap(ctx, 1)).outcome).toEqual(REFUSED);
+      ctx.world.active = 10;
+      expect((await tap(ctx, 1)).outcome).toEqual(SENT);
+      expect(texts(ctx)).toEqual(['/worklog\n', '/worklog\n']);
+    });
+
+    it('откат очереди сбрасывает запись', async () => {
+      const ctx = done();
+      await tap(ctx, 1);
+      ctx.world.send = () => ({ ok: false, reason: 'не запустился' });
+      expect((await tap(ctx, 2)).outcome).toEqual(REFUSED);
+      ctx.world.send = typing(ctx.world);
+      ctx.world.box = '/worklog\n';
+      await tap(ctx, 1);
+      expect(texts(ctx)).toEqual(['/worklog\n', '/close-task\n', '/worklog\n']);
+    });
+  });
+
+  describe('дребезг', () => {
+    it('до 100 мс — 409 и одна вставка; с 100 мс принимается (и жмёт Enter)', async () => {
+      const ctx = done();
+      const first = await ctx.answers.press(1, ctx.answers.frame().version);
+      expect(first.status).toBe(200);
+      ctx.world.time += 99;
+      const bounce = await ctx.answers.press(1, first.body.version);
+      expect(bounce.status).toBe(409);
+      await ctx.settle();
+      expect(texts(ctx)).toEqual(['/worklog\n']);
+      ctx.world.time += 1;
+      expect((await ctx.answers.press(1, bounce.body.version)).status).toBe(200);
+      await ctx.settle();
+      expect(texts(ctx)).toEqual(['/worklog\n', '\r']);
     });
   });
 });
