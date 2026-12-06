@@ -122,6 +122,28 @@ describe('planWtLaunch: {specB64}', () => {
   });
 });
 
+describe('planWtLaunch: one pass over the template', () => {
+  it('a placeholder inside a substituted value stays as written', () => {
+    const launch = { args: ["'{file}' '{specB64}'"] };
+    expect(planWtLaunch({ launch, vars: { file: 'x{specB64}.md', specB64: 'QUJD' } }).args).toEqual(["'x{specB64}.md' 'QUJD'"]);
+    expect(planWtLaunch({ launch: { args: ["'{name}' '{cwd}'"] }, vars: { name: '{cwd}', cwd: '/v' } }).args).toEqual(["'{cwd}' '/v'"]);
+  });
+});
+
+describe('mergeClaudeWtConfig: the legacy telegramInbox block', () => {
+  it('skill instead of script drops the default script, so the block is valid', () => {
+    const merged = mergeClaudeWtConfig({ telegramInbox: { enabled: true, skill: 'telegram-message-analyze' } }).telegramInbox;
+    expect(merged.script).toBe('');
+    expect(merged.skill).toBe('telegram-message-analyze');
+  });
+
+  it('own script stays, and with no skill the default script is kept as before', () => {
+    expect(mergeClaudeWtConfig({ telegramInbox: { skill: 's', script: '.scripts/x' } }).telegramInbox.script).toBe('.scripts/x');
+    expect(mergeClaudeWtConfig({ telegramInbox: { enabled: true } }).telegramInbox.script).toBe('.scripts/telegram-incoming');
+    expect(mergeClaudeWtConfig({}).telegramInbox.script).toBe('.scripts/telegram-incoming');
+  });
+});
+
 describe('mergeClaudeWtConfig: launchInboxSpec', () => {
   it('has an empty default, its own copy of args', () => {
     const a = mergeClaudeWtConfig({});

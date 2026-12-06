@@ -45,6 +45,7 @@ import {
   keepSessionsOf,
   parseInboxState,
   planInboxRetry,
+  RETRY_MAX_AGE_MS,
   planInboxTick,
   pruneProcessed,
   resolveInboxes,
@@ -77,6 +78,9 @@ const defaultFs = {
   },
   readText(file) {
     return fs.readFileSync(file, 'utf8');
+  },
+  fileExists(file) {
+    return fs.existsSync(file);
   },
   readState(file) {
     try {
@@ -145,11 +149,14 @@ function startInboxes({ winMan, log, deps = {} }) {
     return r;
   };
 
+  /** Записать состояние; `false` — не записалось (причина в журнале). */
   const persist = (r) => {
     try {
       io.writeState(r.statePath, r.state);
+      return true;
     } catch (e) {
       log(`${r.tag} cannot write ${r.statePath}: ${e.message}`, 'error');
+      return false;
     }
   };
 
@@ -172,24 +179,19 @@ function startInboxes({ winMan, log, deps = {} }) {
     // Текст читается, только если шаблону нужен `{task}`: файл локальный и
     // уже устоялся (settleMs), но лишний read на каждую пересылку незачем.
     let text = null;
-    if (!retry && inboxTemplateFor(cfg, name).includes('{task}')) {
+    if (inboxTemplateFor(cfg, name).includes('{task}')) {
       try {
         text = io.readText(path.join(cfg.dir, name));
       } catch (e) {
         log(`${r.tag} ${name}: cannot read for {task}: ${e.message}`, 'warn');
       }
     }
-    let wanted;
-    let sessionName;
-    if (retry) {
-      sessionName = r.state.sessions[name];
-      wanted = sessionName;
-    } else {
-      const named = inboxSessionNameFor(name, cfg, text);
-      if (named.warning) log(`${r.tag} ${name}: ${named.warning}`, 'warn');
-      wanted = named.name;
-      sessionName = uniqueSessionName(wanted, usedSessionNames());
-    }
+    // Каноническое имя (без -2/-3) считается и при повторе: `once` ищет по нему
+    // живую сессию, а выданное имя повтор берёт прежнее.
+    const named = inboxSessionNameFor(name, cfg, text);
+    if (!retry && named.warning) log(`${r.tag} ${name}: ${named.warning}`, 'warn');
+    const wanted = named.name;
+    const sessionName = retry ? r.state.sessions[name] : uniqueSessionName(wanted, usedSessionNames());
     const file = inboxRemoteFile(cfg.fileDir, name);
     if (!retry) {
       r.state.processed = { ...r.state.processed, [name]: now() };
@@ -231,11 +233,24 @@ function startInboxes({ winMan, log, deps = {} }) {
   }
 
   /**
-   * Повтор потерянного окна, у самой очереди: живая сессия с этим именем
-   * появилась за время ожидания в очереди — повторять нечего.
+   * Повтор потерянного окна, у самой очереди: за время ожидания в ней файл
+   * мог уйти из корня или состариться, а окно — появиться. Отметка «повтор
+   * был» пишется здесь, прямо перед запуском: упади служба раньше — повтор
+   * не потерян, не запишись состояние — запуска нет (иначе после рестарта
+   * он повторился бы снова).
    */
   async function retryOne(r, name, cfg) {
     const sessionName = r.state.sessions[name];
+    const at = r.state.processed[name];
+    if (!io.fileExists(path.join(cfg.dir, name)) || !(now() - at <= RETRY_MAX_AGE_MS)) {
+      log(`${r.tag} ${name}: left the inbox or is too old while queued, no retry`);
+      return;
+    }
+    r.state.retried = { ...r.state.retried, [name]: now() };
+    if (!persist(r)) {
+      log(`${r.tag} ${name}: retry skipped, the mark could not be saved`, 'error');
+      return;
+    }
     let live;
     try {
       live = typeof winMan.isInboxSessionLive === 'function' ? winMan.isInboxSessionLive(sessionName) : null;
@@ -333,8 +348,6 @@ function startInboxes({ winMan, log, deps = {} }) {
       present: plan.present, busy: r.busy, now: t,
     });
     if (due.length) {
-      r.state.retried = { ...r.state.retried, ...Object.fromEntries(due.map(name => [name, t])) };
-      persist(r);
       for (const name of due) {
         log(`${r.tag} ${name}: still in the inbox, opened ${Math.round((t - r.state.processed[name]) / 60000)} min ago, retrying once`, 'warn');
         r.busy.add(name);

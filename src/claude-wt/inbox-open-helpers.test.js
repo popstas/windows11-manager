@@ -75,6 +75,18 @@ describe('normalizeInboxConfig: script XOR skill', () => {
     expect(p({ log: 'log/i.log' })).toContain('.log');
   });
 
+  it('fileDir of a skill inbox: relative, no ..; processedDir and duplicatesDir differ', () => {
+    const p = o => normalizeInboxConfig({ ...base, skill: 's', ...o }, { statePath: STATE }).problem;
+    expect(p({ fileDir: 'files\\incoming' })).toBeNull();
+    expect(p({ fileDir: '../x' })).toContain('fileDir');
+    expect(p({ fileDir: '/abs' })).toContain('fileDir');
+    expect(p({ processedDir: 'same', duplicatesDir: 'Same' })).toContain('must differ');
+  });
+
+  it('...but a script element keeps whatever fileDir it had', () => {
+    expect(normalizeInboxConfig({ ...base, script: '.scripts/x', fileDir: '../x' }, { statePath: STATE }).problem).toBeNull();
+  });
+
   it('the log is only checked for skill inboxes: an old script element with any log key stays valid', () => {
     expect(normalizeInboxConfig({ ...base, script: '.scripts/x', log: 'whatever' }, { statePath: STATE }).problem).toBeNull();
   });

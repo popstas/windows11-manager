@@ -17,6 +17,7 @@ import {
   DEFAULT_INBOX_LOG,
   DEFAULT_PROCESSED_DIR,
   isDirName,
+  isFileDir,
   isLogPath,
   isSkillName,
 } from './inbox-spec-helpers.js';
@@ -255,6 +256,8 @@ function normalizeInboxConfig(raw = {}, { statePath = '', name = LEGACY_NAME, la
   else if (Object.values(cfg.skillByUser).some(v => !isSkillName(v))) problem = `${label}.skillByUser has a value that is not a skill name`;
   else if (!isDirName(cfg.processedDir)) problem = `${label}.processedDir '${cfg.processedDir}' must be one folder name`;
   else if (!isDirName(cfg.duplicatesDir)) problem = `${label}.duplicatesDir '${cfg.duplicatesDir}' must be one folder name`;
+  else if (cfg.skill && cfg.processedDir.toLowerCase() === cfg.duplicatesDir.toLowerCase()) problem = `${label}: processedDir and duplicatesDir must differ`;
+  else if (cfg.skill && !isFileDir(cfg.fileDir)) problem = `${label}.fileDir '${cfg.fileDir}' must be a relative folder without .. and quotes`;
   else if (cfg.skill && !isLogPath(cfg.log)) problem = `${label}.log '${cfg.log}' must be an absolute path or start with ~/`;
   else if (!cfg.statePath) problem = `neither ${label}.statePath nor claudeWt.statePath is set`;
   return { cfg, problem };

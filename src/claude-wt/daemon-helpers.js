@@ -162,6 +162,21 @@ const launchBlock = (cfg, key) => ({
   ...CLAUDE_WT_DEFAULTS[key], args: [...CLAUDE_WT_DEFAULTS[key].args], ...(cfg[key] ?? {}),
 });
 
+/**
+ * Старый блок `telegramInbox` поверх умолчаний. Умолчание `script` — прежний
+ * скрипт telegram, и блок, где `script` заменён на `skill`, получил бы оба
+ * сразу (ошибка «либо script, либо skill»): скрипт по умолчанию отпадает,
+ * когда блок настроен на skill и своего `script` не назвал.
+ */
+function mergeLegacyInbox(raw) {
+  const own = raw && typeof raw === 'object' ? raw : {};
+  const merged = { ...CLAUDE_WT_DEFAULTS.telegramInbox, ...own };
+  const skill = typeof own.skill === 'string' && own.skill.trim();
+  const script = typeof own.script === 'string' && own.script.trim();
+  if (skill && !script) merged.script = '';
+  return merged;
+}
+
 /** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchInboxSpec / launchSession / telegramInbox / restore / snapshots / say / features / windowIcons merged key by key. */
 function mergeClaudeWtConfig(raw) {
   const cfg = raw ?? {};
@@ -178,7 +193,7 @@ function mergeClaudeWtConfig(raw) {
     launchInbox: launchBlock(cfg, 'launchInbox'),
     launchInboxSpec: launchBlock(cfg, 'launchInboxSpec'),
     launchSession: launchBlock(cfg, 'launchSession'),
-    telegramInbox: { ...CLAUDE_WT_DEFAULTS.telegramInbox, ...(cfg.telegramInbox ?? {}) },
+    telegramInbox: mergeLegacyInbox(cfg.telegramInbox),
     restore: { ...CLAUDE_WT_DEFAULTS.restore, ...(cfg.restore ?? {}) },
     snapshots: { ...CLAUDE_WT_DEFAULTS.snapshots, ...(cfg.snapshots ?? {}) },
     say: { ...CLAUDE_WT_DEFAULTS.say, ...(cfg.say ?? {}) },

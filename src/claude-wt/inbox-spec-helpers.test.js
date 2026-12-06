@@ -6,6 +6,7 @@ import {
   decodeInboxSpec,
   isSkillName,
   isDirName,
+  isFileDir,
   isLogPath,
 } from './inbox-spec-helpers.js';
 
@@ -76,5 +77,15 @@ describe('validators', () => {
     expect(isLogPath('~/log/inbox.log')).toBe(true);
     expect(isLogPath('/var/log/inbox.log')).toBe(true);
     for (const bad of ['log/inbox.log', '~log', 'C:/x.log', '~/a"b', '']) expect(isLogPath(bad)).toBe(false);
+  });
+});
+
+describe('isFileDir', () => {
+  it('empty and relative folders pass, Windows slashes too', () => {
+    for (const ok of ['', 'files/incoming-yesterday', 'files\\incoming', 'a']) expect(isFileDir(ok), ok).toBe(true);
+  });
+
+  it('absolute, drive, home, .. and quotes do not', () => {
+    for (const bad of ['/etc', 'C:/x', 'C:x', '~/x', '../x', 'a/../b', "a'b", 'a;b', 7]) expect(isFileDir(bad), String(bad)).toBe(false);
   });
 });

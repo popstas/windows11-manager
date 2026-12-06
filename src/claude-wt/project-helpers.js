@@ -309,6 +309,9 @@ function profileForTerminal(cwd, terminalName, cfg = {}) {
   return typeof cfg.profile === 'string' ? cfg.profile : '';
 }
 
+// Подстановки шаблона запуска, все сразу (см. `planWtLaunch`).
+const PLACEHOLDER = /\{(id|cwd|name|file|script|sessionId|promptFile|permissionMode|head|headId|childCwdRoot|profileB64|promptB64|specB64|profile)\}/g;
+
 /**
  * Собрать описание запуска.
  *
@@ -356,17 +359,22 @@ function planWtLaunch({ launch, vars = {}, profile, terminal, retry }) {
   // Для удалённой стороны: профиль уходит в OSC 1337 SetUserVar, а протокол
   // требует base64. Заодно имя не нужно экранировать — в base64 нет кавычек.
   const profileB64 = wanted ? Buffer.from(wanted, 'utf8').toString('base64') : '';
+  // Один проход по исходному шаблону: подставленное значение (имя файла, имя
+  // сессии) заново не разбирается, и `{specB64}` в имени файла остаётся именем.
+  const values = {
+    id,
+    cwd: safeCwd,
+    name: safeName,
+    file: safeFile,
+    script: safeScript,
+    ...sessionVars,
+    profileB64,
+    promptB64,
+    specB64,
+    profile: wanted,
+  };
   const substitute = arg => String(arg)
-    .replaceAll('{id}', id)
-    .replaceAll('{cwd}', safeCwd)
-    .replaceAll('{name}', safeName)
-    .replaceAll('{file}', safeFile)
-    .replaceAll('{script}', safeScript)
-    .replace(/\{(sessionId|promptFile|permissionMode|head|headId|childCwdRoot)\}/g, (_, key) => sessionVars[key])
-    .replaceAll('{profileB64}', profileB64)
-    .replaceAll('{promptB64}', promptB64)
-    .replaceAll('{specB64}', specB64)
-    .replaceAll('{profile}', wanted);
+    .replace(PLACEHOLDER, (_, key) => values[key]);
   const tail = launch?.args ?? [];
   if (!terminal?.command) {
     return { command: launch?.command, args: applyWtProfile(tail.map(substitute), profile) };

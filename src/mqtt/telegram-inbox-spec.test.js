@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { startInboxes } from './telegram-inbox.js';
+import { startInboxes, defaultFs } from './telegram-inbox.js';
 
 const MIN = 60 * 1000;
 
@@ -25,7 +25,7 @@ const stateFile = name => path.join(root, 'state', `${name}-inbox.json`);
 const put = name => fs.writeFileSync(path.join(dir, name), 'hello');
 
 /** Элемент inboxes: по умолчанию со скиллом; `live` — ответ isInboxSessionLive (null — функции нет). */
-function setup({ inbox = {}, clock = { t: 0 }, live = false, openOk = true } = {}) {
+function setup({ inbox = {}, clock = { t: 0 }, live = false, openOk = true, io = defaultFs } = {}) {
   const logged = [];
   const opened = [];
   const winMan = {
@@ -45,7 +45,7 @@ function setup({ inbox = {}, clock = { t: 0 }, live = false, openOk = true } = {
   const watcher = startInboxes({
     winMan,
     log: (msg, level) => logged.push(level ? `${level}: ${msg}` : msg),
-    deps: { autostart: false, now: () => clock.t, sleep: async () => {}, schedule: () => 0, cancel: () => {} },
+    deps: { io, autostart: false, now: () => clock.t, sleep: async () => {}, schedule: () => 0, cancel: () => {} },
   });
   const pass = async (advanceMs = 1000) => {
     watcher.tick();
@@ -261,4 +261,65 @@ describe('retry of a lost window (once, after 10 minutes)', () => {
     const saved = JSON.parse(fs.readFileSync(stateFile('tg'), 'utf8'));
     expect(Object.keys(saved).sort()).toEqual(['processed', 'sessions', 'version']);
   });
+
+  it('the file left the root while the retry waited in the queue: no launch, no mark', async () => {
+    const io = { ...defaultFs, fileExists: () => false };
+    const { opened, logged, pass, openFirst } = setup({ io });
+    put('a.md');
+    await openFirst();
+    await pass(11 * MIN);
+    await pass(1000);
+    expect(opened).toHaveLength(1);
+    expect(logged).toContain('[inbox:tg] a.md: left the inbox or is too old while queued, no retry');
+    expect(JSON.parse(fs.readFileSync(stateFile('tg'), 'utf8')).retried).toBeUndefined();
+  });
+
+  it('the day limit is rechecked at the queue, not only when planned', async () => {
+    const clock = { t: 0 };
+    const io = { ...defaultFs, fileExists: () => { clock.t += 25 * 60 * MIN; return true; } };
+    const { opened, pass, openFirst } = setup({ io, clock });
+    put('a.md');
+    await openFirst();
+    await pass(11 * MIN);
+    await pass(1000);
+    expect(opened).toHaveLength(1);
+  });
+
+  it('the mark could not be saved: no launch (a restart would repeat it), the error is in the log', async () => {
+    let failing = false;
+    const io = {
+      ...defaultFs,
+      writeState(file, state) {
+        if (failing) throw new Error('disk full');
+        defaultFs.writeState(file, state);
+      },
+    };
+    const { opened, logged, pass, openFirst } = setup({ io });
+    put('a.md');
+    await openFirst();
+    failing = true;
+    await pass(11 * MIN);
+    await pass(1000);
+    await pass(30 * MIN);
+    expect(opened).toHaveLength(1);
+    expect(logged).toContain('error: [inbox:tg] a.md: retry skipped, the mark could not be saved');
+    expect(logged.filter(l => l.includes('retry skipped'))).toHaveLength(1);
+  });
+
+  it('the retry of a suffixed session keeps the canonical name without the suffix', async () => {
+    const { opened, pass, openFirst } = setup({ inbox: { sessionName: 'yesterday-fixed', once: true } });
+    put('a.md');
+    put('b.md');
+    await openFirst();
+    await openFirst();
+    expect(opened.map(r => r.name)).toEqual(['yesterday-fixed', 'yesterday-fixed-2']);
+    await pass(11 * MIN);
+    await pass(1000);
+    const retries = opened.slice(2);
+    expect(retries.map(r => [r.name, r.canonicalName])).toEqual([
+      ['yesterday-fixed', 'yesterday-fixed'],
+      ['yesterday-fixed-2', 'yesterday-fixed'],
+    ]);
+  });
 });
+

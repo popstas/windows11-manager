@@ -42,6 +42,21 @@ function isDirName(v) {
     && !v.includes('/') && !UNSAFE.test(v) && !hasControlChar(v) && !/\s$|^\s/.test(v);
 }
 
+/**
+ * `fileDir` — каталог файла относительно cwd той стороны: пустой (корень cwd)
+ * или относительный, без `..`, абсолютного пути и опасных символов. Команда
+ * проверяет `file` сама и отказала бы каждому запуску, а менеджер к тому
+ * времени уже записал бы файл открытым.
+ */
+function isFileDir(v) {
+  if (typeof v !== 'string') return false;
+  const dir = v.replace(/\\/g, '/');
+  if (!dir) return true;
+  if (dir.startsWith('/') || /^[A-Za-z]:/.test(dir) || dir.startsWith('~')) return false;
+  if (UNSAFE.test(dir) || hasControlChar(dir)) return false;
+  return !dir.split('/').includes('..');
+}
+
 /** Лог: абсолютный путь или `~/…`, без управляющих символов. */
 function isLogPath(v) {
   return typeof v === 'string' && (v.startsWith('/') || v.startsWith('~/')) && !hasControlChar(v) && !/["'`$\\;]/.test(v);
@@ -85,6 +100,7 @@ export {
   DEFAULT_INBOX_LOG,
   isSkillName,
   isDirName,
+  isFileDir,
   isLogPath,
   buildInboxSpec,
   encodeInboxSpec,
