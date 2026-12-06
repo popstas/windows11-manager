@@ -2,11 +2,14 @@
  * Раскладка группы «head + дети» по просьбе `claude-place` с `mode: "group"`.
  *
  * Иерархию знает пикер, а фокус — эта машина: пикер шлёт все группы и
- * подсвеченную строку, а группу выбирает менеджер — первую с `selected`,
- * иначе первую с сессией активного окна. Пока пикер скрыт, его снимок окон
- * отстаёт, а активное окно здесь известно точно.
+ * подсвеченную строку, а группу выбирает менеджер (`pickGroup`) — группу
+ * корня дерева, в котором первая с `selected`, иначе первая с сессией
+ * активного окна. Пока пикер скрыт, его снимок окон отстаёт, а активное окно
+ * здесь известно точно.
  *
- * Head встаёт в первую зону пары своего монитора, дети стопкой во вторую
+ * Монитор — текущий: окно выбранной сессии, с хоткея активное окно; если его
+ * нет, оно свёрнуто или монитора нет в headZones — монитор head.
+ * Head встаёт в первую зону пары этого монитора, дети стопкой во вторую
  * (`groupPlan`). Двигаются только окна группы. Ребёнок с другого стола едет
  * на стол head. Подъём и фокус — только если человек сейчас на столе head:
  * иначе `bringToTop()` утащил бы его туда.
@@ -94,8 +97,26 @@ async function arrangeGroup({ groups, selected, log = () => {} }, deps = {}) {
   const cfg = d.cfg();
   const layout = d.layout({ headZones: cfg.headZones, problems: cfg.headZonesProblems, log });
   if (!layout) return { ok: false, reason: 'основные зоны (claudeWt.headZones) не разрешились' };
-  const monitor = locateWindow(headRect, layout).monitor;
-  let rects = pairRects(layout, cfg.headZones, monitor);
+  // Монитор раскладки — «текущий»: окно выбранной сессии, с хоткея (selected
+  // пуст) — активное окно, если оно окно сессии. Нет окна, оно свёрнуто или
+  // монитора нет в headZones — монитор head, дальше наименьший из headZones.
+  const anchorId = selected ?? activeSession;
+  const anchorSession = anchorId ? open.find(s => s.id === anchorId) : null;
+  const anchorRect = anchorSession ? boundsOf(d.getWindow(anchorSession.windowId)) : null;
+  const headMonitor = locateWindow(headRect, layout).monitor;
+  let monitor = headMonitor;
+  let rects = null;
+  if (anchorRect) {
+    const anchorMonitor = locateWindow(anchorRect, layout).monitor;
+    rects = pairRects(layout, cfg.headZones, anchorMonitor);
+    if (rects) {
+      monitor = anchorMonitor;
+      if (anchorMonitor !== headMonitor) {
+        log(`${TAG}: монитор окна ${anchorSession.title ?? anchorId} (${anchorMonitor}), не head (${headMonitor ?? '?'})`);
+      }
+    }
+  }
+  if (!rects) rects = pairRects(layout, cfg.headZones, headMonitor);
   if (!rects) {
     const fallback = Object.keys(cfg.headZones).map(Number).sort((a, b) => a - b)
       .find(m => pairRects(layout, cfg.headZones, m));
