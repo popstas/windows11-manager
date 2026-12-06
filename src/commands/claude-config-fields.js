@@ -10,10 +10,9 @@
  * Сюда попали только скаляры. Структуры под `claudeWt` (`projects`,
  * `terminals`, `terminalExecutables`, `launch`, `launchNew`, `launchInbox`,
  * `restore`, `snapshots`) формой не выражаются без отдельного редактора и
- * остаются в YAML. Из `telegramInbox` на форме два скаляра (`gapMs`,
- * `background`) — секция у них путём через точку, а сам блок по-прежнему
- * пишется в YAML руками; `tileZones` и `headZones` — у каждого своё текстовое
- * поле и своя команда (`tile-zones-commands.js`, `head-zones-commands.js`).
+ * остаются в YAML, в том числе `inboxes` (telegram, почта и прочие
+ * входящие); `tileZones` и `headZones` — у каждого своё текстовое поле и своя
+ * команда (`tile-zones-commands.js`, `head-zones-commands.js`).
  *
  * Умолчания продублированы здесь не как источник правды, а как подпись поля:
  * работают они в `CLAUDE_WT_DEFAULTS` (`src/claude-wt/daemon-helpers.js`) и в
@@ -79,11 +78,6 @@ const CLAUDE_CONFIG_FIELDS = [
   { name: 'claudeWt.say.enabled', section: 'claudeWt.say', key: 'enabled', type: 'boolean', default: true, createSection: true },
   { name: 'claudeWt.say.ruVoices', section: 'claudeWt.say', key: 'ruVoices', type: 'string', default: 'Irina', createSection: true },
   { name: 'claudeWt.say.enVoices', section: 'claudeWt.say', key: 'enVoices', type: 'string', default: 'Zira', createSection: true },
-
-  // Входящие из Telegram. Умолчания — из `normalizeInboxConfig`
-  // (`src/claude-wt/telegram-inbox-helpers.js`), тест сверяет.
-  { name: 'claudeWt.telegramInbox.gapMs', section: 'claudeWt.telegramInbox', key: 'gapMs', type: 'number', default: 1000 },
-  { name: 'claudeWt.telegramInbox.background', section: 'claudeWt.telegramInbox', key: 'background', type: 'boolean', default: true },
 
   // Слоты сессий на панели openHASP. Живут в корневом `homeassistant`, но по
   // смыслу это настройки claude-wt — потому и стоят на этой вкладке.

@@ -2,9 +2,9 @@
  * Наблюдатель входящих (Telegram, почта, …) в процессе службы.
  *
  * Новый `*.md` в корне папки inbox'а — новое окно терминала с сессией
- * (`openInboxSession`). Inbox'ы — список `claudeWt.inboxes`; старый блок
- * `claudeWt.telegramInbox` читается как элемент `{ name: 'telegram' }`
- * (`resolveInboxes`). У каждого своя папка, свой файл состояния и своя строка
+ * (`openInboxSession`). Inbox'ы — список `claudeWt.inboxes` (telegram — элемент
+ * `name: telegram`, `resolveInboxes`); оставшийся блок `claudeWt.telegramInbox`
+ * не читается, на него одно предупреждение в журнале. У каждого своя папка, свой файл состояния и своя строка
  * в журнале (`[inbox:<name>]`), а очередь открытия общая: окна по-прежнему
  * открываются по одному, кто бы их ни прислал. Чистая часть — в
  * `../claude-wt/telegram-inbox-helpers.js`.
@@ -43,6 +43,7 @@ import {
   inboxTemplateFor,
   keepRetriedOf,
   keepSessionsOf,
+  legacyTelegramInboxWarning,
   parseInboxState,
   planInboxRetry,
   RETRY_MAX_AGE_MS,
@@ -129,6 +130,7 @@ function startInboxes({ winMan, log, deps = {} }) {
   const queue = [];
   let draining = null;
   let lastErrors = '';
+  let legacyWarned = false;
   // Пауза: null — нет, Infinity — до resume(), иначе epoch ms конца.
   let pausedUntil = null;
 
@@ -456,6 +458,10 @@ function startInboxes({ winMan, log, deps = {} }) {
       // Конфиг не прочитался — память inbox'ов не трогаем, ждём следующего прохода.
       return 3000;
     }
+    // Один раз, пока блок лежит в конфиге: вернётся, если его убрали и вписали снова.
+    const legacyWarning = legacyTelegramInboxWarning(claude);
+    if (legacyWarning && !legacyWarned) log(`[inbox] ${legacyWarning}`, 'warn');
+    legacyWarned = Boolean(legacyWarning);
     const { inboxes, errors } = resolveInboxes(claude);
     const errorsKey = errors.join('\n');
     if (errorsKey !== lastErrors) for (const e of errors) log(`[inbox] ${e}`, 'error');

@@ -54,7 +54,7 @@ const CLAUDE_WT_DEFAULTS = {
   // (`codexLaunch` в project-helpers.js). Placeholder: {cwd}.
   launchCodex: { args: [] },
   launchShell: { args: [] },
-  // Сессия на входящий файл из Telegram (`telegramInbox`). Свой шаблон рядом с
+  // Сессия на входящий файл из inbox'а (`inboxes`, у telegram — `name: telegram`). Свой шаблон рядом с
   // launchNew, а не он сам: удалённая команда другая — скрипт vault вместо
   // голого `claude -n`. Placeholders: {cwd}, {script}, {file}, {name}.
   launchInbox: { args: [] },
@@ -68,29 +68,13 @@ const CLAUDE_WT_DEFAULTS = {
   // {cwd} {name} {sessionId} {promptFile} {permissionMode} {head} {headId}
   // позиционными аргументами. Пусто — маршрут отвечает 500.
   launchSession: { args: [] },
-  // Наблюдатель входящих: новый *.md в `dir` — новое окно с сессией
-  // `tg-<имя>`. Выключен по умолчанию; живёт в процессе службы
-  // (`src/mqtt/telegram-inbox.js`). `dir` — путь этой машины, `cwd` и
-  // `fileDir` — пути той стороны ssh: друг из друга они не выводятся.
-  telegramInbox: {
-    enabled: false,
-    dir: '',
-    cwd: '',
-    script: '.scripts/telegram-incoming',
-    fileDir: 'files/incoming-telegram',
-    terminal: '',
-    // Имя сессии: {base} — имя файла без .md; {date} {time} {user} {id} — у
-    // файлов `<date>_<time>_<user>_<id>.md`. Повтор получает `-2`, `-3`.
-    sessionName: 'tg-{base}',
-    statePath: '',
-    pollMs: 3000,
-    settleMs: 2000,
-    gapMs: 3000,
-  },
-  // Список inbox'ов той же формы, что telegramInbox, плюс `name` (латиница:
-  // `email`): журнал `[inbox:<name>]`, файл состояния `<name>-inbox.json`.
-  // Умолчаний telegram элементы не наследуют. Старый telegramInbox читается
-  // как элемент `{ name: 'telegram' }` (resolveInboxes).
+  // Наблюдатели входящих: новый *.md в `dir` — новое окно с сессией. Выключены
+  // по умолчанию; живут в процессе службы (`src/mqtt/telegram-inbox.js`). Элемент
+  // — карта с `name` (латиница: `telegram`, `email`): журнал `[inbox:<name>]`,
+  // файл состояния `<name>-inbox.json`, приставка сессии `tg` у telegram.
+  // `dir` — путь этой машины, `cwd` и `fileDir` — пути той стороны ssh: друг из
+  // друга они не выводятся. Умолчаний у элементов нет (`normalizeInboxConfig`):
+  // нужен `script` или `skill`.
   inboxes: [],
   restore: { auto: false, windowTimeoutMs: 30000, launchDelayMs: 2000, settleMs: 500 },
   snapshots: { enabled: true, path: '', debounceMs: 60000, keep: 20 },
@@ -162,22 +146,7 @@ const launchBlock = (cfg, key) => ({
   ...CLAUDE_WT_DEFAULTS[key], args: [...CLAUDE_WT_DEFAULTS[key].args], ...(cfg[key] ?? {}),
 });
 
-/**
- * Старый блок `telegramInbox` поверх умолчаний. Умолчание `script` — прежний
- * скрипт telegram, и блок, где `script` заменён на `skill`, получил бы оба
- * сразу (ошибка «либо script, либо skill»): скрипт по умолчанию отпадает,
- * когда блок настроен на skill и своего `script` не назвал.
- */
-function mergeLegacyInbox(raw) {
-  const own = raw && typeof raw === 'object' ? raw : {};
-  const merged = { ...CLAUDE_WT_DEFAULTS.telegramInbox, ...own };
-  const skill = typeof own.skill === 'string' && own.skill.trim();
-  const script = typeof own.script === 'string' && own.script.trim();
-  if (skill && !script) merged.script = '';
-  return merged;
-}
-
-/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchInboxSpec / launchSession / telegramInbox / restore / snapshots / say / features / windowIcons merged key by key. */
+/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchInboxSpec / launchSession / restore / snapshots / say / features / windowIcons merged key by key. */
 function mergeClaudeWtConfig(raw) {
   const cfg = raw ?? {};
   return {
@@ -193,7 +162,6 @@ function mergeClaudeWtConfig(raw) {
     launchInbox: launchBlock(cfg, 'launchInbox'),
     launchInboxSpec: launchBlock(cfg, 'launchInboxSpec'),
     launchSession: launchBlock(cfg, 'launchSession'),
-    telegramInbox: mergeLegacyInbox(cfg.telegramInbox),
     restore: { ...CLAUDE_WT_DEFAULTS.restore, ...(cfg.restore ?? {}) },
     snapshots: { ...CLAUDE_WT_DEFAULTS.snapshots, ...(cfg.snapshots ?? {}) },
     say: { ...CLAUDE_WT_DEFAULTS.say, ...(cfg.say ?? {}) },

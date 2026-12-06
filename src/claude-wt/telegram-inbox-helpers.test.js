@@ -12,6 +12,8 @@ import {
   inboxRemoteFile,
   normalizeInboxConfig,
   inboxStatePathNextTo,
+  sessionPrefixFor,
+  legacyTelegramInboxWarning,
   resolveInboxes,
   planInboxTick,
   pruneProcessed,
@@ -267,6 +269,7 @@ describe('inboxSessionName: приставка inbox', () => {
 describe('resolveInboxes', () => {
   const statePath = 'C:\\Users\\p\\AppData\\Local\\windows11-manager\\claude-wt.json';
   const tg = {
+    name: 'telegram',
     enabled: true,
     dir: 'C:/projects/text/obsidian/ExpertizeMe/files/incoming-telegram',
     cwd: '/home/popstas/projects/text/obsidian/ExpertizeMe',
@@ -282,24 +285,46 @@ describe('resolveInboxes', () => {
     fileDir: 'files/incoming-email',
     sessionName: '{user}-mail-{date}',
   };
-  // Так выглядит старый блок после mergeClaudeWtConfig, когда его в конфиге нет.
-  const defaultLegacy = {
-    enabled: false, dir: '', cwd: '', script: '.scripts/telegram-incoming', fileDir: 'files/incoming-telegram',
-  };
-
-  it('старая форма: telegramInbox — inbox telegram с прежним файлом состояния и tg-приставкой', () => {
-    const { inboxes, errors } = resolveInboxes({ statePath, telegramInbox: tg });
+  it('telegram — элемент inboxes: прежний файл состояния и tg-приставка выводятся из имени', () => {
+    const { inboxes, errors } = resolveInboxes({ statePath, inboxes: [tg] });
     expect(errors).toEqual([]);
     expect(inboxes).toHaveLength(1);
     expect(inboxes[0].name).toBe('telegram');
+    expect(inboxes[0].label).toBe('claudeWt.inboxes[telegram]');
     expect(inboxes[0].problem).toBeNull();
     expect(inboxes[0].cfg.statePath).toBe('C:\\Users\\p\\AppData\\Local\\windows11-manager\\telegram-inbox.json');
     expect(inboxes[0].cfg.sessionName).toBe('tg-{base}');
     expect(inboxes[0].cfg.sessionPrefix).toBe('tg');
+    expect(sessionPrefixFor('telegram')).toBe('tg');
+    expect(sessionPrefixFor('email')).toBe('email');
   });
 
-  it('новая форма: элемент inboxes со своим файлом состояния; пустой старый блок не мешает', () => {
-    const { inboxes, errors } = resolveInboxes({ statePath, telegramInbox: defaultLegacy, inboxes: [email] });
+  it('все прежние ключи telegram работают на элементе: skill, skillByUser, sessionNameByUser, gapMs', () => {
+    const { inboxes } = resolveInboxes({
+      statePath,
+      inboxes: [{
+        name: 'telegram', enabled: true, dir: tg.dir, cwd: tg.cwd, fileDir: tg.fileDir,
+        skill: 'telegram-message-analyze', skillByUser: { Olgazdez: 'olga-analyze' },
+        sessionName: '{user}-tg-{date}', sessionNameByUser: { Olgazdez: 'olga-{date}' }, gapMs: 1500,
+      }],
+    });
+    const { cfg, problem } = inboxes[0];
+    expect(problem).toBeNull();
+    expect(cfg.skill).toBe('telegram-message-analyze');
+    expect(cfg.skillByUser).toEqual({ olgazdez: 'olga-analyze' });
+    expect(cfg.sessionNameByUser).toEqual({ olgazdez: 'olga-{date}' });
+    expect(cfg.gapMs).toBe(1500);
+    expect(cfg.sessionPrefix).toBe('tg');
+  });
+
+  it('блок telegramInbox не читается: без элемента inboxes наблюдателей нет', () => {
+    const { inboxes, errors } = resolveInboxes({ statePath, telegramInbox: { ...tg, name: undefined } });
+    expect(inboxes).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it('элемент inboxes со своим файлом состояния', () => {
+    const { inboxes, errors } = resolveInboxes({ statePath, inboxes: [email] });
     expect(errors).toEqual([]);
     expect(inboxes.map(i => i.name)).toEqual(['email']);
     const { cfg, problem } = inboxes[0];
@@ -310,8 +335,8 @@ describe('resolveInboxes', () => {
     expect(cfg.script).toBe('.scripts/email-incoming');
   });
 
-  it('обе формы сразу: telegram первым, затем список', () => {
-    const { inboxes, errors } = resolveInboxes({ statePath, telegramInbox: tg, inboxes: [email] });
+  it('telegram и email: порядок списка, у каждого свой файл состояния', () => {
+    const { inboxes, errors } = resolveInboxes({ statePath, inboxes: [tg, email] });
     expect(errors).toEqual([]);
     expect(inboxes.map(i => [i.name, i.cfg.statePath.split('\\').pop()])).toEqual([
       ['telegram', 'telegram-inbox.json'],
@@ -319,8 +344,8 @@ describe('resolveInboxes', () => {
     ]);
   });
 
-  it('выключенный старый блок с dir остаётся в списке — чтобы журнал сказал «disabled»', () => {
-    const { inboxes } = resolveInboxes({ statePath, telegramInbox: { ...tg, enabled: false } });
+  it('выключенный telegram с dir остаётся в списке — чтобы журнал сказал «disabled»', () => {
+    const { inboxes } = resolveInboxes({ statePath, inboxes: [{ ...tg, enabled: false }] });
     expect(inboxes.map(i => [i.name, i.cfg.enabled])).toEqual([['telegram', false]]);
   });
 
@@ -330,36 +355,36 @@ describe('resolveInboxes', () => {
     expect(inboxes[0].cfg.fileDir).toBe('');
   });
 
-  it('повтор имени — ошибка, первый побеждает (и telegram из списка против старого блока)', () => {
+  it('повтор имени — ошибка, первый побеждает (в том числе telegram против Telegram)', () => {
     const twice = resolveInboxes({ statePath, inboxes: [email, { ...email, dir: 'C:/other' }] });
     expect(twice.inboxes.map(i => i.cfg.dir)).toEqual([email.dir]);
     expect(twice.errors).toEqual(["claudeWt.inboxes[email]: name 'email' is already used by claudeWt.inboxes[email], skipped"]);
 
-    const tgTwice = resolveInboxes({ statePath, telegramInbox: tg, inboxes: [{ ...tg, name: 'Telegram', dir: 'C:/other' }] });
-    expect(tgTwice.inboxes.map(i => i.label)).toEqual(['claudeWt.telegramInbox']);
-    expect(tgTwice.errors).toEqual(["claudeWt.inboxes[Telegram]: name 'Telegram' is already used by claudeWt.telegramInbox, skipped"]);
+    const tgTwice = resolveInboxes({ statePath, inboxes: [tg, { ...tg, name: 'Telegram', dir: 'C:/other' }] });
+    expect(tgTwice.inboxes.map(i => i.label)).toEqual(['claudeWt.inboxes[telegram]']);
+    expect(tgTwice.errors).toEqual(["claudeWt.inboxes[Telegram]: name 'Telegram' is already used by claudeWt.inboxes[telegram], skipped"]);
   });
 
   it('одна папка у двух включённых — ошибка, второго наблюдателя нет; регистр и слэши не спасают', () => {
     const dup = { ...email, dir: 'c:\\Projects\\text\\obsidian\\ExpertizeMe\\files\\incoming-telegram\\' };
-    const { inboxes, errors } = resolveInboxes({ statePath, telegramInbox: tg, inboxes: [dup] });
+    const { inboxes, errors } = resolveInboxes({ statePath, inboxes: [tg, dup] });
     expect(inboxes.map(i => i.name)).toEqual(['telegram']);
     expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatch(/^claudeWt\.inboxes\[email\]: dir .* is already watched by claudeWt\.telegramInbox, skipped$/);
+    expect(errors[0]).toMatch(/^claudeWt\.inboxes\[email\]: dir .* is already watched by claudeWt\.inboxes\[telegram\], skipped$/);
   });
 
   it('одна папка, но второй выключен — не повтор', () => {
-    const { inboxes, errors } = resolveInboxes({ statePath, telegramInbox: tg, inboxes: [{ ...email, dir: tg.dir, enabled: false }] });
+    const { inboxes, errors } = resolveInboxes({ statePath, inboxes: [tg, { ...email, dir: tg.dir, enabled: false }] });
     expect(errors).toEqual([]);
     expect(inboxes.map(i => i.name)).toEqual(['telegram', 'email']);
   });
 
   it('один файл состояния у двух — ошибка', () => {
     const { inboxes, errors } = resolveInboxes({
-      statePath, telegramInbox: tg, inboxes: [{ ...email, statePath: 'C:\\Users\\p\\AppData\\Local\\windows11-manager\\telegram-inbox.json' }],
+      statePath, inboxes: [tg, { ...email, statePath: 'C:\\Users\\p\\AppData\\Local\\windows11-manager\\telegram-inbox.json' }],
     });
     expect(inboxes.map(i => i.name)).toEqual(['telegram']);
-    expect(errors[0]).toMatch(/statePath .* is already used by claudeWt\.telegramInbox/);
+    expect(errors[0]).toMatch(/statePath .* is already used by claudeWt\.inboxes\[telegram\]/);
   });
 
   it('плохое имя и не-список — ошибки, без падения', () => {
@@ -425,5 +450,16 @@ describe('имя по отправителю и {task}', () => {
     expect(res.name).toBe('tg-2026-11-24_05-43-25_planfix_bot_427941');
     expect(res.warning).toContain('{task}');
     expect(inboxSessionName(planfix, 'pf-{task}', 'tg', { task: '7' }).name).toBe('pf-7');
+  });
+});
+
+describe('legacyTelegramInboxWarning', () => {
+  it('остался блок telegramInbox — строка с подсказкой переноса; нет блока — null', () => {
+    const w = legacyTelegramInboxWarning({ telegramInbox: { enabled: true } });
+    expect(w).toBe('claudeWt.telegramInbox больше не читается, перенеси в inboxes как name: telegram');
+    expect(legacyTelegramInboxWarning({ telegramInbox: {} })).toBe(w);
+    expect(legacyTelegramInboxWarning({ inboxes: [] })).toBeNull();
+    expect(legacyTelegramInboxWarning({ telegramInbox: null })).toBeNull();
+    expect(legacyTelegramInboxWarning(undefined)).toBeNull();
   });
 });
