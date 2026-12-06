@@ -149,12 +149,13 @@ function stackInCell(cell, count, overlap = 0) {
  * значит спорить с тем, как он его поделил. Здесь зона занимает то место, где
  * на маке стояла колонка.
  */
-function tileByZones(rects, n) {
+function tileByZones(rects, n, overlaps = []) {
   if (!n || !rects?.length) return [];
   const counts = splitCounts(n, rects.length);
   const out = [];
+  // overlaps[k] — невидимая нижняя рамка окна в зоне k (`stackInCell`).
   rects.forEach((rect, k) => {
-    if (counts[k] > 0) out.push(...stackInCell(rect, counts[k]));
+    if (counts[k] > 0) out.push(...stackInCell(rect, counts[k], overlaps[k] ?? 0));
   });
   return out;
 }
@@ -305,10 +306,10 @@ function pickFocusTarget(ids = [], activeId = 0) {
  * повторяется — повторённое, оно разошлось бы с настоящим на первом же
  * переезде панели.
  */
-function arrange({ mode, zones = [], work, n }) {
+function arrange({ mode, zones = [], overlaps = [], work, n }) {
   if (!n) return [];
   if (mode === 'cascade') return cascade(work, n);
-  if (zones.length) return tileByZones(zones, n);
+  if (zones.length) return tileByZones(zones, n, overlaps);
   return tileGrid(work, n);
 }
 

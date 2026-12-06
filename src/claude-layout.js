@@ -6,7 +6,7 @@
  * тесты гоняются на машине без node-window-manager.
  */
 import { getConfig } from './config.js';
-import { fancyZonesToPos } from './fancyzones.js';
+import { fancyZonesToPos, fancyZoneFrameBottom } from './fancyzones.js';
 import { getMonitorByPoint, getPrimaryMonitor } from './monitors.js';
 import { focusWindowById, getActiveWindowId, getWindowById } from './windows.js';
 import { isMinimized } from './windows-helpers.js';
@@ -74,6 +74,21 @@ function resolveZones(log, mode) {
     rects.push(rect);
   }
   return rects;
+}
+
+/**
+ * Невидимая нижняя рамка окна для каждой зоны `claudeWt.tileZones` — в том же
+ * порядке, что прямоугольники `resolveZones()`. Зовётся, только когда зоны
+ * разрешились все. Не прочиталась — 0: плитка встанет как раньше, со щелью.
+ */
+function zoneOverlaps() {
+  return (getConfig()?.claudeWt?.tileZones ?? []).map((zone) => {
+    try {
+      return fancyZoneFrameBottom(zone.monitor);
+    } catch {
+      return 0;
+    }
+  });
 }
 
 /**
@@ -286,6 +301,7 @@ async function arrangeClaudeWindows({ mode, ids = [], groups: headGroups = [], s
   if (mode === 'zone') return placeSessionInZone({ id, zone, log });
   const mark = startTiming(`place ${mode}`);
   const zones = resolveZones(log, mode);
+  const overlaps = zones.length ? zoneOverlaps() : [];
   mark('zones');
   // Плитка с уже разрешёнными зонами не читает рабочую область вовсе —
   // tileByZones() кладёт окна прямо в зоны. Звать layoutWorkArea() здесь всё
@@ -326,7 +342,7 @@ async function arrangeClaudeWindows({ mode, ids = [], groups: headGroups = [], s
   // «без изменений», а настоящий отказ, и про них уже есть строка error.
   let unchanged = 0;
   for (const group of groups) {
-    const rects = arrange({ mode, zones, work, n: group.items.length });
+    const rects = arrange({ mode, zones, overlaps, work, n: group.items.length });
     for (let i = 0; i < group.items.length; i += 1) {
       const pos = rects[i];
       if (!pos) {
