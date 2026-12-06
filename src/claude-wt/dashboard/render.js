@@ -20,6 +20,7 @@ import {
   contextLevel, shortTitle, esc, FONT, modelLetter, MODEL_OPACITY, round2,
 } from '../dock/render.js';
 import { DIM_OPACITY, STALE_HOURS, isDimmed } from './dimmed.js';
+import { dimmedLast } from './tree.js';
 
 const REFRESH_SEC = 10;
 
@@ -188,7 +189,8 @@ const clock = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.get
 /**
  * `roots` — дерево из `buildTree`. `error` — сессии не прочитаны: страница всё
  * равно отдаётся и перечитывается, причина видна вместо дерева.
- * `staleHours` — порог затемнения (`claudeWt.dashboard.staleHours`).
+ * `staleHours` — порог затемнения (`claudeWt.dashboard.staleHours`); погашенные
+ * узлы уходят в конец своего уровня (`dimmedLast`).
  */
 function dashboardHtml(roots, {
   now = new Date(), host = '', error = '', staleHours = STALE_HOURS,
@@ -198,7 +200,7 @@ function dashboardHtml(roots, {
   let body;
   if (error) body = `<div class="empty error">сессии не прочитаны: ${esc(error)}</div>`;
   else if (!roots?.length) body = '<div class="empty">нет живых сессий</div>';
-  else body = `<div class="grid">${roots.map((n) => block(n, 0, null, dim)).join('')}</div>`;
+  else body = `<div class="grid">${dimmedLast(roots, dim).map((n) => block(n, 0, null, dim)).join('')}</div>`;
   return [
     '<!DOCTYPE html>',
     '<html lang="ru">',

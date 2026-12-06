@@ -317,6 +317,36 @@ describe('затемнение (dimmed, как строка stale пикера)'
     expect(openTag(html, 'kid-fresh')).toContain(`background:${BG.active}`);
   });
 
+  it('погашенные корни уходят в конец, порядок внутри групп прежний', () => {
+    const html = page([
+      node(sess({ id: 'o1', title: 'old-1', ...old })),
+      node(sess({ id: 'f1', title: 'fresh-1', ...fresh })),
+      node(sess({ id: 'm', title: 'mini', ...fresh, minimized: true })),
+      node(sess({ id: 'f2', title: 'fresh-2', ...fresh })),
+    ]);
+    const at = (t) => html.indexOf(`>${t}</div>`);
+    expect(at('fresh-1')).toBeLessThan(at('fresh-2'));
+    expect(at('fresh-2')).toBeLessThan(at('old-1'));
+    expect(at('old-1')).toBeLessThan(at('mini'));
+  });
+
+  it('погашенный head с ярким внуком остаётся на месте, погашенные дети — в конец своего ряда', () => {
+    const html = page([
+      node(sess({ id: 'h', title: 'head-x', ...old }), [
+        node(sess({ id: 'k0', title: 'kid-old', ...old })),
+        node(sess({ id: 'co', title: 'co-old', ...old }), [
+          node(sess({ id: 'g', title: 'grand-fresh', agentState: 'active', ...fresh })),
+        ]),
+      ]),
+      node(sess({ id: 'f', title: 'fresh-root', ...fresh })),
+    ]);
+    const at = (t) => html.indexOf(`>${t}</div>`);
+    expect(at('head-x')).toBeLessThan(at('fresh-root'));
+    expect(at('co-old')).toBeLessThan(at('kid-old'));
+    expect(openTag(html, 'head-x')).toContain('dimmed');
+    expect(openTag(html, 'grand-fresh')).not.toContain('dimmed');
+  });
+
   it('без lastActivity и без minimized — не гаснет', () => {
     expect(openTag(page([node(sess())]), 'smi-parser')).not.toContain('dimmed');
   });
