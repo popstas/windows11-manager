@@ -257,13 +257,13 @@ describe('startInboxes', () => {
     expect(bad.logged).toEqual(['warn: [inbox:telegram] not started: claudeWt.telegramInbox.cwd is not set']);
   });
 
-  it('a failed launch is logged and not retried', async () => {
+  it('a failed launch is logged and not retried at once', async () => {
     put('a.md');
     const { winMan, logged, pass } = setup();
     winMan.openInboxSession.mockResolvedValue({ ok: false, reason: 'claudeWt.launchInbox.args is empty' });
     await pass(); await pass(); await pass(); await pass();
     expect(winMan.openInboxSession).toHaveBeenCalledTimes(1);
-    expect(logged).toContain('error: [inbox:telegram] failed to open a.md: claudeWt.launchInbox.args is empty (marked as opened, not retried)');
+    expect(logged).toContain('error: [inbox:telegram] failed to open a.md: claudeWt.launchInbox.args is empty (marked as opened, retried once in 10 min if the file stays)');
   });
 
   it('a file that vanishes between readdir and stat does not break the pass', () => {

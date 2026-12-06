@@ -39,9 +39,12 @@ import path from 'node:path';
 import {
   inboxRemoteFile,
   inboxSessionNameFor,
+  inboxSkillFor,
   inboxTemplateFor,
+  keepRetriedOf,
   keepSessionsOf,
   parseInboxState,
+  planInboxRetry,
   planInboxTick,
   pruneProcessed,
   resolveInboxes,
@@ -160,50 +163,101 @@ function startInboxes({ winMan, log, deps = {} }) {
     return used;
   };
 
-  async function openOne(r, name, cfg) {
+  /**
+   * Открыть окно на файл. `retry` — повтор потерянного окна: то же имя сессии,
+   * что выдали в первый раз (его окно мы и проверили на «живое»), а память
+   * о файле не трогаем — повтор не новый файл.
+   */
+  async function openOne(r, name, cfg, { retry = false } = {}) {
     // Текст читается, только если шаблону нужен `{task}`: файл локальный и
     // уже устоялся (settleMs), но лишний read на каждую пересылку незачем.
     let text = null;
-    if (inboxTemplateFor(cfg, name).includes('{task}')) {
+    if (!retry && inboxTemplateFor(cfg, name).includes('{task}')) {
       try {
         text = io.readText(path.join(cfg.dir, name));
       } catch (e) {
         log(`${r.tag} ${name}: cannot read for {task}: ${e.message}`, 'warn');
       }
     }
-    const { name: wanted, warning } = inboxSessionNameFor(name, cfg, text);
-    if (warning) log(`${r.tag} ${name}: ${warning}`, 'warn');
-    const sessionName = uniqueSessionName(wanted, usedSessionNames());
+    let wanted;
+    let sessionName;
+    if (retry) {
+      sessionName = r.state.sessions[name];
+      wanted = sessionName;
+    } else {
+      const named = inboxSessionNameFor(name, cfg, text);
+      if (named.warning) log(`${r.tag} ${name}: ${named.warning}`, 'warn');
+      wanted = named.name;
+      sessionName = uniqueSessionName(wanted, usedSessionNames());
+    }
     const file = inboxRemoteFile(cfg.fileDir, name);
-    r.state.processed = { ...r.state.processed, [name]: now() };
-    r.state.sessions = { ...r.state.sessions, [name]: sessionName };
-    persist(r);
+    if (!retry) {
+      r.state.processed = { ...r.state.processed, [name]: now() };
+      r.state.sessions = { ...r.state.sessions, [name]: sessionName };
+      persist(r);
+    }
     // Файл пролежит в корне, пока скрипт на той стороне не унесёт его в
     // processed/, — «пропущен: уже открыт» про только что открытый не пишем.
     r.reported.add(name);
-    log(`${r.tag} open ${name} as ${sessionName} (${file})`);
+    log(`${r.tag} ${retry ? 'retry' : 'open'} ${name} as ${sessionName} (${file})`);
+    const params = {
+      file, name: sessionName, cwd: cfg.cwd, script: cfg.script, terminal: cfg.terminal,
+      background: cfg.background,
+    };
+    // Без скрипта — spec для `claude-wt inbox open`: скилл выбран здесь, по
+    // отправителю, а не на той стороне.
+    if (!cfg.script) {
+      Object.assign(params, {
+        inbox: r.name,
+        skill: inboxSkillFor(cfg, name),
+        canonicalName: wanted,
+        once: cfg.once,
+        processedDir: cfg.processedDir,
+        duplicatesDir: cfg.duplicatesDir,
+        log: cfg.log,
+      });
+    }
     let res;
     try {
-      res = await winMan.openInboxSession({
-        file, name: sessionName, cwd: cfg.cwd, script: cfg.script, terminal: cfg.terminal,
-        background: cfg.background,
-      });
+      res = await winMan.openInboxSession(params);
     } catch (e) {
       res = { ok: false, reason: e.message };
     }
     if (!res?.ok) {
-      log(`${r.tag} failed to open ${name}: ${res?.reason ?? 'unknown error'} (marked as opened, not retried)`, 'error');
+      log(`${r.tag} failed to open ${name}: ${res?.reason ?? 'unknown error'} (${retry ? 'retry was the last one' : 'marked as opened, retried once in 10 min if the file stays'})`, 'error');
     } else if (!res.focused) {
       log(`${r.tag} ${sessionName}: window did not show up in time`, 'warn');
     }
+  }
+
+  /**
+   * Повтор потерянного окна, у самой очереди: живая сессия с этим именем
+   * появилась за время ожидания в очереди — повторять нечего.
+   */
+  async function retryOne(r, name, cfg) {
+    const sessionName = r.state.sessions[name];
+    let live;
+    try {
+      live = typeof winMan.isInboxSessionLive === 'function' ? winMan.isInboxSessionLive(sessionName) : null;
+    } catch (e) {
+      log(`${r.tag} ${name}: cannot check session ${sessionName}: ${e.message}`, 'warn');
+      live = null;
+    }
+    if (live === null) return;
+    if (live) {
+      log(`${r.tag} ${name}: still in the inbox, but session ${sessionName} is alive, no retry`);
+      return;
+    }
+    await openOne(r, name, cfg, { retry: true });
   }
 
   async function drain() {
     // Пауза проверяется и перед очередным файлом, и после gapMs: уже
     // открывающееся окно доводится до конца, остальные ждут resume().
     while (queue.length && !stopped && pausedUntil === null) {
-      const { r, name, cfg } = queue.shift();
-      await openOne(r, name, cfg);
+      const { r, name, cfg, retry } = queue.shift();
+      if (retry) await retryOne(r, name, cfg);
+      else await openOne(r, name, cfg);
       r.busy.delete(name);
       if (queue.length && !stopped) await sleep(cfg.gapMs);
     }
@@ -268,7 +322,25 @@ function startInboxes({ winMan, log, deps = {} }) {
       r.state.processed = pruned;
       // Выданное имя забывается вместе с файлом: дальше повтор ему не грозит.
       r.state.sessions = keepSessionsOf(r.state.sessions, pruned);
+      r.state.retried = keepRetriedOf(r.state.retried, pruned);
       persist(r);
+    }
+
+    // Окно потерялось: файл всё ещё в корне через 10 минут. Один раз на файл —
+    // отметка пишется до очереди, как и отметка об открытии.
+    const due = planInboxRetry({
+      processed: r.state.processed, sessions: r.state.sessions, retried: r.state.retried,
+      present: plan.present, busy: r.busy, now: t,
+    });
+    if (due.length) {
+      r.state.retried = { ...r.state.retried, ...Object.fromEntries(due.map(name => [name, t])) };
+      persist(r);
+      for (const name of due) {
+        log(`${r.tag} ${name}: still in the inbox, opened ${Math.round((t - r.state.processed[name]) / 60000)} min ago, retrying once`, 'warn');
+        r.busy.add(name);
+        queue.push({ r, name, cfg, retry: true });
+      }
+      kick();
     }
 
     if (plan.ready.length) {

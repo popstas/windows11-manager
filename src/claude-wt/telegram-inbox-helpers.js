@@ -12,6 +12,14 @@
  * без поиска уже открытого окна: каждая пересылка — своя сессия и своё окно.
  */
 import { hasControlChar } from './session-new-helpers.js';
+import {
+  DEFAULT_DUPLICATES_DIR,
+  DEFAULT_INBOX_LOG,
+  DEFAULT_PROCESSED_DIR,
+  isDirName,
+  isLogPath,
+  isSkillName,
+} from './inbox-spec-helpers.js';
 
 const STATE_VERSION = 1;
 
@@ -97,7 +105,8 @@ function inboxSessionName(file, template = DEFAULT_SESSION_NAME, prefix = 'tg', 
   }
   const vars = { base, ...parsed, task };
   const name = tpl.replace(/\{(base|date|time|user|id|task)\}/g, (_, k) => vars[k]).trim();
-  if (!name || UNSAFE_NAME.test(name) || hasControlChar(name)) {
+  // `-имя` команда на той стороне приняла бы за флаг `claude`.
+  if (!name || name.startsWith('-') || UNSAFE_NAME.test(name) || hasControlChar(name)) {
     return { name: fallback, warning: `sessionName '${tpl}' gives a name the launch command cannot carry, session named ${fallback}` };
   }
   return { name, warning: null };
@@ -119,6 +128,15 @@ function taskIdFromText(text) {
 function inboxTemplateFor(cfg, file) {
   const user = parseInboxFileName(file)?.user?.toLowerCase();
   return (user && cfg?.sessionNameByUser?.[user]) || cfg?.sessionName || '';
+}
+
+/**
+ * Скилл файла: `skillByUser[<user>]` (регистр не важен), иначе `skill`
+ * inbox'а. У inbox'а со `script` скилла нет — `''`.
+ */
+function inboxSkillFor(cfg, file) {
+  const user = parseInboxFileName(file)?.user?.toLowerCase();
+  return (user && cfg?.skillByUser?.[user]) || cfg?.skill || '';
 }
 
 /**
@@ -147,6 +165,15 @@ function uniqueSessionName(name, used = new Set()) {
   let n = 2;
   while (used.has(`${name}-${n}`)) n += 1;
   return `${name}-${n}`;
+}
+
+/** Отметки повтора (файл → когда) — только у файлов, которые ещё помнятся. */
+function keepRetriedOf(retried = {}, processed = {}) {
+  const out = {};
+  for (const [file, at] of Object.entries(retried ?? {})) {
+    if (Object.hasOwn(processed, file) && Number.isFinite(at)) out[file] = at;
+  }
+  return out;
 }
 
 /** Выданные имена сессий — только у файлов, которые ещё помнятся. */
@@ -199,6 +226,13 @@ function normalizeInboxConfig(raw = {}, { statePath = '', name = LEGACY_NAME, la
     dir: str(raw.dir),
     cwd: str(raw.cwd),
     script: str(raw.script),
+    // Запуск без скрипта: `claude-wt inbox open` с spec (`launchInboxSpec`).
+    skill: str(raw.skill),
+    skillByUser: userTemplates(raw.skillByUser),
+    once: raw.once === true,
+    processedDir: str(raw.processedDir) || DEFAULT_PROCESSED_DIR,
+    duplicatesDir: str(raw.duplicatesDir) || DEFAULT_DUPLICATES_DIR,
+    log: str(raw.log) || DEFAULT_INBOX_LOG,
     fileDir: str(raw.fileDir),
     terminal: str(raw.terminal),
     sessionName: str(raw.sessionName) || `${prefix}-{base}`,
@@ -214,7 +248,14 @@ function normalizeInboxConfig(raw = {}, { statePath = '', name = LEGACY_NAME, la
   let problem = null;
   if (!cfg.dir) problem = `${label}.dir is not set`;
   else if (!cfg.cwd) problem = `${label}.cwd is not set`;
-  else if (!cfg.script) problem = `${label}.script is not set`;
+  else if (cfg.script && cfg.skill) problem = `${label}: set either script or skill, not both`;
+  else if (!cfg.script && !cfg.skill) problem = `${label}.script is not set (or set ${label}.skill)`;
+  else if (cfg.skill && !isSkillName(cfg.skill)) problem = `${label}.skill '${cfg.skill}' is not a skill name (no spaces, slashes or quotes)`;
+  else if (Object.keys(cfg.skillByUser).length && !cfg.skill) problem = `${label}.skillByUser needs ${label}.skill as the default`;
+  else if (Object.values(cfg.skillByUser).some(v => !isSkillName(v))) problem = `${label}.skillByUser has a value that is not a skill name`;
+  else if (!isDirName(cfg.processedDir)) problem = `${label}.processedDir '${cfg.processedDir}' must be one folder name`;
+  else if (!isDirName(cfg.duplicatesDir)) problem = `${label}.duplicatesDir '${cfg.duplicatesDir}' must be one folder name`;
+  else if (cfg.skill && !isLogPath(cfg.log)) problem = `${label}.log '${cfg.log}' must be an absolute path or start with ~/`;
   else if (!cfg.statePath) problem = `neither ${label}.statePath nor claudeWt.statePath is set`;
   return { cfg, problem };
 }
@@ -382,14 +423,55 @@ function parseInboxState(text) {
       }
     }
     const raw = data && typeof data.sessions === 'object' && data.sessions ? data.sessions : {};
-    return { processed, sessions: keepSessionsOf(raw, processed) };
+    const retried = data && typeof data.retried === 'object' && data.retried ? data.retried : {};
+    const state = { processed, sessions: keepSessionsOf(raw, processed) };
+    // Ключа `retried` у состояния без повторов нет — как у файла прежней версии.
+    const kept = keepRetriedOf(retried, processed);
+    if (Object.keys(kept).length) state.retried = kept;
+    return state;
   } catch {
     return { processed: {}, sessions: {} };
   }
 }
 
-function serializeInboxState({ processed = {}, sessions = {} } = {}) {
-  return `${JSON.stringify({ version: STATE_VERSION, processed, sessions }, null, 2)}\n`;
+/**
+ * `retried` пишется, только когда не пуст: файл без повторов байт в байт тот
+ * же, что писала прошлая версия, и откат на неё ничего не теряет.
+ */
+function serializeInboxState({ processed = {}, sessions = {}, retried = {} } = {}) {
+  const data = { version: STATE_VERSION, processed, sessions };
+  if (Object.keys(retried ?? {}).length) data.retried = retried;
+  return `${JSON.stringify(data, null, 2)}\n`;
+}
+
+// Повтор потерянного окна (решение 6a): файл всё ещё в корне через 10 минут
+// после открытия — скрипт или команда на той стороне его так и не унесли в
+// processed/, то есть окно не поднялось (случай 08.11: «marked as opened, not
+// retried»). Сутки сверху — отметка живёт ровно столько же, сколько память о
+// файле после его исчезновения (`PROCESSED_KEEP_MS`): месячный застрявший файл
+// повтором не открывается.
+const RETRY_AFTER_MS = 10 * 60 * 1000;
+const RETRY_MAX_AGE_MS = PROCESSED_KEEP_MS;
+
+/**
+ * Файлы, которым пора повторить запуск: открыты от `afterMs` до `maxAgeMs`
+ * назад, до сих пор лежат в корне (`present`), не стоят в очереди (`busy`),
+ * повтора ещё не было (`retried`) и выданное имя сессии известно (`sessions`):
+ * без него нечем проверить, жива ли сессия. Один раз на файл — отметку
+ * ставит зовущий.
+ */
+function planInboxRetry({
+  processed = {}, sessions = {}, retried = {}, present = new Set(), busy = new Set(), now,
+  afterMs = RETRY_AFTER_MS, maxAgeMs = RETRY_MAX_AGE_MS,
+}) {
+  const due = [];
+  for (const [name, at] of Object.entries(processed)) {
+    if (!present.has(name) || busy.has(name) || Object.hasOwn(retried, name)) continue;
+    if (typeof sessions[name] !== 'string' || !sessions[name]) continue;
+    const age = now - at;
+    if (age >= afterMs && age <= maxAgeMs) due.push(name);
+  }
+  return due.sort();
 }
 
 export {
@@ -398,10 +480,12 @@ export {
   inboxSessionName,
   inboxSessionNameFor,
   inboxTemplateFor,
+  inboxSkillFor,
   taskIdFromText,
   parseInboxFileName,
   uniqueSessionName,
   keepSessionsOf,
+  keepRetriedOf,
   inboxRemoteFile,
   normalizeInboxConfig,
   inboxStatePathNextTo,
@@ -410,5 +494,8 @@ export {
   pruneProcessed,
   parseInboxState,
   serializeInboxState,
+  planInboxRetry,
   PROCESSED_KEEP_MS,
+  RETRY_AFTER_MS,
+  RETRY_MAX_AGE_MS,
 };

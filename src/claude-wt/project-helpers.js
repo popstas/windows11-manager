@@ -349,6 +349,9 @@ function planWtLaunch({ launch, vars = {}, profile, terminal, retry }) {
   // `{promptB64}` — у шаблона с первым промптом (`promptLaunch`). Уже base64:
   // в нём нет ни кавычек, ни `;`, ни `$`, экранировать нечего.
   const promptB64 = typeof vars.promptB64 === 'string' ? vars.promptB64 : '';
+  // `{specB64}` — у шаблона входящих с spec (`launchInboxSpec`): base64-JSON
+  // `claude-wt inbox open --spec`. Тоже уже base64, экранировать нечего.
+  const specB64 = typeof vars.specB64 === 'string' ? vars.specB64 : '';
   const wanted = typeof profile === 'string' ? profile : '';
   // Для удалённой стороны: профиль уходит в OSC 1337 SetUserVar, а протокол
   // требует base64. Заодно имя не нужно экранировать — в base64 нет кавычек.
@@ -362,6 +365,7 @@ function planWtLaunch({ launch, vars = {}, profile, terminal, retry }) {
     .replace(/\{(sessionId|promptFile|permissionMode|head|headId|childCwdRoot)\}/g, (_, key) => sessionVars[key])
     .replaceAll('{profileB64}', profileB64)
     .replaceAll('{promptB64}', promptB64)
+    .replaceAll('{specB64}', specB64)
     .replaceAll('{profile}', wanted);
   const tail = launch?.args ?? [];
   if (!terminal?.command) {

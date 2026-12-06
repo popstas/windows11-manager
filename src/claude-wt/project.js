@@ -582,4 +582,4 @@ async function openClaudeProject({ cwd, name, profile, reuseOpen = true, termina
 // `placeSpawnedWindow` — в экспорте ради сторожа, по той же причине, что и
 // постановка по курсору: назначенный слотом рабочий стол виден только глазами
 // и только на машине, где столов больше одного.
-export { openClaudeProject, resumeClaudeSession, openCodexInDir, openShellInDir, focusSpawnedWindow, focusNewTerminalWindow, focusTerminalWindow, placeSpawnedWindow };
+export { findOpenTerminalByTitle, openClaudeProject, resumeClaudeSession, openCodexInDir, openShellInDir, focusSpawnedWindow, focusNewTerminalWindow, focusTerminalWindow, placeSpawnedWindow };
