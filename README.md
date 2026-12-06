@@ -229,6 +229,21 @@ same `telegram-inbox.json` as before. A repeated name, or two enabled inboxes on
 folder or one state file, is an `[inbox]` error in the log and the later one is
 skipped. Windows of all inboxes open one at a time through a single queue.
 
+An element runs either a `script` (as above) or a `skill`: with `skill` the remote side
+runs one command, `claude-wt inbox open --spec <base64>` (ccfzf), through the template
+`claudeWt.launchInboxSpec` (`{cwd}`, `{profileB64}`, `{specB64}`). The command moves the
+file to `processed/`, writes one line to a shared log and starts `claude -n <name>
+"/<skill> @<file>"`. `skillByUser` picks the skill by the sender in the file name, `once`
+sends a repeated key to `duplicates/` instead of opening it, `processedDir`,
+`duplicatesDir` and `log` have defaults (`processed`, `duplicates`, `~/log/inbox.log`).
+Both or neither of `script` and `skill` is a config error in the `[inbox]` log; the
+spec contract is in [docs/adr/0002-inbox-open.md](docs/adr/0002-inbox-open.md).
+
+A window that never came up leaves its file in the folder. Ten minutes after opening,
+the watcher opens it once more (same session name) if the file is still in the root
+and no window with that name is alive; the retry mark lives in the state file
+(`retried`) and nothing is retried a day after opening. Applies to `script` inboxes too; a `skill` inbox sends `retry: true` in the spec, so the command does not reopen a file already moved to `processed/`.
+
 #### Pausing the inboxes
 
 All inboxes (`telegramInbox` and `inboxes`) can be paused at once: tray menu

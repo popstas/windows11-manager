@@ -39,9 +39,13 @@ import path from 'node:path';
 import {
   inboxRemoteFile,
   inboxSessionNameFor,
+  inboxSkillFor,
   inboxTemplateFor,
+  keepRetriedOf,
   keepSessionsOf,
   parseInboxState,
+  planInboxRetry,
+  RETRY_MAX_AGE_MS,
   planInboxTick,
   pruneProcessed,
   resolveInboxes,
@@ -52,6 +56,9 @@ import { clockLabel, MAX_PAUSE_MINUTES } from '../claude-wt/inbox-pause-helpers.
 import { renameWithRetry } from '../rename-retry.js';
 
 const tagOf = name => `[inbox:${name}]`;
+
+// Отложенный повтор (окно не проверилось, отметка не записалась) пробуют снова не раньше.
+const RETRY_HOLD_MS = 60 * 1000;
 
 const defaultFs = {
   listDir(dir) {
@@ -74,6 +81,9 @@ const defaultFs = {
   },
   readText(file) {
     return fs.readFileSync(file, 'utf8');
+  },
+  fileExists(file) {
+    return fs.existsSync(file);
   },
   readState(file) {
     try {
@@ -131,6 +141,8 @@ function startInboxes({ winMan, log, deps = {} }) {
         seen: new Map(),
         reported: new Set(),
         busy: new Set(),
+        // Повтор, отложенный до срока (epoch ms): имя файла → когда можно снова.
+        hold: new Map(),
         state: null,
         statePath: '',
         lastProblem: null,
@@ -142,11 +154,14 @@ function startInboxes({ winMan, log, deps = {} }) {
     return r;
   };
 
+  /** Записать состояние; `false` — не записалось (причина в журнале). */
   const persist = (r) => {
     try {
       io.writeState(r.statePath, r.state);
+      return true;
     } catch (e) {
       log(`${r.tag} cannot write ${r.statePath}: ${e.message}`, 'error');
+      return false;
     }
   };
 
@@ -160,7 +175,12 @@ function startInboxes({ winMan, log, deps = {} }) {
     return used;
   };
 
-  async function openOne(r, name, cfg) {
+  /**
+   * Открыть окно на файл. `retry` — повтор потерянного окна: то же имя сессии,
+   * что выдали в первый раз (его окно мы и проверили на «живое»), а память
+   * о файле не трогаем — повтор не новый файл.
+   */
+  async function openOne(r, name, cfg, { retry = false } = {}) {
     // Текст читается, только если шаблону нужен `{task}`: файл локальный и
     // уже устоялся (settleMs), но лишний read на каждую пересылку незачем.
     let text = null;
@@ -171,39 +191,109 @@ function startInboxes({ winMan, log, deps = {} }) {
         log(`${r.tag} ${name}: cannot read for {task}: ${e.message}`, 'warn');
       }
     }
-    const { name: wanted, warning } = inboxSessionNameFor(name, cfg, text);
-    if (warning) log(`${r.tag} ${name}: ${warning}`, 'warn');
-    const sessionName = uniqueSessionName(wanted, usedSessionNames());
+    // Каноническое имя (без -2/-3) считается и при повторе: `once` ищет по нему
+    // живую сессию, а выданное имя повтор берёт прежнее.
+    const named = inboxSessionNameFor(name, cfg, text);
+    if (!retry && named.warning) log(`${r.tag} ${name}: ${named.warning}`, 'warn');
+    const wanted = named.name;
+    const sessionName = retry ? r.state.sessions[name] : uniqueSessionName(wanted, usedSessionNames());
     const file = inboxRemoteFile(cfg.fileDir, name);
-    r.state.processed = { ...r.state.processed, [name]: now() };
-    r.state.sessions = { ...r.state.sessions, [name]: sessionName };
-    persist(r);
+    if (!retry) {
+      r.state.processed = { ...r.state.processed, [name]: now() };
+      r.state.sessions = { ...r.state.sessions, [name]: sessionName };
+      persist(r);
+    }
     // Файл пролежит в корне, пока скрипт на той стороне не унесёт его в
     // processed/, — «пропущен: уже открыт» про только что открытый не пишем.
     r.reported.add(name);
-    log(`${r.tag} open ${name} as ${sessionName} (${file})`);
+    log(`${r.tag} ${retry ? 'retry' : 'open'} ${name} as ${sessionName} (${file})`);
+    const params = {
+      file, name: sessionName, cwd: cfg.cwd, script: cfg.script, terminal: cfg.terminal,
+      background: cfg.background,
+    };
+    // Без скрипта — spec для `claude-wt inbox open`: скилл выбран здесь, по
+    // отправителю, а не на той стороне.
+    if (!cfg.script) {
+      Object.assign(params, {
+        inbox: r.name,
+        skill: inboxSkillFor(cfg, name),
+        canonicalName: wanted,
+        once: cfg.once,
+        processedDir: cfg.processedDir,
+        duplicatesDir: cfg.duplicatesDir,
+        log: cfg.log,
+        // Повтор: команда не откроет файл, которого уже нет в корне pc-virt.
+        ...(retry ? { retry: true } : {}),
+      });
+    }
     let res;
     try {
-      res = await winMan.openInboxSession({
-        file, name: sessionName, cwd: cfg.cwd, script: cfg.script, terminal: cfg.terminal,
-        background: cfg.background,
-      });
+      res = await winMan.openInboxSession(params);
     } catch (e) {
       res = { ok: false, reason: e.message };
     }
     if (!res?.ok) {
-      log(`${r.tag} failed to open ${name}: ${res?.reason ?? 'unknown error'} (marked as opened, not retried)`, 'error');
+      log(`${r.tag} failed to open ${name}: ${res?.reason ?? 'unknown error'} (${retry ? 'retry was the last one' : 'marked as opened, retried once in 10 min if the file stays'})`, 'error');
     } else if (!res.focused) {
       log(`${r.tag} ${sessionName}: window did not show up in time`, 'warn');
     }
+  }
+
+  /**
+   * Повтор потерянного окна, у самой очереди: за время ожидания в ней файл
+   * мог уйти из корня или состариться, а окно — появиться. Отметка «повтор
+   * был» пишется здесь, прямо перед запуском: упади служба раньше — повтор
+   * не потерян, не запишись состояние — запуска нет (иначе после рестарта
+   * он повторился бы снова).
+   */
+  async function retryOne(r, name, cfg) {
+    const sessionName = r.state.sessions[name];
+    const at = r.state.processed[name];
+    // Конфиг успел поменять файл состояния — это уже чужая память.
+    if (r.statePath !== cfg.statePath
+      || !io.fileExists(path.join(cfg.dir, name)) || !(now() - at <= RETRY_MAX_AGE_MS)) {
+      log(`${r.tag} ${name}: left the inbox or is too old while queued, no retry`);
+      return;
+    }
+    // Не удалось узнать, жива ли сессия, или записать отметку, — повтор не
+    // потрачен: через минуту тот же файл снова встанет в очередь.
+    const defer = () => r.hold.set(name, now() + RETRY_HOLD_MS);
+    let live = null;
+    try {
+      if (typeof winMan.isInboxSessionLive === 'function') live = winMan.isInboxSessionLive(sessionName);
+    } catch (e) {
+      log(`${r.tag} ${name}: cannot check session ${sessionName}: ${e.message}`, 'warn');
+    }
+    if (live === null) {
+      defer();
+      return;
+    }
+    if (live) {
+      // Живая сессия — повтора не будет, и на диск это не пишется: файл
+      // состояния остаётся таким, каким его писала прошлая версия. Проверяется
+      // файл один раз за жизнь службы (запись уходит вместе с файлом из корня).
+      r.hold.set(name, Infinity);
+      log(`${r.tag} ${name}: still in the inbox, but session ${sessionName} is alive, no retry`);
+      return;
+    }
+    const before = r.state.retried;
+    r.state.retried = { ...before, [name]: now() };
+    if (!persist(r)) {
+      r.state.retried = before;
+      log(`${r.tag} ${name}: retry skipped, the mark could not be saved`, 'error');
+      defer();
+      return;
+    }
+    await openOne(r, name, cfg, { retry: true });
   }
 
   async function drain() {
     // Пауза проверяется и перед очередным файлом, и после gapMs: уже
     // открывающееся окно доводится до конца, остальные ждут resume().
     while (queue.length && !stopped && pausedUntil === null) {
-      const { r, name, cfg } = queue.shift();
-      await openOne(r, name, cfg);
+      const { r, name, cfg, retry } = queue.shift();
+      if (retry) await retryOne(r, name, cfg);
+      else await openOne(r, name, cfg);
       r.busy.delete(name);
       if (queue.length && !stopped) await sleep(cfg.gapMs);
     }
@@ -268,7 +358,27 @@ function startInboxes({ winMan, log, deps = {} }) {
       r.state.processed = pruned;
       // Выданное имя забывается вместе с файлом: дальше повтор ему не грозит.
       r.state.sessions = keepSessionsOf(r.state.sessions, pruned);
+      r.state.retried = keepRetriedOf(r.state.retried, pruned);
       persist(r);
+    }
+
+    // Отложенное и «сессия жива» помнится, пока файл лежит в корне.
+    for (const held of r.hold.keys()) if (!plan.present.has(held)) r.hold.delete(held);
+
+    // Окно потерялось: файл всё ещё в корне через 10 минут. Один раз на файл —
+    // отметка пишется до очереди, как и отметка об открытии.
+    const due = planInboxRetry({
+      processed: r.state.processed, sessions: r.state.sessions, retried: r.state.retried,
+      present: plan.present, now: t,
+      busy: new Set([...r.busy, ...[...r.hold].filter(([, until]) => until > t).map(([n]) => n)]),
+    });
+    if (due.length) {
+      for (const name of due) {
+        log(`${r.tag} ${name}: still in the inbox, opened ${Math.round((t - r.state.processed[name]) / 60000)} min ago, retrying once`, 'warn');
+        r.busy.add(name);
+        queue.push({ r, name, cfg, retry: true });
+      }
+      kick();
     }
 
     if (plan.ready.length) {
@@ -355,9 +465,14 @@ function startInboxes({ winMan, log, deps = {} }) {
     // вредит, файл всё равно открывается по settleMs, а не по числу проходов.
     let next = Infinity;
     const active = new Set();
-    for (const { name, cfg, problem } of inboxes) {
+    // Без шаблона `launchInboxSpec` (или без `{specB64}` в нём) окно не откроется, а файл уже был бы
+    // записан открытым: inbox со skill не стартует, пока шаблона нет.
+    const specArgs = claude?.launchInboxSpec?.args;
+    const specTemplate = Array.isArray(specArgs) && specArgs.some(a => String(a).includes('{specB64}'));
+    for (const { name, cfg, problem: configProblem } of inboxes) {
       active.add(name);
       const r = recordOf(name);
+      const problem = configProblem ?? (!cfg.script && !specTemplate ? 'claudeWt.launchInboxSpec.args is empty or has no {specB64}' : null);
       try {
         next = Math.min(next, tickOne(r, cfg, problem));
       } catch (e) {

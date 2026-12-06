@@ -58,6 +58,11 @@ const CLAUDE_WT_DEFAULTS = {
   // launchNew, а не он сам: удалённая команда другая — скрипт vault вместо
   // голого `claude -n`. Placeholders: {cwd}, {script}, {file}, {name}.
   launchInbox: { args: [] },
+  // Тот же входящий файл, но одной командой `claude-wt inbox open` вместо
+  // скрипта vault'а: у inbox'а с `skill` вместо `script`. Placeholders: {cwd},
+  // {profileB64} и {specB64} — base64-JSON spec v1 (`inbox-spec-helpers.js`).
+  // Пусто — такой inbox не открывает окон, в журнале причина.
+  launchInboxSpec: { args: [] },
   // Окно новой сессии по просьбе head-session (`POST /claude-wt/session-new`).
   // Удалённая команда — обёртка `~/bin/claude-wt-new` на pc-virt, ей уходят
   // {cwd} {name} {sessionId} {promptFile} {permissionMode} {head} {headId}
@@ -157,7 +162,22 @@ const launchBlock = (cfg, key) => ({
   ...CLAUDE_WT_DEFAULTS[key], args: [...CLAUDE_WT_DEFAULTS[key].args], ...(cfg[key] ?? {}),
 });
 
-/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchSession / telegramInbox / restore / snapshots / say / features / windowIcons merged key by key. */
+/**
+ * Старый блок `telegramInbox` поверх умолчаний. Умолчание `script` — прежний
+ * скрипт telegram, и блок, где `script` заменён на `skill`, получил бы оба
+ * сразу (ошибка «либо script, либо skill»): скрипт по умолчанию отпадает,
+ * когда блок настроен на skill и своего `script` не назвал.
+ */
+function mergeLegacyInbox(raw) {
+  const own = raw && typeof raw === 'object' ? raw : {};
+  const merged = { ...CLAUDE_WT_DEFAULTS.telegramInbox, ...own };
+  const skill = typeof own.skill === 'string' && own.skill.trim();
+  const script = typeof own.script === 'string' && own.script.trim();
+  if (skill && !script) merged.script = '';
+  return merged;
+}
+
+/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchInboxSpec / launchSession / telegramInbox / restore / snapshots / say / features / windowIcons merged key by key. */
 function mergeClaudeWtConfig(raw) {
   const cfg = raw ?? {};
   return {
@@ -171,8 +191,9 @@ function mergeClaudeWtConfig(raw) {
     launchCodex: launchBlock(cfg, 'launchCodex'),
     launchShell: launchBlock(cfg, 'launchShell'),
     launchInbox: launchBlock(cfg, 'launchInbox'),
+    launchInboxSpec: launchBlock(cfg, 'launchInboxSpec'),
     launchSession: launchBlock(cfg, 'launchSession'),
-    telegramInbox: { ...CLAUDE_WT_DEFAULTS.telegramInbox, ...(cfg.telegramInbox ?? {}) },
+    telegramInbox: mergeLegacyInbox(cfg.telegramInbox),
     restore: { ...CLAUDE_WT_DEFAULTS.restore, ...(cfg.restore ?? {}) },
     snapshots: { ...CLAUDE_WT_DEFAULTS.snapshots, ...(cfg.snapshots ?? {}) },
     say: { ...CLAUDE_WT_DEFAULTS.say, ...(cfg.say ?? {}) },

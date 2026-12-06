@@ -193,7 +193,7 @@ mismatch.
 - `src/placement.js` exports: `placeWindows`, `placeWindowByConfig`
 - `src/claude-wt/index.js` exports: `startClaudeWt`, `stopClaudeWt`, `claudeWtStatus`, `getClaudeWtConfig`
 - `src/claude-wt/restore.js` exports: `restoreClaudeSessions`, `maybeRestoreOnStart`
-- `src/claude-wt/inbox.js` exports: `openInboxSession`
+- `src/claude-wt/inbox.js` exports: `openInboxSession`, `isInboxSessionLive`
 
 ## claude-wt: связка четырёх мест
 
@@ -693,6 +693,25 @@ Home Assistant и openHASP, ни в `waiting` сводки `sensor.claude_sessio
 и выданные имена сессий тоже общие: окна ищутся по заголовку. Журнал —
 `[inbox:<name>]`. На вкладке Claude по-прежнему только два поля
 `telegramInbox`; список правится в YAML.
+
+**У элемента `script` ИЛИ `skill`** (`normalizeInboxConfig`: оба или ни одного —
+`problem`, inbox не стартует). Со `script` всё как раньше (`launchInbox`, три
+позиционных слота). Со `skill` окно открывается шаблоном `launchInboxSpec`:
+на pc-virt `claude-wt inbox open --spec <base64>` (ccfzf), параметры — один
+base64-JSON spec v1 (`src/claude-wt/inbox-spec-helpers.js`, контракт — в
+`docs/adr/0002-inbox-open.md`). Скилл файла выбирает менеджер
+(`inboxSkillFor`: `skillByUser` по `{user}`, иначе `skill`), команда его не
+выбирает. `canonicalName` — имя по шаблону без `-2`/`-3`, нужно `once`.
+Живой конфиг nb переключается по одному inbox'у после выкатки обеих сторон.
+
+**Повтор потерянного окна (один раз).** Файл всё ещё в корне через 10 минут
+после открытия (`RETRY_AFTER_MS`), с выданным именем сессии в `sessions`, не
+старше суток (`RETRY_MAX_AGE_MS`, месячный застрявший файл не открывается) —
+`planInboxRetry`; перед повтором `isInboxSessionLive(имя)` (окно терминала с
+таким заголовком): есть окно — не повторять. Отметка `retried: { файл: когда }`
+пишется в `<name>-inbox.json` **до** повтора и только когда не пуста: файл без
+повторов байт в байт как у прошлой версии. Повтор берёт то же имя сессии и не
+трогает `processed`. Относится и к `script`-inbox'ам.
 
 **Пауза входящих — в памяти службы, на все inbox'ы сразу.** `startInboxes`
 (`src/mqtt/telegram-inbox.js`) держит флаг паузы (чистая часть —

@@ -309,6 +309,9 @@ function profileForTerminal(cwd, terminalName, cfg = {}) {
   return typeof cfg.profile === 'string' ? cfg.profile : '';
 }
 
+// Подстановки шаблона запуска, все сразу (см. `planWtLaunch`).
+const PLACEHOLDER = /\{(id|cwd|name|file|script|sessionId|promptFile|permissionMode|head|headId|childCwdRoot|profileB64|promptB64|specB64|profile)\}/g;
+
 /**
  * Собрать описание запуска.
  *
@@ -349,20 +352,29 @@ function planWtLaunch({ launch, vars = {}, profile, terminal, retry }) {
   // `{promptB64}` — у шаблона с первым промптом (`promptLaunch`). Уже base64:
   // в нём нет ни кавычек, ни `;`, ни `$`, экранировать нечего.
   const promptB64 = typeof vars.promptB64 === 'string' ? vars.promptB64 : '';
+  // `{specB64}` — у шаблона входящих с spec (`launchInboxSpec`): base64-JSON
+  // `claude-wt inbox open --spec`. Тоже уже base64, экранировать нечего.
+  const specB64 = typeof vars.specB64 === 'string' ? vars.specB64 : '';
   const wanted = typeof profile === 'string' ? profile : '';
   // Для удалённой стороны: профиль уходит в OSC 1337 SetUserVar, а протокол
   // требует base64. Заодно имя не нужно экранировать — в base64 нет кавычек.
   const profileB64 = wanted ? Buffer.from(wanted, 'utf8').toString('base64') : '';
+  // Один проход по исходному шаблону: подставленное значение (имя файла, имя
+  // сессии) заново не разбирается, и `{specB64}` в имени файла остаётся именем.
+  const values = {
+    id,
+    cwd: safeCwd,
+    name: safeName,
+    file: safeFile,
+    script: safeScript,
+    ...sessionVars,
+    profileB64,
+    promptB64,
+    specB64,
+    profile: wanted,
+  };
   const substitute = arg => String(arg)
-    .replaceAll('{id}', id)
-    .replaceAll('{cwd}', safeCwd)
-    .replaceAll('{name}', safeName)
-    .replaceAll('{file}', safeFile)
-    .replaceAll('{script}', safeScript)
-    .replace(/\{(sessionId|promptFile|permissionMode|head|headId|childCwdRoot)\}/g, (_, key) => sessionVars[key])
-    .replaceAll('{profileB64}', profileB64)
-    .replaceAll('{promptB64}', promptB64)
-    .replaceAll('{profile}', wanted);
+    .replace(PLACEHOLDER, (_, key) => values[key]);
   const tail = launch?.args ?? [];
   if (!terminal?.command) {
     return { command: launch?.command, args: applyWtProfile(tail.map(substitute), profile) };
