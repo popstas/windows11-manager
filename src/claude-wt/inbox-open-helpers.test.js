@@ -80,6 +80,9 @@ describe('normalizeInboxConfig: script XOR skill', () => {
     expect(p({ fileDir: 'files\\incoming' })).toBeNull();
     expect(p({ fileDir: '../x' })).toContain('fileDir');
     expect(p({ fileDir: '/abs' })).toContain('fileDir');
+    expect(p({ fileDir: '' })).toBe('claudeWt.telegramInbox.fileDir is not set');
+    expect(p({ fileDir: 'a//b' })).toContain('fileDir');
+    expect(p({ processedDir: '-rf' })).toContain('processedDir');
     expect(p({ processedDir: 'same', duplicatesDir: 'Same' })).toContain('must differ');
   });
 

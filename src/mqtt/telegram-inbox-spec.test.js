@@ -25,12 +25,14 @@ const stateFile = name => path.join(root, 'state', `${name}-inbox.json`);
 const put = name => fs.writeFileSync(path.join(dir, name), 'hello');
 
 /** Элемент inboxes: по умолчанию со скиллом; `live` — ответ isInboxSessionLive (null — функции нет). */
-function setup({ inbox = {}, clock = { t: 0 }, live = false, openOk = true, io = defaultFs } = {}) {
+function setup({ inbox = {}, clock = { t: 0 }, live = false, openOk = true, io = defaultFs, claudeExtra = {} } = {}) {
   const logged = [];
   const opened = [];
   const winMan = {
     getClaudeWtConfig: () => ({
       statePath,
+      launchInboxSpec: { args: ['ssh', '{specB64}'] },
+      ...claudeExtra,
       inboxes: [{
         name: 'tg', enabled: true, dir, cwd: '/vault', fileDir: 'files/incoming', skill: 'telegram-message-analyze',
         settleMs: 0, gapMs: 0, ...inbox,
@@ -285,7 +287,7 @@ describe('retry of a lost window (once, after 10 minutes)', () => {
     expect(opened).toHaveLength(1);
   });
 
-  it('the mark could not be saved: no launch (a restart would repeat it), the error is in the log', async () => {
+  it('the mark could not be saved: no launch now (a restart would repeat it), a minute later it is tried again', async () => {
     let failing = false;
     const io = {
       ...defaultFs,
@@ -300,10 +302,48 @@ describe('retry of a lost window (once, after 10 minutes)', () => {
     failing = true;
     await pass(11 * MIN);
     await pass(1000);
-    await pass(30 * MIN);
+    await pass(10 * 1000);
     expect(opened).toHaveLength(1);
     expect(logged).toContain('error: [inbox:tg] a.md: retry skipped, the mark could not be saved');
     expect(logged.filter(l => l.includes('retry skipped'))).toHaveLength(1);
+    failing = false;
+    await pass(2 * MIN);
+    await pass(1000);
+    expect(opened).toHaveLength(2);
+    await pass(30 * MIN);
+    expect(opened).toHaveLength(2);
+  });
+
+  it('a failed window lookup does not spend the only retry', async () => {
+    const { winMan, opened, logged, pass, openFirst } = setup();
+    put('a.md');
+    await openFirst();
+    winMan.isInboxSessionLive.mockImplementation(() => { throw new Error('windows are not readable'); });
+    await pass(11 * MIN);
+    await pass(1000);
+    expect(opened).toHaveLength(1);
+    expect(logged.some(l => l.includes('cannot check session'))).toBe(true);
+    expect(JSON.parse(fs.readFileSync(stateFile('tg'), 'utf8')).retried).toBeUndefined();
+    winMan.isInboxSessionLive.mockImplementation(() => false);
+    await pass(2 * MIN);
+    await pass(1000);
+    expect(opened).toHaveLength(2);
+  });
+
+  it('empty launchInboxSpec.args: a skill inbox does not start and marks nothing as opened', async () => {
+    const { opened, logged, pass } = setup({ claudeExtra: { launchInboxSpec: { args: [] } } });
+    put('a.md');
+    await pass(); await pass(); await pass();
+    expect(opened).toEqual([]);
+    expect(logged).toContain('warn: [inbox:tg] not started: claudeWt.launchInboxSpec.args is empty');
+    expect(fs.existsSync(stateFile('tg'))).toBe(false);
+  });
+
+  it('empty launchInboxSpec.args does not touch a script inbox', async () => {
+    const { opened, openFirst } = setup({ inbox: { skill: '', script: '.scripts/x' }, claudeExtra: { launchInboxSpec: { args: [] } } });
+    put('a.md');
+    await openFirst();
+    expect(opened).toHaveLength(1);
   });
 
   it('the retry of a suffixed session keeps the canonical name without the suffix', async () => {

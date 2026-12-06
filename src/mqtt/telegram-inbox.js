@@ -57,6 +57,9 @@ import { renameWithRetry } from '../rename-retry.js';
 
 const tagOf = name => `[inbox:${name}]`;
 
+// Отложенный повтор (окно не проверилось, отметка не записалась) пробуют снова не раньше.
+const RETRY_HOLD_MS = 60 * 1000;
+
 const defaultFs = {
   listDir(dir) {
     const out = [];
@@ -138,6 +141,8 @@ function startInboxes({ winMan, log, deps = {} }) {
         seen: new Map(),
         reported: new Set(),
         busy: new Set(),
+        // Повтор, отложенный до срока (epoch ms): имя файла → когда можно снова.
+        hold: new Map(),
         state: null,
         statePath: '',
         lastProblem: null,
@@ -242,23 +247,33 @@ function startInboxes({ winMan, log, deps = {} }) {
   async function retryOne(r, name, cfg) {
     const sessionName = r.state.sessions[name];
     const at = r.state.processed[name];
-    if (!io.fileExists(path.join(cfg.dir, name)) || !(now() - at <= RETRY_MAX_AGE_MS)) {
+    // Конфиг успел поменять файл состояния — это уже чужая память.
+    if (r.statePath !== cfg.statePath
+      || !io.fileExists(path.join(cfg.dir, name)) || !(now() - at <= RETRY_MAX_AGE_MS)) {
       log(`${r.tag} ${name}: left the inbox or is too old while queued, no retry`);
       return;
     }
-    r.state.retried = { ...r.state.retried, [name]: now() };
-    if (!persist(r)) {
-      log(`${r.tag} ${name}: retry skipped, the mark could not be saved`, 'error');
-      return;
-    }
-    let live;
+    // Не удалось узнать, жива ли сессия, или записать отметку, — повтор не
+    // потрачен: через минуту тот же файл снова встанет в очередь.
+    const defer = () => r.hold.set(name, now() + RETRY_HOLD_MS);
+    let live = null;
     try {
-      live = typeof winMan.isInboxSessionLive === 'function' ? winMan.isInboxSessionLive(sessionName) : null;
+      if (typeof winMan.isInboxSessionLive === 'function') live = winMan.isInboxSessionLive(sessionName);
     } catch (e) {
       log(`${r.tag} ${name}: cannot check session ${sessionName}: ${e.message}`, 'warn');
-      live = null;
     }
-    if (live === null) return;
+    if (live === null) {
+      defer();
+      return;
+    }
+    const before = r.state.retried;
+    r.state.retried = { ...before, [name]: now() };
+    if (!persist(r)) {
+      r.state.retried = before;
+      log(`${r.tag} ${name}: retry skipped, the mark could not be saved`, 'error');
+      defer();
+      return;
+    }
     if (live) {
       log(`${r.tag} ${name}: still in the inbox, but session ${sessionName} is alive, no retry`);
       return;
@@ -345,7 +360,8 @@ function startInboxes({ winMan, log, deps = {} }) {
     // отметка пишется до очереди, как и отметка об открытии.
     const due = planInboxRetry({
       processed: r.state.processed, sessions: r.state.sessions, retried: r.state.retried,
-      present: plan.present, busy: r.busy, now: t,
+      present: plan.present, now: t,
+      busy: new Set([...r.busy, ...[...r.hold].filter(([, until]) => until > t).map(([n]) => n)]),
     });
     if (due.length) {
       for (const name of due) {
@@ -440,9 +456,13 @@ function startInboxes({ winMan, log, deps = {} }) {
     // вредит, файл всё равно открывается по settleMs, а не по числу проходов.
     let next = Infinity;
     const active = new Set();
-    for (const { name, cfg, problem } of inboxes) {
+    // Без шаблона `launchInboxSpec` окно не откроется, а файл уже был бы
+    // записан открытым: inbox со skill не стартует, пока шаблона нет.
+    const specTemplate = Array.isArray(claude?.launchInboxSpec?.args) && claude.launchInboxSpec.args.length > 0;
+    for (const { name, cfg, problem: configProblem } of inboxes) {
       active.add(name);
       const r = recordOf(name);
+      const problem = configProblem ?? (!cfg.script && !specTemplate ? 'claudeWt.launchInboxSpec.args is empty' : null);
       try {
         next = Math.min(next, tickOne(r, cfg, problem));
       } catch (e) {

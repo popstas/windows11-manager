@@ -70,7 +70,7 @@ describe('validators', () => {
 
   it('dir: one folder name, no separators or dots', () => {
     expect(isDirName('processed')).toBe(true);
-    for (const bad of ['', '.', '..', 'a/b', 'a\\b', "a'b", ' a', 'a\n', 5]) expect(isDirName(bad)).toBe(false);
+    for (const bad of ['', '.', '..', '-x', 'a/b', 'a\\b', "a'b", ' a', 'a\n', 5]) expect(isDirName(bad)).toBe(false);
   });
 
   it('log: absolute or ~/', () => {
@@ -86,6 +86,6 @@ describe('isFileDir', () => {
   });
 
   it('absolute, drive, home, .. and quotes do not', () => {
-    for (const bad of ['/etc', 'C:/x', 'C:x', '~/x', '../x', 'a/../b', "a'b", 'a;b', 7]) expect(isFileDir(bad), String(bad)).toBe(false);
+    for (const bad of ['/etc', 'C:/x', 'C:x', '~/x', '../x', 'a/../b', './a', 'a//b', "a'b", 'a;b', 7]) expect(isFileDir(bad), String(bad)).toBe(false);
   });
 });
