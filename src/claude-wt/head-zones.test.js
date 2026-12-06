@@ -18,11 +18,12 @@ const ZONES = {
   '3:4': { x: 2752, y: 0, width: 1096, height: 1168 },
 };
 
-const fancy = { fancyZonesToPos: vi.fn(), getFancyZoneInfo: vi.fn() };
+const fancy = { fancyZonesToPos: vi.fn(), getFancyZoneInfo: vi.fn(), fancyZoneFrameBottom: vi.fn() };
 const mons = { getSortedMonitors: vi.fn(), getWindowsMonitors: vi.fn() };
 vi.mock('../fancyzones.js', () => ({
   fancyZonesToPos: (...a) => fancy.fancyZonesToPos(...a),
   getFancyZoneInfo: (...a) => fancy.getFancyZoneInfo(...a),
+  fancyZoneFrameBottom: (...a) => fancy.fancyZoneFrameBottom(...a),
 }));
 vi.mock('../monitors.js', () => ({
   getSortedMonitors: (...a) => mons.getSortedMonitors(...a),
@@ -36,6 +37,7 @@ const HZ = { 1: [3, 4], 2: [1, 2], 3: [1, 4] };
 beforeEach(() => {
   resetHeadLayoutCache();
   fancy.fancyZonesToPos.mockReset().mockImplementation(({ monitor, position }) => ZONES[`${monitor}:${position}`]);
+  fancy.fancyZoneFrameBottom.mockReset().mockImplementation(monitor => (monitor === 2 ? 8 : 0));
   mons.getSortedMonitors.mockReset().mockReturnValue(EDITOR);
   mons.getWindowsMonitors.mockReset().mockReturnValue(LIVE_ALL);
   // Раскладка монитора — четыре зоны; есть ли зона, решает ZONES.
@@ -55,6 +57,11 @@ describe('resolveHeadLayout', () => {
     expect(layout.zones.map(z => `${z.monitor}:${z.position}`)).toEqual(['1:3', '1:4', '2:1', '2:2', '3:1', '3:4']);
     expect(layout.zones[0].rect).toEqual(ZONES['1:3']);
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it('у зоны — высота невидимой нижней рамки её монитора (overlap)', () => {
+    const layout = resolveHeadLayout({ headZones: HZ, log: vi.fn(), nowMs: 0 });
+    expect(layout.zones.map(z => z.overlap)).toEqual([0, 0, 8, 8, 0, 0]);
   });
 
   it('fancyZonesToPos зовётся с positionsFallback: false и quiet', () => {

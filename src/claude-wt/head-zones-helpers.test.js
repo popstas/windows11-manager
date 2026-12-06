@@ -153,6 +153,23 @@ describe('stackPlan', () => {
     expect(stackPlan({ zone: Z, own: own(0, 402, 804, 0, 402) }).pos).toEqual({ x: 892, y: 804, width: 838, height: 404 });
   });
 
+  it('overlap: свои и новый встают видимыми частями встык', () => {
+    const plan = stackPlan({ zone: Z, own: own(0), overlap: 8 });
+    expect(plan.moves[0].pos).toEqual({ x: 892, y: 0, width: 838, height: 608 });
+    expect(plan.pos).toEqual({ x: 892, y: 600, width: 838, height: 608 });
+    expect(stackPlan({ zone: Z, own: own(0, 402, 804), overlap: 8 }).pos.height).toBe(408);
+  });
+
+  it('overlap: место в зоне узнаётся по-прежнему 1/2/3', () => {
+    const plan = stackPlan({ zone: Z, own: own(0, 400), overlap: 8 });
+    const rects = [...plan.moves.map(m => m.pos), plan.pos];
+    expect(rects.map(r => slotInZone(r, Z))).toEqual([1, 2, 3]);
+  });
+
+  it('overlayPos с overlap', () => {
+    expect(overlayPos(Z, 1, 8)).toEqual({ x: 892, y: 400, width: 838, height: 408 });
+  });
+
   it('overlayPos: место (count mod 3) + 1 сетки из трёх', () => {
     expect(overlayPos(Z, 4)).toEqual({ x: 892, y: 402, width: 838, height: 402 });
     expect(overlayPos(Z, 0)).toEqual({ x: 892, y: 0, width: 838, height: 402 });
@@ -281,6 +298,10 @@ describe('groupPlan', () => {
   it('7 детей — по кругу 1-2-3', () => {
     expect(groupPlan({ first: FIRST, second: SECOND, n: 7 }).children)
       .toEqual([t(0), t(1), t(2), t(0), t(1), t(2), t(0)]);
+  });
+  it('overlap: трети встык видимыми частями', () => {
+    const kids = groupPlan({ first: FIRST, second: SECOND, n: 3, overlap: 8 }).children;
+    expect(kids.map(r => [r.y, r.height])).toEqual([[0, 408], [400, 408], [800, 408]]);
   });
   it('deck: все дети — вся вторая зона', () => {
     expect(groupPlan({ first: FIRST, second: SECOND, n: 4, mode: 'deck' }).children).toEqual([SECOND, SECOND, SECOND, SECOND]);

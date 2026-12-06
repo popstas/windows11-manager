@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { getConfig } from './config.js';
 import { getFancyZoneMonitor } from './monitors.js';
-import { calcFancyZonePos } from './fancyzones-helpers.js';
+import { calcFancyZonePos, frameBottom } from './fancyzones-helpers.js';
 
 /**
  * Монитор, раскладка и зона FancyZones по номерам.
@@ -90,6 +90,15 @@ function fancyZonesToPos(opts, { positionsFallback = true, quiet = false } = {})
   });
 }
 
+/** Невидимая нижняя рамка окна на мониторе FancyZones (нумерация кода), px окон. */
+function fancyZoneFrameBottom(monitorNum) {
+  const monitor = getFancyZoneMonitor(Number(monitorNum));
+  return frameBottom({
+    monitorsOffset: getConfig()?.monitorsOffset?.[monitorNum],
+    scaleFactor: monitor?.dpi ? monitor.dpi / 96 : 1,
+  });
+}
+
 function addFancyZoneHistory({ w, rule }) {
   const config = getConfig();
   if (!config.fancyZones?.enabled) return;
@@ -137,5 +146,5 @@ function addFancyZoneHistory({ w, rule }) {
   fs.writeFileSync(historyPath, JSON.stringify(history));
 }
 
-export { calcFancyZonePos } from './fancyzones-helpers.js';
-export { getFancyZoneMonitor, getFancyZoneInfo, fancyZonesToPos, addFancyZoneHistory };
+export { calcFancyZonePos, frameBottom } from './fancyzones-helpers.js';
+export { getFancyZoneMonitor, getFancyZoneInfo, fancyZonesToPos, fancyZoneFrameBottom, addFancyZoneHistory };

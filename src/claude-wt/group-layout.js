@@ -63,10 +63,10 @@ async function currentDesktop(d, activeId) {
 function pairRects(layout, headZones, monitor) {
   const pair = headZones?.[monitor];
   if (!pair) return null;
-  const find = p => layout.zones.find(z => z.monitor === monitor && z.position === p)?.rect;
+  const find = p => layout.zones.find(z => z.monitor === monitor && z.position === p);
   const first = find(pair[0]);
   const second = find(pair[1]);
-  return first && second ? { first, second } : null;
+  return first && second ? { first: first.rect, second: second.rect, overlap: second.overlap ?? 0 } : null;
 }
 
 /**
@@ -125,7 +125,7 @@ async function arrangeGroup({ groups, selected, log = () => {} }, deps = {}) {
   const coords = windowsOf(coordIds);
   const kids = windowsOf(kidIds);
   const deck = cfg.childPlacement === 'deck';
-  const plan = groupPlan({ first: rects.first, second: rects.second, n: kids.length, mode: deck ? 'deck' : 'stack' });
+  const plan = groupPlan({ first: rects.first, second: rects.second, n: kids.length, mode: deck ? 'deck' : 'stack', overlap: rects.overlap });
   // Текущий стол — до переносов: активное окно может быть ребёнком, который
   // сейчас уедет на стол head, и вопрос «где человек» после этого отвечал бы
   // столом head — подъём утащил бы человека туда.

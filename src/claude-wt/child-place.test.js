@@ -116,6 +116,17 @@ describe('placeChildWindow', () => {
     ]);
   });
 
+  // nb 06.12.2026: полосы обоев по 8 px между детьми — невидимая нижняя рамка.
+  it('stack: overlap зоны — свои и новый встают видимыми частями встык', async () => {
+    const layout = { ...LAYOUT, zones: LAYOUT.zones.map(z => ({ ...z, overlap: 8 })) };
+    const top = { x: 892, y: 0, width: 838, height: 1208 };
+    const h = harness({ layout, children: [{ bounds: top }] });
+    await h.run();
+    const [brother, fresh] = h.placed.map(p => p.pos);
+    expect(brother.y + brother.height - 8).toBe(fresh.y);
+    expect(fresh.y + fresh.height).toBe(R['1:4'].y + R['1:4'].height);
+  });
+
   it('stack: четвёртый ребёнок — поверх первого места, никто не двигается', async () => {
     const Z = R['1:4'];
     const h = harness({ children: [0, 1, 2].map(i => ({ bounds: third(Z, i) })) });
