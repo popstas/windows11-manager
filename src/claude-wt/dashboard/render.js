@@ -49,6 +49,7 @@ const CSS = `
   .s.m { display: flex; flex-direction: column; }
   .s .model { align-self: flex-end; font-size: 13px; line-height: 1; margin-top: auto; padding-top: 4px; opacity: ${MODEL_OPACITY}; }
   .s.dimmed > .head, .s.dimmed > .model { opacity: ${DIM_OPACITY}; }
+  .kids > .s.dimmed { border-color: rgba(0,0,0,${round2(0.35 * DIM_OPACITY)}); box-shadow: none; }
   .empty { padding: 18vh 18px 0; text-align: center; font-size: 48px; opacity: .6; }
   .error { font-size: 28px; word-break: break-word; }
   .foot { position: fixed; right: 14px; bottom: 8px; font-size: 13px; opacity: .45; }
@@ -76,15 +77,18 @@ function fillOf(session, isChild) {
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 
 /**
- * Фон погашенного блока: цвет статуса, смешанный с фоном страницы в доле
- * `DIM_OPACITY` — как строка пикера с `opacity` поверх своего фона.
+ * Погашенная карточка (решение Стаса 06.12: «всю карточку затенять и на 0.3»)
+ * выглядит как вся карточка с `opacity: 0.3` над фоном страницы: фон — цвет
+ * статуса, смешанный с фоном страницы, а шапка, буква, рамка и тень — на 0.3.
  *
- * Не `opacity` на блоке: дети лежат внутри него (`.kids`), и прозрачность
- * родителя погасила бы их вместе с ним, а свежий ребёнок погашенного head
- * должен остаться ярким. Не полупрозрачный фон: у ребёнка сквозь него
- * просвечивал бы цвет родителя. Поэтому смесь считается заранее, а
- * прозрачность получают только своя шапка и буква (`.s.dimmed > .head`,
- * `> .model`) — прямые потомки, не шапки детей.
+ * Не `opacity` на самой карточке, проверено скриншотом:
+ * - погашенный ребёнок яркого родителя просвечивал его цветом — серый idle
+ *   выглядел зелёным, то есть врал о статусе;
+ * - яркий ребёнок погашенного head гас бы вместе с ним, а вложенные
+ *   погашенные перемножали бы прозрачность (0.3 × 0.3).
+ * Поэтому смесь считается заранее и непрозрачна, а прозрачность получают
+ * только свои шапка и буква (`.s.dimmed > .head`, `> .model`) — прямые
+ * потомки, не шапки детей.
  */
 function dimFill(fill) {
   const [a, b] = [rgbOf(fill), rgbOf(PAGE_BG)];

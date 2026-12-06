@@ -266,10 +266,10 @@ describe('затемнение (dimmed, как строка stale пикера)'
   const openTag = (html, title) => blockOf(html, title).match(/<div class="s [^"]*"[^>]*>/)[0];
   const dimmedBg = (hex) => {
     const [a, b] = [hex, '#0f0f11'].map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
-    return `#${a.map((v, i) => Math.round(v * 0.5 + b[i] * 0.5).toString(16).padStart(2, '0')).join('')}`;
+    return `#${a.map((v, i) => Math.round(v * 0.3 + b[i] * 0.7).toString(16).padStart(2, '0')).join('')}`;
   };
 
-  it('устаревшая и свёрнутая — класс dimmed и приглушённый фон, свежая — нет', () => {
+  it('устаревшая и свёрнутая — класс dimmed и фон, смешанный с фоном страницы на 0.3; свежая — нет', () => {
     const html = page([
       node(sess({ id: 'f', title: 'fresh', agentState: 'active', ...fresh })),
       node(sess({ id: 'o', title: 'old', agentState: 'active', ...old })),
@@ -283,17 +283,25 @@ describe('затемнение (dimmed, как строка stale пикера)'
     }
   });
 
+  it('погашенный ребёнок яркого родителя — непрозрачный фон своего статуса, не цвет родителя', () => {
+    const html = page([node(sess({ id: 'h', title: 'head-x', agentState: 'active', ...fresh }), [
+      node(sess({ id: 'c', title: 'kid-old', agentState: 'idle', ...old })),
+    ])]);
+    expect(openTag(html, 'kid-old')).toContain(`background:${dimmedBg(BG.idle)}`);
+    expect(html).toContain('.kids > .s.dimmed { border-color: rgba(0,0,0,0.11); box-shadow: none; }');
+  });
+
   it('порог из опции staleHours', () => {
     const s = sess({ title: 'mid', ...{ lastActivity: nowSec - 3 * 3600 } });
     expect(openTag(page([node(s)], { staleHours: 4 }), 'mid')).not.toContain('dimmed');
     expect(openTag(page([node(s)], { staleHours: 3 }), 'mid')).toContain('dimmed');
   });
 
-  it('прозрачность — только у своей шапки и буквы, прямыми селекторами', () => {
+  it('прозрачность 0.3 — у своей шапки и буквы прямыми селекторами, не у карточки', () => {
     const html = page([]);
-    expect(html).toContain('.s.dimmed > .head, .s.dimmed > .model { opacity: 0.5; }');
-    // Ни opacity на самом блоке (погасила бы детей), ни потомкового селектора.
-    expect(html).not.toMatch(/\.s\.dimmed\s*\{/);
+    expect(html).toContain('.s.dimmed > .head, .s.dimmed > .model { opacity: 0.3; }');
+    // opacity на карточке погасила бы ярких детей и просвечивала бы родителем.
+    expect(html).not.toMatch(/\.s\.dimmed\s*\{[^}]*opacity/);
     expect(html).not.toMatch(/\.s\.dimmed \.head/);
   });
 
