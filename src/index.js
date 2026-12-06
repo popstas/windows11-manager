@@ -349,11 +349,12 @@ async function start() {
 
   claudeWt
     .command('config <action> [json]')
-    .description('read/write скалярные поля claudeWt/homeassistant в живом конфиге: get | set <json> | open')
+    .option('--dry-run', 'open: только назвать способ ({method, path}), ничего не запускать')
+    .description('read/write скалярные поля claudeWt/homeassistant в живом конфиге: get | set <json> | open [--dry-run]')
     // Спрашивает и пишет окно настроек трея (вкладка Claude): YAML Rust не
     // разбирает вовсе, как и в случае с tile-zones рядом. На stdout у `get` —
     // только JSON, без пометок: его читает программа.
-    .action(async (action, json) => {
+    .action(async (action, json, options) => {
       const mod = await import('./commands/claude-config-commands.js');
       try {
         if (action === 'get') {
@@ -371,7 +372,8 @@ async function start() {
           // Кнопка «Open config» окна настроек: файл открывает системная
           // ассоциация, на stdout — открытый путь для статуса окна.
           const { openConfig } = await import('./commands/open-config.js');
-          console.log(await openConfig());
+          const res = await openConfig({ dryRun: Boolean(options.dryRun) });
+          console.log(options.dryRun ? JSON.stringify(res) : res.path);
         } else {
           console.error(`unknown action: ${action} (ожидается get, set или open)`);
           process.exit(1);
