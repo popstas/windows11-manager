@@ -47,6 +47,17 @@ describe('buildSessionList', () => {
     expect(a1.focusedAt).toBe(0);
   });
 
+  it('minimized — из набора живых окон, только у открытой; bounds слота не решают', () => {
+    const list = buildSessionList({
+      slots, openMap: new Map([['a1', 777]]), mons, minimized: new Set(['a1', 'b2']),
+    });
+    expect(list.find(s => s.id === 'a1').minimized).toBe(true);
+    // b2 закрыта: свёрнутой она быть не может, даже если id в наборе.
+    expect(list.find(s => s.id === 'b2').minimized).toBe(false);
+    const plain = buildSessionList({ slots, openMap: new Map([['a1', 777]]), mons });
+    expect(plain.find(s => s.id === 'a1').minimized).toBe(false);
+  });
+
   it('carries focusedAt from the slot', () => {
     const withFocus = {
       ...slots,

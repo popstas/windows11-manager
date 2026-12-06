@@ -35,4 +35,29 @@ describe('createDashboard', () => {
     expect(html).toContain('V: недоступен');
     expect(html).toContain('<meta http-equiv="refresh" content="10">');
   });
+
+  it('порог берёт из claudeWt.dashboard.staleHours на каждый запрос', () => {
+    const nowSec = NOW().getTime() / 1000;
+    const read = () => ({
+      ok: true,
+      sessions: [{ id: 'a', title: 'quiet', cwd: '/p/x', open: true, agentState: 'idle', lastActivity: nowSec - 3 * 3600 }],
+    });
+    let hours = 4;
+    const dash = createDashboard({
+      winMan: { claudeWtSessions: read, getClaudeWtConfig: () => ({ dashboard: { staleHours: hours } }) },
+      log: vi.fn(), host: 'nb', now: NOW,
+    });
+    expect(dash.html()).not.toContain(' dimmed"');
+    hours = 2;
+    expect(dash.html()).toContain(' dimmed"');
+  });
+
+  it('без getClaudeWtConfig — умолчание 2 часа', () => {
+    const nowSec = NOW().getTime() / 1000;
+    const html = make(() => ({
+      ok: true,
+      sessions: [{ id: 'a', title: 'quiet', cwd: '/p/x', open: true, agentState: 'idle', lastActivity: nowSec - 2 * 3600 }],
+    })).html();
+    expect(html).toContain(' dimmed"');
+  });
 });

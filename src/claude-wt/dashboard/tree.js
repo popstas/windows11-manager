@@ -49,4 +49,24 @@ function buildTree(sessions) {
   return roots;
 }
 
-export { buildTree };
+/** Погашено всё поддерево: сам узел и все потомки на любой глубине. */
+function wholeDimmed(node, dim) {
+  return dim(node.session) && node.children.every((k) => wholeDimmed(k, dim));
+}
+
+/**
+ * Погашенное — в конец (решение Стаса 06.12): на каждом уровне (корни, дети
+ * одного родителя) узлы, у которых погашено всё поддерево, идут после
+ * остальных; внутри обеих групп порядок прежний. Погашенный head с ярким
+ * потомком на любой глубине остаётся на месте: иначе живая работа уехала бы
+ * вниз вместе с ним (решение head). `dim(session)` — правило dimmed.js.
+ * Новое дерево, входное не меняется.
+ */
+function dimmedLast(nodes, dim) {
+  const sorted = (nodes ?? []).map((n) => ({ session: n.session, children: dimmedLast(n.children, dim) }));
+  const bright = sorted.filter((n) => !wholeDimmed(n, dim));
+  const dimmed = sorted.filter((n) => wholeDimmed(n, dim));
+  return [...bright, ...dimmed];
+}
+
+export { buildTree, dimmedLast };
