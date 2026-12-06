@@ -19,6 +19,15 @@
 (Pillow): `.venv/bin/python icons/coord-badge.py` перезаписывает
 `coord-badge.ico` рядом.
 
+`email-badge.ico` и `yesterday-badge.ico` — значки окон входящих (решение Стаса
+06.12.2026): почта агента (inbox'ы `email`, `email-home`) — синий круг с белой
+обводкой и белым конвертом; утренний разбор вчерашнего (`yesterday`) — янтарный
+круг с белым солнцем на горизонте (рассвет). Тот же круг и кадры, что у
+`coord-badge.ico`; ставятся общими правилами `claudeWt.windowIcons.badges` по
+имени сессии из `sessionName` inbox'а. Генераторы — `email-badge.py`,
+`yesterday-badge.py` (Pillow): `python3 icons/<имя>-badge.py` перезаписывает
+`.ico` рядом.
+
 Иконки проектов сюда не кладутся: это личные картинки и чужие логотипы, а
 репозиторий публичный. Пути к ним задаёт живой конфиг машины —
 `claudeWt.windowIcons.profiles` и `claudeWt.projects[].icon`, абсолютными.
