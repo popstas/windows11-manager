@@ -82,6 +82,19 @@ describe('arrangeGroup', () => {
     expect(h.log).toHaveBeenCalledWith('claude-place group: head head-session, детей 4 из 4');
   });
 
+  // nb 06.12.2026: между детьми стопки — полосы обоев по 8 px, нижняя рамка
+  // окна невидима. overlap зоны стопки должен доехать до деления.
+  it('overlap второй зоны — дети встают видимыми частями встык', async () => {
+    const h = harness({ kids: 3 });
+    const zones = LAYOUT.zones.map(z => ({ ...z, overlap: 8 }));
+    h.deps.layout = () => ({ ...LAYOUT, zones });
+    await arrangeGroup({ groups: [h.group], selected: 'c0', log: h.log }, h.deps);
+    const kids = h.placed.filter(p => p.id >= 10).map(p => p.pos);
+    expect(kids[0].y + kids[0].height - 8).toBe(kids[1].y);
+    expect(kids[1].y + kids[1].height - 8).toBe(kids[2].y);
+    expect(kids[2].y + kids[2].height).toBe(R['3:4'].y + R['3:4'].height);
+  });
+
   it('selected важнее активного окна', async () => {
     const h = harness({ kids: 1, active: 10 });
     const other = ['x', 'c0'];

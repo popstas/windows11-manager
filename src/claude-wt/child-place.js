@@ -199,11 +199,11 @@ async function placeChildNow(w, { sessionId, headId, zone, name, mark = noTiming
     places = 1;
   } else if (how === 'overlay') {
     const count = ownIn.length + blockedBy(target);
-    plan = { moves: [], pos: overlayPos(target.rect, count) };
+    plan = { moves: [], pos: overlayPos(target.rect, count, target.overlap ?? 0) };
     slot = (count % MAX_SLOTS) + 1;
     places = MAX_SLOTS;
   } else {
-    plan = stackPlan({ zone: target.rect, own: ownIn.map(o => ({ id: o.id, rect: o.rect })) });
+    plan = stackPlan({ zone: target.rect, own: ownIn.map(o => ({ id: o.id, rect: o.rect })), overlap: target.overlap ?? 0 });
     const k = ownIn.length;
     slot = k >= MAX_SLOTS ? (k % MAX_SLOTS) + 1 : k + 1;
     places = Math.min(k + 1, MAX_SLOTS);

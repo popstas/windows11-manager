@@ -18,7 +18,7 @@
  * пока набор причин не сменится: трекер зовёт это раз в секунду, и лог
  * popstas-pc уже вырос до 316 МБ на одном повторяющемся отказе.
  */
-import { fancyZonesToPos, getFancyZoneInfo } from '../fancyzones.js';
+import { fancyZonesToPos, getFancyZoneInfo, fancyZoneFrameBottom } from '../fancyzones.js';
 import { getSortedMonitors, getWindowsMonitors } from '../monitors.js';
 import { toWindowSpace } from '../claude-layout-helpers.js';
 import { editorMonitorRect, zoneKey } from './head-zones-helpers.js';
@@ -90,7 +90,14 @@ function compute(headZones, problems) {
         problems.push(`claude-wt headZones: зона ${zoneKey(monitor, position)} не разрешилась — пропущена`);
         continue;
       }
-      zones.push({ monitor, position, rect });
+      // overlap — рядом с rect, а не внутри: rect уходит в placeWindow и журнал.
+      let overlap = 0;
+      try {
+        overlap = fancyZoneFrameBottom(monitor);
+      } catch {
+        overlap = 0;
+      }
+      zones.push({ monitor, position, rect, overlap });
     }
   }
   return zones.length ? { monitors, zones } : null;

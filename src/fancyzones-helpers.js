@@ -32,4 +32,18 @@ function calcFancyZonePos({ zone, monBounds, monitorGaps, monitorsOffset, scaleF
   return pos;
 }
 
-export { calcFancyZonePos };
+/**
+ * Высота невидимой нижней рамки окна в пространстве окон.
+ *
+ * Отрицательный `monitorsOffset.bottom` удлиняет зону вниз ровно на рамку,
+ * чтобы видимый край окна лёг на край зоны. Внутри зоны, где окна стоят
+ * стопкой, та же рамка нужна на каждом шве (`stackInCell`). Масштаб — тот же,
+ * что у края зоны в `calcFancyZonePos`: отступ там вычитается до деления.
+ */
+function frameBottom({ monitorsOffset, scaleFactor }) {
+  const bottom = Number(monitorsOffset?.bottom);
+  if (!Number.isFinite(bottom) || bottom >= 0) return 0;
+  return Math.round(-bottom / (scaleFactor || 1));
+}
+
+export { calcFancyZonePos, frameBottom };

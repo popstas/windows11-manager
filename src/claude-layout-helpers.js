@@ -126,12 +126,17 @@ function splitCounts(n, cells) {
  * Нижней достаётся остаток от деления: без этого между ней и краем оставалась
  * бы щель в пару точек, и «занимает зону целиком» переставало быть правдой.
  */
-function stackInCell(cell, count) {
-  const h = Math.floor(cell.height / count);
+function stackInCell(cell, count, overlap = 0) {
+  // overlap — невидимая нижняя рамка окна (`monitorsOffset.bottom`). Делится
+  // видимая высота, а каждое окно удлиняется на рамку вниз: рамка заходит на
+  // соседа снизу, а видимые части встают встык. Встык по прямоугольникам между
+  // окнами оставались полосы обоев шириной в рамку (nb, 06.12.2026: 8 px).
+  const visible = cell.height - overlap;
+  const h = Math.floor(visible / count);
   const out = [];
   for (let row = 0; row < count; row += 1) {
     const y = cell.y + row * h;
-    const height = row === count - 1 ? cell.y + cell.height - y : h;
+    const height = (row === count - 1 ? cell.y + visible - y : h) + overlap;
     out.push({ x: cell.x, y, width: cell.width, height });
   }
   return out;

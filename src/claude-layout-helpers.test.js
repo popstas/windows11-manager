@@ -104,6 +104,22 @@ describe('stackInCell', () => {
     expect(out.map((b) => b.height)).toEqual([333, 333, 334]);
     expect(out[2].y + out[2].height).toBe(1000);
   });
+
+  // Невидимая нижняя рамка окна (8 px на nb): встык по рамкам между окнами
+  // стопки оставались полосы обоев по 8 px. Окно, кроме нижнего, заходит
+  // рамкой на соседа снизу, видимые части встают вплотную.
+  it('overlap: видимые части встык, низ последнего — низ ячейки', () => {
+    const out = stackInCell(CELL, 3, 8);
+    for (let i = 1; i < out.length; i += 1) {
+      expect(out[i - 1].y + out[i - 1].height - 8).toBe(out[i].y);
+    }
+    expect(out[2].y + out[2].height).toBe(1000);
+    expect(out.map((b) => b.height)).toEqual([338, 338, 340]);
+  });
+
+  it('overlap не трогает одно окно на всю ячейку', () => {
+    expect(stackInCell(CELL, 1, 8)).toEqual([CELL]);
+  });
 });
 
 describe('tileByZones', () => {

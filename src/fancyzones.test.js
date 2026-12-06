@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { calcFancyZonePos } from './fancyzones-helpers.js';
+import { calcFancyZonePos, frameBottom } from './fancyzones-helpers.js';
 
 let toPosDir;
 let toPosConfig;
@@ -20,6 +20,20 @@ vi.mock('./monitors.js', () => ({
 }));
 
 const monBounds = { x: 0, y: 0, width: 1920, height: 1080 };
+
+describe('frameBottom', () => {
+  it('отрицательный monitorsOffset.bottom — высота невидимой рамки', () => {
+    expect(frameBottom({ monitorsOffset: { left: -8, right: -8, bottom: -8 }, scaleFactor: 1 })).toBe(8);
+  });
+  it('делится на масштаб, как край зоны в calcFancyZonePos', () => {
+    expect(frameBottom({ monitorsOffset: { bottom: -8 }, scaleFactor: 1.25 })).toBe(6);
+  });
+  it('без отступа, с положительным или кривым — 0', () => {
+    expect(frameBottom({ monitorsOffset: undefined, scaleFactor: 1 })).toBe(0);
+    expect(frameBottom({ monitorsOffset: { bottom: 40 }, scaleFactor: 1 })).toBe(0);
+    expect(frameBottom({ monitorsOffset: { bottom: 'x' }, scaleFactor: 1 })).toBe(0);
+  });
+});
 
 describe('calcFancyZonePos', () => {
   it('computes basic zone placement', () => {

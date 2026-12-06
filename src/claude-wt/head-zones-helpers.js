@@ -12,7 +12,7 @@
  */
 
 /** @typedef {{x:number, y:number, width:number, height:number}} Rect */
-/** @typedef {{monitor:number, position:number, rect:Rect}} ZoneRect */
+/** @typedef {{monitor:number, position:number, rect:Rect, overlap?:number}} ZoneRect — overlap: невидимая нижняя рамка окна (`stackInCell`) */
 /** @typedef {{monitors: {monitor:number, rect:Rect}[], zones: ZoneRect[]}} HeadLayout */
 /** @typedef {{monitor:number|null, zone:number|null, slot:1|2|3|null}} Location */
 
@@ -204,13 +204,15 @@ function zonesCovered(rect, loc, zones) {
  * поверх места `(k mod 3) + 1`, а остальные не двигаются: высота окна никогда
  * не меньше трети зоны.
  *
- * @param {{ zone: Rect, own: {id: string, rect: Rect}[] }} opts
+ * `overlap` — невидимая нижняя рамка окна, см. `stackInCell`.
+ *
+ * @param {{ zone: Rect, own: {id: string, rect: Rect}[], overlap?: number }} opts
  * @returns {{ moves: {id: string, pos: Rect}[], pos: Rect }}
  */
-function stackPlan({ zone, own }) {
+function stackPlan({ zone, own, overlap = 0 }) {
   const k = own.length;
-  if (k >= MAX_SLOTS) return { moves: [], pos: stackInCell(zone, MAX_SLOTS)[k % MAX_SLOTS] };
-  const places = stackInCell(zone, k + 1);
+  if (k >= MAX_SLOTS) return { moves: [], pos: stackInCell(zone, MAX_SLOTS, overlap)[k % MAX_SLOTS] };
+  const places = stackInCell(zone, k + 1, overlap);
   const ordered = [...own].sort((a, b) => a.rect.y - b.rect.y);
   return {
     moves: ordered.map((c, i) => ({ id: c.id, pos: places[i] })),
@@ -223,8 +225,8 @@ function stackPlan({ zone, own }) {
  * не двигается. Так режим `free` делит зону чужой группы, когда других
  * вариантов нет.
  */
-function overlayPos(zone, count) {
-  return stackInCell(zone, MAX_SLOTS)[count % MAX_SLOTS];
+function overlayPos(zone, count, overlap = 0) {
+  return stackInCell(zone, MAX_SLOTS, overlap)[count % MAX_SLOTS];
 }
 
 /**
@@ -331,11 +333,11 @@ function groupMembers({ group, groups }) {
  * `min(n, 3)`, ребёнок `i` на место `(i mod 3) + 1`, с четвёртого поверх.
  * В режиме `deck` — все дети во второй зоне целиком.
  */
-function groupPlan({ first, second, n, mode = 'stack' }) {
+function groupPlan({ first, second, n, mode = 'stack', overlap = 0 }) {
   if (!n) return { head: first, children: [] };
   // deck: все дети во второй зоне целиком, друг на друге.
   if (mode === 'deck') return { head: first, children: Array.from({ length: n }, () => second) };
-  const places = stackInCell(second, Math.min(n, MAX_SLOTS));
+  const places = stackInCell(second, Math.min(n, MAX_SLOTS), overlap);
   return { head: first, children: Array.from({ length: n }, (_, i) => places[i % MAX_SLOTS]) };
 }
 
