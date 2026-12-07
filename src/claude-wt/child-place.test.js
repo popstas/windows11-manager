@@ -60,8 +60,13 @@ function harness({
     const id = 10 + i;
     windows.set(id, win(id, c.bounds, { terminal: c.terminal !== false }));
     if (c.gone) windows.delete(id);
-    entries.push({ sessionId: `c${i}`, headId: 'head', windowId: id, desktop: c.desktop ?? headDesktop, at: NOW });
-    if (!c.gone) sessions.push({ id: `c${i}`, open: true, windowId: id, desktop: c.desktop ?? headDesktop });
+    entries.push({
+      sessionId: `c${i}`, headId: 'head', windowId: id, desktop: c.desktop ?? headDesktop, at: NOW,
+      ...(c.name ? { name: c.name } : {}),
+    });
+    if (!c.gone && !c.notInDump) {
+      sessions.push({ id: `c${i}`, open: true, windowId: id, desktop: c.desktop ?? headDesktop, title: c.title ?? `c${i}` });
+    }
   });
   foreign.forEach((f, i) => {
     const id = 50 + i;
@@ -100,7 +105,7 @@ describe('placeChildWindow', () => {
     expect(await h.run()).toEqual({ desktop: 1, focus: false });
     expect(h.placed).toEqual([{ id: 100, pos: R['1:4'], desktop: 1 }]);
     expect(h.deps.markNoAutoplace).toHaveBeenCalledWith(100);
-    expect(h.deps.recordChild).toHaveBeenCalledWith({ sessionId: 'new', headId: 'head', windowId: 100, desktop: 1 });
+    expect(h.deps.recordChild).toHaveBeenCalledWith({ sessionId: 'new', headId: 'head', windowId: 100, desktop: 1, name: 'task' });
   });
 
   it('stack: в 1:4 уже двое своих — переставлены на трети, новый третий', async () => {
@@ -326,3 +331,122 @@ describe('placeChildWindow', () => {
     expect(await h.run()).toEqual({ desktop: 1, focus: false });
   });
 });
+
+describe('placeChildWindow: coord (co-…) под head', () => {
+  it('head в 1:3 — coord в 1:3 целиком, под head (under), head не двигается', async () => {
+    const h = harness();
+    expect(await h.run({ name: 'co-feature' })).toEqual({ desktop: 1, focus: false, under: 1 });
+    expect(h.placed).toEqual([{ id: 100, pos: R['1:3'], desktop: 1 }]);
+    expect(h.deps.recordChild).toHaveBeenCalledWith(expect.objectContaining({ name: 'co-feature' }));
+    expect(h.log).toHaveBeenCalledWith(expect.stringContaining('зона 1:3 (coord, под head)'));
+  });
+
+  it('head во второй зоне пары (1:4) — coord туда же', async () => {
+    const h = harness({ headBounds: R['1:4'] });
+    await h.run({ name: 'co-x' });
+    expect(h.placed).toEqual([{ id: 100, pos: R['1:4'], desktop: 1 }]);
+  });
+
+  it('head вне основной зоны — первая зона пары его монитора', async () => {
+    const h = harness({ headBounds: { x: 100, y: 100, width: 1400, height: 900 } });
+    expect((await h.run({ name: 'co-x' })).under).toBe(1);
+    expect(h.placed.at(-1).pos).toEqual(R['1:3']);
+  });
+
+  it('head на другом мониторе (3:4) — coord в 3:4', async () => {
+    const h = harness({ headBounds: R['3:4'] });
+    await h.run({ name: 'co-x' });
+    expect(h.placed.at(-1).pos).toEqual(R['3:4']);
+  });
+
+  it('head на другом столе — coord едет на стол head', async () => {
+    const h = harness({ headDesktop: 2, current: 1 });
+    expect(await h.run({ name: 'co-x' })).toEqual({ desktop: 2, focus: false, under: 1 });
+    expect(h.placed).toEqual([{ id: 100, pos: R['1:3'], desktop: 2 }]);
+  });
+
+  it('правило coord действует в любом режиме: free и deck', async () => {
+    for (const childPlacement of ['free', 'deck']) {
+      const h = harness({ childPlacement });
+      expect((await h.run({ name: 'co-x' })).under, childPlacement).toBe(1);
+      expect(h.placed.at(-1).pos, childPlacement).toEqual(R['1:3']);
+    }
+  });
+
+  it('явная zone выигрывает у coord, под head не кладётся', async () => {
+    const h = harness();
+    const r = await h.run({ name: 'co-x', zone: { monitor: 2, position: 1 } });
+    expect(r.under).toBeUndefined();
+    expect(h.placed.at(-1).pos).toEqual(R['2:1']);
+  });
+
+  it('монитор head не в headZones — общее правило (прежний откат), warn', async () => {
+    const layout = { ...LAYOUT, zones: LAYOUT.zones.filter(z => z.monitor !== 1) };
+    const h = harness({ layout });
+    expect(await h.run({ name: 'co-x' })).toBeNull();
+    expect(h.log).toHaveBeenCalledWith(expect.stringContaining('coord, но зона head не нашлась'), 'warn');
+  });
+
+  it('окно head не найдено — прежний откат', async () => {
+    const h = harness();
+    expect(await h.run({ name: 'co-x', headId: 'nobody' })).toBeNull();
+  });
+
+  it('не-coord (имя без co-) ведёт себя как раньше', async () => {
+    const h = harness();
+    expect(await h.run({ name: 'cof-task' })).toEqual({ desktop: 1, focus: false });
+    expect(h.placed.at(-1).pos).toEqual(R['1:4']);
+  });
+
+  it('обычный ребёнок при стоящей coord: coord не в moves и не ужимается', async () => {
+    // Явная зона = зона head: без исключения coord попал бы в стопку и сдвинулся.
+    const h = harness({ children: [{ bounds: R['1:3'], name: 'co-x' }] });
+    await h.run({ zone: { monitor: 1, position: 3 } });
+    expect(h.placed).toEqual([{ id: 100, pos: R['1:3'], desktop: 1 }]);
+  });
+
+  it('coord узнаётся по заголовку из дампа, когда в реестре имени нет', async () => {
+    const h = harness({ children: [{ bounds: R['1:3'], title: 'co-x' }] });
+    await h.run({ zone: { monitor: 1, position: 3 } });
+    expect(h.placed.map(p => p.id)).toEqual([100]);
+  });
+
+  it('и по имени из реестра, когда дамп сессию ещё не знает', async () => {
+    const h = harness({ children: [{ bounds: R['1:3'], name: 'co-x', notInDump: true }] });
+    await h.run({ zone: { monitor: 1, position: 3 } });
+    expect(h.placed.map(p => p.id)).toEqual([100]);
+  });
+
+  it('обычный брат в зоне head без признака coord — в стопке, как раньше', async () => {
+    const h = harness({ children: [{ bounds: R['1:3'] }] });
+    await h.run({ zone: { monitor: 1, position: 3 } });
+    expect(h.placed.map(p => p.id)).toEqual([10, 100]);
+  });
+
+  it('free: зона coord для обычного ребёнка занята, как чужая — coord не ужимается', async () => {
+    // coord перетащили в 1:4, остальные зоны заняты чужими. Будь coord «своим»,
+    // 1:4 была бы зоной только своих, и стопка ужала бы его; как занятая —
+    // новый ложится поверх, никто не двигается.
+    const foreign = ['2:1', '2:2', '3:1', '3:4'].map(k => ({ bounds: R[k] }));
+    const h = harness({ childPlacement: 'free', foreign, children: [{ bounds: R['1:4'], name: 'co-x' }] });
+    await h.run();
+    expect(h.placed.map(p => p.id)).toEqual([100]);
+    expect(h.log).toHaveBeenCalledWith(expect.stringContaining('(free, поверх)'));
+  });
+});
+
+describe('placeChildWindow: внук (head = coord)', () => {
+  it('цепочкой: coord встал в зону head — его ребёнок идёт во вторую зону пары', async () => {
+    // Шаг 1: head в 1:3 открывает coord — тот встаёт в 1:3.
+    const first = harness();
+    await first.run({ name: 'co-x' });
+    const coordBounds = first.NEW.bounds;
+    expect(coordBounds).toEqual(R['1:3']);
+    // Шаг 2: coord (здесь он «head» харнесса) открывает ребёнка; настоящий head
+    // стоит рядом в той же зоне чужим окном.
+    const second = harness({ headBounds: coordBounds, foreign: [{ bounds: R['1:3'] }] });
+    expect(await second.run({ name: 'task' })).toEqual({ desktop: 1, focus: false });
+    expect(second.placed).toEqual([{ id: 100, pos: R['1:4'], desktop: 1 }]);
+  });
+});
+

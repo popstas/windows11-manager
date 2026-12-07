@@ -16,6 +16,8 @@ import {
   pickFreeZone,
   pickGroup,
   groupMembers,
+  pickCoordZone,
+  isCoordName,
   groupPlan,
   zonesCovered,
 } from './head-zones-helpers.js';
@@ -266,6 +268,49 @@ describe('groupMembers', () => {
   it('копия своей же группы coord не делает', () => {
     expect(groupMembers({ group: ['h', 'a'], groups: [['h', 'a'], ['h', 'a']] }))
       .toEqual({ head: 'h', coords: [], stack: ['a'] });
+  });
+
+  // Стас 07.12: признак имени дополняет «свою группу» — coord без детей тоже coord.
+  it('coord по имени без своей группы — в coords, своих детей нет', () => {
+    expect(groupMembers({ group: ['h', 'co', 'd'], groups: [['h', 'co', 'd']], isCoord: id => id === 'co' }))
+      .toEqual({ head: 'h', coords: ['co'], stack: ['d'] });
+  });
+
+  it('оба признака вместе: coord с группой и coord по имени', () => {
+    const groups = [['c1', 'e1'], ['h', 'c1', 'c2', 'd']];
+    expect(groupMembers({ group: groups[1], groups, isCoord: id => id === 'c2' }))
+      .toEqual({ head: 'h', coords: ['c1', 'c2'], stack: ['d', 'e1'] });
+  });
+});
+
+describe('isCoordName', () => {
+  it('co-… — coord', () => {
+    expect(isCoordName('co-coord-place')).toBe(true);
+    expect(isCoordName('co-x')).toBe(true);
+  });
+  it('глиф и приставка zellij снимаются', () => {
+    expect(isCoordName('✳ co-x')).toBe(true);
+    expect(isCoordName('popstas | ✳ co-x')).toBe(true);
+  });
+  it('прочее — не coord', () => {
+    for (const n of ['coord', 'cof-x', 'task-co-x', '', 'CO-x']) expect(isCoordName(n), n).toBe(false);
+    expect(isCoordName(undefined)).toBe(false);
+    expect(isCoordName(null)).toBe(false);
+  });
+});
+
+describe('pickCoordZone', () => {
+  const HZ = { 1: [3, 4], 3: [1, 4] };
+  it('head в основной зоне — она же', () => {
+    expect(pickCoordZone({ headLoc: { monitor: 1, zone: 3 }, headZones: HZ })).toEqual({ monitor: 1, position: 3 });
+    expect(pickCoordZone({ headLoc: { monitor: 1, zone: 4 }, headZones: HZ })).toEqual({ monitor: 1, position: 4 });
+  });
+  it('head вне основных зон — первая зона пары монитора', () => {
+    expect(pickCoordZone({ headLoc: { monitor: 3, zone: null }, headZones: HZ })).toEqual({ monitor: 3, position: 1 });
+  });
+  it('монитор не в headZones или неизвестен — null', () => {
+    expect(pickCoordZone({ headLoc: { monitor: 2, zone: null }, headZones: HZ })).toBeNull();
+    expect(pickCoordZone({ headLoc: { monitor: null, zone: null }, headZones: HZ })).toBeNull();
   });
 });
 

@@ -10,6 +10,7 @@ vi.mock('../windows.js', () => ({
   getActiveWindowId: vi.fn(() => 0),
   getWindowById: vi.fn(() => null),
   focusWindowById: vi.fn(() => false),
+  placeWindowBelow: vi.fn(() => ({ ok: false, reason: 'mock' })),
 }));
 
 const { openNewSession, restoreFocus } = await import('./session-new.js');
@@ -169,6 +170,58 @@ describe('openNewSession', () => {
       log.mockRestore();
     });
 
+    // coord (Стас 07.12): под head по глубине — после restoreFocus и только
+    // неактивное окно (решение coord-сессии 07.12).
+    it('coord: постановка → restoreFocus → под head, по порядку', async () => {
+      const calls = [];
+      const placeChild = vi.fn(async () => { calls.push('place'); return { desktop: 1, focus: false, under: 7 }; });
+      const focusPrev = vi.fn(() => { calls.push('restoreFocus'); return true; });
+      const placeBelow = vi.fn(() => { calls.push('under'); return { ok: true }; });
+      // До spawn — окно человека (100); после постановки активен coord (5),
+      // после возврата фокуса — снова 100.
+      const activeId = vi.fn().mockReturnValueOnce(100).mockReturnValueOnce(5).mockReturnValue(100);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const { focusByTitle } = await run({ ...BODY, headId: HEAD_ID }, {
+        cfg: ZCFG, placeChild, activeId, focusPrev, placeBelow, getWindow: () => ({}),
+      });
+      await focusByTitle.mock.calls[0][1].place({ id: 5 }, 'task-a', () => 0, null);
+      expect(calls).toEqual(['place', 'restoreFocus', 'under']);
+      expect(placeBelow).toHaveBeenCalledWith(5, 7);
+      expect(log).toHaveBeenCalledWith('[claude-wt] session-new task-a: под head 7');
+      log.mockRestore();
+    });
+
+    it('coord остался активным (фокус вернуть некуда) — вниз не кладётся, warn', async () => {
+      const placeChild = vi.fn(async () => ({ desktop: 1, focus: false, under: 7 }));
+      const placeBelow = vi.fn(() => ({ ok: true }));
+      // prev = 0: до spawn активного окна не было, restoreFocus молчит.
+      const activeId = vi.fn().mockReturnValueOnce(0).mockReturnValue(5);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { focusByTitle } = await run({ ...BODY, headId: HEAD_ID }, { cfg: ZCFG, placeChild, activeId, placeBelow });
+      await focusByTitle.mock.calls[0][1].place({ id: 5 }, 'task-a', () => 0, null);
+      expect(placeBelow).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith('[claude-wt] session-new task-a: coord активен — под head 7 не кладу');
+      warn.mockRestore();
+    });
+
+    it('не coord (нет under) — z-order не трогается', async () => {
+      const placeChild = vi.fn(async () => ({ desktop: 1, focus: false }));
+      const placeBelow = vi.fn(() => ({ ok: true }));
+      const { focusByTitle } = await run({ ...BODY, headId: HEAD_ID }, { cfg: ZCFG, placeChild, placeBelow });
+      await focusByTitle.mock.calls[0][1].place({ id: 5 }, 'task-a', () => 0, null);
+      expect(placeBelow).not.toHaveBeenCalled();
+    });
+
+    it('под head не встало (head topmost, старый аддон) — warn с причиной, хвост не падает', async () => {
+      const placeChild = vi.fn(async () => ({ desktop: 1, focus: false, under: 7 }));
+      const placeBelow = vi.fn(() => ({ ok: false, reason: 'окно 7 поверх всех (topmost)' }));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { focusByTitle } = await run({ ...BODY, headId: HEAD_ID }, { cfg: ZCFG, placeChild, placeBelow, activeId: () => 100 });
+      await expect(focusByTitle.mock.calls[0][1].place({ id: 5 }, 'task-a', () => 0, null))
+        .resolves.toEqual({ desktop: 1, focus: false, under: 7 });
+      expect(warn).toHaveBeenCalledWith('[claude-wt] session-new task-a: под head 7 не встало — окно 7 поверх всех (topmost)');
+      warn.mockRestore();
+    });
 
     it('placeChild бросил — тоже старая дорога, а не падение хвоста', async () => {
       const placeChild = vi.fn(async () => { throw new Error('boom'); });

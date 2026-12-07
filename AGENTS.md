@@ -1044,7 +1044,7 @@ Not measured:
 - a terminal recreating its window (that gives a new hwnd, and a new hwnd gets a new button anyway);
 - monitor connect/disconnect and docking, DPI changes, lock/unlock, sleep/resume. Whether any of these brings buttons back is unknown. It is also unverified whether they change the `getTaskbarWindow()` hwnd: secondary taskbars can be recreated, and explorer may rebuild a taskbar while the primary hwnd stays the same. The hwnd-change trigger may therefore miss them, and the 60 s re-hide is what closes that gap.
 
-Rebuilding the vendored addon on Windows (after a change in `lib/windows.cc`): the running node processes keep `build\Release\addon.node` loaded, so move it aside first (`move /y addon.node addon.old.node`, renaming a loaded DLL is allowed), then `node-gyp configure --msvs_version=2022` (only if the generated project points at a missing Visual Studio) and `node-gyp build` from `vendor\node-window-manager`, using npm's bundled `node_modules\npm\node_modules\node-gyp\bin\node-gyp.js`. Restart the tray afterwards so its children load the new build. If linking stops with `LNK1103: debugging information corrupt` on `windows.obj`, the incremental link-time data is stale: delete `build\Release\addon.iobj`, `addon.ipdb` and `build\Release\obj\addon\**\*.obj`, then build again. That happened on nb, 2026-11-24, with no code problem behind it.
+Rebuilding the vendored addon on Windows (after a change in `lib/windows.cc`): the running node processes keep `build\Release\addon.node` loaded, so move it aside first (`move /y addon.node addon.old.node`, renaming a loaded DLL is allowed), then `node-gyp configure --msvs_version=2022` (only if the generated project points at a missing Visual Studio) and `node-gyp build` from `vendor\node-window-manager`, using npm's bundled `node_modules\npm\node_modules\node-gyp\bin\node-gyp.js`. Restart the tray afterwards so its children load the new build. `deploy-pc.sh` does not rebuild the addon: a branch that changes `windows.cc` needs these steps by hand after the pull (last time: `placeWindowBelow`, 2026-12-07). If linking stops with `LNK1103: debugging information corrupt` on `windows.obj`, the incremental link-time data is stale: delete `build\Release\addon.iobj`, `addon.ipdb` and `build\Release\obj\addon\**\*.obj`, then build again. That happened on nb, 2026-11-24, with no code problem behind it. On 2026-12-07 that was not enough (LNK1103 again): what worked was deleting everything in `build\Release` except the moved-aside, still loaded `addon.old.node` — `addon.exp`, `addon.iobj`, `addon.ipdb`, `addon.lib`, `addon.pdb` and the whole `obj` folder.
 
 **Who returns a hidden button.** `src/mqtt/taskbar-hide.js` hides the taskbar buttons of stale Claude terminal windows (the set comes from ccfzf-picker via `claude-taskbar-hide` / `POST /claude-wt/taskbar-hide`, explicit marks from `claude-window-taskbar`) and is the only owner of the hidden state, so it is also the only one that puts buttons back: the start pass calls `addTab` on every terminal window that should not be hidden (the tray kills the service without `stop()`, and `DeleteTab` outlives its caller), `stop()` shows everything it hid, and `showAll()` does the same on request — the tray item «Show all taskbar buttons» runs `claude-wt taskbar-show-all`, which POSTs `/claude-wt/taskbar-show-all` to the running service. Before its `child.kill()` («Stop service» and «Exit», both through `stop_mqtt_state` in `lib.rs`) the tray runs `claude-wt taskbar-release` and waits for it at most 2 s: `POST /claude-wt/taskbar-release` makes the service `release()` — return every hidden button and every terminal button, keep the explicit marks and the set, and hide nothing more until it is restarted, when the start pass hides by the marks again. Because release switches hiding off, it is guarded three ways: it is http-only (`HTTP_ONLY_COMMANDS` in `service.js`; an MQTT publish to `<base>/claude-taskbar-release`, retained or not, is logged as a warn and dropped); the CLI sends `{startedAt}` (the start of its own process, `performance.timeOrigin`), and a service started later refuses it (`stale release: service started after the request`; no finite `startedAt` gives `need startedAt`), so a release that outlived the tray's wait cannot switch off a freshly started service; and a released service says so: `statusOf` answers `released (restart the service)`, the `claude-taskbar-hide` reply carries `released: true`, and the first set after release logs one warn. Both CLI commands fall back to the addon when the service does not answer (connection refused or no reply in 1.5 s, not an error reply): they call `addTab` on every visible terminal window directly (`returnTerminalTabs`, the same selection as `terminalWindowsOf`) and say so; the marks stay on disk. So a release that misses the tray's 2 s still heals — the CLI finishes after the kill and finds nobody listening — and «Show all taskbar buttons» works with the service down. The case left over is a service that died on its own and was not restarted: buttons stay hidden until someone runs that tray item (or the CLI) or explorer restarts. A window that reappears (new hwnd, or the old one back in the set of visible terminals) is shown again as a new button and gets its icon, badge and progress bar through `resync`. The picker's set expires in the service after `TASKBAR_HIDE_TTL_MS` = 20 min and is then treated as empty (every button comes back): the picker repeats it every 5 min, its backoff while hidden is up to 8 min, so silence longer than that means the picker is gone or the machine was off, and buttons nobody keeps hidden must not stay hidden forever. The log gets a line only when the count of the set changes. A minimized window that only the picker's set wants hidden is hidden once it has stayed minimized for `MINIMIZED_HIDE_DELAY_MS` = 60 s in a row (Stas, 2026-11-24: «прятать через минуту после сворачивания»), counted from the service's first sight of it, so a restart restarts the minute; explicit `hide` marks and windows that are not minimized are hidden at once, and a hidden button stays hidden while the window stays minimized. A window restored after being minimized is not hidden by the set (a hidden one gets its button back on that tick) until a set newer than the restore arrives: the old set was computed while the window was minimized.
 
@@ -1170,6 +1170,32 @@ Head-сессия открывает детей через `POST /claude-wt/sess
   он возвращается окну, активному до spawn (`restoreFocus` в `session-new.js`,
   строка `session-new <имя>: фокус возвращён <hwnd>`). `free` не делит зону
   самого head, пока есть другие варианты.
+- **coord встаёт в зону head, под head (Стас 07.12, как в раскладке группы).**
+  coord узнаётся по имени `co-…` (`isCoordName` в `head-zones-helpers.js`,
+  константа: соглашение head-session, а не правило значка из
+  `windowIcons.badges`). Правило действует в любом `childPlacement`, явная
+  `zone` важнее. Head в основной зоне — coord в неё целиком; head вне основных
+  зон — первая зона пары его монитора (`pickCoordZone`); монитор не в
+  `headZones` — общее правило режима, `warn`. Строка журнала — `зона m:p
+  (coord, под head)`. По глубине под head его кладёт `session-new` **после**
+  `restoreFocus`: `placeWindowBelow(coord, head)` — `SetWindowPos` с
+  hWndInsertAfter = head, `SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER`,
+  в вендорном аддоне. Прав на передний план он не просит, в отличие от
+  `bringToTop()` (проба на nb 07.12: из процесса без переднего плана окно встало
+  сразу под заданным, активное окно не сменилось; `HWND_TOP` из такого процесса
+  выше активного окна не поднимает). Если coord после `restoreFocus` всё ещё
+  активен (фокус вернуть некуда), вниз его не кладут — строка `coord активен —
+  под head … не кладу`: окно над head лучше ввода в невидимое окно. Head
+  поверх всех (`WS_EX_TOPMOST`) — вставка пропускается: она сделала бы
+  topmost и coord. Аддон, собранный до функции, — `warn` `аддон собран без
+  placeWindowBelow`, окно стоит в зоне без z-order. Удалось — строка
+  `session-new <имя>: под head <hwnd>`. coord не входит в стопку других детей
+  своего head: обычный ребёнок его не двигает и не ужимает, для `free` его зона
+  занята, как чужая. Узнаётся брат-coord по `name` записи реестра (пишется с
+  07.12), иначе по заголовку из дампа. Дети coord (head = coord в зоне head)
+  уходят по `stack` во вторую зону пары сами. Поздних подъёмов нет: демон
+  переносит окно с `bringToTop()` только на смене заголовка при слоте с другими
+  координатами, а слот нового coord заводится по месту, где он встал.
 - **Spawn по проекту head: второй проход session-new** (решение Стаса 12.11,
   спека `2026-11-12-head-hierarchy-and-spawn-cwd-design.md`). `cwd` из
   `claudeWt.projects` проходит как раньше. Иначе нужны `headId` с окном на этой
@@ -1196,7 +1222,8 @@ Head-сессия открывает детей через `POST /claude-wt/sess
   свёрнутые пропускаются, ребёнок с другого стола едет на стол head. Голое
   слово `group` (панель, CLI) — отказ «группы не переданы» с уведомлением.
   **coord в группе** (решение Стаса 27.11): прямой ребёнок, у которого в
-  `groups` есть своя группа (его id первым), — coord. Он встаёт в первую зону
+  `groups` есть своя группа (его id первым) или чьё имя `co-…`
+  (`isCoordName`, Стас 07.12: coord без детей тоже coord), — coord. Он встаёт в первую зону
   вместе с head, под ним (ставится и поднимается раньше head), а его дети
   (внуки head) — в стопку второй зоны после прямых детей head
   (`groupMembers` в `head-zones-helpers.js`). Глубина один уровень: группа
