@@ -609,7 +609,24 @@ describe('ответы пикера: /claude-wt/session-answers', () => {
     expect(await res.json()).toEqual(FRAME);
     res = await fetch(`${base}?id=s1`);
     expect(res.status).toBe(200);
-    expect(sessionAnswers.frame.mock.calls).toEqual([[undefined], ['s1']]);
+    const off = { includeSeen: false };
+    expect(sessionAnswers.frame.mock.calls).toEqual([[undefined, off], ['s1', off]]);
+  });
+
+  it('GET includeSeen=1 включает флаг, другие значения — нет', async () => {
+    const { base } = await listen();
+    for (const query of ['?includeSeen=1', '?id=s1&includeSeen=1', '?includeSeen=true', '?includeSeen=0', '?includeSeen']) {
+      await fetch(`${base}${query}`);
+    }
+    expect(sessionAnswers.frame.mock.calls.map(([id, opts]) => [id, opts.includeSeen])).toEqual([
+      [undefined, true], ['s1', true], [undefined, false], [undefined, false], [undefined, false],
+    ]);
+  });
+
+  it('POST /press — includeSeen из тела доходит до модуля', async () => {
+    const { base } = await listen();
+    await post(`${base}/press`, { ...PICKS, includeSeen: true });
+    expect(sessionAnswers.press).toHaveBeenCalledWith({ ...PICKS, includeSeen: true });
   });
 
   it('POST /press — тело уходит модулю, его код и тело — как есть (200, 409, 400)', async () => {
