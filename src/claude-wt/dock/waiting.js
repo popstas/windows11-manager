@@ -24,7 +24,7 @@
  * передаёт) снимает только фильтр «просмотрено»: `agentSeen` и тихий ход —
  * тот гасит, лишь когда громкий итог уже видели (решение head 07.12).
  * Остальное действует: окно, дети, погашенные, `idle` только после
- * уведомления. Добавленные флагом идут после тех, что ждут и без него.
+ * уведомления. Порядок общий: по давности (решение Стаса 07.12).
  */
 import { quietHidesButton } from '../taskbar-helpers.js';
 
@@ -47,20 +47,14 @@ function isWaiting(s, children = new Set(), dimmed = new Set(), { includeSeen = 
 /**
  * Ждущие по давности: `[{id, label, at}]`, самая давняя первая. `at` — время
  * конца хода или вопроса (последняя запись хука, `lastActivity`); без него —
- * в конце, при равенстве — по имени и id, чтобы порядок не прыгал. С
- * `includeSeen` сначала ждущие и без флага, за ними добавленные им, внутри
- * каждой группы порядок тот же.
+ * в конце, при равенстве — по имени и id, чтобы порядок не прыгал.
  */
 function waitingSessions(sessions, children = new Set(), dimmed = new Set(), { includeSeen = false } = {}) {
-  const rows = sessions ?? [];
-  const byAge = (list) => list
+  return (sessions ?? [])
+    .filter((s) => isWaiting(s, children, dimmed, { includeSeen }))
     .map((s) => ({ id: s.id, label: s.label ?? s.title ?? '', at: Number(s.lastActivity) || 0 }))
     .sort((a, b) => ((a.at || Infinity) - (b.at || Infinity))
       || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
-  const unseen = rows.filter((s) => isWaiting(s, children, dimmed));
-  if (!includeSeen) return byAge(unseen);
-  const added = rows.filter((s) => !unseen.includes(s) && isWaiting(s, children, dimmed, { includeSeen }));
-  return [...byAge(unseen), ...byAge(added)];
 }
 
 /** Самая давняя ждущая, кроме `exceptId` (сессии активного окна), или `null`. */

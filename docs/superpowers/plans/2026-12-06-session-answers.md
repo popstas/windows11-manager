@@ -40,8 +40,7 @@ GET /claude-wt/session-answers?id=<uuid>  → эта сессия
   questions?: [{ n: number, text: string|null, options: [{ letter: string, text: string|null }], recommended: string|null }],
   textMissing?: true,
   dialog?: { question: string, options: [{ n: number, text: string }] },
-  waiting: [{ id: string, name: string }]   // ждущие с вопросом, самая давняя первой;
-                                            // порядок с includeSeen — ниже
+  waiting: [{ id: string, name: string }]   // ждущие с вопросом, самая давняя первой
 }
 POST /claude-wt/session-answers/press  {id, version, picks, includeSeen?: true}
   picks у choices: [{ n, letter }] (1+ пар, n и letter из кадра); у dialog: [{ option: n }] (ровно один)
@@ -58,7 +57,7 @@ POST /claude-wt/session-answers/press  {id, version, picks, includeSeen?: true}
 
 С флагом снимается только фильтр «просмотрено»: `agentSeen` и тихий ход с уже просмотренным громким итогом. Дети и погашенные в `review`/`idle`, `idle` без уведомления (в том числе после `/compact`), вопрос, на который можно ответить, 3 с после отправки, окно WezTerm и проверка диалога действуют как без флага.
 
-Порядок: сначала те, что попали бы в `waiting` и без флага (включая `agentUnread`), самая давняя первой; за ними добавленные флагом, тоже самая давняя первой. Кадр без `id` — первая из списка, то есть просмотренная только когда непросмотренных нет. Доска StreamDock флаг не использует.
+Порядок: один список по давности, самая давняя первой, как на доске. Кадр без `id` — первая из списка, даже если она просмотрена. Доска StreamDock флаг не использует.
 
 ## Review Focus
 

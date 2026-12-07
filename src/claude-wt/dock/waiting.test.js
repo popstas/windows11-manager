@@ -118,10 +118,10 @@ describe('includeSeen: режим ответов пикера', () => {
     expect(isWaiting(quiet)).toBe(false);
     expect(isWaiting(quiet, none, none, withSeen)).toBe(true);
     const rows = [s({ id: 'quiet', agentQuiet: true, lastActivity: 10 }), s({ id: 'new', lastActivity: 400 })];
-    expect(waitingSessions(rows, none, none, withSeen).map((x) => x.id)).toEqual(['new', 'quiet']);
+    expect(waitingSessions(rows, none, none, withSeen).map((x) => x.id)).toEqual(['quiet', 'new']);
   });
 
-  it('сначала непросмотренные по давности, потом просмотренные по давности', () => {
+  it('один список по давности: просмотренная старше непросмотренной стоит первой', () => {
     const rows = [
       s({ id: 'seen-new', agentSeen: true, lastActivity: 50 }),
       s({ id: 'new', lastActivity: 400 }),
@@ -130,7 +130,7 @@ describe('includeSeen: режим ответов пикера', () => {
       s({ id: 'marked', agentSeen: true, agentUnread: true, lastActivity: 350 }),
     ];
     expect(waitingSessions(rows, none, none, withSeen).map((x) => x.id))
-      .toEqual(['old', 'marked', 'new', 'seen-old', 'seen-new']);
+      .toEqual(['seen-old', 'seen-new', 'old', 'marked', 'new']);
     expect(waitingSessions(rows).map((x) => x.id)).toEqual(['old', 'marked', 'new']);
   });
 });

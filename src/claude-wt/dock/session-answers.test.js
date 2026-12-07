@@ -580,22 +580,23 @@ describe('createSessionAnswers: includeSeen', () => {
     expect(ids(await answers.frame('s1', withSeen))).toEqual([]);
   });
 
-  it('кадр без id берёт непросмотренную, а без них — самую давнюю просмотренную', async () => {
+  it('кадр без id с флагом берёт самую давнюю, даже просмотренную; без флага — как прежде', async () => {
     const { answers, world } = setup();
-    world.rows[1].agentSeen = true; // beta старше alpha, но просмотрена
-    const mixed = await answers.frame(undefined, withSeen);
-    expect(mixed.id).toBe('s1');
-    expect(ids(mixed)).toEqual(['s1', 's2']);
-    world.rows[0].agentSeen = true;
-    expect((await answers.frame(undefined, withSeen)).id).toBe('s2');
+    world.rows[1].agentSeen = true; // beta старше alpha и просмотрена
+    const all = await answers.frame(undefined, withSeen);
+    expect(all.id).toBe('s2');
+    expect(ids(all)).toEqual(['s2', 's1']);
+    const plain = await answers.frame();
+    expect(plain.id).toBe('s1');
+    expect(ids(plain)).toEqual(['s1']);
   });
 
   // Нажатие по s1, пока s2 просмотрена: по `waiting` ответа пикер идёт дальше.
   it.each([
     ['sent', 200, 'sent', ['s2'], () => {}],
-    ['refused после проверки экрана', 200, 'refused', ['s1', 's2'], ({ world }) => { world.screens[42] = choicesScreen('печатаю'); }],
-    ['unclear', 200, 'unclear', ['s1', 's2'], ({ world }) => { world.sendResult = () => ({ ok: false, unknown: true, reason: 'x' }); }],
-    ['409 по старой версии', 409, undefined, ['s1', 's2'], null],
+    ['refused после проверки экрана', 200, 'refused', ['s2', 's1'], ({ world }) => { world.screens[42] = choicesScreen('печатаю'); }],
+    ['unclear', 200, 'unclear', ['s2', 's1'], ({ world }) => { world.sendResult = () => ({ ok: false, unknown: true, reason: 'x' }); }],
+    ['409 по старой версии', 409, undefined, ['s2', 's1'], null],
   ])('кадр в ответе press учитывает флаг: %s', async (_name, status, result, expected, arrange) => {
     for (const includeSeen of [true, undefined]) {
       const ctx = setup();
@@ -616,7 +617,7 @@ describe('createSessionAnswers: includeSeen', () => {
     const { version } = await answers.frame('s1', withSeen);
     const res = await answers.press({ id: 's1', version, picks, ...withSeen });
     expect(res.body).toMatchObject({ result: 'refused', reason: 'поле ввода не пустое' });
-    expect(ids(res.body.frame)).toEqual(['s1', 's2']);
+    expect(ids(res.body.frame)).toEqual(['s2', 's1']);
   });
 
   it('в теле press флаг — только строгое true', async () => {
