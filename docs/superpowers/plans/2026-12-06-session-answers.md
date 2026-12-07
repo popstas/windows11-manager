@@ -28,6 +28,7 @@
 ```
 GET /claude-wt/session-answers            → самая давняя ждущая с вопросом
 GET /claude-wt/session-answers?id=<uuid>  → эта сессия
+    &includeSeen=1 (можно и без id)       → в waiting и просмотренные с вопросом
 200 {
   version: string,                 // одноразовая, меняется вместе с содержимым кадра
   id: string|null, name: string, state: string, at: number,  // at — lastActivity, сек
@@ -39,9 +40,10 @@ GET /claude-wt/session-answers?id=<uuid>  → эта сессия
   questions?: [{ n: number, text: string|null, options: [{ letter: string, text: string|null }], recommended: string|null }],
   textMissing?: true,
   dialog?: { question: string, options: [{ n: number, text: string }] },
-  waiting: [{ id: string, name: string }]   // ждущие с вопросом, самая давняя первой
+  waiting: [{ id: string, name: string }]   // ждущие с вопросом, самая давняя первой;
+                                            // порядок с includeSeen — ниже
 }
-POST /claude-wt/session-answers/press  {id, version, picks}
+POST /claude-wt/session-answers/press  {id, version, picks, includeSeen?: true}
   picks у choices: [{ n, letter }] (1+ пар, n и letter из кадра); у dialog: [{ option: n }] (ровно один)
 200 { result: 'sent', frame }       // frame — кадр той же сессии после ответа
 409 { error: 'stale', frame }       // версия не текущая
@@ -49,6 +51,14 @@ POST /claude-wt/session-answers/press  {id, version, picks}
 200 { result: 'refused'|'unclear', reason, frame }
 403 { error: 'Forbidden' }          // не loopback
 ```
+
+### `includeSeen` (07.12)
+
+Настройка пикера «показывать уже просмотренные с вопросами». Флаг — только строгие `includeSeen=1` в query и `"includeSeen": true` в теле; без него и с другими значениями поведение прежнее. В `press` он нужен обязательно: кадр в ответе (`sent`, `refused`, `unclear`, 409) строится с ним, и по его `waiting` пикер переходит дальше.
+
+С флагом снимается только фильтр «просмотрено»: `agentSeen` и тихий ход с уже просмотренным громким итогом. Дети и погашенные в `review`/`idle`, `idle` без уведомления (в том числе после `/compact`), вопрос, на который можно ответить, 3 с после отправки, окно WezTerm и проверка диалога действуют как без флага.
+
+Порядок: сначала те, что попали бы в `waiting` и без флага (включая `agentUnread`), самая давняя первой; за ними добавленные флагом, тоже самая давняя первой. Кадр без `id` — первая из списка, то есть просмотренная только когда непросмотренных нет. Доска StreamDock флаг не использует.
 
 ## Review Focus
 

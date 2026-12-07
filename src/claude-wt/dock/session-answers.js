@@ -34,6 +34,11 @@
  * держит прежние вопросы. Отвеченный диалог — так же, `REPLY_HOLD_MS`.
  * Отвеченная сессия на `REPLY_HOLD_MS` выпадает из ждущих.
  *
+ * `includeSeen` (`?includeSeen=1` у кадра, `includeSeen: true` в теле нажатия)
+ * добавляет в `waiting` уже просмотренные с вопросом, после непросмотренных
+ * (waiting.js). Флаг действует на этот запрос, в том числе на кадр в ответе
+ * нажатия: по его `waiting` пикер переходит дальше. Без флага — как прежде.
+ *
  * Фонового опроса нет: окна, состояние и экран читаются только по запросу.
  * Показ кадра просмотром не считается и `session-seen` не шлёт.
  */
@@ -156,12 +161,12 @@ function createSessionAnswers({
    * вопрос с вариантами или диалог с текстом, окно WezTerm. У диалога экран
    * читается тут же (только у них и только по запросу): multiSelect и прочие
    * `none` не в списке. Прочитанное кладётся в `seen` — кадр его не читает
-   * второй раз.
+   * второй раз. `includeSeen` — и уже просмотренные, после остальных.
    */
-  async function waitingOf(rows, seen) {
+  async function waitingOf(rows, seen, includeSeen) {
     const byId = new Map(rows.map((s) => [s.id, s]));
     const out = [];
-    for (const w of waitingSessions(rows, childIds(), dimmedIds())) {
+    for (const w of waitingSessions(rows, childIds(), dimmedIds(), { includeSeen })) {
       const s = byId.get(w.id);
       if (!askable(s) || held(w.id) || !inWezterm(s)) continue;
       if (s.agentAsks !== true) {
@@ -268,11 +273,11 @@ function createSessionAnswers({
     return out(entry.version);
   }
 
-  async function frame(id, { fresh = false } = {}) {
+  async function frame(id, { fresh = false, includeSeen = false } = {}) {
     const seq = ++frameSeq;
     const rows = readRows();
     const seen = new Map();
-    const waiting = await waitingOf(rows, seen);
+    const waiting = await waitingOf(rows, seen, includeSeen);
     const target = id || waiting[0]?.id;
     if (!target) {
       return remember('', { base: { id: null, name: '', state: '', at: 0 }, kind: 'none', reason: 'никто не ждёт' }, waiting, seq);
@@ -301,22 +306,25 @@ function createSessionAnswers({
     return { option, text: String(option) };
   }
 
-  const stale = async (id) => ({ status: 409, body: { error: 'stale', frame: await frame(id, { fresh: true }) } });
-  const refused = async (id, reason) => ({ status: 200, body: { result: 'refused', reason, frame: await frame(id, { fresh: true }) } });
+  /** Кадр в ответе нажатия: мимо кешей и с тем же `includeSeen`, что в запросе. */
+  const after = (id, includeSeen) => frame(id, { fresh: true, includeSeen });
+  const stale = async (id, includeSeen) => ({ status: 409, body: { error: 'stale', frame: await after(id, includeSeen) } });
+  const refused = async (id, reason, includeSeen) => ({ status: 200, body: { result: 'refused', reason, frame: await after(id, includeSeen) } });
 
   async function press(body) {
     const bad = badPressBody(body);
     if (bad) return { status: 400, body: { error: bad } };
     const { id, version, picks } = body;
+    const includeSeen = body.includeSeen === true;
     const entry = versions.get(id);
-    if (!entry || entry.version !== version) return stale(id);
+    if (!entry || entry.version !== version) return stale(id, includeSeen);
     const { seen } = entry;
-    if (seen.kind === 'none') return refused(id, seen.reason);
+    if (seen.kind === 'none') return refused(id, seen.reason, includeSeen);
     const picked = pickedFrom(seen, picks);
     if (picked.error) return { status: 400, body: { error: picked.error } };
     if (busy) {
       note(`${seen.base.name} (${id}): ответ ${JSON.stringify(picked.text)} — отказ, идёт другая отправка`, 'warn');
-      return refused(id, 'идёт другая отправка');
+      return refused(id, 'идёт другая отправка', includeSeen);
     }
     // Синхронно, до первого `await`: версия сгорает, второе нажатие по ней — 409.
     versions.delete(id);
@@ -330,9 +338,9 @@ function createSessionAnswers({
     const level = result.result === 'sent' ? 'info' : result.result === 'unclear' ? 'error' : 'warn';
     const tail = result.reason ? `: ${result.reason}${result.detail ? ` (${result.detail})` : ''}` : '';
     note(`${seen.base.name} (${id}): ${seen.kind === 'choices' ? 'ответ' : 'пункт диалога'} ${JSON.stringify(picked.text)} — ${result.result}${tail}`, level);
-    if (result.result === 'stale') return stale(id);
+    if (result.result === 'stale') return stale(id, includeSeen);
     const out = { result: result.result, ...(result.reason ? { reason: result.reason } : {}) };
-    return { status: 200, body: { ...out, frame: await frame(id, { fresh: true }) } };
+    return { status: 200, body: { ...out, frame: await after(id, includeSeen) } };
   }
 
   /** Проверить кадр заново и напечатать. `{ result: sent|refused|unclear|stale, reason?, detail? }`. */

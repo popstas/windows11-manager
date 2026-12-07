@@ -103,7 +103,9 @@ const ANSWER_MORE = `${ANSWERS}/more`;
 /**
  * Ответы из пикера по sessionId (ccfzf-picker, режим ответов,
  * dock/session-answers.js): `GET ?id=` — кадр сессии (без id — самой давней
- * ждущей), `POST /press` с телом `{id, version, picks}` — ответ. Печатают в
+ * ждущей), `POST /press` с телом `{id, version, picks}` — ответ.
+ * `includeSeen=1` в query и `includeSeen: true` в теле добавляют в ждущие уже
+ * просмотренные; другие значения — как без флага. Печатают в
  * терминал, поэтому только этой машине (`isLocalRequest`), доступ — по
  * префиксу, как у кнопок доски. От блока `streamdock` не зависят.
  */
@@ -269,7 +271,7 @@ async function handleSessionAnswers(req, res, sessionAnswers, log) {
   try {
     if (req.method === 'GET' && url === SESSION_ANSWERS) {
       const query = new URLSearchParams(String(req.url ?? '').split('?').slice(1).join('?'));
-      json(200, await sessionAnswers.frame(query.get('id') || undefined));
+      json(200, await sessionAnswers.frame(query.get('id') || undefined, { includeSeen: query.get('includeSeen') === '1' }));
       return;
     }
     if (req.method === 'POST' && url === SESSION_ANSWERS_PRESS) {

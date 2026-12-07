@@ -87,3 +87,50 @@ describe('waitingSessions / oldestWaiting', () => {
     expect(oldestWaiting(null)).toBeNull();
   });
 });
+
+describe('includeSeen: режим ответов пикера', () => {
+  const none = new Set();
+  const withSeen = { includeSeen: true };
+
+  it.each([
+    ['review', {}],
+    ['idle после уведомления', { agentState: 'idle', agentEvent: 'attention' }],
+    ['разрешение', { agentState: 'question' }],
+    ['AskUserQuestion', { agentState: 'active', agentQuestionOpen: true }],
+  ])('просмотренная ждёт только с флагом: %s', (_name, over) => {
+    const seen = s({ ...over, agentSeen: true });
+    expect(isWaiting(seen)).toBe(false);
+    expect(isWaiting(seen, none, none, withSeen)).toBe(true);
+  });
+
+  it('прочие фильтры действуют и с флагом', () => {
+    const one = new Set(['a']);
+    const waits = (over, children = none, dimmed = none) => isWaiting(s({ agentSeen: true, ...over }), children, dimmed, withSeen);
+    expect(waits({}, one)).toBe(false);
+    expect(waits({}, none, one)).toBe(false);
+    expect(waits({ agentState: 'idle', agentEvent: 'compact' })).toBe(false);
+    expect(waits({ agentState: 'active' })).toBe(false);
+    expect(waits({ open: false })).toBe(false);
+  });
+
+  it('тихий ход с просмотренным громким итогом — тоже «просмотрено»', () => {
+    const quiet = s({ agentQuiet: true });
+    expect(isWaiting(quiet)).toBe(false);
+    expect(isWaiting(quiet, none, none, withSeen)).toBe(true);
+    const rows = [s({ id: 'quiet', agentQuiet: true, lastActivity: 10 }), s({ id: 'new', lastActivity: 400 })];
+    expect(waitingSessions(rows, none, none, withSeen).map((x) => x.id)).toEqual(['new', 'quiet']);
+  });
+
+  it('сначала непросмотренные по давности, потом просмотренные по давности', () => {
+    const rows = [
+      s({ id: 'seen-new', agentSeen: true, lastActivity: 50 }),
+      s({ id: 'new', lastActivity: 400 }),
+      s({ id: 'seen-old', agentSeen: true, lastActivity: 10 }),
+      s({ id: 'old', lastActivity: 300 }),
+      s({ id: 'marked', agentSeen: true, agentUnread: true, lastActivity: 350 }),
+    ];
+    expect(waitingSessions(rows, none, none, withSeen).map((x) => x.id))
+      .toEqual(['old', 'marked', 'new', 'seen-old', 'seen-new']);
+    expect(waitingSessions(rows).map((x) => x.id)).toEqual(['old', 'marked', 'new']);
+  });
+});

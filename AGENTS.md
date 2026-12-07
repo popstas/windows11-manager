@@ -628,7 +628,11 @@ Home Assistant и openHASP, ни в `waiting` сводки `sensor.claude_sessio
   которых можно ответить, самая давняя первой; без `id` — кадр первой из них).
   В `waiting` — правила доски (`waitingSessions`), окно WezTerm, вопрос с
   вариантами или диалог с текстом; у диалога экран читается тут же (только у
-  них и только по запросу), multiSelect и прочие `none` не в списке. `POST
+  них и только по запросу), multiSelect и прочие `none` не в списке.
+  `includeSeen=1` в query и `includeSeen: true` в теле нажатия (настройка пикера,
+  07.12) добавляют после них уже просмотренные: снят только фильтр
+  «просмотрено» (`agentSeen` и тихий ход с просмотренным громким итогом), доска
+  флаг не передаёт. `POST
   /claude-wt/session-answers/press` с телом `{id, version, picks}` → `200
   {result: sent|refused|unclear, reason?, frame}`, `409 {error: 'stale', frame}`,
   `400 {error}`. Доступ — как у `/claude-wt/answers`: 403 не с loopback или с

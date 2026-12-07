@@ -28,7 +28,7 @@ const row = (id, label, windowId, over = {}) => ({
   agentQuestionOpen: false, lastActivity: 100, ...over,
 });
 
-function setup() {
+function setup(deps = {}) {
   const world = {
     rows: [row('s1', 'alpha', 10, { lastActivity: 200 }), row('s2', 'beta', 20, { lastActivity: 100 })],
     windows: {
@@ -82,6 +82,7 @@ function setup() {
     randomId: () => `v${++n}`,
     sleep: async (ms) => { world.time += ms; },
     readAsked: (dir, sessionId, choicesId) => world.asked[choicesId] ?? null,
+    ...deps,
   });
   return { world, sent, logs, winMan, wezterm, answers };
 }
@@ -540,6 +541,91 @@ describe('createSessionAnswers: ревью codex, раунд 1', () => {
     const res = await answers.press({ id: 's1', version, picks: [{ option: 1 }] });
     expect(res.body.result).toBe('unclear');
     expect(sent).toEqual([[42, '1', false]]);
+  });
+});
+
+describe('createSessionAnswers: includeSeen', () => {
+  const withSeen = { includeSeen: true };
+  const ids = (frame) => frame.waiting.map((w) => w.id);
+  const picks = [{ n: 1, letter: 'a' }];
+
+  it('просмотренная с вариантами в waiting только с флагом', async () => {
+    const { answers, world } = setup();
+    world.rows[0].agentSeen = true;
+    expect(ids(await answers.frame('s1'))).toEqual(['s2']);
+    expect(ids(await answers.frame('s1', withSeen))).toEqual(['s2', 's1']);
+  });
+
+  it('тихий ход с вариантами и просмотренным громким итогом — только с флагом', async () => {
+    const { answers, world } = setup();
+    Object.assign(world.rows[0], { agentQuiet: true, agentSeen: true });
+    expect(ids(await answers.frame('s1'))).toEqual(['s2']);
+    expect(ids(await answers.frame('s1', withSeen))).toEqual(['s2', 's1']);
+  });
+
+  it('просмотренный диалог в waiting только с флагом', async () => {
+    const { answers, world } = setup();
+    world.rows = [row('s1', 'alpha', 10, { agentSeen: true, agentAsks: false, agentState: 'question', agentQuestionOpen: true })];
+    world.found.alpha = {
+      sessionId: 's1', title: 'alpha', state: 'question', choices: null, question: true, questionText: 'Какой фрукт выбрать для теста?',
+    };
+    world.screens[42] = DIALOG;
+    expect(await answers.frame()).toMatchObject({ id: null, reason: 'никто не ждёт', waiting: [] });
+    expect(await answers.frame(undefined, withSeen)).toMatchObject({ id: 's1', kind: 'dialog', waiting: [{ id: 's1', name: 'alpha' }] });
+  });
+
+  it('готовые дети и погашенные с флагом всё равно не в waiting', async () => {
+    const { answers, world } = setup({ childIds: () => new Set(['s1']), dimmedIds: () => new Set(['s2']) });
+    world.rows.forEach((r) => { r.agentSeen = true; });
+    expect(ids(await answers.frame('s1', withSeen))).toEqual([]);
+  });
+
+  it('кадр без id берёт непросмотренную, а без них — самую давнюю просмотренную', async () => {
+    const { answers, world } = setup();
+    world.rows[1].agentSeen = true; // beta старше alpha, но просмотрена
+    const mixed = await answers.frame(undefined, withSeen);
+    expect(mixed.id).toBe('s1');
+    expect(ids(mixed)).toEqual(['s1', 's2']);
+    world.rows[0].agentSeen = true;
+    expect((await answers.frame(undefined, withSeen)).id).toBe('s2');
+  });
+
+  // Нажатие по s1, пока s2 просмотрена: по `waiting` ответа пикер идёт дальше.
+  it.each([
+    ['sent', 200, 'sent', ['s2'], () => {}],
+    ['refused после проверки экрана', 200, 'refused', ['s1', 's2'], ({ world }) => { world.screens[42] = choicesScreen('печатаю'); }],
+    ['unclear', 200, 'unclear', ['s1', 's2'], ({ world }) => { world.sendResult = () => ({ ok: false, unknown: true, reason: 'x' }); }],
+    ['409 по старой версии', 409, undefined, ['s1', 's2'], null],
+  ])('кадр в ответе press учитывает флаг: %s', async (_name, status, result, expected, arrange) => {
+    for (const includeSeen of [true, undefined]) {
+      const ctx = setup();
+      ctx.world.rows[1].agentSeen = true;
+      const { version } = await ctx.answers.frame('s1', { includeSeen });
+      arrange?.(ctx);
+      const res = await ctx.answers.press({ id: 's1', version: arrange ? version : 'old', picks, includeSeen });
+      expect(res.status).toBe(status);
+      expect(res.body.result).toBe(result);
+      expect(ids(res.body.frame)).toEqual(includeSeen ? expected : expected.filter((id) => id !== 's2'));
+    }
+  });
+
+  it('refused по кадру none тоже учитывает флаг', async () => {
+    const { answers, world } = setup();
+    world.rows[1].agentSeen = true;
+    world.screens[42] = choicesScreen('печатаю');
+    const { version } = await answers.frame('s1', withSeen);
+    const res = await answers.press({ id: 's1', version, picks, ...withSeen });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'поле ввода не пустое' });
+    expect(ids(res.body.frame)).toEqual(['s1', 's2']);
+  });
+
+  it('в теле press флаг — только строгое true', async () => {
+    const { answers, world } = setup();
+    world.rows[1].agentSeen = true;
+    for (const includeSeen of [1, '1', 'true']) {
+      const res = await answers.press({ id: 's1', version: 'old', picks, includeSeen });
+      expect(ids(res.body.frame), JSON.stringify(includeSeen)).toEqual(['s1']);
+    }
   });
 });
 
