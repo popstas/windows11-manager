@@ -558,7 +558,7 @@ describe('createSessionAnswers: includeSeen', () => {
 
   it('тихий ход с вариантами и просмотренным громким итогом — только с флагом', async () => {
     const { answers, world } = setup();
-    Object.assign(world.rows[0], { agentQuiet: true, agentSeen: true });
+    world.rows[0].agentQuiet = true; // окно после тихого хода не открывали, громкий итог видели
     expect(ids(await answers.frame('s1'))).toEqual(['s2']);
     expect(ids(await answers.frame('s1', withSeen))).toEqual(['s2', 's1']);
   });
