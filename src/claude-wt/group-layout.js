@@ -14,7 +14,8 @@
  * на стол head. Подъём и фокус — только если человек сейчас на столе head:
  * иначе `bringToTop()` утащил бы его туда.
  *
- * Прямой ребёнок со своей группой в `groups` — coord (решение Стаса 27.11):
+ * Прямой ребёнок со своей группой в `groups` или с именем `co-…`
+ * (`isCoordName`, Стас 07.12) — coord (решение Стаса 27.11):
  * он встаёт в первую зону под head и поднимается раньше него, а его дети
  * (внуки head) идут в стопку второй зоны после прямых детей head
  * (`groupMembers`). Глубина один уровень. Фокус — по прежнему правилу, и
@@ -28,7 +29,7 @@ import { getClaudeWtConfig } from './index.js';
 import { resolveHeadLayout } from './head-zones.js';
 import { isMinimized } from '../windows-helpers.js';
 import { pickFocusTarget } from '../claude-layout-helpers.js';
-import { locateWindow, pickGroup, groupMembers, groupPlan } from './head-zones-helpers.js';
+import { locateWindow, pickGroup, groupMembers, groupPlan, isCoordName } from './head-zones-helpers.js';
 
 const DEFAULT_DEPS = {
   cfg: () => getClaudeWtConfig(),
@@ -88,7 +89,9 @@ async function arrangeGroup({ groups, selected, log = () => {} }, deps = {}) {
   const group = pickGroup({ groups, selected, activeId: activeSession });
   if (!group) return { ok: false, reason: 'ни одна группа не содержит выбранную или активную сессию' };
 
-  const { head: headId, coords: coordIds, stack: kidIds } = groupMembers({ group, groups });
+  // coord без своих детей в `groups` не виден — его узнают по имени сессии.
+  const isCoord = id => isCoordName(open.find(s => s.id === id)?.title ?? '');
+  const { head: headId, coords: coordIds, stack: kidIds } = groupMembers({ group, groups, isCoord });
   const hs = open.find(s => s.id === headId);
   const headW = hs ? d.getWindow(hs.windowId) : null;
   const headRect = boundsOf(headW);

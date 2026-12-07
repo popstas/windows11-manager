@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
-import { getWindows, getActiveWindowId, getWindowById, focusWindowById } from '../windows.js';
+import { getWindows, getActiveWindowId, getWindowById, focusWindowById, placeWindowBelow } from '../windows.js';
 import { planWtLaunch, profileForTerminal, parseCursorPoint } from './project-helpers.js';
 import { chooseTerminal } from './terminal-helpers.js';
 import { focusSpawnedWindow, focusNewTerminalWindow, placeSpawnedWindow } from './project.js';
@@ -73,6 +73,34 @@ function restoreFocus({ child, prev, name, activeId, getWindow, focusPrev }) {
 }
 
 /**
+ * Положить окно coord по глубине сразу под head (Стас 07.12: head сверху, как
+ * в раскладке группы). Зовётся после `restoreFocus`, и только неактивное окно:
+ * если фокус вернуть было некуда (прежнее окно закрыто, возврат не удался),
+ * coord остаётся поверх — окно над head лучше, чем ввод в невидимое окно.
+ * `placeBelow` — `SetWindowPos` без активации; фокус и подъём не трогает.
+ *
+ * @returns {boolean} встало под head
+ */
+function putUnderHead({ child, head, name, activeId, placeBelow }) {
+  try {
+    if (activeId() === child) {
+      console.warn(`[claude-wt] session-new ${name}: coord активен — под head ${head} не кладу`);
+      return false;
+    }
+    const r = placeBelow(child, head);
+    if (!r?.ok) {
+      console.warn(`[claude-wt] session-new ${name}: под head ${head} не встало — ${r?.reason ?? '?'}`);
+      return false;
+    }
+    console.log(`[claude-wt] session-new ${name}: под head ${head}`);
+    return true;
+  } catch (e) {
+    console.error(`[claude-wt] session-new ${name}: под head не встало — ${e.message}`);
+    return false;
+  }
+}
+
+/**
  * @returns {Promise<{ ok: true, action: 'spawn', sessionId: string, name: string }
  *   | { ok: false, status: number, reason: string, action?: string }>}
  */
@@ -90,6 +118,7 @@ async function openNewSession(body, deps = {}) {
     activeId = getActiveWindowId,
     getWindow = getWindowById,
     focusPrev = focusWindowById,
+    placeBelow = placeWindowBelow,
   } = deps;
   const parsed = parseSessionNewRequest(body, {
     projects: cfg.projects,
@@ -157,7 +186,8 @@ async function openNewSession(body, deps = {}) {
   //
   // Фокуса ребёнку нет ни в одной из веток (решение Стаса 04.12): хвост идёт с
   // `raise: false` (ни фокуса, ни перехода на стол), откат ставит окно без
-  // подъёма. После постановки — страховка `restoreFocus`.
+  // подъёма. После постановки — страховка `restoreFocus`, затем coord под head
+  // по глубине (`under` в ответе постановки) — уже после возврата фокуса.
   const place = (w, title, m, c) => Promise.resolve()
     .then(() => placeChild(w, { sessionId: vars.sessionId, headId, zone: parsed.zone, name: vars.name, mark: m }))
     .catch((e) => {
@@ -167,6 +197,7 @@ async function openNewSession(body, deps = {}) {
     .then(r => r ?? placeOld(w, title, m, c, { raise: false }))
     .then((r) => {
       restoreFocus({ child: w.id, prev: prevActive, name: vars.name, activeId, getWindow, focusPrev });
+      if (r?.under) putUnderHead({ child: w.id, head: r.under, name: vars.name, activeId, placeBelow });
       return r;
     });
   let tail;
@@ -179,4 +210,4 @@ async function openNewSession(body, deps = {}) {
   return { ok: true, action: 'spawn', sessionId: vars.sessionId, name: vars.name };
 }
 
-export { openNewSession, restoreFocus };
+export { openNewSession, restoreFocus, putUnderHead };

@@ -18,6 +18,7 @@
 
 import { isMinimized } from '../windows-helpers.js';
 import { stackInCell } from '../claude-layout-helpers.js';
+import { stripTitleDecoration } from './title-helpers.js';
 
 /** Режимы `claudeWt.childPlacement`; первый — умолчание. */
 const CHILD_PLACEMENTS = ['stack', 'free', 'deck'];
@@ -32,6 +33,19 @@ const MAX_SLOTS = 3;
 const NO_LOCATION = Object.freeze({ monitor: null, zone: null, slot: null });
 
 const isPositiveInt = v => Number.isInteger(v) && v >= 1;
+
+/**
+ * Имя coord-сессии: `co-<суть>` — соглашение скилла head-session, по нему coord
+ * открывают. Константа в коде, а не правило из конфига: `^co-` в
+ * `claudeWt.windowIcons.badges` — косметика значка, и завязать на него
+ * размещение значило бы менять поведение окон правкой иконок.
+ */
+const COORD_NAME = /^co-/;
+
+/** Сессия — coord по имени (заголовок окна снимается до имени). */
+function isCoordName(name) {
+  return COORD_NAME.test(stripTitleDecoration(name));
+}
 
 /** Ключ зоны в картах и сообщениях: `1:4`. */
 function zoneKey(monitor, position) {
@@ -243,6 +257,19 @@ function pickStackZone({ headLoc, headZones }) {
 }
 
 /**
+ * Зона coord при открытии (Стас 07.12, как в раскладке группы): основная зона,
+ * где стоит head, — целиком, под head; head вне основных зон (развёрнут,
+ * перетащен руками) — первая зона пары его монитора. Монитор head не в
+ * headZones или неизвестен — null, и ребёнок ставится по общему правилу.
+ */
+function pickCoordZone({ headLoc, headZones }) {
+  const pair = headLoc?.monitor != null ? headZones?.[headLoc.monitor] : null;
+  if (!pair) return null;
+  const position = headLoc.zone != null ? headLoc.zone : pair[0];
+  return { monitor: headLoc.monitor, position };
+}
+
+/**
  * Порядок перебора зон режима `free`: сначала пара монитора head, потом
  * остальные мониторы по возрастанию номера, внутри пары — её порядок. Только
  * зоны, у которых сейчас есть прямоугольник (`available`).
@@ -317,24 +344,26 @@ function pickGroup({ groups, selected, activeId }) {
  * Кто в раскладке группы где стоит (часть 4, Стас 27.11).
  *
  * coord — прямой ребёнок head, у которого в `groups` есть своя группа (его id
- * первым): он встаёт в первую зону под head. Стопка второй зоны — прямые дети
+ * первым), или чьё имя — coord (`isCoord`, Стас 07.12: coord без детей тоже
+ * coord): он встаёт в первую зону под head. Стопка второй зоны — прямые дети
  * head, не coord, затем дети coord (внуки head). Глубина один уровень: группы
  * внуков не разворачиваются, правнуки в раскладку не попадают.
  *
- * @param {{ group: string[], groups: string[][] }} opts
+ * @param {{ group: string[], groups: string[][], isCoord?: (id: string) => boolean }} opts
  * @returns {{ head: string, coords: string[], stack: string[] }}
  */
-function groupMembers({ group, groups }) {
+function groupMembers({ group, groups, isCoord = () => false }) {
   const [head, ...kids] = group;
   const own = new Map();
   for (const g of groups ?? []) {
     if (g?.length && g[0] !== head && !own.has(g[0])) own.set(g[0], g.slice(1));
   }
-  const coords = kids.filter(id => own.has(id));
-  const stack = kids.filter(id => !own.has(id));
+  const coordOf = id => own.has(id) || Boolean(isCoord(id));
+  const coords = kids.filter(coordOf);
+  const stack = kids.filter(id => !coordOf(id));
   const seen = new Set([head, ...kids]);
   for (const c of coords) {
-    for (const id of own.get(c)) {
+    for (const id of own.get(c) ?? []) {
       if (seen.has(id)) continue;
       seen.add(id);
       stack.push(id);
@@ -372,6 +401,9 @@ export {
   stackPlan,
   overlayPos,
   pickStackZone,
+  pickCoordZone,
+  isCoordName,
+  COORD_NAME,
   freeCandidates,
   pickFreeZone,
   pickGroup,

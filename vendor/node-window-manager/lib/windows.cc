@@ -492,6 +492,26 @@ Napi::Boolean addTab (const Napi::CallbackInfo& info) {
     return Napi::Boolean::New (env, SUCCEEDED (list->AddTab (handle)));
 }
 
+// placeWindowBelow(hwnd, above): put the window right under `above` in the
+// z-order, without activating, moving or resizing it (SetWindowPos with
+// hWndInsertAfter = above). Works from a background process: unlike
+// bringWindowToTop it asks for no foreground rights (probed on nb, 2026-12-07).
+// Returns 1 when placed, 0 when either handle is not a window or the call
+// failed, -1 when `above` is topmost: inserting after a topmost window would
+// make this one topmost too, and a normal window is below it anyway.
+Napi::Number placeWindowBelow (const Napi::CallbackInfo& info) {
+    Napi::Env env{ info.Env () };
+
+    auto handle{ getValueFromCallbackData<HWND> (info, 0) };
+    auto above{ getValueFromCallbackData<HWND> (info, 1) };
+    if (!IsWindow (handle) || !IsWindow (above) || handle == above) return Napi::Number::New (env, 0);
+    if (GetWindowLongPtrW (above, GWL_EXSTYLE) & WS_EX_TOPMOST) return Napi::Number::New (env, -1);
+
+    BOOL ok{ SetWindowPos (handle, above, 0, 0, 0, 0,
+                           SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+    return Napi::Number::New (env, ok ? 1 : 0);
+}
+
 // flashWindow(hwnd, on): on lights the button orange and keeps it lit until
 // the window is activated; off takes the light down. One flash cycle without
 // FLASHW_TIMER*: after the cycle Windows leaves the button highlighted, steady,
@@ -695,6 +715,7 @@ Napi::Object Init (Napi::Env env, Napi::Object exports) {
     exports.Set (Napi::String::New (env, "deleteTab"), Napi::Function::New (env, deleteTab));
     exports.Set (Napi::String::New (env, "addTab"), Napi::Function::New (env, addTab));
     exports.Set (Napi::String::New (env, "flashWindow"), Napi::Function::New (env, flashWindow));
+    exports.Set (Napi::String::New (env, "placeWindowBelow"), Napi::Function::New (env, placeWindowBelow));
     exports.Set (Napi::String::New (env, "getActiveWindow"), Napi::Function::New (env, getActiveWindow));
     exports.Set (Napi::String::New (env, "getMonitorFromWindow"), Napi::Function::New (env, getMonitorFromWindow));
     exports.Set (Napi::String::New (env, "getMonitorScaleFactor"),

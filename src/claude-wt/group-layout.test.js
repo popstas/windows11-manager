@@ -330,6 +330,20 @@ describe('coord в группе', () => {
     ]);
   });
 
+  // Стас 07.12: coord без своих детей (группы в `groups` нет) узнаётся по
+  // имени `co-…` и тоже встаёт в первую зону под head, а не в стопку.
+  it('coord без детей (по имени) — в первой зоне под head, поднят раньше head', async () => {
+    const h = coordHarness({ groups: [['h', 'co', 'd']] });
+    await arrangeGroup({ groups: h.groups, selected: 'h', log: h.log }, h.deps);
+    expect(h.placed).toEqual([
+      { id: 20, pos: R['3:1'] },
+      { id: 1, pos: R['3:1'] },
+      { id: 10, pos: R['3:4'] },
+    ]);
+    expect(h.raised).toEqual([20, 1, 10]);
+    expect(h.log).toHaveBeenCalledWith('claude-place group: head head-session, coord co-x, детей 1 из 1');
+  });
+
   // Единственный случай, когда coord оказывается над head: фокус по прежнему
   // правилу остаётся у активного окна.
   it('активен coord, выбран head — фокус остаётся у coord', async () => {

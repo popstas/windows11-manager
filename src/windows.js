@@ -121,6 +121,25 @@ function getTaskbarWindow() {
 }
 
 /**
+ * Положить окно по глубине сразу под другое (`SetWindowPos` с
+ * hWndInsertAfter), без активации, переноса и смены размера, по hwnd любого
+ * процесса. Права на передний план для этого не нужны — в отличие от
+ * `bringToTop()`, который отдаёт окну фокус. Так coord встаёт под своего head
+ * (`placeChildWindow` → `session-new`).
+ *
+ * Ответ `{ ok: true }` или `{ ok: false, reason }`: аддон собран до этой
+ * функции, окно исчезло, head поверх всех (`WS_EX_TOPMOST` — вставка под него
+ * сделала бы поверх всех и окно; обычное окно и так ниже).
+ */
+function placeWindowBelow(id, aboveId) {
+  if (!addon?.placeWindowBelow) return { ok: false, reason: 'аддон собран без placeWindowBelow' };
+  const r = addon.placeWindowBelow(id, aboveId);
+  if (r === 1) return { ok: true };
+  if (r === -1) return { ok: false, reason: `окно ${aboveId} поверх всех (topmost)` };
+  return { ok: false, reason: `SetWindowPos не прошёл (${id} под ${aboveId})` };
+}
+
+/**
  * Bring a window to the foreground, un-minimizing it first if needed.
  *
  * Признак свёрнутого — общая isMinimized(), а не свой порог. Прежде здесь
@@ -232,6 +251,7 @@ export {
   hasTaskbarControl,
   setTaskbarProgress,
   flashWindow,
+  placeWindowBelow,
   hasTabControl,
   deleteTab,
   addTab,

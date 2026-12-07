@@ -4,9 +4,16 @@
  * Зовётся из хвоста `session-new` (`focusSpawnedWindow`, хук `place`), когда
  * окно нового терминала уже нашлось по имени сессии. Порядок решения — по
  * спеке (`docs/superpowers/specs/2026-11-11-claude-wt-head-zones-design.md`):
- * явная `zone`, иначе `claudeWt.childPlacement` — `stack` (соседняя основная
- * зона монитора head) или `free` (свободная основная зона). Арифметика — в
+ * явная `zone`, иначе coord (имя `co-…`, `isCoordName`) — в зону head целиком,
+ * под head, в любом режиме (Стас 07.12, как в раскладке группы), иначе
+ * `claudeWt.childPlacement` — `stack` (соседняя основная зона монитора head),
+ * `free` (свободная основная зона) или `deck`. Арифметика — в
  * `head-zones-helpers.js`, здесь только чтение живых окон и расстановка.
+ *
+ * coord не входит в стопку других детей своего head: обычный ребёнок его не
+ * ужимает и не двигает, для режима `free` он занимает свою зону, как head.
+ * Под head по глубине его кладёт не этот модуль, а `session-new` — после
+ * `restoreFocus` (ответ `under`): активное окно вниз не кладут.
  *
  * Три правила, за которые здесь отвечает каждая строка:
  * - head не двигается никогда — его нет среди `moves` по построению;
@@ -29,7 +36,7 @@ import { readChildren, recordChild, childrenOfHead } from './child-registry.js';
 import { isMinimized } from '../windows-helpers.js';
 import {
   MAX_SLOTS, locateWindow, stackPlan, overlayPos, pickStackZone, freeCandidates, pickFreeZone, zoneKey,
-  zonesCovered,
+  zonesCovered, pickCoordZone, isCoordName,
 } from './head-zones-helpers.js';
 
 const noTiming = () => 0;
@@ -85,7 +92,8 @@ let queue = Promise.resolve();
  * @param {object} w окно нового терминала (node-window-manager)
  * @param {{ sessionId: string, headId: string|null, zone: {monitor:number, position:number}|null,
  *   name: string, mark?: Function, log?: Function }} opts
- * @returns {Promise<{ desktop: number|null, focus: false }|null>}
+ * @returns {Promise<{ desktop: number|null, focus: false, under?: number }|null>} `under` —
+ *   hwnd head, под которое `session-new` положит окно coord по глубине.
  */
 function placeChildWindow(w, opts, deps = {}) {
   const run = () => placeChildNow(w, opts, { ...DEFAULT_DEPS, ...deps });
@@ -122,8 +130,10 @@ async function placeChildNow(w, { sessionId, headId, zone, name, mark = noTiming
   mark('child:desktop');
   const onHeadDesktop = desk => headDesktop == null || desk == null || desk === headDesktop;
 
-  // Свои дети — из реестра, только живые терминалы со стола head.
+  // Свои дети — из реестра, только живые терминалы со стола head. Брат-coord
+  // в стопку не входит: он стоит в зоне head и закрывает её, как чужой.
   const own = [];
+  const coordBrothers = [];
   if (headId) {
     for (const e of childrenOfHead(d.readChildren(), headId, d.now())) {
       if (e.sessionId === sessionId || e.windowId === w.id) continue;
@@ -132,12 +142,14 @@ async function placeChildNow(w, { sessionId, headId, zone, name, mark = noTiming
       const rect = boundsOf(cw);
       if (!rect) continue;
       if (!onHeadDesktop(sessionByWindow.get(e.windowId)?.desktop ?? e.desktop)) continue;
-      own.push({ id: e.sessionId, w: cw, rect, loc: locateWindow(rect, layout) });
+      const entry = { id: e.sessionId, w: cw, rect, loc: locateWindow(rect, layout) };
+      if (isCoordName(e.name ?? sessionByWindow.get(e.windowId)?.title ?? '')) coordBrothers.push(entry);
+      else own.push(entry);
     }
   }
-  const ownWindows = new Set(own.map(o => o.w.id));
-  // Всё прочее со стола head — чужие, включая самого head.
-  const foreign = [];
+  const ownWindows = new Set([...own, ...coordBrothers].map(o => o.w.id));
+  // Всё прочее со стола head — чужие, включая самого head и братьев-coord.
+  const foreign = coordBrothers.map(o => ({ rect: o.rect, loc: o.loc }));
   for (const s of open) {
     if (ownWindows.has(s.windowId) || s.windowId === w.id) continue;
     if (!onHeadDesktop(s.desktop)) continue;
@@ -153,6 +165,15 @@ async function placeChildNow(w, { sessionId, headId, zone, name, mark = noTiming
   const blockedBy = z => blockers.filter(b => b.has(zoneKey(z.monitor, z.position))).length;
   const findZone = z => z && layout.zones.find(r => r.monitor === z.monitor && r.position === z.position);
 
+  // coord — в зону head (явная зона важнее). Зона не нашлась (монитор head не
+  // в headZones) — общее правило режима, как у любого ребёнка.
+  let coordTarget = null;
+  if (!zone && head && isCoordName(name)) {
+    const z = pickCoordZone({ headLoc: head.loc, headZones: cfg.headZones });
+    coordTarget = findZone(z);
+    if (!coordTarget) log(`${tag}: coord, но зона head не нашлась (монитор ${head.loc.monitor ?? '?'}) — общее правило`, 'warn');
+  }
+
   let target = null;
   let how = 'stack';
   let mode;
@@ -160,6 +181,11 @@ async function placeChildNow(w, { sessionId, headId, zone, name, mark = noTiming
     mode = 'zone';
     target = findZone(zone);
     if (!target) return fallback(`зона ${zoneKey(zone.monitor, zone.position)} сейчас не разрешилась`);
+  } else if (coordTarget) {
+    // Зона целиком, никто не двигается: head остаётся где стоит, coord под ним.
+    mode = 'coord';
+    target = coordTarget;
+    how = 'deck';
   } else if (cfg.childPlacement === 'free') {
     mode = 'free';
     let candidates = freeCandidates({ headZones: cfg.headZones, headMonitor: head.loc.monitor, available: layout.zones });
@@ -222,17 +248,19 @@ async function placeChildNow(w, { sessionId, headId, zone, name, mark = noTiming
   }
   await d.place({ w, rule: { pos: plan.pos, ...(headDesktop ? { desktop: headDesktop } : {}) }, isBulk: true });
   mark('child:place');
-  if (headId) d.recordChild({ sessionId, headId, windowId: w.id, desktop: headDesktop ?? current });
+  // Имя — для братьев: окно coord узнают по нему, пока дамп его не знает.
+  if (headId) d.recordChild({ sessionId, headId, windowId: w.id, desktop: headDesktop ?? current, name });
 
   let modeTail = mode;
   if (how === 'overlay') modeTail = `${mode}, поверх`;
+  else if (mode === 'coord') modeTail = 'coord, под head';
   else if (how === 'deck' && mode !== 'deck') modeTail = `${mode}, deck`;
   log(`${tag}: зона ${zoneKey(target.monitor, target.position)} (${modeTail}), место ${slot} из ${places}, стол ${headDesktop ?? current ?? '?'}`);
   // Фокуса ребёнку нет никогда (решение Стаса 04.12). Раньше он шёл, когда
   // человек стоял на столе head, — отсюда «иногда окно ребёнка забирает
   // фокус». `focus: false` — для `focusSpawnedWindow`, если его позовут без
   // `raise: false`.
-  return { desktop: headDesktop, focus: false };
+  return { desktop: headDesktop, focus: false, ...(mode === 'coord' ? { under: head.windowId } : {}) };
 }
 
 export { placeChildWindow };
