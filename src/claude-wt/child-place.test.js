@@ -436,11 +436,17 @@ describe('placeChildWindow: coord (co-…) под head', () => {
 });
 
 describe('placeChildWindow: внук (head = coord)', () => {
-  it('coord стоит в первой зоне пары — его ребёнок идёт во вторую', async () => {
-    // Head внука — coord, его окно в 1:3 (зона, куда coord ставит правило выше).
-    const h = harness({ headBounds: R['1:3'] });
-    expect(await h.run({ headId: 'head', name: 'task' })).toEqual({ desktop: 1, focus: false });
-    expect(h.placed).toEqual([{ id: 100, pos: R['1:4'], desktop: 1 }]);
+  it('цепочкой: coord встал в зону head — его ребёнок идёт во вторую зону пары', async () => {
+    // Шаг 1: head в 1:3 открывает coord — тот встаёт в 1:3.
+    const first = harness();
+    await first.run({ name: 'co-x' });
+    const coordBounds = first.NEW.bounds;
+    expect(coordBounds).toEqual(R['1:3']);
+    // Шаг 2: coord (здесь он «head» харнесса) открывает ребёнка; настоящий head
+    // стоит рядом в той же зоне чужим окном.
+    const second = harness({ headBounds: coordBounds, foreign: [{ bounds: R['1:3'] }] });
+    expect(await second.run({ name: 'task' })).toEqual({ desktop: 1, focus: false });
+    expect(second.placed).toEqual([{ id: 100, pos: R['1:4'], desktop: 1 }]);
   });
 });
 
