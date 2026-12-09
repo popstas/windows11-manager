@@ -719,13 +719,6 @@ describe('createSessionAnswers: notes', () => {
     expect(res.body.result).toBe('sent');
   });
 
-  it('плашка c CRLF-счётом (вдвое больше строк) — sent', async () => {
-    const t = setup();
-    t.world.pasteShows = () => '[Pasted text #2 +8 lines]';
-    const res = await press(t, { picks: [{ n: 1, letter: 'a' }], notes: 'a\nb\nc' });
-    expect(res.body.result).toBe('sent');
-  });
-
   it('плашка с чужим текстом, двумя плашками или не тем числом строк — unclear, Enter не нажат', async () => {
     for (const shows of ['чужое[Pasted text #3 +4 lines]', '[Pasted text #2 +4 lines][Pasted text #3 +4 lines]', '[Pasted text #3 +2 lines]', '[Pasted text #3]']) {
       const t = setup();
@@ -736,13 +729,10 @@ describe('createSessionAnswers: notes', () => {
     }
   });
 
-  it('CRLF-удвоение: 2 перевода стали 4 разрывами и свернулись — sent; +2 на 2 перевода — unclear', async () => {
-    let t = setup();
-    t.world.pasteShows = () => '[Pasted text #1 +4 lines]';
-    expect((await press(t, { picks: [{ n: 1, letter: 'a' }], notes: 'кусок - коммент' })).body.result).toBe('sent');
-    t = setup();
-    t.world.pasteShows = () => '[Pasted text #1 +2 lines]';
-    expect((await press(t, { picks: [{ n: 1, letter: 'a' }], notes: 'кусок - коммент' })).body.result).toBe('unclear');
+  it('плашка с удвоенным числом строк (CRLF) — unclear: WezTerm на nb переводы не удваивает', async () => {
+    const t = setup();
+    t.world.pasteShows = () => '[Pasted text #2 +6 lines]';
+    expect((await press(t, { picks: [{ n: 1, letter: 'a' }], notes: 'a\nb\nc' })).body.result).toBe('unclear');
   });
 
   it('плашка на короткий текст, который не сворачивается, — unclear', async () => {

@@ -115,8 +115,9 @@ function badPressBody(body) {
 // Длинную вставку Claude Code сворачивает в плашку: от 3 переводов строки
 // `[Pasted text #N +M lines]`, M — число `\n`; длиннее ~800 символов —
 // тоже, без переводов `[Pasted text #N]` (проба 2.1.340, 09.12: 700 — нет,
-// 900 — да). `\r\n` он считает за 2, а WezTerm на Windows может
-// канонизировать вставку в CRLF: M = 2n тоже принимается.
+// 900 — да). `\r\n` он считает за 2, поэтому переводы приводятся к `\n`
+// до вставки; WezTerm на nb их не канонизирует (живая проверка 09.12: 3
+// перевода — `+3 lines`, 2 — развёрнуто).
 const PASTED = /^\[Pasted text #\d+(?: \+(\d+) lines)?\]$/u;
 const COLLAPSE_LINES = 3;
 const COLLAPSE_CHARS = 700;
@@ -131,11 +132,8 @@ function landedAs(box, text) {
   const m = PASTED.exec(box);
   if (!m) return false;
   const lines = (text.match(/\n/g) ?? []).length;
-  // Сворачивается ли текст с таким числом разрывов: n или 2n при CRLF.
-  const collapses = (breaks) => breaks >= COLLAPSE_LINES || text.length > COLLAPSE_CHARS;
-  if (m[1] === undefined) return lines === 0 && collapses(0);
-  const shown = Number(m[1]);
-  return lines > 0 && (shown === lines || shown === 2 * lines) && collapses(shown);
+  if (lines < COLLAPSE_LINES && text.length <= COLLAPSE_CHARS) return false;
+  return m[1] === undefined ? lines === 0 : Number(m[1]) === lines;
 }
 
 /** Ждёт ли строка сессии ответа, который модуль умеет печатать: варианты или диалог с текстом. */
