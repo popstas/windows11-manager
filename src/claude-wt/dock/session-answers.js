@@ -6,8 +6,11 @@
  *
  * Кадр (`frame`): вопросы с вариантами (`choices`, тексты и `message` — текст
  * хода — из `<id>.asked.json`)
- * или диалог AskUserQuestion (`dialog`, вопрос из state.json, пункты с экрана),
- * иначе `none` с причиной. Окно — по `windowId` строки сессии, а не активное:
+ * или диалог AskUserQuestion (`dialog`: вопрос, пункты и `message` из
+ * `<id>.dialog.json` хука, вкладку выбирают подписи на экране; без файла —
+ * вопрос из state.json, пункты с экрана), иначе `none` с причиной. Диалог,
+ * верх которого ушёл за край низкого окна, отвечается только по сверке
+ * видимого куска с файлом (ADR 0003). Окно — по `windowId` строки сессии, а не активное:
  * `claudeWtWindowChoices` должен вернуть ту же сессию, иначе окно у тёзки.
  * Проверки экрана — те же, что у доски (answer-checks.js, wezterm-screen.js):
  * метка ответа видна (`hasMark`), поле ввода пустое, диалог тот же
@@ -49,8 +52,8 @@
 import { randomUUID } from 'node:crypto';
 import { canAnswer } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
-import { pickPane, inputBox, hasMark, dialogOptions } from '../wezterm-screen.js';
-import { readAsked as readAskedFile } from '../asked.js';
+import { pickPane, inputBox, hasMark, dialogOptions, partialDialog } from '../wezterm-screen.js';
+import { readAsked as readAskedFile, readDialog as readDialogFile } from '../asked.js';
 import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash } from './answer-checks.js';
 import { waitingSessions } from './waiting.js';
 
@@ -160,8 +163,48 @@ function questionsOf(choices, asked) {
 // набор). В кадре их нет, номера остальных — как на экране.
 const AUX_OPTION = /^(?:\[.\]\s*)?(?:Type something\.?|Chat about this|Tell Claude what to change)$/u;
 
-/** Подпись диалога на экране: по ней узнаётся уже отвеченный. */
-const dialogSig = (d) => JSON.stringify([d.body, d.question, d.options.map((o) => o.text)]);
+/** Подпись диалога на экране: по ней узнаётся уже отвеченный. Номера — у низа диалога они не с 1. */
+const dialogSig = (d) => JSON.stringify([d.body, d.question, d.options.map((o) => [o.n, o.text])]);
+
+const TYPE_SOMETHING = /^Type something\.?$/u;
+const CHAT_ABOUT = /^Chat about this$/u;
+const MAX_TAB_OPTIONS = 9;
+const AMBIGUOUS = Symbol('ambiguous');
+const sameLabel = (shown, label) => squash(shown) !== '' && squash(shown) === squash(label);
+
+/** Вкладка файла хука: `{ question, labels, multiSelect }` или `null`, если она не того вида. */
+function tabOf(q) {
+  if (!q || typeof q !== 'object' || !isText(q.question) || !q.question.trim() || !Array.isArray(q.options)) return null;
+  const labels = q.options.map((o) => (o && isText(o.label) && o.label.trim() ? o.label : null));
+  if (!labels.length || labels.length > MAX_TAB_OPTIONS || labels.includes(null)) return null;
+  return { question: q.question, labels, multiSelect: q.multiSelect === true };
+}
+
+/**
+ * Совпал ли экран с вкладкой. Целый диалог: пункты без «Type something.» и
+ * «Chat about this» — ровно подписи вкладки по порядку. Низ диалога (ADR
+ * 0003): видимые `N. подпись` равны подписям `N`, видны последний вариант и
+ * сразу за ним «Type something» (его нет у разрешений: «1. Yes» не совпадёт),
+ * дальше только «Chat about this».
+ */
+function screenMatches(screen, tab) {
+  const k = tab.labels.length;
+  if (!screen.partial) {
+    const real = screen.options.filter((o) => !AUX_OPTION.test(o.text));
+    return real.length === k && real.every((o, i) => o.n === i + 1 && sameLabel(o.text, tab.labels[i]));
+  }
+  const byN = new Map(screen.options.map((o) => [o.n, o.text]));
+  if (!byN.has(k) || !TYPE_SOMETHING.test(byN.get(k + 1) ?? '')) return false;
+  return screen.options.every(({ n, text }) => (n <= k ? sameLabel(text, tab.labels[n - 1])
+    : n === k + 1 || (n === k + 2 && CHAT_ABOUT.test(text))));
+}
+
+/** Вкладка файла, которая на экране: одна — она, ни одной — `null`, две и больше — `AMBIGUOUS`. */
+function tabOnScreen(questions, screen) {
+  const found = questions.map(tabOf).filter((t) => t && screenMatches(screen, t));
+  if (found.length > 1) return AMBIGUOUS;
+  return found[0] ?? null;
+}
 
 /** Нажатие пункта `option` экранного диалога — в форме, которую сверяет `sameDialog`. */
 const dialogAction = (d, option) => ({
@@ -183,7 +226,7 @@ function askOf(found) {
 function createSessionAnswers({
   winMan, wezterm, log = () => {}, childIds = () => new Set(), dimmedIds = () => new Set(),
   now = Date.now, randomId = randomUUID, sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }),
-  readAsked = readAskedFile,
+  readAsked = readAskedFile, readDialog = readDialogFile,
 }) {
   // sessionId ('' — кадр «никто не ждёт») → { content, version, snap, frame }.
   const versions = new Map();
@@ -287,7 +330,10 @@ function createSessionAnswers({
         ...(asked?.message ? { message: asked.message } : {}),
       };
     }
-    const dialog = dialogOptions(ctx.raw);
+    // Файл того же вызова: хук стирает его на tool-done, `question` сверяет readDialog.
+    const file = readDialog(winMan.getClaudeWtConfig().progressDir, id, ask.question);
+    const message = file?.message ? { message: file.message } : {};
+    const dialog = dialogOptions(ctx.raw) ?? partialDialog(ctx.raw);
     if (!dialog) return none('на экране не видно этого ответа', { ask, ctx });
     if (dialog.multi) return none('диалог с несколькими ответами не поддерживается', { ask, ctx });
     if (dialog.typing) return none('курсор в поле ввода диалога', { ask, ctx });
@@ -295,14 +341,26 @@ function createSessionAnswers({
     if (answered && answered.sig === dialogSig(dialog) && now() - answered.at < REPLY_HOLD_MS) {
       return none('ответ отправлен', { ask, ctx });
     }
-    // Хук держит текст первого вопроса AskUserQuestion, пока вызов открыт; у
-    // следующих вкладок вопрос — только с экрана. Полный текст из state.json —
-    // когда на экране он и стоит (длинный вопрос экран переносит).
+    const tab = file ? tabOnScreen(file.questions, dialog) : null;
+    // Низ диалога без верха отвечается только по вкладке файла (ADR 0003).
+    if (dialog.partial && tab === AMBIGUOUS) return none('неясно, какая вкладка диалога на экране', { ask, ctx });
+    if (dialog.partial && !tab) return none('на экране не видно этого ответа', { ask, ctx });
+    if (tab && tab !== AMBIGUOUS) {
+      if (tab.multiSelect) return none('диалог с несколькими ответами не поддерживается', { ask, ctx });
+      return {
+        base, kind: 'dialog', ask, ctx, screen: dialog, ...message,
+        dialog: { question: tab.question, options: tab.labels.map((text, i) => ({ n: i + 1, text })) },
+      };
+    }
+    // Без файла или вкладка не узнана (экран «Review your answers», тёзки):
+    // как раньше, с экрана. Хук держит текст первого вопроса AskUserQuestion,
+    // пока вызов открыт; у следующих вкладок вопрос — только с экрана. Полный
+    // текст из state.json — когда на экране он и стоит (длинный вопрос экран переносит).
     const shownQuestion = squash(dialog.body).includes(squash(ask.question)) ? ask.question : dialog.question;
     const options = dialog.options.filter((o) => !AUX_OPTION.test(o.text));
     if (!options.length) return none('на экране не видно этого ответа', { ask, ctx });
     return {
-      base, kind: 'dialog', ask, ctx, screen: dialog,
+      base, kind: 'dialog', ask, ctx, screen: dialog, ...message,
       dialog: { question: shownQuestion, options },
     };
   }
@@ -423,7 +481,11 @@ function createSessionAnswers({
     if (now1.kind !== seen.kind) return { result: 'refused', reason: now1.reason, detail: now1.detail };
     const { pid, pane } = now1.ctx;
     if (seen.kind === 'dialog') {
-      if (!sameDialog(now1.screen, dialogAction(seen.screen, picked.option))) {
+      // Низ диалога сверяется целиком — видимые пункты и вкладка файла; целый — как раньше, и ещё с файлом.
+      const sameScreen = seen.screen.partial
+        ? Boolean(now1.screen?.partial) && dialogSig(now1.screen) === dialogSig(seen.screen)
+        : sameDialog(now1.screen, dialogAction(seen.screen, picked.option));
+      if (!sameScreen || JSON.stringify(now1.dialog) !== JSON.stringify(seen.dialog)) {
         return { result: 'refused', reason: 'на экране не тот диалог' };
       }
       // Пока читался экран, вопрос мог смениться: state.json ещё раз, и от
@@ -435,7 +497,7 @@ function createSessionAnswers({
       repliedAt.set(id, now());
       answeredDialog.set(id, { sig: dialogSig(now1.screen), at: now() });
       trim(answeredDialog);
-      if (!await dialogGone(pid, pane, dialogAction(now1.screen, picked.option))) {
+      if (!await dialogGone(pid, pane, now1.screen, dialogAction(now1.screen, picked.option))) {
         return { result: 'unclear', reason: 'неясно, выбран ли пункт: посмотрите на окно сессии' };
       }
       return { result: 'sent' };
@@ -517,13 +579,20 @@ function createSessionAnswers({
     }
   }
 
-  /** Ушёл ли отвеченный диалог с экрана за `DIALOG_WAIT_MS`. Экран не прочитан — неизвестно, `false`. */
-  async function dialogGone(pid, pane, action) {
+  /**
+   * Ушёл ли отвеченный диалог с экрана за `DIALOG_WAIT_MS`: у низа диалога —
+   * сменился видимый кусок. Экран не прочитан — неизвестно, `false`.
+   */
+  async function dialogGone(pid, pane, screen, action) {
+    const sig = dialogSig(screen);
+    const still = screen.partial
+      ? (raw) => { const d = dialogOptions(raw) ?? partialDialog(raw); return Boolean(d?.partial) && dialogSig(d) === sig; }
+      : (raw) => sameDialog(dialogOptions(raw), action);
     const startedAt = now();
     for (;;) {
       const shown = await wezterm.getText(pid, pane);
       if (!shown.ok) return false;
-      if (!sameDialog(dialogOptions(shown.out), action)) return true;
+      if (!still(shown.out)) return true;
       if (now() - startedAt >= DIALOG_WAIT_MS) return false;
       await sleep(DIALOG_STEP_MS);
     }

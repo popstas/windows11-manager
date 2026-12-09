@@ -139,6 +139,32 @@ const SUBMIT = /^\s*Submit\s*$/u;
 // Тело диалога в сверке и журнале — не длиннее.
 const MAX_BODY = 400;
 
+/** Строки экрана без бледного, `\r` и неразрывных пробелов. */
+const screenLines = (screen) => plainScreen(screen).split(/\r?\n/).map((l) => l.replace(/\r$/, '').replace(/\u00a0/g, ' '));
+
+/** Под пунктами — подвал диалога: не больше `MAX_FOOTER` строк, линия, под ней не больше `MAX_BELOW_RULE`. */
+function footerOk(below) {
+  const closing = below.findIndex((l) => RULE_ANY.test(l));
+  const filled = (list) => list.filter((l) => l.trim() !== '');
+  const footer = filled(closing === -1 ? below : below.slice(0, closing));
+  if (footer.length > MAX_FOOTER || footer.some((l) => OPTION.test(l))) return false;
+  if (closing === -1) return true;
+  const status = filled(below.slice(closing + 1));
+  return status.length <= MAX_BELOW_RULE && !status.some((l) => RULE_ANY.test(l) || OPTION.test(l));
+}
+
+/** Разбор строк пункта в колонке номеров `column`: пункт `{ n, text, cursor }` и «строка описания или переноса». */
+function optionParsers(column) {
+  const asOption = (line) => {
+    const m = OPTION.exec(line);
+    if (!m) return null;
+    const at = m[1].length + (m[2]?.length ?? 0);
+    return at === column ? { n: Number(m[3]), text: m[4].trim(), cursor: Boolean(m[2]) } : null;
+  };
+  const deeper = (line) => line.trim() !== '' && line.length - line.trimStart().length > column;
+  return { asOption, deeper };
+}
+
 /**
  * Диалог выбора Claude Code внизу экрана (разрешение, план, AskUserQuestion):
  * `{ question, body, options: [{ n, text }], typing, multi }` или `null`. Замер 03.12
@@ -162,7 +188,7 @@ const MAX_BODY = 400;
  */
 function dialogOptions(screen) {
   if (inputBox(screen) !== null) return null;
-  const lines = plainScreen(screen).split(/\r?\n/).map((l) => l.replace(/\r$/, '').replace(/\u00a0/g, ' '));
+  const lines = screenLines(screen);
   let cursor = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
     const m = OPTION.exec(lines[i]);
@@ -171,14 +197,7 @@ function dialogOptions(screen) {
   if (cursor < 0) return null;
   const head = OPTION.exec(lines[cursor]);
   const column = head[1].length + head[2].length;
-  const asOption = (line) => {
-    const m = OPTION.exec(line);
-    if (!m) return null;
-    const at = m[1].length + (m[2]?.length ?? 0);
-    return at === column ? { n: Number(m[3]), text: m[4].trim() } : null;
-  };
-  const indentOf = (line) => line.length - line.trimStart().length;
-  const deeper = (line) => line.trim() !== '' && indentOf(line) > column;
+  const { asOption, deeper } = optionParsers(column);
 
   // Вверх от курсора: пункты и их описания.
   let top = cursor - 1;
@@ -200,15 +219,7 @@ function dialogOptions(screen) {
   const options = entries.map(({ n, text }) => ({ n, text }));
   if (options.length < 2 || options.length > MAX_OPTIONS) return null;
   if (!options.every((o, i) => o.n === i + 1)) return null;
-  const below = lines.slice(end);
-  const closing = below.findIndex((l) => RULE_ANY.test(l));
-  const filled = (list) => list.filter((l) => l.trim() !== '');
-  const footer = filled(closing === -1 ? below : below.slice(0, closing));
-  if (footer.length > MAX_FOOTER || footer.some((l) => OPTION.test(l))) return null;
-  if (closing !== -1) {
-    const status = filled(below.slice(closing + 1));
-    if (status.length > MAX_BELOW_RULE || status.some((l) => RULE_ANY.test(l) || OPTION.test(l))) return null;
-  }
+  if (!footerOk(lines.slice(end))) return null;
 
   /** Строки описания под пунктом и первая строка после них. */
   const after = (entry) => {
@@ -239,4 +250,42 @@ function dialogOptions(screen) {
   return { question, body, options, typing, multi };
 }
 
-export { plainScreen, inputBox, normTitle, pickPane, hasMark, dialogOptions };
+/**
+ * Низ диалога, верх которого ушёл за край экрана (низкое окно, ADR 0003):
+ * `{ partial: true, question: '', body: '', options: [{ n, text }], typing,
+ * multi }` или `null`. Зовётся, когда `dialogOptions` диалога не нашёл.
+ *
+ * Поля ввода нет; от нижней строки пункта вверх — пункты, их описания и линия
+ * перед пунктом, и так до края экрана (выше блока — только пустые строки);
+ * номера подряд, не обязательно с 1; под пунктами — подвал, как у
+ * `dialogOptions`. Курсора может не быть: он на пункте выше края. Что это
+ * тот самый вопрос, решает сверка с файлом хука — здесь только разбор.
+ * `typing` — курсор виден и стоит на пункте со своим полем ввода.
+ */
+function partialDialog(screen) {
+  if (inputBox(screen) !== null) return null;
+  const lines = screenLines(screen);
+  let last = lines.length - 1;
+  while (last >= 0 && !OPTION.test(lines[last])) last -= 1;
+  if (last < 0) return null;
+  const m = OPTION.exec(lines[last]);
+  const { asOption, deeper } = optionParsers(m[1].length + (m[2]?.length ?? 0));
+  const inBlock = (i) => asOption(lines[i]) || deeper(lines[i]) || (RULE_ANY.test(lines[i]) && asOption(lines[i + 1] ?? ''));
+  let top = last - 1;
+  while (top >= 0 && inBlock(top)) top -= 1;
+  if (lines.slice(0, top + 1).some((l) => l.trim() !== '')) return null;
+  if (!footerOk(lines.slice(last + 1))) return null;
+  const entries = [];
+  for (let i = top + 1; i <= last; i++) {
+    const option = asOption(lines[i]);
+    if (option) entries.push(option);
+  }
+  if (!entries.every((o, i) => i === 0 || o.n === entries[i - 1].n + 1)) return null;
+  const options = entries.map(({ n, text }) => ({ n, text }));
+  const typing = entries.some((o) => o.cursor && FREE_TEXT.test(o.text));
+  const multi = options.filter((o) => CHECKBOX.test(o.text)).length >= 2
+    && lines.slice(top + 1, last + 1).some((l) => SUBMIT.test(l));
+  return { partial: true, question: '', body: '', options, typing, multi };
+}
+
+export { plainScreen, inputBox, normTitle, pickPane, hasMark, dialogOptions, partialDialog };
