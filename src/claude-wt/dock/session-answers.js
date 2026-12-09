@@ -131,8 +131,11 @@ function landedAs(box, text) {
   const m = PASTED.exec(box);
   if (!m) return false;
   const lines = (text.match(/\n/g) ?? []).length;
-  if (lines < COLLAPSE_LINES && text.length <= COLLAPSE_CHARS) return false;
-  return m[1] === undefined ? lines === 0 : lines > 0 && (Number(m[1]) === lines || Number(m[1]) === 2 * lines);
+  // Сворачивается ли текст с таким числом разрывов: n или 2n при CRLF.
+  const collapses = (breaks) => breaks >= COLLAPSE_LINES || text.length > COLLAPSE_CHARS;
+  if (m[1] === undefined) return lines === 0 && collapses(0);
+  const shown = Number(m[1]);
+  return lines > 0 && (shown === lines || shown === 2 * lines) && collapses(shown);
 }
 
 /** Ждёт ли строка сессии ответа, который модуль умеет печатать: варианты или диалог с текстом. */

@@ -736,6 +736,15 @@ describe('createSessionAnswers: notes', () => {
     }
   });
 
+  it('CRLF-удвоение: 2 перевода стали 4 разрывами и свернулись — sent; +2 на 2 перевода — unclear', async () => {
+    let t = setup();
+    t.world.pasteShows = () => '[Pasted text #1 +4 lines]';
+    expect((await press(t, { picks: [{ n: 1, letter: 'a' }], notes: 'кусок - коммент' })).body.result).toBe('sent');
+    t = setup();
+    t.world.pasteShows = () => '[Pasted text #1 +2 lines]';
+    expect((await press(t, { picks: [{ n: 1, letter: 'a' }], notes: 'кусок - коммент' })).body.result).toBe('unclear');
+  });
+
   it('плашка на короткий текст, который не сворачивается, — unclear', async () => {
     const t = setup();
     t.world.pasteShows = () => '[Pasted text #3]';
