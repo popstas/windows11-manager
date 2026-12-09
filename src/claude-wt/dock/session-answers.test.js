@@ -60,6 +60,7 @@ function setup(deps = {}) {
     claudeWtWindowChoices: vi.fn(({ title }, { fresh = false } = {}) => (
       fresh && world.fresh[title] !== undefined ? world.fresh[title] : world.found[title] ?? null)),
     getClaudeWtConfig: () => ({ progressDir: 'p' }),
+    getVisibleWindowIds: vi.fn(() => Object.keys(world.windows).map(Number)),
   };
   const wezterm = {
     list: vi.fn(async (pid) => ({ ok: true, out: JSON.stringify([{ pane_id: 0, title: world.paneTitles[pid] }]) })),
@@ -1246,13 +1247,33 @@ describe('createSessionAnswers: review', () => {
   });
 
   it('второе окно с тем же заголовком (индекс свёл к одной сессии) — refused, ничего не напечатано', async () => {
-    const { answers, world, winMan, sent } = reviewSetup();
+    const { answers, world, sent } = reviewSetup();
     world.windows[99] = { path: WEZ, processId: 49, title: '✳ gamma' };
-    winMan.getVisibleWindowIds = () => Object.keys(world.windows).map(Number);
     const { version } = await answers.frame('s3');
     const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
     expect(res.body).toMatchObject({ result: 'refused', reason: 'у сессии есть тёзка, окно не однозначно' });
     expect(sent).toEqual([]);
+  });
+
+  it.each([
+    ['перечисление упало', (winMan) => { winMan.getVisibleWindowIds = () => { throw new Error('addon'); }; }],
+    ['своего окна нет в списке', (winMan) => { winMan.getVisibleWindowIds = () => [10, 20]; }],
+  ])('окна не сверить — refused, ничего не напечатано: %s', async (_name, arrange) => {
+    const { answers, winMan, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    arrange(winMan);
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'окна не сверены, окно не однозначно' });
+    expect(sent).toEqual([]);
+  });
+
+  it('пока ложилась вставка, ход без промпта человека кончился новым ответом — Enter не нажат', async () => {
+    const { answers, world, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    world.onSend = (text) => { if (text !== '\r') world.fresh.gamma = { ...world.found.gamma, summary: 'Новый ответ' }; };
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат' });
+    expect(sent).toEqual([[44, 'ок', true]]);
   });
 
   it('ход без промпта человека (turnAt тот же) кончился новым ответом — 409, ничего не напечатано', async () => {

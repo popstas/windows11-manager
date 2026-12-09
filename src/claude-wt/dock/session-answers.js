@@ -299,17 +299,23 @@ function createSessionAnswers({
     return [];
   }
 
-  /** Есть ли другое окно терминала с тем же заголовком. Только в нажатии: обход всех окон. */
+  /**
+   * Причина не печатать, если окно не однозначно: другое окно терминала с тем
+   * же заголовком, окна не перечислены или своего среди них нет; иначе `null`.
+   * Только в нажатии: обход всех окон.
+   */
   function twinWindow(hwnd, title) {
     const own = stripTitleDecoration(title);
-    let ids = [];
-    try { ids = winMan.getVisibleWindowIds?.() ?? []; } catch { ids = []; }
-    return ids.some((wid) => {
+    let ids = null;
+    try { ids = winMan.getVisibleWindowIds(); } catch { ids = null; }
+    if (!Array.isArray(ids) || !ids.includes(hwnd)) return 'окна не сверены, окно не однозначно';
+    const twin = ids.some((wid) => {
       if (wid === hwnd) return false;
       const w = winMan.getWindowById(wid);
       const terminal = typeof winMan.isTerminalWindow === 'function' ? winMan.isTerminalWindow(w) : isWeztermPath(w?.path);
       return Boolean(w) && terminal && stripTitleDecoration(w.getTitle()) === own;
     });
+    return twin ? 'у сессии есть тёзка, окно не однозначно' : null;
   }
 
   const inWezterm = (s) => {
@@ -374,7 +380,8 @@ function createSessionAnswers({
     // Тёзку строки не видно: два окна с одним заголовком индекс сводит к одной
     // сессии (`openSessionMap`, большее hwnd), и `windowId` может быть чужим.
     // Метки у готовой нет — перед печатью смотрим сами окна.
-    if (ask.kind === 'review' && twinWindow(r.windowId, win.getTitle())) return none('у сессии есть тёзка, окно не однозначно', { ask });
+    const ambiguous = ask.kind === 'review' && press ? twinWindow(r.windowId, win.getTitle()) : null;
+    if (ambiguous) return none(ambiguous, { ask });
 
     const pid = win.processId;
     const list = await wezterm.list(pid);
@@ -579,7 +586,7 @@ function createSessionAnswers({
       }
       // Пока читался экран, вопрос мог смениться: state.json ещё раз, и от
       // этой проверки до `send` — ни одного `await`.
-      const live = recheck(id, now1.ctx, seen.ask.identity);
+      const live = recheck(id, now1.ctx, seen);
       if (live) return live;
       const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: false }));
       if (!sent.ok) return unsent(sent);
@@ -593,14 +600,14 @@ function createSessionAnswers({
     }
     // Варианты и готовая: поле пустое (у вариантов и метка видна) — проверено в `inspect`; вопрос — ещё раз по
     // state.json, и от этой проверки до `send` — ни одного `await`.
-    const live = recheck(id, now1.ctx, seen.ask.identity);
+    const live = recheck(id, now1.ctx, seen);
     if (live) return live;
     const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: true }));
     if (!sent.ok) return unsent(sent);
     const landed = await textLanded(pid, pane, picked.text, deadline);
     if (!landed.ok) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
-    const changed = recheck(id, now1.ctx, seen.ask.identity);
+    const changed = recheck(id, now1.ctx, seen);
     if (changed) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: changed.reason ?? 'вопрос сменился' };
     // Чтение экрана могло кончиться после срока: Enter тогда не жмём, ответ не успел бы к пикеру.
     if (now() >= deadline) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: 'срок нажатия вышел' };
@@ -619,14 +626,17 @@ function createSessionAnswers({
 
   /**
    * Окно и вопрос сессии прямо перед отправкой, синхронно, мимо кешей:
-   * `null` — всё то же, иначе результат (`stale` или `refused`).
+   * `null` — всё то же, иначе результат (`stale` или `refused`). У готовой ещё
+   * сводка state.json: ход без промпта человека не двигает `turnAt`.
    */
-  function recheck(id, ctx, identity) {
+  function recheck(id, ctx, seen) {
     const win = winMan.getWindowById(ctx.hwnd);
     if (!win || !isWeztermPath(win.path)) return { result: 'refused', reason: 'окна нет' };
     const found = winMan.claudeWtWindowChoices({ id: ctx.hwnd, title: win.getTitle() }, { fresh: true });
     if (found?.sessionId !== id) return { result: 'refused', reason: 'в окне другая сессия' };
-    return askOf(found, { ready: true }).identity === identity ? null : { result: 'stale' };
+    if (askOf(found, { ready: true }).identity !== seen.ask.identity) return { result: 'stale' };
+    if (seen.kind === 'review' && (found.summary ?? '') !== seen.summary) return { result: 'stale' };
+    return null;
   }
 
   function unsent(sent) {
