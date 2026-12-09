@@ -626,6 +626,10 @@ Home Assistant и openHASP, ни в `waiting` сводки `sensor.claude_sessio
 - **Маршруты.** `GET /claude-wt/session-answers[?id=<sessionId>]` → кадр
   (`kind: choices|dialog|none`, `reason` у `none`, `waiting` — ждущие, на
   которых можно ответить, самая давняя первой; без `id` — кадр первой из них).
+  У `choices` — `message`: полный текст хода без блока вопросов из
+  `<id>.asked.json` того же `choices.id` (хук ccfzf, до ~16 КБ, 09.12), пикер
+  рисует его под вопросами; не строка или пусто — поля нет. Он входит в
+  содержимое кадра: сменился текст — новая версия. Доска asked.json не читает.
   В `waiting` — правила доски (`waitingSessions`), окно WezTerm, вопрос с
   вариантами или диалог с текстом; у диалога экран читается тут же (только у
   них и только по запросу), multiSelect и прочие `none` не в списке.

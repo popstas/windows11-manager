@@ -18,6 +18,16 @@ describe('readAsked', () => {
     expect(readAsked(dir, 's', 'c1')).toEqual({ questions: asked.questions });
   });
 
+  it('message — строкой в ответе; не строка или пусто — ключа нет', () => {
+    const file = path.join(dir, 's.asked.json');
+    fs.writeFileSync(file, JSON.stringify({ ...asked, message: 'Текст хода' }));
+    expect(readAsked(dir, 's', 'c1')).toEqual({ questions: asked.questions, message: 'Текст хода' });
+    for (const message of ['', 5, null, { x: 1 }]) {
+      fs.writeFileSync(file, JSON.stringify({ ...asked, message }));
+      expect(readAsked(dir, 's', 'c1')).toEqual({ questions: asked.questions });
+    }
+  });
+
   it('id другого ответа — null', () => {
     fs.writeFileSync(path.join(dir, 's.asked.json'), JSON.stringify(asked));
     expect(readAsked(dir, 's', 'c2')).toBeNull();

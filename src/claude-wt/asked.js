@@ -4,7 +4,8 @@
  *
  * Пишет хук `wt-progress.sh` (`choices.py --asked`) вместе с `choices` в
  * state.json и тем же `id`: `{id, questions: [{n, text, options: {a: "…"},
- * recommended}]}`, тексты хук режет до 300 знаков. Нужен пикеру: окна сессии
+ * recommended}], message?}`, тексты хук режет до 300 знаков; `message` —
+ * полный текст хода без блока вопросов, его пикер рисует под вопросами. Нужен пикеру: окна сессии
  * за ним не видно, и вопрос показывается целиком.
  *
  * Читается заново на каждый вызов, без кеша по mtime, и через `r+`: каталог
@@ -28,7 +29,7 @@ function readText(file) {
 }
 
 /**
- * Вопросы ответа `choicesId` сессии `sessionId` или `null`: файла нет, JSON
+ * `{questions, message?}` ответа `choicesId` сессии `sessionId` или `null`: файла нет, JSON
  * кривой, вопросы не списком или файл от другого ответа.
  */
 function readAsked(progressDir, sessionId, choicesId) {
@@ -38,7 +39,8 @@ function readAsked(progressDir, sessionId, choicesId) {
   let raw;
   try { raw = JSON.parse(text); } catch { return null; }
   if (!raw || raw.id !== choicesId || !Array.isArray(raw.questions)) return null;
-  return { questions: raw.questions };
+  // Текст хода без блока вопросов (хук режет до ~16 КБ); не строка или пусто — нет.
+  return { questions: raw.questions, ...(typeof raw.message === 'string' && raw.message ? { message: raw.message } : {}) };
 }
 
 export { readAsked };
