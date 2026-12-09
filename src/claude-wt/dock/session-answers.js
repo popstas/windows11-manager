@@ -376,7 +376,7 @@ function createSessionAnswers({
     const sameTitle = (o) => o.id !== id && o.open !== false && o.windowId && (o.title ?? o.label) === (r.title ?? r.label);
     if (ask.kind !== 'choices' && rows.some(sameTitle)) return none('у сессии есть тёзка, окно не однозначно', { ask });
     // Бюджет опроса: кадр готовой экран не читает, только нажатие.
-    if (ask.kind === 'review' && !press) return { base, kind: 'review', ask, summary: found.summary ?? '' };
+    if (ask.kind === 'review' && !press) return { base, kind: 'review', ask, hwnd: r.windowId, summary: found.summary ?? '' };
     // Тёзку строки не видно: два окна с одним заголовком индекс сводит к одной
     // сессии (`openSessionMap`, большее hwnd), и `windowId` может быть чужим.
     // Метки у готовой нет — перед печатью смотрим сами окна.
@@ -397,7 +397,7 @@ function createSessionAnswers({
       const box = inputBox(ctx.raw);
       if (box === null) return none('на экране нет поля ввода', { ask, ctx });
       if (box !== '') return none('поле ввода не пустое', { ask, ctx });
-      if (ask.kind === 'review') return { base, kind: 'review', ask, ctx, summary: found.summary ?? '' };
+      if (ask.kind === 'review') return { base, kind: 'review', ask, ctx, hwnd: r.windowId, summary: found.summary ?? '' };
       const asked = readAsked(winMan.getClaudeWtConfig().progressDir, id, found.choices.id);
       return {
         base, kind: 'choices', ask, ctx,
@@ -572,9 +572,8 @@ function createSessionAnswers({
     if (now1.kind !== seen.kind) return { result: 'refused', reason: now1.reason, detail: now1.detail };
     // После проверки вида: отказ экрана несёт причину, а не 409 без `toolUseId`.
     if (now1.toolUseId !== seen.toolUseId) return { result: 'stale' };
-    // `turnAt` хук не двигает на ходе без промпта человека (`<task-notification>`):
-    // тот же ход мог кончиться новым ответом — человек читал другой текст.
-    if (seen.kind === 'review' && withText(now1).text !== seen.text) return { result: 'stale' };
+    // Метки у готовой нет: окно кадра и окно нажатия — одно hwnd (окно-тёзка на месте закрытого — нет).
+    if (seen.kind === 'review' && now1.hwnd !== seen.hwnd) return { result: 'refused', reason: 'окно сессии сменилось' };
     const { pid, pane } = now1.ctx;
     if (seen.kind === 'dialog') {
       // Прокрученный — целиком: видимый кусок и вкладка файла; целый — как раньше, и ещё с файлом.
@@ -627,7 +626,8 @@ function createSessionAnswers({
   /**
    * Окно и вопрос сессии прямо перед отправкой, синхронно, мимо кешей:
    * `null` — всё то же, иначе результат (`stale` или `refused`). У готовой ещё
-   * сводка state.json: ход без промпта человека не двигает `turnAt`.
+   * текст ответа (answer.json, без него — сводка): ход без промпта человека
+   * (`<task-notification>`) не двигает `turnAt`, а человек читал другой текст.
    */
   function recheck(id, ctx, seen) {
     const win = winMan.getWindowById(ctx.hwnd);
@@ -635,7 +635,9 @@ function createSessionAnswers({
     const found = winMan.claudeWtWindowChoices({ id: ctx.hwnd, title: win.getTitle() }, { fresh: true });
     if (found?.sessionId !== id) return { result: 'refused', reason: 'в окне другая сессия' };
     if (askOf(found, { ready: true }).identity !== seen.ask.identity) return { result: 'stale' };
-    if (seen.kind === 'review' && (found.summary ?? '') !== seen.summary) return { result: 'stale' };
+    // Сводку саму по себе не сверяем: на `attention` хук пересчитывает её, и
+    // недописанный на stop ответ сменил бы её при том же тексте файла.
+    if (seen.kind === 'review' && withText({ ...seen, summary: found.summary ?? '' }).text !== seen.text) return { result: 'stale' };
     return null;
   }
 

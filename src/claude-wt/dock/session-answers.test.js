@@ -1267,13 +1267,34 @@ describe('createSessionAnswers: review', () => {
     expect(sent).toEqual([]);
   });
 
-  it('пока ложилась вставка, ход без промпта человека кончился новым ответом — Enter не нажат', async () => {
-    const { answers, world, sent } = reviewSetup();
+  it('пока ложилась вставка, ход без промпта человека кончился новым ответом (без answer.json) — Enter не нажат', async () => {
+    const { answers, world, files, sent } = reviewSetup();
+    delete files.s3;
     const { version } = await answers.frame('s3');
     world.onSend = (text) => { if (text !== '\r') world.fresh.gamma = { ...world.found.gamma, summary: 'Новый ответ' }; };
     const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
     expect(res.body).toMatchObject({ result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат' });
     expect(sent).toEqual([[44, 'ок', true]]);
+  });
+
+  it('пока ложилась вставка, answer.json сменился — Enter не нажат', async () => {
+    const { answers, world, files, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    world.onSend = (text) => { if (text !== '\r') files.s3 = { text: `${FULL}\n\nДописано`, at: 520 }; };
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат' });
+    expect(sent).toEqual([[44, 'ок', true]]);
+  });
+
+  it('окно сессии сменилось между кадром и нажатием (тот же заголовок) — refused', async () => {
+    const { answers, world, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    world.windows[31] = { ...world.windows[30] };
+    delete world.windows[30];
+    world.rows[2].windowId = 31;
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'окно сессии сменилось' });
+    expect(sent).toEqual([]);
   });
 
   it('ход без промпта человека (turnAt тот же) кончился новым ответом — 409, ничего не напечатано', async () => {
@@ -1316,7 +1337,8 @@ describe('createSessionAnswers: review', () => {
     const { answers, world, sent } = reviewSetup();
     const { version } = await answers.frame('s3');
     Object.assign(world.rows[2], { agentState: 'idle', agentEvent: 'attention', lastActivity: 110 });
-    world.found.gamma = { ...world.found.gamma, state: 'idle' };
+    // attention пересчитывает сводку: текст файла тот же — нажатие не stale.
+    world.found.gamma = { ...world.found.gamma, state: 'idle', summary: 'Внёс обе правки (дописано).' };
     const again = await answers.frame('s3');
     expect(again).toMatchObject({ kind: 'review', state: 'idle', at: 110, version });
     const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок, дальше' });
