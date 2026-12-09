@@ -126,6 +126,20 @@ describe('createSessionAnswers: кадр', () => {
     expect(frame.questions[1].text).toBeNull();
   });
 
+  it('message из asked.json — в кадре choices; смена только message — новая версия', async () => {
+    const { answers, world } = setup();
+    expect('message' in await answers.frame('s1')).toBe(false);
+    world.asked = { c1: { ...ASKED.c1, message: 'Полный текст хода' } };
+    const withText = await answers.frame('s1');
+    expect(withText.message).toBe('Полный текст хода');
+    expect(withText.version).not.toBe('v1');
+    expect((await answers.frame('s1')).version).toBe(withText.version);
+    world.asked = { c1: { ...ASKED.c1, message: 'Другой текст' } };
+    const changed = await answers.frame('s1');
+    expect(changed.message).toBe('Другой текст');
+    expect(changed.version).not.toBe(withText.version);
+  });
+
   it('без id — самая давняя ждущая; ждущих нет — none «никто не ждёт»', async () => {
     const { answers, world } = setup();
     expect((await answers.frame()).id).toBe('s2');

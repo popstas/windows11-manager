@@ -4,7 +4,8 @@
  * любой сессии этой машины и печать ответа в её окно WezTerm, не поднимая его.
  * Маршруты — `/claude-wt/session-answers` в http-server.js, только loopback.
  *
- * Кадр (`frame`): вопросы с вариантами (`choices`, тексты из `<id>.asked.json`)
+ * Кадр (`frame`): вопросы с вариантами (`choices`, тексты и `message` — текст
+ * хода — из `<id>.asked.json`)
  * или диалог AskUserQuestion (`dialog`, вопрос из state.json, пункты с экрана),
  * иначе `none` с причиной. Окно — по `windowId` строки сессии, а не активное:
  * `claudeWtWindowChoices` должен вернуть ту же сессию, иначе окно у тёзки.
@@ -222,6 +223,7 @@ function createSessionAnswers({
       return {
         base, kind: 'choices', ask, ctx,
         questions: questionsOf(found.choices, asked), ...(asked ? {} : { textMissing: true }),
+        ...(asked?.message ? { message: asked.message } : {}),
       };
     }
     const dialog = dialogOptions(ctx.raw);
@@ -251,6 +253,7 @@ function createSessionAnswers({
       ...(seen.reason ? { reason: seen.reason } : {}),
       ...(seen.questions ? { questions: seen.questions } : {}),
       ...(seen.textMissing ? { textMissing: true } : {}),
+      ...(seen.message ? { message: seen.message } : {}),
       ...(seen.dialog ? { dialog: seen.dialog } : {}),
     };
     const content = JSON.stringify([body, seen.ask?.identity ?? null, seen.screen ? dialogSig(seen.screen) : null]);
