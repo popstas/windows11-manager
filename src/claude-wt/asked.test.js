@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readAsked } from './asked.js';
+import { readAsked, readDialog } from './asked.js';
 
 describe('readAsked', () => {
   let dir;
@@ -49,5 +49,46 @@ describe('readAsked', () => {
     expect(readAsked(dir, 's', 'c1')).not.toBeNull();
     fs.writeFileSync(path.join(dir, 's.asked.json'), JSON.stringify({ ...asked, id: 'c9' }));
     expect(readAsked(dir, 's', 'c1')).toBeNull();
+  });
+});
+
+describe('readDialog', () => {
+  let dir;
+  const QUESTION = 'Какой фрукт выбрать для теста?';
+  const dialog = {
+    question: QUESTION,
+    toolUseId: 'toolu_1',
+    questions: [{
+      header: 'Фрукт', question: QUESTION, multiSelect: false,
+      options: [{ label: 'Яблоко', description: 'Красное' }, { label: 'Груша', description: 'Сладкая' }],
+    }],
+  };
+  const file = () => path.join(dir, 's.dialog.json');
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dialog-')); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('файл того же вопроса — вопросы и message; без message — ключа нет', () => {
+    fs.writeFileSync(file(), JSON.stringify(dialog));
+    expect(readDialog(dir, 's', QUESTION)).toEqual({ questions: dialog.questions });
+    fs.writeFileSync(file(), JSON.stringify({ ...dialog, message: 'Текст хода' }));
+    expect(readDialog(dir, 's', QUESTION)).toEqual({ questions: dialog.questions, message: 'Текст хода' });
+    for (const message of ['', 5, null]) {
+      fs.writeFileSync(file(), JSON.stringify({ ...dialog, message }));
+      expect(readDialog(dir, 's', QUESTION)).toEqual({ questions: dialog.questions });
+    }
+  });
+
+  it('чужой вопрос, кривой JSON, questions не списком, нет файла, пустые аргументы — null', () => {
+    expect(readDialog(dir, 's', QUESTION)).toBeNull();
+    fs.writeFileSync(file(), JSON.stringify(dialog));
+    expect(readDialog(dir, 's', 'Другой вопрос?')).toBeNull();
+    expect(readDialog(dir, 's', '')).toBeNull();
+    expect(readDialog('', 's', QUESTION)).toBeNull();
+    fs.writeFileSync(file(), '{не json');
+    expect(readDialog(dir, 's', QUESTION)).toBeNull();
+    fs.writeFileSync(file(), JSON.stringify({ ...dialog, questions: 'x' }));
+    expect(readDialog(dir, 's', QUESTION)).toBeNull();
+    fs.writeFileSync(file(), 'null');
+    expect(readDialog(dir, 's', QUESTION)).toBeNull();
   });
 });
