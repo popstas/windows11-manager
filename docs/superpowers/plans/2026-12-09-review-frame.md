@@ -105,3 +105,11 @@
 - [ ] `npm test` зелёный → ревью codex (`claude-wt review`, `~/.claude/skills/head-session/codex.md`), CRITICAL/MAJOR проверить и поправить.
 - [ ] `git push -u origin feat/review-frame`, `gh pr create` (что сделано, тесты, как проверить, итог ревью codex). Мерж и деплой — не делать.
 - [ ] Деплой на Windows (по команде координатора): `BRANCH=feat/review-frame ./data/scripts/deploy-pc.sh --no-build` из основного каталога (захват `nb:windows11-manager`, отказ не обходить). Проверка, что доехало: в логе `C:\projects\js\windows11-manager\data\windows11-manager.log` служба перезапущена, `git rev-parse HEAD` на nb = HEAD ветки; `curl -s 127.0.0.1:9722/claude-wt/session-answers` на nb отдаёт готовую сессию кадром `review` (если такая есть). Без пикера C кадр вживую не нажимается — это проверка C.
+
+## Отступления от плана (по итогам ревью advisor и codex)
+
+- Текст answer.json читается только у цели кадра (`withText` в `frame`), не в `inspect`: бюджет опроса.
+- `answeredChoices` → `answeredIds` (identity `choices:<id>` / `review:<turnAt>`).
+- `state` не входит в версию кадра `review`: иначе `review` → `idle` по `attention` давал бы новую версию и 409.
+- Просмотренная готовая по id — кадр `review` (`readyWaits(..., { seenOk: true })`), как просмотренный вопрос; в `waiting` её нет.
+- Нажатие `review`: окно то же hwnd, что у последней сборки кадра; обход окон — тёзка с тем же заголовком, сбой перечисления или своего окна нет в списке → `refused`; текст кадра (answer.json или `summary`) перечитывается перед вставкой (409) и перед Enter (`unclear`): хук не двигает `turnAt` на `<task-notification>`.

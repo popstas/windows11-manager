@@ -309,13 +309,17 @@ function createSessionAnswers({
     let ids = null;
     try { ids = winMan.getVisibleWindowIds(); } catch { ids = null; }
     if (!Array.isArray(ids) || !ids.includes(hwnd)) return 'окна не сверены, окно не однозначно';
-    const twin = ids.some((wid) => {
-      if (wid === hwnd) return false;
-      const w = winMan.getWindowById(wid);
-      const terminal = typeof winMan.isTerminalWindow === 'function' ? winMan.isTerminalWindow(w) : isWeztermPath(w?.path);
-      return Boolean(w) && terminal && stripTitleDecoration(w.getTitle()) === own;
-    });
-    return twin ? 'у сессии есть тёзка, окно не однозначно' : null;
+    const terminal = (w) => (typeof winMan.isTerminalWindow === 'function' ? winMan.isTerminalWindow(w) : isWeztermPath(w.path));
+    try {
+      const twin = ids.some((wid) => {
+        if (wid === hwnd) return false;
+        const w = winMan.getWindowById(wid);
+        return Boolean(w) && terminal(w) && stripTitleDecoration(w.getTitle()) === own;
+      });
+      return twin ? 'у сессии есть тёзка, окно не однозначно' : null;
+    } catch {
+      return 'окна не сверены, окно не однозначно';
+    }
   }
 
   const inWezterm = (s) => {
@@ -335,11 +339,12 @@ function createSessionAnswers({
   async function waitingOf(rows, seen, includeSeen) {
     const byId = new Map(rows.map((s) => [s.id, s]));
     const out = [];
-    for (const w of waitingSessions(rows, childIds(), dimmedIds(), { includeSeen })) {
+    const sets = { children: childIds(), dimmed: dimmedIds() };
+    for (const w of waitingSessions(rows, sets.children, sets.dimmed, { includeSeen })) {
       const s = byId.get(w.id);
       if (!askable(s) || held(w.id) || !inWezterm(s)) continue;
       if (s.agentAsks !== true) {
-        const inspected = await inspect(w.id, rows);
+        const inspected = await inspect(w.id, rows, { sets });
         seen.set(w.id, inspected);
         if (inspected.kind === 'none') continue;
       }
@@ -356,7 +361,7 @@ function createSessionAnswers({
    * «просмотрено» после кадра нажатие не отменяет), и у `review` читается экран.
    * Просмотренная готовая открывается и по id (`seenOk`), как кадр вопросов.
    */
-  async function inspect(id, rows, { fresh = false, press = false } = {}) {
+  async function inspect(id, rows, { fresh = false, press = false, sets = null } = {}) {
     const r = rows.find((s) => s.id === id);
     const base = { id, name: r ? (r.label ?? r.title ?? '') : '', state: r?.agentState ?? '', at: Number(r?.lastActivity) || 0 };
     const none = (reason, extra = {}) => ({ base, kind: 'none', reason, ...extra });
@@ -368,7 +373,7 @@ function createSessionAnswers({
     if (!found || found.sessionId !== id) return none('окна нет', { windowFail: true, twin: Boolean(found) });
     if (found.state) base.state = found.state;
 
-    const ask = askOf(found, { ready: press || readyWaits(r, childIds(), dimmedIds(), { seenOk: true }) });
+    const ask = askOf(found, { ready: press || readyWaits(r, sets?.children ?? childIds(), sets?.dimmed ?? dimmedIds(), { seenOk: true }) });
     if (!ask.kind) return none(ask.reason);
     if (ask.kind !== 'dialog' && answeredIds.get(id) === ask.identity) return none('ответ отправлен', { ask });
     // Окно тёзки сопоставлено по тому же заголовку: варианты сверяет метка

@@ -1267,6 +1267,21 @@ describe('createSessionAnswers: review', () => {
     expect(sent).toEqual([]);
   });
 
+  it('isTerminalWindow службы: окно без данных пропускается, сбой — refused', async () => {
+    const { answers, world, winMan, sent } = reviewSetup();
+    winMan.isTerminalWindow = vi.fn((w) => w.path === WEZ);
+    winMan.getVisibleWindowIds = () => [10, 20, 30, 77]; // 77 — окна уже нет
+    const { version } = await answers.frame('s3');
+    expect((await answers.press({ id: 's3', version, picks: [], notes: 'ок' })).body.result).toBe('sent');
+    world.time += REPLY_HOLD_MS + 1;
+    world.found.gamma = { ...world.found.gamma, turnAt: 700 };
+    const next = await answers.frame('s3');
+    winMan.isTerminalWindow = () => { throw new Error('addon'); };
+    const res = await answers.press({ id: 's3', version: next.version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'окна не сверены, окно не однозначно' });
+    expect(sent).toHaveLength(2);
+  });
+
   it('пока ложилась вставка, ход без промпта человека кончился новым ответом (без answer.json) — Enter не нажат', async () => {
     const { answers, world, files, sent } = reviewSetup();
     delete files.s3;
