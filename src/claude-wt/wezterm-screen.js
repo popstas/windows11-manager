@@ -128,7 +128,8 @@ const MAX_OPTIONS = 9;
 // выбирает пункт (замер 03.12). У AskUserQuestion такой пункт стоит прямо
 // перед линией, у плана под ним подсказка про shift+tab; после первой буквы
 // подпись пункта — уже набранный текст, поэтому место важнее подписи.
-const FREE_TEXT = /^(?:\[.\]\s*)?(?:Type something\.?|Tell Claude what to change)$/u;
+// 2.1.340 пишет «Type something else» (снимок nb 09.12).
+const FREE_TEXT = /^(?:\[.\]\s*)?(?:Type something(?:\.| else)?|Tell Claude what to change)$/u;
 const FREE_TEXT_HINT = /shift\+tab to approve with this feedback/u;
 // Пункт с флажком: AskUserQuestion с multiSelect (`❯ 1. [ ] Красный`, живой
 // экран nb 06.12). Цифра там ставит галочку, а отправка — отдельный пункт
@@ -250,42 +251,69 @@ function dialogOptions(screen) {
   return { question, body, options, typing, multi };
 }
 
+// Строка пункта в прокрученном списке: в колонке курсора — `❯`, `↓` (ниже
+// есть ещё пункты) или `↑` (выше есть), иначе пробелы. Живые снимки nb 06.12
+// (multiSelect, 2.1.336) и 09.12 (одиночный выбор, 2.1.340).
+// Подвал диалога выбора: «↑/↓ to navigate · Enter to select · Esc to cancel» (2.1.340), порядок частей бывает другим.
+const SELECT_FOOTER = /Enter to select.*Esc to cancel/u;
+const SCROLL_OPTION = /^(\s*(?:([❯↑↓])\s+)?)(\d)\.\s+(\S.*)$/u;
+
 /**
- * Низ диалога, верх которого ушёл за край экрана (низкое окно, ADR 0003):
- * `{ partial: true, question: '', body: '', options: [{ n, text }], typing,
- * multi }` или `null`. Зовётся, когда `dialogOptions` диалога не нашёл.
+ * Диалог, чей список пунктов Claude Code прокручивает сам (низкое окно, ADR
+ * 0003): `{ scrolled: true, question, body, options: [{ n, text }], typing,
+ * multi }` или `null`. Без меток `↓`/`↑` — `null`: целый диалог разбирает
+ * `dialogOptions`, который на прокрученном отказывает (`↓ 3.` сбивает колонку).
  *
- * Поля ввода нет; от нижней строки пункта вверх — пункты, их описания и линия
- * перед пунктом, и так до края экрана (выше блока — только пустые строки);
- * номера подряд, не обязательно с 1; под пунктами — подвал, как у
- * `dialogOptions`. Курсора может не быть: он на пункте выше края. Что это
- * тот самый вопрос, решает сверка с файлом хука — здесь только разбор.
- * `typing` — курсор виден и стоит на пункте со своим полем ввода.
+ * Как `dialogOptions`, только номер может стоять за меткой, а номера идут
+ * подряд не обязательно с 1. Курсор `❯ N.` обязателен: список держит его на
+ * виду; подвал `Enter to select · Esc to cancel` — тоже. Что на экране тот самый вопрос, решает сверка с файлом хука — здесь
+ * только разбор.
  */
-function partialDialog(screen) {
+function scrolledDialog(screen) {
   if (inputBox(screen) !== null) return null;
   const lines = screenLines(screen);
-  let last = lines.length - 1;
-  while (last >= 0 && !OPTION.test(lines[last])) last -= 1;
-  if (last < 0) return null;
-  const m = OPTION.exec(lines[last]);
-  const { asOption, deeper } = optionParsers(m[1].length + (m[2]?.length ?? 0));
-  const inBlock = (i) => asOption(lines[i]) || deeper(lines[i]) || (RULE_ANY.test(lines[i]) && asOption(lines[i + 1] ?? ''));
-  let top = last - 1;
-  while (top >= 0 && inBlock(top)) top -= 1;
-  if (lines.slice(0, top + 1).some((l) => l.trim() !== '')) return null;
-  if (!footerOk(lines.slice(last + 1))) return null;
+  const parse = (line) => {
+    const m = SCROLL_OPTION.exec(line);
+    return m ? { column: m[1].length, mark: m[2] ?? '', n: Number(m[3]), text: m[4].trim() } : null;
+  };
+  let cursor = lines.length - 1;
+  while (cursor >= 0 && parse(lines[cursor])?.mark !== '❯') cursor -= 1;
+  if (cursor < 0) return null;
+  const { column } = parse(lines[cursor]);
+  const asOption = (line) => {
+    const o = parse(line);
+    return o && o.column === column ? o : null;
+  };
+  const deeper = (line) => line.trim() !== '' && line.length - line.trimStart().length > column;
+  let top = cursor - 1;
+  while (top >= 0 && (asOption(lines[top]) || deeper(lines[top]))) top -= 1;
+  let end = cursor + 1;
+  for (; end < lines.length; end++) {
+    if (asOption(lines[end]) || deeper(lines[end])) continue;
+    if (RULE_ANY.test(lines[end]) && asOption(lines[end + 1] ?? '')) continue;
+    break;
+  }
+  if (!footerOk(lines.slice(end)) || !lines.slice(end).some((l) => SELECT_FOOTER.test(l))) return null;
   const entries = [];
-  for (let i = top + 1; i <= last; i++) {
+  for (let i = top + 1; i < end; i++) {
     const option = asOption(lines[i]);
     if (option) entries.push(option);
   }
+  if (entries.length > MAX_OPTIONS || !entries.some((o) => o.mark === '↓' || o.mark === '↑')) return null;
   if (!entries.every((o, i) => i === 0 || o.n === entries[i - 1].n + 1)) return null;
+  let question = '';
+  let ruleAt = -1;
+  for (let i = top; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!question && line && !RULE_ANY.test(line)) question = line;
+    if (RULE_SOLID.test(lines[i])) { ruleAt = i; break; }
+  }
+  const body = lines.slice(ruleAt + 1, top + 1).map((l) => l.trim()).filter(Boolean).join('\n').slice(0, MAX_BODY);
   const options = entries.map(({ n, text }) => ({ n, text }));
-  const typing = entries.some((o) => o.cursor && FREE_TEXT.test(o.text));
+  const typing = entries.some((o) => o.mark === '❯' && FREE_TEXT.test(o.text));
   const multi = options.filter((o) => CHECKBOX.test(o.text)).length >= 2
-    && lines.slice(top + 1, last + 1).some((l) => SUBMIT.test(l));
-  return { partial: true, question: '', body: '', options, typing, multi };
+    && lines.slice(top + 1, end).some((l) => SUBMIT.test(l));
+  return { scrolled: true, question, body, options, typing, multi };
 }
 
-export { plainScreen, inputBox, normTitle, pickPane, hasMark, dialogOptions, partialDialog };
+export { plainScreen, inputBox, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog };

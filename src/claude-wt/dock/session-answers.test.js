@@ -9,6 +9,7 @@ const LINE = 'Придуманный ответ про выбор цвета к�
 const MARK = 'Придуманныйответпровыборцветакнопки';
 const DIALOG = fs.readFileSync(new URL('../fixtures/dialog-single.txt', import.meta.url), 'utf8');
 const MULTI = fs.readFileSync(new URL('../fixtures/dialog-multiselect.txt', import.meta.url), 'utf8');
+const MULTI_SCROLLED = fs.readFileSync(new URL('../fixtures/dialog-multiselect-scrolled.txt', import.meta.url), 'utf8');
 const choicesScreen = (box, line = LINE) => [`● ${line}`, '', `${RULE} demo ─`, `❯\u00a0${box}`, RULE, '  status', ''].join('\n');
 
 const choices = (id = 'c1') => ({
@@ -867,9 +868,6 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
     header: 'Цвет', question: 'Какой цвет кнопки?', multiSelect: false,
     options: [{ label: 'Красный' }, { label: 'Синий' }, { label: 'Белый' }],
   };
-  // Низкое окно: верх диалога (вкладки, вопрос, «❯ 1. Яблоко» с описанием) ушёл за край экрана.
-  const lines = DIALOG.split('\n');
-  const SCROLLED = lines.slice(lines.findIndex((l) => l.includes('2. '))).join('\n');
   const asking = (world) => {
     world.found.alpha = { sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: FRUIT };
   };
@@ -928,37 +926,71 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
     world.screens[42] = DIALOG;
     world.dialogs = { s1: { question: FRUIT, questions: [fruitTab({ multiSelect: true })] } };
     expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'диалог с несколькими ответами не поддерживается' });
-    world.screens[42] = SCROLLED;
-    expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'диалог с несколькими ответами не поддерживается' });
   });
 
-  describe('низ диалога в низком окне (ADR 0003)', () => {
+  describe('прокрученный список в низком окне (ADR 0003, снимки nb 2.1.340)', () => {
+    const COLOR = 'Какой цвет выбрать для теста?';
+    const fixture = (name) => fs.readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
+    const LOW = fixture('dialog-single-v340-scrolled.txt');
+    const TALL = fixture('dialog-single-v340.txt');
+    const colorFile = (over = {}) => ({
+      header: 'Цвет', question: COLOR, multiSelect: false,
+      options: ['Красный', 'Зелёный', 'Синий', 'Жёлтый'].map((label) => ({ label, description: '…' })),
+      ...over,
+    });
+    const COLOR_OPTIONS = ['Красный', 'Зелёный', 'Синий', 'Жёлтый'].map((text, i) => ({ n: i + 1, text }));
+    const asks = (world, screen, questions = [colorFile()]) => {
+      world.found.alpha = { sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: COLOR };
+      world.screens[42] = screen;
+      world.dialogs = { s1: { question: COLOR, message: 'Текст хода', questions } };
+    };
+
     it('без файла — none, как раньше', async () => {
       const { answers, world } = setup();
-      asking(world);
-      world.screens[42] = SCROLLED;
+      asks(world, LOW);
+      world.dialogs = {};
       expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'на экране не видно этого ответа' });
     });
 
-    it('с файлом — кадр из файла; цифра пункта за краем экрана, экран сменился — sent', async () => {
+    it('с файлом — кадр из файла; цифра скрытого за ↓ пункта, экран сменился — sent', async () => {
       const { answers, world, sent } = setup();
-      asking(world);
-      world.screens[42] = SCROLLED;
-      world.dialogs = { s1: { question: FRUIT, message: 'Текст хода', questions: [fruitTab()] } };
+      asks(world, LOW);
       const frame = await answers.frame('s1');
-      expect(frame).toMatchObject({ kind: 'dialog', message: 'Текст хода', dialog: { question: FRUIT, options: FRUIT_OPTIONS } });
+      expect(frame).toMatchObject({ kind: 'dialog', message: 'Текст хода', dialog: { question: COLOR, options: COLOR_OPTIONS } });
       expect(frame.waiting.map((w) => w.id)).toContain('s1');
       world.onSend = () => { world.screens[42] = choicesScreen(''); };
-      const res = await answers.press({ id: 's1', version: frame.version, picks: [{ option: 1 }] });
+      const res = await answers.press({ id: 's1', version: frame.version, picks: [{ option: 4 }] });
       expect(res.body.result).toBe('sent');
-      expect(sent).toEqual([[42, '1', false]]);
+      expect(sent).toEqual([[42, '4', false]]);
+      // «Type something else» (k+1) в кадре нет — его номер не печатается.
+      expect((await answers.press({ id: 's1', version: frame.version, picks: [{ option: 5 }] })).status).toBe(409);
+    });
+
+    it('высокое окно: «Type something else» в кадр не идёт, кадр из файла', async () => {
+      const { answers, world } = setup();
+      asks(world, TALL);
+      const frame = await answers.frame('s1');
+      expect(frame).toMatchObject({ kind: 'dialog', dialog: { question: COLOR, options: COLOR_OPTIONS } });
+      expect((await answers.press({ id: 's1', version: frame.version, picks: [{ option: 5 }] })).status).toBe(400);
+    });
+
+    it('курсор на «Type something else» — none', async () => {
+      const { answers, world } = setup();
+      asks(world, TALL.replace('❯', ' ').replace('    \x1b[38;5;246m5. Type something else', '  ❯ 5. Type something else'));
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'курсор в поле ввода диалога' });
+    });
+
+    it('multiSelect в низком окне (снимок 06.12) — none', async () => {
+      const { answers, world } = setup();
+      asks(world, MULTI_SCROLLED);
+      world.found.alpha.questionText = 'Какие цвета выбрать для теста?';
+      world.dialogs = { s1: { question: 'Какие цвета выбрать для теста?', questions: [colorFile({ question: 'Какие цвета выбрать для теста?', multiSelect: true })] } };
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'none' });
     });
 
     it('после цифры экран не изменился — unclear', async () => {
       const { answers, world, sent } = setup();
-      asking(world);
-      world.screens[42] = SCROLLED;
-      world.dialogs = { s1: { question: FRUIT, questions: [fruitTab()] } };
+      asks(world, LOW);
       const { version } = await answers.frame('s1');
       const res = await answers.press({ id: 's1', version, picks: [{ option: 2 }] });
       expect(res.body).toMatchObject({ result: 'unclear' });
@@ -967,46 +999,52 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
 
     it('видимый кусок сменился между кадром и нажатием — refused, ничего не напечатано', async () => {
       const { answers, world, sent } = setup();
-      asking(world);
-      world.screens[42] = SCROLLED;
-      world.dialogs = { s1: { question: FRUIT, questions: [fruitTab()] } };
+      asks(world, LOW);
       const { version } = await answers.frame('s1');
-      world.screens[42] = SCROLLED.split('\n').slice(2).join('\n');
+      world.screens[42] = LOW.replace('Синий', 'Голубой');
       const res = await answers.press({ id: 's1', version, picks: [{ option: 2 }] });
-      expect(res.body).toMatchObject({ result: 'refused', reason: 'на экране не тот диалог' });
+      expect(res.body).toMatchObject({ result: 'refused' });
       expect(sent).toEqual([]);
     });
 
     it('диалог разрешения «1. Yes / 2. No» при вариантах Yes/No — none', async () => {
       const { answers, world } = setup();
-      asking(world);
-      world.screens[42] = ['  1. Yes', '  2. No', '', 'Esc to cancel · Tab to amend', ''].join('\n');
-      world.dialogs = { s1: { question: FRUIT, questions: [fruitTab({ options: [{ label: 'Yes' }, { label: 'No' }] })] } };
+      const perm = [RULE, '  Bash command', '', '  rm -rf build', '', '  Do you want to proceed?', '  ❯ 1. Yes',
+        '  ↓ 2. No', '', '  Esc to cancel · Enter to select · Esc to cancel', ''].join('\n');
+      asks(world, perm, [colorFile({ header: 'Bash', question: 'Do you want to proceed?', options: [{ label: 'Yes' }, { label: 'No' }] })]);
       expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'на экране не видно этого ответа' });
     });
 
-    it('видна одна строка варианта без «Type something» — none', async () => {
+    it('header или вопрос на экране не те, что в файле — none', async () => {
       const { answers, world } = setup();
-      asking(world);
-      world.screens[42] = ['     Сладкая, сочная', '  3. Слива', '     Тёмная, с косточкой', '', 'Enter to select · Esc to cancel', ''].join('\n');
-      world.dialogs = { s1: { question: FRUIT, questions: [fruitTab()] } };
+      asks(world, LOW, [colorFile({ header: 'Оттенок' })]);
+      expect((await answers.frame('s1')).kind).toBe('none');
+      asks(world, LOW, [colorFile({ question: 'Какой цвет выбрать для теста? Подробно' })]);
+      expect((await answers.frame('s1')).kind).toBe('none');
+    });
+
+    it('видна строка варианта без вопроса и Ask — none', async () => {
+      const { answers, world } = setup();
+      asks(world, ['    2. Зелёный', '       Спокойный', '  ❯ 3. Синий', '  ↓ 4. Жёлтый', '', '  Enter to select · Esc to cancel', ''].join('\n'));
       expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'на экране не видно этого ответа' });
     });
 
-    it('две вкладки с одинаковыми подписями — none', async () => {
+    it('две одинаковые вкладки — none', async () => {
       const { answers, world } = setup();
-      asking(world);
-      world.screens[42] = SCROLLED;
-      world.dialogs = { s1: { question: FRUIT, questions: [fruitTab(), fruitTab({ question: 'Ещё раз фрукт?' })] } };
+      asks(world, LOW, [colorFile(), colorFile()]);
       expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'неясно, какая вкладка диалога на экране' });
     });
 
     it('подпись на экране не та, что в файле — none', async () => {
       const { answers, world } = setup();
-      asking(world);
-      world.screens[42] = SCROLLED.replace('Груша', 'Персик');
-      world.dialogs = { s1: { question: FRUIT, questions: [fruitTab()] } };
+      asks(world, LOW.replace('Зелёный', 'Изумрудный'));
       expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'на экране не видно этого ответа' });
+    });
+
+    it('вопрос перенесён в узком окне — переносы не считаются', async () => {
+      const { answers, world } = setup();
+      asks(world, LOW.replace('Какой цвет выбрать для теста?', 'Какой цвет выбрать\r\n  для теста?'));
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'dialog', dialog: { question: COLOR } });
     });
   });
 });

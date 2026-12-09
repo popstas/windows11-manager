@@ -45,14 +45,15 @@
 - [ ] FAIL → код в ветке `dialog` у `inspect`: `readDialog(progressDir, id, ask.question)`; `message` в `seen`; вкладка по подписям — кадр из неё.
 - [ ] PASS; `npm test`, `npm run lint`; коммит.
 
-### Task 3: нажатие при невидимом диалоге (ADR 0003 — пересматривается)
+### Task 3: нажатие на прокрученный диалог (ADR 0003, решение head 09.12)
 
-- [x] Решение head (ADR 0003, вариант A + «Type something» после последнего варианта): реализовано, тесты по списку head.
-- [ ] Пересмотр: живой снимок низкого окна (`fixtures/dialog-multiselect-scrolled.txt`) — Claude Code прокручивает список внутри диалога (`↓ 3.`, `↑ 1 more line`), «Type something» спрятан, «Chat about this» под линией виден. Ждём снимок одиночного выбора в зоне 2:4 и решение head; правило и ADR править по нему.
+- [x] Первая редакция ADR (верх за краем экрана, «Type something» виден) — отвергнута: живые снимки nb показали, что Claude Code прокручивает список внутри диалога.
+- [x] Правило по снимкам 2.1.340 (`fixtures/dialog-single-v340*.txt`, `dialog-multiselect-scrolled.txt`): `scrolledDialog` + сверка `Ask · <header>`, вопроса и подписей с файлом; ADR 0003 заменён текстом head.
+- [x] Тесты: прокрученный с файлом и без, скрытый пункт печатается, разрешение Yes/No, header/вопрос/подпись не те, перенос вопроса, две одинаковые вкладки, multiSelect, экран не сменился — `unclear`, курсор на «Type something else».
 
 ### Task 4: документация
 
-- [ ] AGENTS.md, абзац «Ответы из пикера по sessionId»: источник кадра `dialog`, файл, сверка, версия по `message`.
+- [x] AGENTS.md, абзац «Ответы из пикера по sessionId»: источник кадра `dialog`, файл, сверка, версия по `message`, прокрученный диалог.
 
 ### Task 5: ревью codex и PR
 
