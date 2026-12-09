@@ -770,9 +770,33 @@ describe('createSessionAnswers: notes', () => {
       sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: 'Какой фрукт выбрать для теста?',
     };
     t.world.screens[42] = DIALOG;
-    const res = await press(t, { picks: [{ option: 2 }], notes: 'x' });
-    expect(res.status).toBe(400);
+    for (const notes of ['x', '\u200b']) {
+      const res = await press(t, { picks: [{ option: 2 }], notes });
+      expect(res.status, JSON.stringify(notes)).toBe(400);
+    }
     expect(t.sent).toEqual([]);
+  });
+
+  it('медленный экран: ожидания кончаются к сроку нажатия (3 с), Enter не жмётся после срока', async () => {
+    const t = setup();
+    t.world.lands = false;
+    t.world.onGetText = async () => { t.world.time += 400; };
+    const started = t.world.time;
+    const res = await press(t, { picks: [], notes: 'кусок - коммент' });
+    expect(res.body.result).toBe('unclear');
+    expect(t.sent.map(([, x]) => x)).toEqual(['кусок - коммент']);
+    // Срок 3000 мс + одно чтение экрана после него.
+    expect(t.world.time - started).toBeLessThan(3000 + 400 + 50 + 4 * 400);
+  });
+
+  it('срок вышел к Enter — поле не проверяется, unclear', async () => {
+    const t = setup();
+    let slow = false;
+    t.world.onGetText = async () => { if (slow) t.world.time += 3100; };
+    t.world.onSend = () => { slow = true; };
+    const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('unclear');
+    expect(res.body.reason).toMatch(/Enter нажат/u);
   });
 
   it('кадр choices несёт notesOk: true, dialog и none — нет', async () => {

@@ -58,6 +58,11 @@ const REPLY_HOLD_MS = 3000;
 // Вставка ложится в поле не сразу: ждать её перед Enter не дольше. С запасом
 // на 8000 символов `notes` через ConPTY и ssh; на успехе ожидание не растёт.
 const WAIT_MS = 1500;
+// После Enter поле пустеет сразу: ждать этого не дольше.
+const LEFT_WAIT_MS = 500;
+// Пикер ждёт ответа на нажатие 5 с: ожидания печати кончаются к этому сроку от
+// начала нажатия, остальное — на кадр в ответе.
+const PRESS_BUDGET_MS = 3000;
 const WAIT_STEP_MS = 50;
 // После цифры диалога экран сменится не сразу: новый кадр — когда сменился.
 const DIALOG_WAIT_MS = 1000;
@@ -363,7 +368,6 @@ function createSessionAnswers({
       const label = JSON.stringify(line) + (notes ? ` + аннотации (${notes.length} симв.)` : '');
       return { text: [line, notes].filter(Boolean).join('\n\n'), label };
     }
-    if (notes) return { error: 'notes только у вопросов с вариантами' };
     if (picks.length !== 1 || picks[0].option === undefined) return { error: 'у диалога нужен ровно один {option}' };
     const { option } = picks[0];
     if (!seen.dialog.options.some((o) => o.n === option)) return { error: `нет пункта ${option} в кадре` };
@@ -384,6 +388,8 @@ function createSessionAnswers({
     if (!entry || entry.version !== version) return stale(id, includeSeen);
     const { seen } = entry;
     if (seen.kind === 'none') return refused(id, seen.reason, includeSeen);
+    // Сырое поле: notes из одних невидимых у диалога — тоже 400.
+    if (seen.kind === 'dialog' && body.notes) return { status: 400, body: { error: 'notes только у вопросов с вариантами' } };
     const picked = pickedFrom(seen, picks, notesOf(body));
     if (picked.error) return { status: 400, body: { error: picked.error } };
     if (busy) {
@@ -393,9 +399,10 @@ function createSessionAnswers({
     // Синхронно, до первого `await`: версия сгорает, второе нажатие по ней — 409.
     versions.delete(id);
     busy = true;
+    const deadline = now() + PRESS_BUDGET_MS;
     let result;
     try {
-      result = await type(id, seen, picked);
+      result = await type(id, seen, picked, deadline);
     } finally {
       busy = false;
     }
@@ -408,7 +415,7 @@ function createSessionAnswers({
   }
 
   /** Проверить кадр заново и напечатать. `{ result: sent|refused|unclear|stale, reason?, detail? }`. */
-  async function type(id, seen, picked) {
+  async function type(id, seen, picked, deadline) {
     const now1 = await inspect(id, readRows(), { fresh: true });
     if (now1.windowFail) return { result: 'refused', reason: now1.twin ? 'в окне другая сессия' : now1.reason };
     if (now1.ask?.identity !== seen.ask.identity) return { result: 'stale' };
@@ -438,7 +445,7 @@ function createSessionAnswers({
     if (live) return live;
     const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: true }));
     if (!sent.ok) return unsent(sent);
-    const landed = await textLanded(pid, pane, picked.text);
+    const landed = await textLanded(pid, pane, picked.text, deadline);
     if (!landed.ok) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
     const changed = recheck(id, now1.ctx, seen.ask.identity);
@@ -451,7 +458,7 @@ function createSessionAnswers({
     answeredChoices.set(id, seen.ask.choices.id);
     trim(answeredChoices);
     trim(repliedAt);
-    const left = await textLeft(pid, pane);
+    const left = await textLeft(pid, pane, deadline);
     if (!left.ok) return { result: 'unclear', reason: 'Enter нажат, а поле ввода не опустело: посмотрите на окно сессии', detail: left.reason };
     return { result: 'sent' };
   }
@@ -473,34 +480,36 @@ function createSessionAnswers({
     return { result: 'unclear', reason: 'неясно, отправлено ли: посмотрите на поле ввода', detail: sent.reason };
   }
 
-  /** Вставка легла в поле ввода (`landedAs`), не дольше `WAIT_MS`. */
-  async function textLanded(pid, pane, text) {
-    const startedAt = now();
+  /** Вставка легла в поле ввода (`landedAs`), не дольше `WAIT_MS` и срока нажатия. */
+  async function textLanded(pid, pane, text, deadline) {
+    const until = Math.min(now() + WAIT_MS, deadline);
     for (;;) {
       const shown = await wezterm.getText(pid, pane);
       if (!shown.ok) return { ok: false, reason: shown.reason };
       const box = inputBox(shown.out);
       if (box === null) return { ok: false, reason: 'на экране нет поля ввода' };
       if (landedAs(box, text)) return { ok: true };
-      if (now() - startedAt >= WAIT_MS) return { ok: false, reason: 'в поле ввода не тот текст' };
+      if (now() >= until) return { ok: false, reason: 'в поле ввода не тот текст' };
       await sleep(WAIT_STEP_MS);
     }
   }
 
   /**
-   * Опустело ли поле после Enter, не дольше `WAIT_MS`: `{ ok, reason? }`.
-   * Поле пустое или его нет (агент уже открыл диалог) — отправлено. Экран не
-   * прочитан или в поле текст (Claude Code вырезал невидимое и ждёт второго
-   * Enter, или кто-то правит черновик) — не подтверждено.
+   * Опустело ли поле после Enter, не дольше `LEFT_WAIT_MS` и срока нажатия:
+   * `{ ok, reason? }`. Поле пустое или его нет (агент уже открыл диалог) —
+   * отправлено. Экран не прочитан, в поле текст (Claude Code вырезал невидимое
+   * и ждёт второго Enter, или кто-то правит черновик) или срок вышел —
+   * не подтверждено.
    */
-  async function textLeft(pid, pane) {
-    const startedAt = now();
+  async function textLeft(pid, pane, deadline) {
+    if (now() >= deadline) return { ok: false, reason: 'срок нажатия вышел до проверки' };
+    const until = Math.min(now() + LEFT_WAIT_MS, deadline);
     for (;;) {
       const shown = await wezterm.getText(pid, pane);
       if (!shown.ok) return { ok: false, reason: shown.reason };
       const box = inputBox(shown.out);
       if (box === null || box === '') return { ok: true };
-      if (now() - startedAt >= WAIT_MS) return { ok: false, reason: 'в поле ввода текст' };
+      if (now() >= until) return { ok: false, reason: 'в поле ввода текст' };
       await sleep(WAIT_STEP_MS);
     }
   }
