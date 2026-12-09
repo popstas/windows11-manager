@@ -68,10 +68,11 @@ function setup(deps = {}) {
     }),
     send: vi.fn(async (pid, pane, text, opts) => {
       sent.push([pid, text, opts.paste]);
-      await world.onSend?.();
+      await world.onSend?.(text);
       const res = world.sendResult(text);
-      if (res.ok && opts.paste && world.lands !== false) world.screens[pid] = choicesScreen(text);
-      if (res.ok && text === '\r') world.screens[pid] = choicesScreen('');
+      // `pasteShows` — как поле показывает вставку (плашка, отступы).
+      if (res.ok && opts.paste && world.lands !== false) world.screens[pid] = choicesScreen(world.pasteShows?.(text) ?? text);
+      if (res.ok && text === '\r' && !world.enterKept) world.screens[pid] = choicesScreen('');
       return res;
     }),
   };
@@ -92,7 +93,7 @@ describe('createSessionAnswers: кадр', () => {
     const { answers } = setup();
     const frame = await answers.frame('s1');
     expect(frame).toEqual({
-      version: 'v1', id: 's1', name: 'alpha', state: 'review', at: 200, kind: 'choices',
+      version: 'v1', id: 's1', name: 'alpha', state: 'review', at: 200, kind: 'choices', notesOk: true,
       questions: [
         { n: 1, text: 'Поставить обход?', options: [{ letter: 'a', text: 'Да (рекомендую)' }, { letter: 'b', text: 'Нет' }], recommended: 'a' },
         {
@@ -466,7 +467,7 @@ describe('createSessionAnswers: нажатие', () => {
     expect(sent.map(([, t]) => t)).toEqual(['1a']);
   });
 
-  it('текст не лёг в поле за 500 мс — unclear, Enter не нажат', async () => {
+  it('текст не лёг в поле за срок — unclear, Enter не нажат', async () => {
     const { answers, world, sent } = setup();
     world.lands = false;
     const { version } = await answers.frame('s1');
@@ -662,5 +663,189 @@ describe('badPressBody', () => {
     expect(badPressBody({ id: 's', version: 'v', picks: [{ n: '1', letter: 'a' }] })).toEqual(expect.any(String));
     expect(badPressBody({ id: 's', version: 'v', picks: [{ n: 1, letter: 'a' }] })).toBeNull();
     expect(badPressBody({ id: 's', version: 'v', picks: [{ option: 1 }] })).toBeNull();
+  });
+});
+
+describe('createSessionAnswers: notes', () => {
+  const press = async (t, body) => {
+    const { version } = await t.answers.frame('s1');
+    return t.answers.press({ id: 's1', version, ...body });
+  };
+
+  it('picks и notes — одна вставка «1a 2b», пустая строка, notes; затем Enter', async () => {
+    const t = setup();
+    const res = await press(t, { picks: [{ n: 2, letter: 'b' }, { n: 1, letter: 'a' }], notes: 'кусок - коммент\nвторая' });
+    expect(res.body.result).toBe('sent');
+    expect(t.sent).toEqual([[42, '1a 2b\n\nкусок - коммент\nвторая', true], [42, '\r', false]]);
+  });
+
+  it('пустые picks — печатается одна notes, без ведущих пустых строк', async () => {
+    const t = setup();
+    const res = await press(t, { picks: [], notes: 'кусок - коммент' });
+    expect(res.body.result).toBe('sent');
+    expect(t.sent[0]).toEqual([42, 'кусок - коммент', true]);
+  });
+
+  it('пустая notes — как без поля', async () => {
+    const t = setup();
+    await press(t, { picks: [{ n: 1, letter: 'a' }], notes: '' });
+    expect(t.sent[0][1]).toBe('1a');
+  });
+
+  it('\r\n и \r приводятся к \n, невидимые символы вычищаются', async () => {
+    const t = setup();
+    await press(t, { picks: [{ n: 1, letter: 'a' }], notes: 'a\r\nb\rc​d­e﻿f' });
+    expect(t.sent[0][1]).toBe('1a\n\na\nb\ncdef');
+  });
+
+  it('эмодзи с ZWJ и вариантным селектором не трогаются', async () => {
+    const t = setup();
+    await press(t, { picks: [], notes: 'семья 👨‍👩‍👧 и ❤️' });
+    expect(t.sent[0][1]).toBe('семья 👨‍👩‍👧 и ❤️');
+  });
+
+  it('свёрнутая вставка: плашка с верным числом строк — sent', async () => {
+    const t = setup();
+    t.world.pasteShows = (text) => `[Pasted text #7 +${text.split('\n').length - 1} lines]`;
+    const res = await press(t, { picks: [{ n: 1, letter: 'a' }], notes: 'a\nb\nc' });
+    expect(res.body.result).toBe('sent');
+    expect(t.sent.map(([, x]) => x)).toEqual(['1a\n\na\nb\nc', '\r']);
+  });
+
+  it('свёрнутая длинная однострочная — плашка без числа строк — sent', async () => {
+    const t = setup();
+    t.world.pasteShows = () => '[Pasted text #3]';
+    const res = await press(t, { picks: [], notes: 'я'.repeat(900) });
+    expect(res.body.result).toBe('sent');
+  });
+
+  it('плашка с чужим текстом, двумя плашками или не тем числом строк — unclear, Enter не нажат', async () => {
+    for (const shows of ['чужое[Pasted text #3 +4 lines]', '[Pasted text #2 +4 lines][Pasted text #3 +4 lines]', '[Pasted text #3 +2 lines]', '[Pasted text #3]']) {
+      const t = setup();
+      t.world.pasteShows = () => shows;
+      const res = await press(t, { picks: [{ n: 1, letter: 'a' }], notes: 'a\nb\nc' });
+      expect(res.body.result, shows).toBe('unclear');
+      expect(t.sent.map(([, x]) => x), shows).toEqual(['1a\n\na\nb\nc']);
+    }
+  });
+
+  it('плашка с удвоенным числом строк (CRLF) — unclear: WezTerm на nb переводы не удваивает', async () => {
+    const t = setup();
+    t.world.pasteShows = () => '[Pasted text #2 +6 lines]';
+    expect((await press(t, { picks: [{ n: 1, letter: 'a' }], notes: 'a\nb\nc' })).body.result).toBe('unclear');
+  });
+
+  it('плашка на короткий текст, который не сворачивается, — unclear', async () => {
+    const t = setup();
+    t.world.pasteShows = () => '[Pasted text #3]';
+    const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('unclear');
+    expect(t.sent.map(([, x]) => x)).toEqual(['1a']);
+  });
+
+  it('после Enter экран не прочитан — unclear, вопрос второй раз не печатается', async () => {
+    const t = setup();
+    let broken = true;
+    t.wezterm.getText.mockImplementation(async (pid) => {
+      if (broken && t.sent.some(([, x]) => x === '\r')) return { ok: false, reason: 'wezterm упал' };
+      return { ok: true, out: t.world.screens[pid] };
+    });
+    const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('unclear');
+    broken = false;
+    expect(await t.answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'ответ отправлен' });
+  });
+
+  it('Enter съеден (текст остался в поле) — unclear, не sent', async () => {
+    const t = setup();
+    t.world.enterKept = true;
+    const res = await press(t, { picks: [], notes: 'кусок - коммент' });
+    expect(res.body.result).toBe('unclear');
+  });
+
+  it('notes в кадре dialog — 400, ничего не напечатано', async () => {
+    const t = setup();
+    t.world.found.alpha = {
+      sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: 'Какой фрукт выбрать для теста?',
+    };
+    t.world.screens[42] = DIALOG;
+    for (const notes of ['x', '\u200b']) {
+      const res = await press(t, { picks: [{ option: 2 }], notes });
+      expect(res.status, JSON.stringify(notes)).toBe(400);
+    }
+    expect(t.sent).toEqual([]);
+  });
+
+  it('медленный экран: ожидания кончаются к сроку нажатия (3 с), Enter не жмётся после срока', async () => {
+    const t = setup();
+    t.world.lands = false;
+    t.world.onGetText = async () => { t.world.time += 400; };
+    const started = t.world.time;
+    const res = await press(t, { picks: [], notes: 'кусок - коммент' });
+    expect(res.body.result).toBe('unclear');
+    expect(t.sent.map(([, x]) => x)).toEqual(['кусок - коммент']);
+    // Срок 3000 мс + одно чтение экрана после него.
+    expect(t.world.time - started).toBeLessThan(3000 + 400 + 50 + 4 * 400);
+  });
+
+  it('вставка прочитана в поле уже после срока — Enter не жмётся, unclear', async () => {
+    const t = setup();
+    let slow = false;
+    t.world.onGetText = async () => { if (slow) t.world.time += 3100; };
+    t.world.onSend = () => { slow = true; };
+    const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('unclear');
+    expect(t.sent.map(([, x]) => x)).toEqual(['1a']);
+  });
+
+  it('срок вышел, пока уходил Enter, — поле не проверяется, unclear', async () => {
+    const t = setup();
+    t.world.onSend = (text) => { if (text === '\r') t.world.time += 3100; };
+    const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('unclear');
+    expect(res.body.reason).toMatch(/Enter нажат/u);
+    expect(t.sent.map(([, x]) => x)).toEqual(['1a', '\r']);
+  });
+
+  it('кадр choices несёт notesOk: true, dialog и none — нет', async () => {
+    const t = setup();
+    expect((await t.answers.frame('s1')).notesOk).toBe(true);
+    t.world.found.beta = { ...t.world.found.beta, state: 'active', choices: null };
+    expect((await t.answers.frame('s2')).notesOk).toBeUndefined();
+  });
+
+  it('текст notes не попадает в лог, только длина', async () => {
+    const t = setup();
+    await press(t, { picks: [{ n: 1, letter: 'a' }], notes: 'секретный кусок' });
+    expect(t.logs.some((l) => l.includes('секретный'))).toBe(false);
+    expect(t.logs.some((l) => l.includes('1a') && l.includes('sent'))).toBe(true);
+  });
+});
+
+describe('badPressBody: notes', () => {
+  const body = (over) => ({ id: 's', version: 'v', picks: [{ n: 1, letter: 'a' }], ...over });
+  it('notes не строка, длиннее 8000, с управляющими — причина', () => {
+    expect(badPressBody(body({ notes: 5 }))).toEqual(expect.any(String));
+    expect(badPressBody(body({ notes: null }))).toEqual(expect.any(String));
+    expect(badPressBody(body({ notes: 'x'.repeat(8001) }))).toEqual(expect.any(String));
+    for (const bad of ['a\x1b[201~b', 'a\x07', 'a\x00', 'a\x7f', 'a\x9bb']) {
+      expect(badPressBody(body({ notes: bad })), JSON.stringify(bad)).toEqual(expect.any(String));
+    }
+  });
+  it('8000 символов, \t, \n, \r\n — можно', () => {
+    expect(badPressBody(body({ notes: 'x'.repeat(8000) }))).toBeNull();
+    expect(badPressBody(body({ notes: 'a\tb\nc\r\nd\re' }))).toBeNull();
+  });
+  it('пустые picks — только с непустой notes', () => {
+    expect(badPressBody(body({ picks: [] }))).toEqual(expect.any(String));
+    expect(badPressBody(body({ picks: [], notes: ' \n ' }))).toEqual(expect.any(String));
+    expect(badPressBody(body({ picks: [], notes: 'x' }))).toBeNull();
+  });
+  it('пустые picks и notes с ! или / в начале — английская причина: Claude Code примет за команду', () => {
+    for (const n of ['!ls - x', '  /clear - x', '\n/model - x', '​!ls']) {
+      expect(badPressBody(body({ picks: [], notes: n })), JSON.stringify(n)).toMatch(/^[\x20-\x7e]+$/);
+    }
+    expect(badPressBody(body({ picks: [], notes: '# x' }))).toBeNull();
+    expect(badPressBody(body({ notes: '!ls - x' }))).toBeNull();
   });
 });

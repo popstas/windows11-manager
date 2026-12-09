@@ -26,7 +26,10 @@
  *   окне, метки не видно, поле не пустое, на экране не тот диалог) — `refused`.
  * Ответ на варианты — строка `1a 2b` вставкой в пустое поле и Enter, когда
  * текст лёг в поле; пункт диалога — цифра без вставки и без Enter. Строку
- * собирает модуль из `n` и букв кадра, текста в запросе нет. Неясная
+ * собирает модуль из `n` и букв кадра. Свободный текст — только `notes`
+ * (аннотации пикера, 09.12): после строки пустая строка и `notes`, при пустых
+ * `picks` — одна `notes`; в кадре `choices` за это говорит `notesOk: true`.
+ * После Enter текст должен уйти из поля, иначе `unclear`. Неясная
  * отправка не повторяется (`unclear`). Отправка одна за раз: вторая во время
  * печати — `refused`, «идёт другая отправка», без ожидания.
  *
@@ -52,8 +55,14 @@ import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash } from './
 import { waitingSessions } from './waiting.js';
 
 const REPLY_HOLD_MS = 3000;
-// Вставка ложится в поле не сразу: ждать её перед Enter не дольше.
-const WAIT_MS = 500;
+// Вставка ложится в поле не сразу: ждать её перед Enter не дольше. С запасом
+// на 8000 символов `notes` через ConPTY и ssh; на успехе ожидание не растёт.
+const WAIT_MS = 1500;
+// После Enter поле пустеет сразу: ждать этого не дольше.
+const LEFT_WAIT_MS = 500;
+// Пикер ждёт ответа на нажатие 5 с: ожидания печати кончаются к этому сроку от
+// начала нажатия, остальное — на кадр в ответе.
+const PRESS_BUDGET_MS = 3000;
 const WAIT_STEP_MS = 50;
 // После цифры диалога экран сменится не сразу: новый кадр — когда сменился.
 const DIALOG_WAIT_MS = 1000;
@@ -62,17 +71,69 @@ const MAX_SESSIONS = 100;
 
 const isText = (v) => typeof v === 'string';
 
+// `notes` — свободный текст пикера, едет в чужой терминал вставкой: ESC
+// (`\x1b[201~` закрыл бы вставку, хвост пошёл бы клавишами) и прочие
+// управляющие, кроме `\n` и `\t`, — 400. C1 тоже: `\x9b` — 8-битный CSI.
+const NOTES_MAX = 8000;
+// eslint-disable-next-line no-control-regex -- ищем именно управляющие
+const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u;
+// Невидимые, которые Claude Code вырезает по первому Enter («Removed 1
+// invisible character … Enter to send»), съедая отправку (проба 2.1.340,
+// 09.12). ZWJ (U+200D) и вариантные селекторы не тут: внутри эмодзи Claude
+// Code их не трогает; одиночный ZWJ ловит сверка поля после Enter.
+// eslint-disable-next-line no-misleading-character-class -- символы по одному, не сочетания
+const INVISIBLE = /[\u00ad\u034f\u115f\u1160\u180b-\u180f\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufeff\uffa0]/gu;
+// Сообщение с `!` в начале переводит поле в shell-режим, `/команда` — выполняется
+// (проба 09.12). Невидимый префикс Claude Code вырезает, поэтому — 400.
+const COMMAND_START = /^\s*[!/]/u;
+
+/** `notes` тела в том виде, в каком печатается: `\r\n` и `\r` → `\n`, без невидимых; нет поля — `''`. */
+const notesOf = (body) => (isText(body?.notes) ? body.notes.replace(/\r\n?/g, '\n').replace(INVISIBLE, '') : '');
+
 /** Тело `press` не того вида — причина для 400, иначе `null`. Сверка с кадром — в `press`. */
 function badPressBody(body) {
   if (!body || typeof body !== 'object') return 'тело не объект';
   if (!isText(body.id) || !body.id) return 'нет id';
   if (!isText(body.version) || !body.version) return 'нет version';
-  if (!Array.isArray(body.picks) || !body.picks.length) return 'picks не непустой массив';
+  if (body.notes !== undefined) {
+    if (!isText(body.notes)) return 'notes не строка';
+    if (body.notes.length > NOTES_MAX) return `notes длиннее ${NOTES_MAX} символов`;
+    if (CONTROL.test(notesOf(body))) return 'notes: управляющие символы, кроме \\n и \\t';
+  }
+  const notes = notesOf(body);
+  if (!Array.isArray(body.picks) || (!body.picks.length && !notes.trim())) return 'picks не непустой массив и notes пустая';
+  if (!body.picks.length && COMMAND_START.test(notes)) {
+    return 'Annotation starts with ! or /: Claude Code would run it as a command. Pick an option too, or rephrase.';
+  }
   const pick = (p) => p && typeof p === 'object'
     && ((Number.isInteger(p.n) && isText(p.letter) && p.option === undefined)
       || (Number.isInteger(p.option) && p.n === undefined && p.letter === undefined));
   if (!body.picks.every(pick)) return 'picks: нужны {n, letter} или {option}';
   return null;
+}
+
+// Длинную вставку Claude Code сворачивает в плашку: от 3 переводов строки
+// `[Pasted text #N +M lines]`, M — число `\n`; длиннее ~800 символов —
+// тоже, без переводов `[Pasted text #N]` (проба 2.1.340, 09.12: 700 — нет,
+// 900 — да). `\r\n` он считает за 2, поэтому переводы приводятся к `\n`
+// до вставки; WezTerm на nb их не канонизирует (живая проверка 09.12: 3
+// перевода — `+3 lines`, 2 — развёрнуто).
+const PASTED = /^\[Pasted text #\d+(?: \+(\d+) lines)?\]$/u;
+const COLLAPSE_LINES = 3;
+const COLLAPSE_CHARS = 700;
+
+/**
+ * Поле ввода показывает ровно этот текст: тот же без пробелов или одну плашку
+ * свёрнутой вставки с его числом строк, если такой текст сворачивается.
+ * Чужой текст рядом с плашкой — нет.
+ */
+function landedAs(box, text) {
+  if (squash(box) === squash(text)) return true;
+  const m = PASTED.exec(box);
+  if (!m) return false;
+  const lines = (text.match(/\n/g) ?? []).length;
+  if (lines < COLLAPSE_LINES && text.length <= COLLAPSE_CHARS) return false;
+  return m[1] === undefined ? lines === 0 : Number(m[1]) === lines;
 }
 
 /** Ждёт ли строка сессии ответа, который модуль умеет печатать: варианты или диалог с текстом. */
@@ -252,6 +313,7 @@ function createSessionAnswers({
       id: seen.base.id, name: seen.base.name, state: seen.base.state, kind: seen.kind,
       ...(seen.reason ? { reason: seen.reason } : {}),
       ...(seen.questions ? { questions: seen.questions } : {}),
+      ...(seen.kind === 'choices' ? { notesOk: true } : {}),
       ...(seen.textMissing ? { textMissing: true } : {}),
       ...(seen.message ? { message: seen.message } : {}),
       ...(seen.dialog ? { dialog: seen.dialog } : {}),
@@ -289,8 +351,11 @@ function createSessionAnswers({
     return remember(target, inspected, waiting, seq);
   }
 
-  /** Пары `picks` есть в кадре — строка ответа или пункт, иначе причина для 400. */
-  function pickedFrom(seen, picks) {
+  /**
+   * Пары `picks` есть в кадре — `{ text, label, option? }`, иначе `{ error }` для 400.
+   * `text` печатается: `1a 2b`, пустая строка, `notes`. `label` — для лога, без текста `notes`.
+   */
+  function pickedFrom(seen, picks, notes) {
     if (seen.kind === 'choices') {
       if (picks.some((p) => p.option !== undefined)) return { error: 'у вопросов с вариантами нужны {n, letter}' };
       const byN = new Map(seen.ask.choices.questions.map((q) => [q.n, q.options]));
@@ -300,13 +365,14 @@ function createSessionAnswers({
         if (ns.has(n)) return { error: `вопрос ${n} выбран дважды` };
         ns.add(n);
       }
-      const text = [...picks].sort((a, b) => a.n - b.n).map(({ n, letter }) => `${n}${letter}`).join(' ');
-      return { text };
+      const line = [...picks].sort((a, b) => a.n - b.n).map(({ n, letter }) => `${n}${letter}`).join(' ');
+      const label = JSON.stringify(line) + (notes ? ` + аннотации (${notes.length} симв.)` : '');
+      return { text: [line, notes].filter(Boolean).join('\n\n'), label };
     }
     if (picks.length !== 1 || picks[0].option === undefined) return { error: 'у диалога нужен ровно один {option}' };
     const { option } = picks[0];
     if (!seen.dialog.options.some((o) => o.n === option)) return { error: `нет пункта ${option} в кадре` };
-    return { option, text: String(option) };
+    return { option, text: String(option), label: String(option) };
   }
 
   /** Кадр в ответе нажатия: мимо кешей и с тем же `includeSeen`, что в запросе. */
@@ -323,31 +389,34 @@ function createSessionAnswers({
     if (!entry || entry.version !== version) return stale(id, includeSeen);
     const { seen } = entry;
     if (seen.kind === 'none') return refused(id, seen.reason, includeSeen);
-    const picked = pickedFrom(seen, picks);
+    // Сырое поле: notes из одних невидимых у диалога — тоже 400.
+    if (seen.kind === 'dialog' && body.notes) return { status: 400, body: { error: 'notes только у вопросов с вариантами' } };
+    const picked = pickedFrom(seen, picks, notesOf(body));
     if (picked.error) return { status: 400, body: { error: picked.error } };
     if (busy) {
-      note(`${seen.base.name} (${id}): ответ ${JSON.stringify(picked.text)} — отказ, идёт другая отправка`, 'warn');
+      note(`${seen.base.name} (${id}): ответ ${picked.label} — отказ, идёт другая отправка`, 'warn');
       return refused(id, 'идёт другая отправка', includeSeen);
     }
     // Синхронно, до первого `await`: версия сгорает, второе нажатие по ней — 409.
     versions.delete(id);
     busy = true;
+    const deadline = now() + PRESS_BUDGET_MS;
     let result;
     try {
-      result = await type(id, seen, picked);
+      result = await type(id, seen, picked, deadline);
     } finally {
       busy = false;
     }
     const level = result.result === 'sent' ? 'info' : result.result === 'unclear' ? 'error' : 'warn';
     const tail = result.reason ? `: ${result.reason}${result.detail ? ` (${result.detail})` : ''}` : '';
-    note(`${seen.base.name} (${id}): ${seen.kind === 'choices' ? 'ответ' : 'пункт диалога'} ${JSON.stringify(picked.text)} — ${result.result}${tail}`, level);
+    note(`${seen.base.name} (${id}): ${seen.kind === 'choices' ? 'ответ' : 'пункт диалога'} ${picked.label} — ${result.result}${tail}`, level);
     if (result.result === 'stale') return stale(id, includeSeen);
     const out = { result: result.result, ...(result.reason ? { reason: result.reason } : {}) };
     return { status: 200, body: { ...out, frame: await after(id, includeSeen) } };
   }
 
   /** Проверить кадр заново и напечатать. `{ result: sent|refused|unclear|stale, reason?, detail? }`. */
-  async function type(id, seen, picked) {
+  async function type(id, seen, picked, deadline) {
     const now1 = await inspect(id, readRows(), { fresh: true });
     if (now1.windowFail) return { result: 'refused', reason: now1.twin ? 'в окне другая сессия' : now1.reason };
     if (now1.ask?.identity !== seen.ask.identity) return { result: 'stale' };
@@ -377,17 +446,23 @@ function createSessionAnswers({
     if (live) return live;
     const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: true }));
     if (!sent.ok) return unsent(sent);
-    const landed = await textLanded(pid, pane, picked.text);
+    const landed = await textLanded(pid, pane, picked.text, deadline);
     if (!landed.ok) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
     const changed = recheck(id, now1.ctx, seen.ask.identity);
     if (changed) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: changed.reason ?? 'вопрос сменился' };
+    // Чтение экрана могло кончиться после срока: Enter тогда не жмём, ответ не успел бы к пикеру.
+    if (now() >= deadline) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: 'срок нажатия вышел' };
     const enter = await settle(wezterm.send(pid, pane, '\r', { paste: false }));
     if (!enter.ok) return { result: 'unclear', reason: 'ответ в поле ввода, Enter мог не дойти', detail: enter.reason };
+    // Enter ушёл: этот вопрос больше не печатается, даже если отправка не
+    // подтвердится, — иначе вторая вставка легла бы поверх первой.
     repliedAt.set(id, now());
     answeredChoices.set(id, seen.ask.choices.id);
     trim(answeredChoices);
     trim(repliedAt);
+    const left = await textLeft(pid, pane, deadline);
+    if (!left.ok) return { result: 'unclear', reason: 'Enter нажат, а поле ввода не опустело: посмотрите на окно сессии', detail: left.reason };
     return { result: 'sent' };
   }
 
@@ -408,16 +483,36 @@ function createSessionAnswers({
     return { result: 'unclear', reason: 'неясно, отправлено ли: посмотрите на поле ввода', detail: sent.reason };
   }
 
-  /** Вставка легла в поле ввода (пробелы не считаются), не дольше `WAIT_MS`. */
-  async function textLanded(pid, pane, text) {
-    const startedAt = now();
+  /** Вставка легла в поле ввода (`landedAs`), не дольше `WAIT_MS` и срока нажатия. */
+  async function textLanded(pid, pane, text, deadline) {
+    const until = Math.min(now() + WAIT_MS, deadline);
     for (;;) {
       const shown = await wezterm.getText(pid, pane);
       if (!shown.ok) return { ok: false, reason: shown.reason };
       const box = inputBox(shown.out);
       if (box === null) return { ok: false, reason: 'на экране нет поля ввода' };
-      if (squash(box) === squash(text)) return { ok: true };
-      if (now() - startedAt >= WAIT_MS) return { ok: false, reason: 'в поле ввода не тот текст' };
+      if (landedAs(box, text)) return { ok: true };
+      if (now() >= until) return { ok: false, reason: 'в поле ввода не тот текст' };
+      await sleep(WAIT_STEP_MS);
+    }
+  }
+
+  /**
+   * Опустело ли поле после Enter, не дольше `LEFT_WAIT_MS` и срока нажатия:
+   * `{ ok, reason? }`. Поле пустое или его нет (агент уже открыл диалог) —
+   * отправлено. Экран не прочитан, в поле текст (Claude Code вырезал невидимое
+   * и ждёт второго Enter, или кто-то правит черновик) или срок вышел —
+   * не подтверждено.
+   */
+  async function textLeft(pid, pane, deadline) {
+    if (now() >= deadline) return { ok: false, reason: 'срок нажатия вышел до проверки' };
+    const until = Math.min(now() + LEFT_WAIT_MS, deadline);
+    for (;;) {
+      const shown = await wezterm.getText(pid, pane);
+      if (!shown.ok) return { ok: false, reason: shown.reason };
+      const box = inputBox(shown.out);
+      if (box === null || box === '') return { ok: true };
+      if (now() >= until) return { ok: false, reason: 'в поле ввода текст' };
       await sleep(WAIT_STEP_MS);
     }
   }
@@ -437,4 +532,4 @@ function createSessionAnswers({
   return { frame, press };
 }
 
-export { createSessionAnswers, badPressBody, REPLY_HOLD_MS };
+export { createSessionAnswers, badPressBody, landedAs, REPLY_HOLD_MS };
