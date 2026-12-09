@@ -14,6 +14,7 @@ import http from 'node:http';
 import { DROPPED } from './commands/press-throttle.js';
 import { redactBody } from './log-redact.js';
 import { MAX_WAIT_MS, WAIT_HEADER } from './claude-wt/dock/answers-wait.js';
+import { SLOTS_WAIT_HEADER } from './claude-wt/dock/slots.js';
 import { badPressBody } from './claude-wt/dock/session-answers.js';
 import { MAX_SAY_BODY_BYTES } from './claude-wt/say-helpers.js';
 
@@ -176,28 +177,29 @@ function waitMs(url) {
 }
 
 /**
- * `GET /claude-wt/answers`. С `?wait=` и версией клиента, совпавшей с кадром,
- * запрос ждёт смены кадра в `answersWait` (не дольше срока), иначе отвечает
- * сразу, как прежде. Признак `X-Answers-Wait` — на каждом ответе: по нему
- * плагин узнаёт, что можно ждать, и без него опрашивает раз в 2 с.
+ * Кадр с долгим опросом: `GET /claude-wt/answers` и `GET /claude-wt/slots`. С
+ * `?wait=` и версией клиента, совпавшей с кадром, запрос ждёт смены кадра в
+ * `waiter` (не дольше срока), иначе отвечает сразу, как прежде. Признак
+ * (`header`) — на каждом ответе: по нему плагин узнаёт, что можно ждать, и без
+ * него опрашивает раз в 2 с. `body` — тело ответа из кадра.
  *
  * Клиент ушёл, не дождавшись, — ждущий снимается, писать некуда.
  */
-async function replyAnswersFrame(req, res, answers, answersWait) {
-  const extra = answersWait ? { [WAIT_HEADER]: String(MAX_WAIT_MS) } : {};
-  const shown = answers.frame();
-  const ms = answersWait ? waitMs(req.url) : 0;
+async function replyLongPoll(req, res, { frame, waiter, header, body = (f) => f }) {
+  const extra = waiter ? { [header]: String(MAX_WAIT_MS) } : {};
+  const shown = frame();
+  const ms = waiter ? waitMs(req.url) : 0;
   if (!ms || !etagMatches(req.headers['if-none-match'], shown.version)) {
-    replyFrame(req, res, shown.version, shown, extra);
+    replyFrame(req, res, shown.version, body(shown), extra);
     return;
   }
-  const { promise, cancel } = answersWait.wait(shown.version, Math.min(ms, MAX_WAIT_MS));
+  const { promise, cancel } = waiter.wait(shown.version, Math.min(ms, MAX_WAIT_MS));
   res.on('close', cancel);
   const next = await promise;
   if (res.destroyed || res.writableEnded) return;
   // Срок вышел — 304 с той же версией, что прислал клиент.
-  if (!next) replyFrame(req, res, shown.version, shown, extra);
-  else replyFrame(req, res, next.version, next, extra);
+  if (!next) replyFrame(req, res, shown.version, body(shown), extra);
+  else replyFrame(req, res, next.version, body(next), extra);
 }
 
 async function handleAnswers(req, res, answers, log, answersWait = null) {
@@ -212,7 +214,7 @@ async function handleAnswers(req, res, answers, log, answersWait = null) {
   }
   try {
     if (req.method === 'GET' && url === ANSWERS) {
-      await replyAnswersFrame(req, res, answers, answersWait);
+      await replyLongPoll(req, res, { frame: () => answers.frame(), waiter: answersWait, header: WAIT_HEADER });
       return true;
     }
     if (req.method === 'GET' && url === ANSWER_RESULT) {
@@ -369,6 +371,7 @@ function replyResult(res, log, url, result) {
 
 function startHttpServer({
   router, port = 9722, log, dock = null, answers = null, answersWait = null, dashboard = null, sessionAnswers = null,
+  slotsWait = null,
 }) {
   const inDockRange = (n) => Boolean(dock) && Number.isInteger(n) && n >= 1 && n <= dock.count;
   const isAnswers = (url) => url === ANSWERS || url.startsWith(`${ANSWERS}/`);
@@ -416,8 +419,21 @@ function startHttpServer({
           notFound();
           return;
         }
-        const { version, slots } = dock.frame();
-        replyFrame(req, res, version, { version, count: dock.count, slots });
+        // `?wait=` — долгий опрос (`slotsWait`); без него ответ сразу, как прежде.
+        try {
+          await replyLongPoll(req, res, {
+            frame: () => dock.frame(),
+            waiter: slotsWait,
+            header: SLOTS_WAIT_HEADER,
+            body: ({ version, slots }) => ({ version, count: dock.count, slots }),
+          });
+        } catch (e) {
+          log(`GET /claude-wt/slots: ${e.message}`, 'error');
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ error: 'Internal error' }));
+          }
+        }
         return;
       }
       const slot = slotNumber(req.url, SLOT_IMAGE);

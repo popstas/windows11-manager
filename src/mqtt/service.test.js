@@ -375,4 +375,36 @@ describe('startService', () => {
     expect((await waiting).status).toBe(304);
     expect(Date.now() - stoppedAt).toBeLessThan(500);
   });
+
+  it('долгий опрос слотов: признак, меню «ещё» будит ждущего сразу, stop() отпускает', async () => {
+    // Проводка slotsWait и onChange доски: забытый параметр не виден тестам модулей.
+    const sessions = [
+      { id: 'head', title: 'head', cwd: '/x/head', open: true, agentState: 'active', lastActivity: 100 },
+      { id: 'kid', title: 'kid', cwd: '/x/kid', open: true, agentState: 'active', lastActivity: 90, headId: 'head' },
+    ];
+    const service = startService({
+      winMan: { claudeWtSessions: () => ({ ok: true, sessions, heads: { kid: 'head' } }), getActiveWindowId: () => 0 },
+      config: { httpPort: 0, streamdock: { enabled: true } }, log: () => {}, env: {},
+    });
+    startedServices.push(service);
+    const base = `http://127.0.0.1:${service.httpPort()}/claude-wt`;
+    const first = await fetch(`${base}/slots`);
+    expect(first.headers.get('x-slots-wait')).toBe('10000');
+    const { version } = await first.json();
+    const held = fetch(`${base}/slots?wait=8000`, { headers: { 'If-None-Match': `"${version}"` } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const startedAt = Date.now();
+    expect((await fetch(`${base}/answers/more?slot=1&v=${version}`, { method: 'POST' })).status).toBe(200);
+    const changed = await held;
+    expect(changed.status).toBe(200);
+    expect(changed.headers.get('etag')).not.toBe(`"${version}"`);
+    expect(Date.now() - startedAt).toBeLessThan(1000); // меньше SLOTS_REBUILD_MS: разбудило меню
+
+    const waiting = fetch(`${base}/slots?wait=8000`, { headers: { 'If-None-Match': changed.headers.get('etag') } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const stoppedAt = Date.now();
+    service.stop();
+    expect((await waiting).status).toBe(304);
+    expect(Date.now() - stoppedAt).toBeLessThan(500);
+  });
 });

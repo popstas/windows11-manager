@@ -745,6 +745,26 @@ describe('ряд группы при меню «ещё» (setMenuSession)', () =
     expect(winMan.calls.count).toBe(2);
     expect(dock.resolveAt(1, nav.version)).toEqual({ id: 'kid', nav: true });
   });
+  it('onChange — только когда смена меню сменила ряд (для долгого опроса слотов)', () => {
+    const sessions = [
+      session({ id: 'head', title: 'head' }), session({ id: 'kid', title: 'kid', headId: 'head' }),
+      session({ id: 'lone', title: 'lone' }),
+    ];
+    const onChange = vi.fn();
+    const dock = createDock({ winMan: fakeWinMan(sessions), config: CONFIG, log: () => {}, onChange });
+    dock.setMenuSession('head', 1);
+    expect(onChange).not.toHaveBeenCalled(); // до первого чтения ряд не меняется
+    dock.setMenuSession(null);
+    dock.frame();
+    dock.setMenuSession('head', 1);
+    expect(onChange).toHaveBeenCalledOnce();
+    dock.setMenuSession('head', 1);
+    expect(onChange).toHaveBeenCalledOnce();
+    dock.setMenuSession(null);
+    expect(onChange).toHaveBeenCalledTimes(2);
+    dock.setMenuSession('lone', 2); // группы нет — ряд тот же
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('дети в тихих режимах звонка (решение Стаса 05.12)', () => {

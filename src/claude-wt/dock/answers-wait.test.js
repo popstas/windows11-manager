@@ -162,4 +162,22 @@ describe('createAnswersWait', () => {
     expect(await b.promise).toBe(null);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('без activeWindowId, частота из checkMs/rebuildMs (слоты): frame() не чаще раза в 2 с', async () => {
+    waiting.stop();
+    frame.mockClear();
+    const slots = createAnswersWait({ frame, checkMs: 2000, rebuildMs: 2000 });
+    const { promise } = slots.wait('v1', 9000);
+    vi.advanceTimersByTime(1999);
+    expect(frame).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(frame).toHaveBeenCalledOnce();
+    expect(await peek(promise)).toBe('pending');
+    version = 'v2';
+    vi.advanceTimersByTime(1999);
+    expect(frame).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1);
+    expect(await promise).toEqual({ version: 'v2', keys: [] });
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
