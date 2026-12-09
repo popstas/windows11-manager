@@ -101,8 +101,11 @@ const COMMAND_START = /^\s*[!/]/u;
 /** `notes` тела в том виде, в каком печатается: `\r\n` и `\r` → `\n`, без невидимых; нет поля — `''`. */
 const notesOf = (body) => (isText(body?.notes) ? body.notes.replace(/\r\n?/g, '\n').replace(INVISIBLE, '') : '');
 
-/** Тело `press` не того вида — причина для 400, иначе `null`. Сверка с кадром — в `press`. */
-function badPressBody(body) {
+/**
+ * Тело `press` не того вида — причина для 400, иначе `null`. Сверка с кадром — в `press`.
+ * `kind` — вид кадра этой версии, если он известен: у `review` выбрать вариант нечем.
+ */
+function badPressBody(body, { kind = null } = {}) {
   if (!body || typeof body !== 'object') return 'тело не объект';
   if (!isText(body.id) || !body.id) return 'нет id';
   if (!isText(body.version) || !body.version) return 'нет version';
@@ -114,6 +117,7 @@ function badPressBody(body) {
   const notes = notesOf(body);
   if (!Array.isArray(body.picks) || (!body.picks.length && !notes.trim())) return 'picks не непустой массив и notes пустая';
   if (!body.picks.length && COMMAND_START.test(notes)) {
+    if (kind === 'review') return 'Reply starts with ! or /: Claude Code would run it as a command. Rephrase it.';
     return 'Annotation starts with ! or /: Claude Code would run it as a command. Pick an option too, or rephrase.';
   }
   const pick = (p) => p && typeof p === 'object'
@@ -535,7 +539,7 @@ function createSessionAnswers({
   const refused = async (id, reason, includeSeen) => ({ status: 200, body: { result: 'refused', reason, frame: await after(id, includeSeen) } });
 
   async function press(body) {
-    const bad = badPressBody(body);
+    const bad = badPressBody(body, { kind: versions.get(body?.id)?.seen?.kind ?? null });
     if (bad) return { status: 400, body: { error: bad } };
     const { id, version, picks } = body;
     const includeSeen = body.includeSeen === true;

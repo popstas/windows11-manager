@@ -1409,7 +1409,9 @@ describe('createSessionAnswers: review', () => {
     const { answers, sent } = reviewSetup();
     const { version } = await answers.frame('s3');
     expect((await answers.press({ id: 's3', version, picks: [{ n: 1, letter: 'a' }], notes: 'ок' })).status).toBe(400);
-    expect((await answers.press({ id: 's3', version, picks: [], notes: '/clear' })).status).toBe(400);
+    const command = await answers.press({ id: 's3', version, picks: [], notes: '/clear' });
+    expect(command).toEqual({ status: 400, body: { error: 'Reply starts with ! or /: Claude Code would run it as a command. Rephrase it.' } });
+    expect((await answers.press({ id: 's3', version, picks: [], notes: '  !ls' })).body.error).toMatch(/^Reply starts/);
     expect((await answers.press({ id: 's3', version, picks: [], notes: 'ок' })).body.result).toBe('sent');
     expect(sent).toHaveLength(2);
   });
