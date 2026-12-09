@@ -46,12 +46,14 @@ function isWaiting(s, children = new Set(), dimmed = new Set(), { includeSeen = 
 /**
  * Ветка готовых: `review` или `idle` после уведомления, правило доски. `relax`
  * — снять «просмотрено» и тихий ход (только `isWaiting` у сессии с вопросами).
+ * `seenOk` — снять только «просмотрено»: кадр `review` по id открывает и
+ * просмотренную, как кадр вопросов (в `waiting` её нет).
  */
-function readyWaits(s, children = new Set(), dimmed = new Set(), { relax = false } = {}) {
+function readyWaits(s, children = new Set(), dimmed = new Set(), { relax = false, seenOk = false } = {}) {
   if (s?.agentState !== 'review' && s?.agentState !== 'idle') return false;
   if (s.agentUnread === true) return true;
   if (children.has(s.id) || dimmed.has(s.id)) return false;
-  if (!relax && (s.agentSeen === true || quietHidesButton(s))) return false;
+  if (!relax && ((!seenOk && s.agentSeen === true) || quietHidesButton(s))) return false;
   return s.agentState === 'review' || s.agentEvent === 'attention';
 }
 

@@ -59,6 +59,7 @@
 import { randomUUID } from 'node:crypto';
 import { canAnswer } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
+import { stripTitleDecoration } from '../title-helpers.js';
 import { pickPane, inputBox, hasMark, dialogOptions, scrolledDialog, ASK_HEADER } from '../wezterm-screen.js';
 import { readAsked as readAskedFile, readDialog as readDialogFile, readAnswer as readAnswerFile } from '../asked.js';
 import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash } from './answer-checks.js';
@@ -298,6 +299,19 @@ function createSessionAnswers({
     return [];
   }
 
+  /** Есть ли другое окно терминала с тем же заголовком. Только в нажатии: обход всех окон. */
+  function twinWindow(hwnd, title) {
+    const own = stripTitleDecoration(title);
+    let ids = [];
+    try { ids = winMan.getVisibleWindowIds?.() ?? []; } catch { ids = []; }
+    return ids.some((wid) => {
+      if (wid === hwnd) return false;
+      const w = winMan.getWindowById(wid);
+      const terminal = typeof winMan.isTerminalWindow === 'function' ? winMan.isTerminalWindow(w) : isWeztermPath(w?.path);
+      return Boolean(w) && terminal && stripTitleDecoration(w.getTitle()) === own;
+    });
+  }
+
   const inWezterm = (s) => {
     const win = s?.windowId ? winMan.getWindowById(s.windowId) : null;
     return Boolean(win) && isWeztermPath(win.path);
@@ -334,6 +348,7 @@ function createSessionAnswers({
    * `windowFail` — окна нет, не WezTerm или в окне другая сессия (`twin`).
    * `press` — проверка нажатия: готовой считается любая `idle`/`review` (отметка
    * «просмотрено» после кадра нажатие не отменяет), и у `review` читается экран.
+   * Просмотренная готовая открывается и по id (`seenOk`), как кадр вопросов.
    */
   async function inspect(id, rows, { fresh = false, press = false } = {}) {
     const r = rows.find((s) => s.id === id);
@@ -347,7 +362,7 @@ function createSessionAnswers({
     if (!found || found.sessionId !== id) return none('окна нет', { windowFail: true, twin: Boolean(found) });
     if (found.state) base.state = found.state;
 
-    const ask = askOf(found, { ready: press || readyWaits(r, childIds(), dimmedIds()) });
+    const ask = askOf(found, { ready: press || readyWaits(r, childIds(), dimmedIds(), { seenOk: true }) });
     if (!ask.kind) return none(ask.reason);
     if (ask.kind !== 'dialog' && answeredIds.get(id) === ask.identity) return none('ответ отправлен', { ask });
     // Окно тёзки сопоставлено по тому же заголовку: варианты сверяет метка
@@ -356,6 +371,10 @@ function createSessionAnswers({
     if (ask.kind !== 'choices' && rows.some(sameTitle)) return none('у сессии есть тёзка, окно не однозначно', { ask });
     // Бюджет опроса: кадр готовой экран не читает, только нажатие.
     if (ask.kind === 'review' && !press) return { base, kind: 'review', ask, summary: found.summary ?? '' };
+    // Тёзку строки не видно: два окна с одним заголовком индекс сводит к одной
+    // сессии (`openSessionMap`, большее hwnd), и `windowId` может быть чужим.
+    // Метки у готовой нет — перед печатью смотрим сами окна.
+    if (ask.kind === 'review' && twinWindow(r.windowId, win.getTitle())) return none('у сессии есть тёзка, окно не однозначно', { ask });
 
     const pid = win.processId;
     const list = await wezterm.list(pid);
@@ -546,6 +565,9 @@ function createSessionAnswers({
     if (now1.kind !== seen.kind) return { result: 'refused', reason: now1.reason, detail: now1.detail };
     // После проверки вида: отказ экрана несёт причину, а не 409 без `toolUseId`.
     if (now1.toolUseId !== seen.toolUseId) return { result: 'stale' };
+    // `turnAt` хук не двигает на ходе без промпта человека (`<task-notification>`):
+    // тот же ход мог кончиться новым ответом — человек читал другой текст.
+    if (seen.kind === 'review' && withText(now1).text !== seen.text) return { result: 'stale' };
     const { pid, pane } = now1.ctx;
     if (seen.kind === 'dialog') {
       // Прокрученный — целиком: видимый кусок и вкладка файла; целый — как раньше, и ещё с файлом.

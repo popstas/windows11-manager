@@ -1221,12 +1221,48 @@ describe('createSessionAnswers: review', () => {
     expect(await answers.frame('s3')).toMatchObject({ kind: 'review', text: 'Внёс обе правки.', textFrom: 'summary' });
   });
 
-  it('просмотренная готовая не в waiting и с includeSeen, по id — none', async () => {
+  it('просмотренная готовая не в waiting и с includeSeen, по id — review', async () => {
     const { answers, world } = reviewSetup();
     world.rows[2].agentSeen = true;
     expect(ids(await answers.frame('s1'))).toEqual(['s2', 's1']);
     expect(ids(await answers.frame('s1', { includeSeen: true }))).toEqual(['s2', 's1']);
+    expect(await answers.frame('s3')).toMatchObject({ kind: 'review', text: FULL });
+  });
+
+  it('просмотрена и кадр пересобран до нажатия — версия та же, нажатие проходит', async () => {
+    const { answers, world } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    world.rows[2].agentSeen = true;
+    expect((await answers.frame('s3')).version).toBe(version);
+    expect((await answers.press({ id: 's3', version, picks: [], notes: 'ок' })).body.result).toBe('sent');
+  });
+
+  it('ребёнок head и тихая по id — none', async () => {
+    const { answers } = reviewSetup({ childIds: () => new Set(['s3']) });
     expect(await answers.frame('s3')).toMatchObject({ kind: 'none', reason: 'нет вопросов' });
+    const quiet = reviewSetup();
+    quiet.world.rows[2].agentQuiet = true;
+    expect(await quiet.answers.frame('s3')).toMatchObject({ kind: 'none', reason: 'нет вопросов' });
+  });
+
+  it('второе окно с тем же заголовком (индекс свёл к одной сессии) — refused, ничего не напечатано', async () => {
+    const { answers, world, winMan, sent } = reviewSetup();
+    world.windows[99] = { path: WEZ, processId: 49, title: '✳ gamma' };
+    winMan.getVisibleWindowIds = () => Object.keys(world.windows).map(Number);
+    const { version } = await answers.frame('s3');
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'у сессии есть тёзка, окно не однозначно' });
+    expect(sent).toEqual([]);
+  });
+
+  it('ход без промпта человека (turnAt тот же) кончился новым ответом — 409, ничего не напечатано', async () => {
+    const { answers, files, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    files.s3 = { text: 'Новый ответ после отчёта субагента', at: 520 };
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.status).toBe(409);
+    expect(res.body.frame).toMatchObject({ kind: 'review', text: 'Новый ответ после отчёта субагента' });
+    expect(sent).toEqual([]);
   });
 
   it('просмотренная с вариантами при includeSeen — в waiting, готовая просмотренная — нет', async () => {
