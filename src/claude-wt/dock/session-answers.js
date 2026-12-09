@@ -450,6 +450,8 @@ function createSessionAnswers({
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
     const changed = recheck(id, now1.ctx, seen.ask.identity);
     if (changed) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: changed.reason ?? 'вопрос сменился' };
+    // Чтение экрана могло кончиться после срока: Enter тогда не жмём, ответ не успел бы к пикеру.
+    if (now() >= deadline) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: 'срок нажатия вышел' };
     const enter = await settle(wezterm.send(pid, pane, '\r', { paste: false }));
     if (!enter.ok) return { result: 'unclear', reason: 'ответ в поле ввода, Enter мог не дойти', detail: enter.reason };
     // Enter ушёл: этот вопрос больше не печатается, даже если отправка не

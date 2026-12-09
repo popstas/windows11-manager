@@ -68,7 +68,7 @@ function setup(deps = {}) {
     }),
     send: vi.fn(async (pid, pane, text, opts) => {
       sent.push([pid, text, opts.paste]);
-      await world.onSend?.();
+      await world.onSend?.(text);
       const res = world.sendResult(text);
       // `pasteShows` — как поле показывает вставку (плашка, отступы).
       if (res.ok && opts.paste && world.lands !== false) world.screens[pid] = choicesScreen(world.pasteShows?.(text) ?? text);
@@ -789,14 +789,23 @@ describe('createSessionAnswers: notes', () => {
     expect(t.world.time - started).toBeLessThan(3000 + 400 + 50 + 4 * 400);
   });
 
-  it('срок вышел к Enter — поле не проверяется, unclear', async () => {
+  it('вставка прочитана в поле уже после срока — Enter не жмётся, unclear', async () => {
     const t = setup();
     let slow = false;
     t.world.onGetText = async () => { if (slow) t.world.time += 3100; };
     t.world.onSend = () => { slow = true; };
     const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
     expect(res.body.result).toBe('unclear');
+    expect(t.sent.map(([, x]) => x)).toEqual(['1a']);
+  });
+
+  it('срок вышел, пока уходил Enter, — поле не проверяется, unclear', async () => {
+    const t = setup();
+    t.world.onSend = (text) => { if (text === '\r') t.world.time += 3100; };
+    const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('unclear');
     expect(res.body.reason).toMatch(/Enter нажат/u);
+    expect(t.sent.map(([, x]) => x)).toEqual(['1a', '\r']);
   });
 
   it('кадр choices несёт notesOk: true, dialog и none — нет', async () => {
