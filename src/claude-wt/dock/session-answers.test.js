@@ -1135,5 +1135,32 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
       world.dialogs.s1 = { ...world.dialogs.s1, toolUseId: 'toolu_1' };
       expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'ответ отправлен' });
     });
+
+    describe('докрученный до низа список (решение head 09.12: k+1 своего текста пропускается)', () => {
+      const bottom = (free = 'Type something else', extra = []) => [
+        RULE, '  Ask · Цвет', '', `  ${COLOR}`, '  ↑ 3. Синий', '       Холодный, глубокий', '  ❯ 4. Жёлтый', '       Светлый, заметный',
+        `    5. ${free}`, ...extra, '', '  ↑/↓ to navigate · Enter to select · Esc to cancel', `${RULE} .ask-probe ─`, '',
+      ].join('\n');
+
+      it('видимый «k+1. Type something else» — кадр без него, цифра 1..k печатается', async () => {
+        const { answers, world, sent } = setup();
+        asks(world, bottom());
+        const frame = await answers.frame('s1');
+        expect(frame).toMatchObject({ kind: 'dialog', dialog: { question: COLOR, options: COLOR_OPTIONS } });
+        expect((await answers.press({ id: 's1', version: frame.version, picks: [{ option: 5 }] })).status).toBe(400);
+        world.onSend = () => { world.screens[42] = choicesScreen(''); };
+        const res = await answers.press({ id: 's1', version: frame.version, picks: [{ option: 1 }] });
+        expect(res.body.result).toBe('sent');
+        expect(sent).toEqual([[42, '1', false]]);
+      });
+
+      it('k+1 с другой подписью (черновик) — none; k+2 — none', async () => {
+        const { answers, world } = setup();
+        asks(world, bottom('мой черновик'));
+        expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'на экране не видно этого ответа' });
+        asks(world, bottom('Type something else', ['    6. Ещё пункт']));
+        expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'на экране не видно этого ответа' });
+      });
+    });
   });
 });

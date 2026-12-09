@@ -168,6 +168,8 @@ const AUX_OPTION = /^(?:\[.\]\s*)?(?:Type something(?:\.| else)?|Chat about this
 const dialogSig = (d) => JSON.stringify([d.body, d.question, d.options.map((o) => [o.n, o.text])]);
 
 const MAX_TAB_OPTIONS = 9;
+// Пункт своего текста: AskUserQuestion ставит его сразу за вариантами.
+const FREE_OPTION = /^(?:Type something(?:\.| else)?|Tell Claude what to change)$/u;
 const AMBIGUOUS = Symbol('ambiguous');
 const sameLabel = (shown, label) => squash(shown) !== '' && squash(shown) === squash(label);
 // Целый диалог показывает первую строку подписи: длинная переносится. Нажатие там сторожит `sameDialog`.
@@ -187,7 +189,8 @@ function tabOf(q) {
  * «Chat about this» — подписи вкладки по порядку (на экране — начало подписи). Прокрученный список
  * (ADR 0003): над пунктами строка `Ask · <header>` с header вкладки и под ней
  * ровно вопрос вкладки (переносы не считаются); видимые `N. подпись` равны
- * подписям `N` вкладки, пункты за её вариантами не допускаются.
+ * подписям `N` вкладки (хоть один из 1..k). За вариантами допускается только
+ * пункт своего текста `k+1` (решение head 09.12): он пропускается, в кадр не идёт.
  */
 function screenMatches(screen, tab) {
   const k = tab.labels.length;
@@ -200,7 +203,8 @@ function screenMatches(screen, tab) {
   const [head, ...question] = screen.body.split('\n');
   const header = ASK_HEADER.exec(head)?.[1];
   if (!tab.header || header?.trim() !== tab.header || squash(question.join('')) !== squash(tab.question)) return false;
-  return screen.options.length > 0 && screen.options.every(({ n, text }) => n <= k && sameLabel(text, tab.labels[n - 1]));
+  return screen.options.some((o) => o.n <= k)
+    && screen.options.every(({ n, text }) => (n <= k ? sameLabel(text, tab.labels[n - 1]) : n === k + 1 && FREE_OPTION.test(text)));
 }
 
 /**
@@ -347,7 +351,7 @@ function createSessionAnswers({
     }
     // Файл того же вызова: хук стирает его на tool-done, `question` сверяет readDialog.
     const file = readDialog(winMan.getClaudeWtConfig().progressDir, id, ask.question);
-    // `toolUseId` вызова — в содержимом кадра: новый вызов с тем же вопросом — новая версия.
+    // `toolUseId` — из файла хука (в state.json его нет): новый вызов с тем же вопросом — новая версия.
     const message = { ...(file?.message ? { message: file.message } : {}), ...(file?.toolUseId ? { toolUseId: file.toolUseId } : {}) };
     const dialog = dialogOptions(ctx.raw) ?? scrolledDialog(ctx.raw);
     if (!dialog) return none('на экране не видно этого ответа', { ask, ctx });
