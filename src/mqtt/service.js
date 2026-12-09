@@ -32,7 +32,7 @@ import { startInboxes } from './telegram-inbox.js';
 import { pauseLine } from '../claude-wt/inbox-pause-helpers.js';
 import { startHttpServer } from '../http-server.js';
 import { createSayQueue, createSapiSpeaker, createMediaPlayer } from '../claude-wt/say-queue.js';
-import { createDock } from '../claude-wt/dock/slots.js';
+import { createDock, SLOTS_REBUILD_MS } from '../claude-wt/dock/slots.js';
 import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
 import { createAnswersWait } from '../claude-wt/dock/answers-wait.js';
@@ -107,11 +107,19 @@ function startService({
   // Блока `streamdock` в конфиге нет — доски нет, и роутов у сервера тоже.
   // Погашенных сессий на ней нет; кто погашен, знает служба кнопок панели
   // задач — она заводится ниже, отсюда замыкание.
+  // Долгий опрос слотов (`GET /claude-wt/slots?wait=`): кадр собирается не
+  // чаще раза в 2 с (он читает сеть и `getWindows()`), смена меню «ещё» будит
+  // ждущих сразу — после ответа на переход, не внутри него.
+  let slotsWait = null;
   const dock = createDock({
     winMan, config: withBase, log,
     childIds,
     dimmedIds: () => taskbarHide.dimmedSessions(),
+    onChange: () => setImmediate(() => slotsWait?.poke()),
   });
+  slotsWait = dock ? createAnswersWait({
+    frame: () => dock.frame(), checkMs: SLOTS_REBUILD_MS, rebuildMs: SLOTS_REBUILD_MS,
+  }) : null;
   // Кнопки ответов на вопросы агента — на той же доске и под тем же блоком
   // конфига. Печатают в терминал, поэтому их пути открыты только этой машине.
   // «Ждёт меня» поднимает окно тем же путём, что нажатие слота
@@ -204,7 +212,7 @@ function startService({
   // он про поломку, которая случается сама по себе, — а http-транспорт и есть
   // причина, по которой служба теперь поднимается без брокера вовсе.
   const httpServer = startHttpServer({
-    router, port: config?.httpPort ?? 9722, log, dock, answers, answersWait, dashboard, sessionAnswers,
+    router, port: config?.httpPort ?? 9722, log, dock, answers, answersWait, dashboard, sessionAnswers, slotsWait,
   });
   const autoplacer = startAutoplacer({ winMan, config: withBase, log });
   const daemonWatchdog = startDaemonWatchdog({ winMan, log, notify });
@@ -280,6 +288,7 @@ function startService({
       client?.end(true);
       // Висящие долгие опросы получают 304 сразу, иначе close() ждал бы их до 10 с.
       answersWait?.stop();
+      slotsWait?.stop();
       httpServer.close();
       netReads.stop();
     },

@@ -36,6 +36,13 @@ const KEEP_FRAMES = 3;
 // иначе лог забивала бы норма, а не повтор бага «GET слота 21 с».
 const SLOW_BUILD_MS = 500;
 
+// Долгий опрос `GET /claude-wt/slots?wait=`: признак поддержки на каждом ответе
+// и частота сборки кадра, пока кто-то ждёт. Сборка читает сеть и зовёт
+// `getWindows()` (`claudeWtSessions`), поэтому она не чаще прежнего опроса
+// плагина, 2 с; `interval` из конфига не годится — `0` там допустим.
+const SLOTS_WAIT_HEADER = 'X-Slots-Wait';
+const SLOTS_REBUILD_MS = 2000;
+
 /**
  * Число из конфига, где ноль — осмысленное значение, а не «не задано».
  *
@@ -178,10 +185,13 @@ function parentsOf(res, sessions) {
  * которых на доске быть не должно. `childrenMuted` — тихий ли режим звонка
  * для детей: тогда ребёнок, если он на доске (ряд группы, `hideChildren:
  * false`), концом хода непросмотренным не красится (`quietChildSession`).
+ * `onChange` — смена меню сменила ряд: служба будит долгий опрос слотов.
+ * Зовётся синхронно из перехода меню, сборку кадра зовущий откладывает сам.
  */
 function createDock({
   winMan, config, log, now = Date.now, clock = () => performance.now(),
   childIds = () => new Set(), dimmedIds = () => new Set(), childrenMuted = childrenMutedNow,
+  onChange = () => {},
 }) {
   const cfg = dockConfig(config);
   if (!cfg) return null;
@@ -344,7 +354,9 @@ function createDock({
       menuFor = next;
       // Зовётся и из таймера закрытия меню: исключение там уронило бы службу.
       try {
+        const before = current.version;
         current = build();
+        if (current.version !== before) onChange();
       } catch (e) {
         log(`streamdock: ряд при смене меню не собран — ${e.message}`, 'error');
       }
@@ -364,4 +376,4 @@ function createDock({
 // Наружу — только `createDock`. `DEFAULT_SLOTS` не экспортируется нарочно: имя
 // занято и в `ha/session-slots.js`, где оно значит другое число (9 против 5), и
 // два одноимённых экспорта рано или поздно импортируют не тот.
-export { createDock, childrenActiveFor };
+export { createDock, childrenActiveFor, SLOTS_WAIT_HEADER, SLOTS_REBUILD_MS };

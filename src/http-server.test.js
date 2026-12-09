@@ -1009,6 +1009,120 @@ describe('кнопки ответов: долгий опрос (?wait=)', () => 
   });
 });
 
+describe('слоты: долгий опрос (?wait=)', () => {
+  let version;
+  let dock;
+  let slotsWait;
+  let servers;
+  let logged;
+
+  beforeEach(() => {
+    version = 'v1';
+    dock = { count: 1, svg: () => '<svg/>', frame: vi.fn(() => ({ version, slots: [{ slot: 1, svg: `<svg>${version}</svg>` }] })) };
+    // Частота в тесте короче настоящих 2 с, логика та же.
+    slotsWait = createAnswersWait({ frame: () => dock.frame(), checkMs: 50, rebuildMs: 50 });
+    servers = [];
+    logged = [];
+  });
+  afterEach(() => {
+    slotsWait.stop();
+    servers.forEach((server) => server.close());
+  });
+
+  async function listen(opts = {}) {
+    const server = startHttpServer({
+      router: { dispatch: vi.fn() }, port: 0, log: (msg) => logged.push(msg), dock, slotsWait, ...opts,
+    });
+    servers.push(server);
+    await new Promise((resolve) => server.once('listening', resolve));
+    return `http://127.0.0.1:${server.address().port}/claude-wt/slots`;
+  }
+
+  const same = (v = 'v1') => ({ headers: { 'If-None-Match': `"${v}"` } });
+
+  it('без wait — как раньше: 200 с прежним телом, затем 304; признак X-Slots-Wait на обоих', async () => {
+    const base = await listen();
+    const first = await fetch(base);
+    expect(first.status).toBe(200);
+    expect(first.headers.get('x-slots-wait')).toBe('10000');
+    expect(await first.json()).toEqual({ version: 'v1', count: 1, slots: [{ slot: 1, svg: '<svg>v1</svg>' }] });
+    const again = await fetch(base, same());
+    expect(again.status).toBe(304);
+    expect(again.headers.get('x-slots-wait')).toBe('10000');
+    expect(slotsWait.size()).toBe(0);
+  });
+
+  it('служба без slotsWait — признака нет, wait не держит', async () => {
+    const base = await listen({ slotsWait: null });
+    const res = await fetch(`${base}?wait=8000`, same());
+    expect(res.status).toBe(304);
+    expect(res.headers.get('x-slots-wait')).toBe(null);
+  });
+
+  it('wait и та же версия — держит до смены кадра, затем 200 с новым кадром', async () => {
+    const base = await listen();
+    const pending = fetch(`${base}?wait=8000`, same());
+    await vi.waitFor(() => expect(slotsWait.size()).toBe(1));
+    version = 'v2';
+    const res = await pending;
+    expect(res.status).toBe(200);
+    expect(res.headers.get('etag')).toBe('"v2"');
+    expect(res.headers.get('x-slots-wait')).toBe('10000');
+    expect(await res.json()).toEqual({ version: 'v2', count: 1, slots: [{ slot: 1, svg: '<svg>v2</svg>' }] });
+  });
+
+  it('wait истёк — 304 с прежней версией', async () => {
+    const base = await listen();
+    const res = await fetch(`${base}?wait=150`, same());
+    expect(res.status).toBe(304);
+    expect(res.headers.get('etag')).toBe('"v1"');
+    expect(slotsWait.size()).toBe(0);
+  });
+
+  it('wait и другая версия или без If-None-Match — 200 сразу; wait не число — без ожидания', async () => {
+    const base = await listen();
+    expect((await fetch(`${base}?wait=8000`, same('v0'))).status).toBe(200);
+    expect((await fetch(`${base}?wait=8000`)).status).toBe(200);
+    expect((await fetch(`${base}?wait=abc`, same())).status).toBe(304);
+    expect(slotsWait.size()).toBe(0);
+  });
+
+  it('клиент закрыл соединение — ждущий снят', async () => {
+    const base = await listen();
+    const ctl = new AbortController();
+    const pending = fetch(`${base}?wait=8000`, { ...same(), signal: ctl.signal }).catch((e) => e.name);
+    await vi.waitFor(() => expect(slotsWait.size()).toBe(1));
+    ctl.abort();
+    expect(await pending).toBe('AbortError');
+    await vi.waitFor(() => expect(slotsWait.size()).toBe(0));
+    expect(logged.filter((l) => /error/i.test(l))).toEqual([]);
+  });
+
+  it('frame() бросил во время ожидания — 500, следующий запрос работает', async () => {
+    const base = await listen();
+    const pending = fetch(`${base}?wait=8000`, same());
+    await vi.waitFor(() => expect(slotsWait.size()).toBe(1));
+    dock.frame.mockImplementationOnce(() => { throw new Error('сбой слотов'); });
+    const res = await pending;
+    expect(res.status).toBe(500);
+    expect(logged.some((l) => l.includes('сбой слотов'))).toBe(true);
+    expect((await fetch(base)).status).toBe(200);
+  });
+
+  it('poke будит ждущего раньше срока сборки', async () => {
+    slotsWait.stop();
+    slotsWait = createAnswersWait({ frame: () => dock.frame(), checkMs: 5000, rebuildMs: 5000 });
+    const base = await listen();
+    const pending = fetch(`${base}?wait=8000`, same());
+    await vi.waitFor(() => expect(slotsWait.size()).toBe(1));
+    const startedAt = Date.now();
+    version = 'v3';
+    slotsWait.poke();
+    expect((await pending).headers.get('etag')).toBe('"v3"');
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+  });
+});
+
 describe('озвучка: POST /claude-wt/say', () => {
   async function listenSay(dispatch) {
     const router = { dispatch };

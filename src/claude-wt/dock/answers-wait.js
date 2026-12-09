@@ -27,11 +27,19 @@ const MAX_WAIT_MS = 10000;
 const WAIT_HEADER = 'X-Answers-Wait';
 
 /**
- * @param {{ frame: () => { version: string }, activeWindowId: () => number,
+ * Тот же сторож держит и долгий опрос слотов (`GET /claude-wt/slots?wait=`):
+ * без `activeWindowId` окно считается неизменным, и кадр собирается раз в
+ * `rebuildMs`. Кадр слотов читает сеть и `getWindows()`, поэтому у слотов
+ * `checkMs = rebuildMs = SLOTS_REBUILD_MS` (2 с, прежний опрос плагина), а не
+ * 100 мс и 1 с, как здесь.
+ *
+ * @param {{ frame: () => { version: string }, activeWindowId?: () => unknown,
+ *   checkMs?: number, rebuildMs?: number,
  *   now?: () => number, setTimer?: typeof setTimeout, clearTimer?: typeof clearTimeout }} deps
  */
 function createAnswersWait({
-  frame, activeWindowId, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
+  frame, activeWindowId = () => null, checkMs = ACTIVE_CHECK_MS, rebuildMs = REBUILD_MS,
+  now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
   // { version, resolve, reject, timer }
   const waiters = new Set();
@@ -77,11 +85,11 @@ function createAnswersWait({
   function tick() {
     ticker = null;
     const hwnd = readHwnd();
-    if (hwnd !== lastHwnd || now() - lastBuild >= REBUILD_MS) {
+    if (hwnd !== lastHwnd || now() - lastBuild >= rebuildMs) {
       lastHwnd = hwnd;
       build();
     }
-    if (waiters.size > 0 && ticker === null) ticker = setTimer(tick, ACTIVE_CHECK_MS);
+    if (waiters.size > 0 && ticker === null) ticker = setTimer(tick, checkMs);
   }
 
   /**
@@ -104,7 +112,7 @@ function createAnswersWait({
       lastBuild = now();
     }
     waiters.add(waiter);
-    if (ticker === null) ticker = setTimer(tick, ACTIVE_CHECK_MS);
+    if (ticker === null) ticker = setTimer(tick, checkMs);
     return { promise, cancel: () => { remove(waiter); } };
   }
 
