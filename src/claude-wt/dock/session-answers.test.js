@@ -736,6 +736,27 @@ describe('createSessionAnswers: notes', () => {
     }
   });
 
+  it('плашка на короткий текст, который не сворачивается, — unclear', async () => {
+    const t = setup();
+    t.world.pasteShows = () => '[Pasted text #3]';
+    const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('unclear');
+    expect(t.sent.map(([, x]) => x)).toEqual(['1a']);
+  });
+
+  it('после Enter экран не прочитан — unclear, вопрос второй раз не печатается', async () => {
+    const t = setup();
+    let broken = true;
+    t.wezterm.getText.mockImplementation(async (pid) => {
+      if (broken && t.sent.some(([, x]) => x === '\r')) return { ok: false, reason: 'wezterm упал' };
+      return { ok: true, out: t.world.screens[pid] };
+    });
+    const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('unclear');
+    broken = false;
+    expect(await t.answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'ответ отправлен' });
+  });
+
   it('Enter съеден (текст остался в поле) — unclear, не sent', async () => {
     const t = setup();
     t.world.enterKept = true;

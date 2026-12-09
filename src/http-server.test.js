@@ -645,6 +645,17 @@ describe('ответы пикера: /claude-wt/session-answers', () => {
     expect(res.status).toBe(400);
   });
 
+  it('POST /press — notes на 8000 символов (кириллица, \\uXXXX) доходит до модуля, больше 64 КБ — 413', async () => {
+    const { base } = await listen();
+    const notes = 'я'.repeat(8000);
+    const ascii = JSON.stringify({ ...PICKS, notes }).replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    let res = await post(`${base}/press`, ascii);
+    expect(res.status).toBe(200);
+    expect(sessionAnswers.press).toHaveBeenCalledWith({ ...PICKS, notes });
+    res = await post(`${base}/press`, { ...PICKS, notes: 'x'.repeat(70 * 1024) });
+    expect(res.status).toBe(413);
+  });
+
   it('POST /press с кривым телом — 400, модуль не вызван', async () => {
     const { base } = await listen();
     for (const body of ['{не json', { id: 's1', picks: [{ n: 1, letter: 'a' }] }, { id: 's1', version: 'v1', picks: 'x' }, { id: 's1', version: 'v1', picks: [] }]) {

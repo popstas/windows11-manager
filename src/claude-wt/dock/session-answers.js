@@ -108,20 +108,25 @@ function badPressBody(body) {
 }
 
 // Длинную вставку Claude Code сворачивает в плашку: от 3 переводов строки
-// `[Pasted text #N +M lines]`, M — число `\n`; длинная без переводов —
-// `[Pasted text #N]` (проба 2.1.340, 09.12). `\r\n` он считает за 2, а WezTerm
-// на Windows может канонизировать вставку в CRLF: M = 2n тоже принимается.
+// `[Pasted text #N +M lines]`, M — число `\n`; длиннее ~800 символов —
+// тоже, без переводов `[Pasted text #N]` (проба 2.1.340, 09.12: 700 — нет,
+// 900 — да). `\r\n` он считает за 2, а WezTerm на Windows может
+// канонизировать вставку в CRLF: M = 2n тоже принимается.
 const PASTED = /^\[Pasted text #\d+(?: \+(\d+) lines)?\]$/u;
+const COLLAPSE_LINES = 3;
+const COLLAPSE_CHARS = 700;
 
 /**
  * Поле ввода показывает ровно этот текст: тот же без пробелов или одну плашку
- * свёрнутой вставки с его числом строк. Чужой текст рядом с плашкой — нет.
+ * свёрнутой вставки с его числом строк, если такой текст сворачивается.
+ * Чужой текст рядом с плашкой — нет.
  */
 function landedAs(box, text) {
   if (squash(box) === squash(text)) return true;
   const m = PASTED.exec(box);
   if (!m) return false;
   const lines = (text.match(/\n/g) ?? []).length;
+  if (lines < COLLAPSE_LINES && text.length <= COLLAPSE_CHARS) return false;
   return m[1] === undefined ? lines === 0 : lines > 0 && (Number(m[1]) === lines || Number(m[1]) === 2 * lines);
 }
 
@@ -440,11 +445,14 @@ function createSessionAnswers({
     if (changed) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: changed.reason ?? 'вопрос сменился' };
     const enter = await settle(wezterm.send(pid, pane, '\r', { paste: false }));
     if (!enter.ok) return { result: 'unclear', reason: 'ответ в поле ввода, Enter мог не дойти', detail: enter.reason };
-    if (!await textLeft(pid, pane, picked.text)) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не отправил его' };
+    // Enter ушёл: этот вопрос больше не печатается, даже если отправка не
+    // подтвердится, — иначе вторая вставка легла бы поверх первой.
     repliedAt.set(id, now());
     answeredChoices.set(id, seen.ask.choices.id);
     trim(answeredChoices);
     trim(repliedAt);
+    const left = await textLeft(pid, pane);
+    if (!left.ok) return { result: 'unclear', reason: 'Enter нажат, а поле ввода не опустело: посмотрите на окно сессии', detail: left.reason };
     return { result: 'sent' };
   }
 
@@ -480,19 +488,19 @@ function createSessionAnswers({
   }
 
   /**
-   * Ушёл ли текст из поля после Enter, не дольше `WAIT_MS`. Поле пустое или
-   * его нет (агент открыл диалог) — ушёл; экран не прочитан — неизвестно, `true`:
-   * Enter дошёл, а прежде такое считалось отправкой. Текст ещё в поле — Enter
-   * съеден (Claude Code вырезал невидимое и ждёт второго Enter).
+   * Опустело ли поле после Enter, не дольше `WAIT_MS`: `{ ok, reason? }`.
+   * Поле пустое или его нет (агент уже открыл диалог) — отправлено. Экран не
+   * прочитан или в поле текст (Claude Code вырезал невидимое и ждёт второго
+   * Enter, или кто-то правит черновик) — не подтверждено.
    */
-  async function textLeft(pid, pane, text) {
+  async function textLeft(pid, pane) {
     const startedAt = now();
     for (;;) {
       const shown = await wezterm.getText(pid, pane);
-      if (!shown.ok) return true;
+      if (!shown.ok) return { ok: false, reason: shown.reason };
       const box = inputBox(shown.out);
-      if (box === null || !landedAs(box, text)) return true;
-      if (now() - startedAt >= WAIT_MS) return false;
+      if (box === null || box === '') return { ok: true };
+      if (now() - startedAt >= WAIT_MS) return { ok: false, reason: 'в поле ввода текст' };
       await sleep(WAIT_STEP_MS);
     }
   }

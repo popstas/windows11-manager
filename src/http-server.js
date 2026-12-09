@@ -104,7 +104,7 @@ const ANSWER_MORE = `${ANSWERS}/more`;
 /**
  * Ответы из пикера по sessionId (ccfzf-picker, режим ответов,
  * dock/session-answers.js): `GET ?id=` — кадр сессии (без id — самой давней
- * ждущей), `POST /press` с телом `{id, version, picks}` — ответ.
+ * ждущей), `POST /press` с телом `{id, version, picks, notes?}` — ответ.
  * `includeSeen=1` в query и `includeSeen: true` в теле добавляют в ждущие уже
  * просмотренные; другие значения — как без флага. Печатают в
  * терминал, поэтому только этой машине (`isLocalRequest`), доступ — по
@@ -112,8 +112,9 @@ const ANSWER_MORE = `${ANSWERS}/more`;
  */
 const SESSION_ANSWERS = '/claude-wt/session-answers';
 const SESSION_ANSWERS_PRESS = `${SESSION_ANSWERS}/press`;
-// Тело нажатия — id, версия и несколько пар `{n, letter}`.
-const SESSION_ANSWERS_BODY_LIMIT = 4096;
+// Тело нажатия — id, версия, пары `{n, letter}` и `notes` до 8000 UTF-16:
+// с запасом на 6 байт на символ (`\uXXXX` у ASCII-кодировщика) и конверт.
+const SESSION_ANSWERS_BODY_LIMIT = 64 * 1024;
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
