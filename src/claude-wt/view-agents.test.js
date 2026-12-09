@@ -95,13 +95,18 @@ describe('claudeWtWindowChoices', () => {
     expect(claudeWtWindowChoices({ id: 1, title: 'work | ✳ quiet-head' })).toEqual({
       sessionId: 'q1', title: 'quiet-head', state: 'review', choices, cwd: '/home-wt', projectCwd: '/home',
       question: false, questionText: '', freeQuestion: false, apiError: false, fresh: false, contextPct: 0, task: false,
-      codeBlock: null, afterSddCompact: false,
+      codeBlock: null, afterSddCompact: false, turnAt: 0, summary: '',
       commands: [
         { label: 'log', text: '/worklog' }, { label: 'close', text: '/close-task', learned: true },
         { label: 'brs', text: '/brainstorming' }, { label: 's2t', text: '/sess2task' },
       ],
     });
     expect(readOne).toHaveBeenCalledWith('p', 'q1', { fresh: false });
+  });
+
+  it('turnAt и summary из state.json — для кадра review', () => {
+    readOne.mockReturnValue({ state: 'review', updated: 40, choices: null, turnAt: 30, summary: 'Сводка ответа' });
+    expect(claudeWtWindowChoices({ id: 1, title: 'quiet-head' })).toMatchObject({ turnAt: 30, summary: 'Сводка ответа' });
   });
 
   it('последний блок кода — если не обрезан; compact → по codeBlocksCommand, не по prompt', () => {
