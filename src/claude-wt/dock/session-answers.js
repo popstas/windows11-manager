@@ -170,6 +170,8 @@ const dialogSig = (d) => JSON.stringify([d.body, d.question, d.options.map((o) =
 const MAX_TAB_OPTIONS = 9;
 const AMBIGUOUS = Symbol('ambiguous');
 const sameLabel = (shown, label) => squash(shown) !== '' && squash(shown) === squash(label);
+// Целый диалог показывает первую строку подписи: длинная переносится. Нажатие там сторожит `sameDialog`.
+const labelStarts = (shown, label) => squash(shown) !== '' && squash(label).startsWith(squash(shown));
 
 /** Вкладка файла хука: `{ header, question, labels, multiSelect }` или `null`, если она не того вида. */
 function tabOf(q) {
@@ -184,7 +186,7 @@ const ASK_HEADER = /^Ask · (.+)$/u;
 
 /**
  * Совпал ли экран с вкладкой. Целый диалог: пункты без «Type something» и
- * «Chat about this» — ровно подписи вкладки по порядку. Прокрученный список
+ * «Chat about this» — подписи вкладки по порядку (на экране — начало подписи). Прокрученный список
  * (ADR 0003): над пунктами строка `Ask · <header>` с header вкладки и под ней
  * ровно вопрос вкладки (переносы не считаются); видимые `N. подпись` равны
  * подписям `N` вкладки, пункты за её вариантами не допускаются.
@@ -193,7 +195,7 @@ function screenMatches(screen, tab) {
   const k = tab.labels.length;
   if (!screen.scrolled) {
     const real = screen.options.filter((o) => !AUX_OPTION.test(o.text));
-    return real.length === k && real.every((o, i) => o.n === i + 1 && sameLabel(o.text, tab.labels[i]));
+    return real.length === k && real.every((o, i) => o.n === i + 1 && labelStarts(o.text, tab.labels[i]));
   }
   const [head, ...question] = screen.body.split('\n');
   const header = ASK_HEADER.exec(head)?.[1];
@@ -334,7 +336,8 @@ function createSessionAnswers({
     }
     // Файл того же вызова: хук стирает его на tool-done, `question` сверяет readDialog.
     const file = readDialog(winMan.getClaudeWtConfig().progressDir, id, ask.question);
-    const message = file?.message ? { message: file.message } : {};
+    // `toolUseId` вызова — в содержимом кадра: новый вызов с тем же вопросом — новая версия.
+    const message = { ...(file?.message ? { message: file.message } : {}), ...(file?.toolUseId ? { toolUseId: file.toolUseId } : {}) };
     const dialog = dialogOptions(ctx.raw) ?? scrolledDialog(ctx.raw);
     if (!dialog) return none('на экране не видно этого ответа', { ask, ctx });
     if (dialog.multi) return none('диалог с несколькими ответами не поддерживается', { ask, ctx });
@@ -378,7 +381,7 @@ function createSessionAnswers({
       ...(seen.message ? { message: seen.message } : {}),
       ...(seen.dialog ? { dialog: seen.dialog } : {}),
     };
-    const content = JSON.stringify([body, seen.ask?.identity ?? null, seen.screen ? dialogSig(seen.screen) : null]);
+    const content = JSON.stringify([body, seen.ask?.identity ?? null, seen.screen ? dialogSig(seen.screen) : null, seen.toolUseId ?? null]);
     const known = versions.get(key);
     const { id, name, state, kind, ...rest } = body;
     const out = (version) => ({ version, id, name, state, at: seen.base.at, kind, ...rest, waiting });
@@ -479,7 +482,7 @@ function createSessionAnswers({
   async function type(id, seen, picked, deadline) {
     const now1 = await inspect(id, readRows(), { fresh: true });
     if (now1.windowFail) return { result: 'refused', reason: now1.twin ? 'в окне другая сессия' : now1.reason };
-    if (now1.ask?.identity !== seen.ask.identity) return { result: 'stale' };
+    if (now1.ask?.identity !== seen.ask.identity || now1.toolUseId !== seen.toolUseId) return { result: 'stale' };
     if (now1.kind !== seen.kind) return { result: 'refused', reason: now1.reason, detail: now1.detail };
     const { pid, pane } = now1.ctx;
     if (seen.kind === 'dialog') {

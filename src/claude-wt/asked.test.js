@@ -69,11 +69,11 @@ describe('readDialog', () => {
 
   it('файл того же вопроса — вопросы и message; без message — ключа нет', () => {
     fs.writeFileSync(file(), JSON.stringify(dialog));
-    expect(readDialog(dir, 's', QUESTION)).toEqual({ questions: dialog.questions });
-    fs.writeFileSync(file(), JSON.stringify({ ...dialog, message: 'Текст хода' }));
+    expect(readDialog(dir, 's', QUESTION)).toEqual({ questions: dialog.questions, toolUseId: 'toolu_1' });
+    fs.writeFileSync(file(), JSON.stringify({ ...dialog, toolUseId: undefined, message: 'Текст хода' }));
     expect(readDialog(dir, 's', QUESTION)).toEqual({ questions: dialog.questions, message: 'Текст хода' });
     for (const message of ['', 5, null]) {
-      fs.writeFileSync(file(), JSON.stringify({ ...dialog, message }));
+      fs.writeFileSync(file(), JSON.stringify({ ...dialog, toolUseId: 7, message }));
       expect(readDialog(dir, 's', QUESTION)).toEqual({ questions: dialog.questions });
     }
   });

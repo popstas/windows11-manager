@@ -88,7 +88,7 @@ function setup(deps = {}) {
     readDialog: (dir, sessionId, question) => {
       const f = world.dialogs?.[sessionId];
       if (!f || f.question !== question || !Array.isArray(f.questions)) return null;
-      return { questions: f.questions, ...(f.message ? { message: f.message } : {}) };
+      return { questions: f.questions, ...(f.message ? { message: f.message } : {}), ...(f.toolUseId ? { toolUseId: f.toolUseId } : {}) };
     },
     ...deps,
   });
@@ -920,6 +920,16 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
     });
   });
 
+  it('ревью codex: перенесённая подпись целого диалога — кадр из файла с полной подписью', async () => {
+    const { answers, world } = setup();
+    asking(world);
+    world.screens[42] = DIALOG;
+    world.dialogs = { s1: { question: FRUIT, questions: [fruitTab({ options: [{ label: 'Яблоко красное и хрустящее' }, { label: 'Груша' }, { label: 'Слива' }] })] } };
+    expect(await answers.frame('s1')).toMatchObject({
+      kind: 'dialog', dialog: { options: [{ n: 1, text: 'Яблоко красное и хрустящее' }, { n: 2, text: 'Груша' }, { n: 3, text: 'Слива' }] },
+    });
+  });
+
   it('вкладка с multiSelect — none', async () => {
     const { answers, world } = setup();
     asking(world);
@@ -1045,6 +1055,38 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
       const { answers, world } = setup();
       asks(world, LOW.replace('Какой цвет выбрать для теста?', 'Какой цвет выбрать\r\n  для теста?'));
       expect(await answers.frame('s1')).toMatchObject({ kind: 'dialog', dialog: { question: COLOR } });
+    });
+
+    it('ревью codex: последняя строка «↓ N.» без описания — не целый диалог с обрезанным меню', async () => {
+      const { answers, world } = setup();
+      const noDesc = LOW.split('\n').filter((l) => !l.includes('Холодный')).join('\n');
+      asks(world, noDesc);
+      world.dialogs = {};
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'на экране не видно этого ответа' });
+      asks(world, noDesc);
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'dialog', dialog: { options: COLOR_OPTIONS } });
+    });
+
+    it('ревью codex: новый вызов с тем же вопросом (другой toolUseId) — новая версия, нажатие по старой — 409', async () => {
+      const { answers, world, sent } = setup();
+      asks(world, LOW);
+      world.dialogs.s1.toolUseId = 'toolu_1';
+      const first = await answers.frame('s1');
+      expect('toolUseId' in first).toBe(false);
+      world.dialogs.s1 = { ...world.dialogs.s1, toolUseId: 'toolu_2' };
+      expect((await answers.press({ id: 's1', version: first.version, picks: [{ option: 1 }] })).status).toBe(409);
+      const second = await answers.frame('s1');
+      expect(second.version).not.toBe(first.version);
+      expect(sent).toEqual([]);
+    });
+
+    it('ревью codex: длинный вопрос (больше 400 знаков) сверяется целиком', async () => {
+      const { answers, world } = setup();
+      const long = `${'Очень длинный вопрос про цвет кнопки, '.repeat(14)}какой выбрать?`;
+      asks(world, LOW.replace(COLOR, long), [colorFile({ question: long })]);
+      world.found.alpha.questionText = long;
+      world.dialogs.s1.question = long;
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'dialog', dialog: { question: long } });
     });
   });
 });

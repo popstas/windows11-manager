@@ -148,7 +148,8 @@ function footerOk(below) {
   const closing = below.findIndex((l) => RULE_ANY.test(l));
   const filled = (list) => list.filter((l) => l.trim() !== '');
   const footer = filled(closing === -1 ? below : below.slice(0, closing));
-  if (footer.length > MAX_FOOTER || footer.some((l) => OPTION.test(l))) return false;
+  // `↓ 3. Синий` без описания — пункт прокрученного списка, не подвал: целым диалогом это не считается.
+  if (footer.length > MAX_FOOTER || footer.some((l) => OPTION.test(l) || SCROLL_OPTION.test(l))) return false;
   if (closing === -1) return true;
   const status = filled(below.slice(closing + 1));
   return status.length <= MAX_BELOW_RULE && !status.some((l) => RULE_ANY.test(l) || OPTION.test(l));
@@ -308,7 +309,8 @@ function scrolledDialog(screen) {
     if (!question && line && !RULE_ANY.test(line)) question = line;
     if (RULE_SOLID.test(lines[i])) { ruleAt = i; break; }
   }
-  const body = lines.slice(ruleAt + 1, top + 1).map((l) => l.trim()).filter(Boolean).join('\n').slice(0, MAX_BODY);
+  // Без предела `MAX_BODY`: вопрос сверяется с файлом целиком, а экран сам ограничивает длину.
+  const body = lines.slice(ruleAt + 1, top + 1).map((l) => l.trim()).filter(Boolean).join('\n');
   const options = entries.map(({ n, text }) => ({ n, text }));
   const typing = entries.some((o) => o.mark === '❯' && FREE_TEXT.test(o.text));
   const multi = options.filter((o) => CHECKBOX.test(o.text)).length >= 2

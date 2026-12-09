@@ -45,7 +45,7 @@ function readAsked(progressDir, sessionId, choicesId) {
  * ccfzf на его tool-start, стирает на tool-done, новом промпте и stop:
  * `{question, toolUseId?, message?, questions: [{header, question, multiSelect,
  * options: [{label, description}]}]}` — `tool_input` вызова и текст хода.
- * `message` хук дописывает позже, перезаписью файла. `{questions, message?}`
+ * `message` хук дописывает позже, перезаписью файла. `{questions, message?, toolUseId?}`
  * или `null`: файла нет, JSON кривой, вопросы не списком или `question` не
  * тот, что в state.json сейчас (файл от другого вызова).
  */
@@ -53,7 +53,7 @@ function readDialog(progressDir, sessionId, question) {
   if (!progressDir || !sessionId || !question) return null;
   const raw = readJson(dialogFile(progressDir, sessionId));
   if (!raw || raw.question !== question || !Array.isArray(raw.questions)) return null;
-  return withMessage(raw);
+  return { ...withMessage(raw), ...(typeof raw.toolUseId === 'string' && raw.toolUseId ? { toolUseId: raw.toolUseId } : {}) };
 }
 
 function readJson(file) {
