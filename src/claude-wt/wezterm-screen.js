@@ -299,7 +299,8 @@ function scrolledDialog(screen) {
     if (RULE_ANY.test(lines[end]) && asOption(lines[end + 1] ?? '')) continue;
     break;
   }
-  if (!footerOk(lines.slice(end)) || !lines.slice(end).some((l) => SELECT_FOOTER.test(l))) return null;
+  // Узкое окно переносит подвал на две строки: части ищутся в склеенном.
+  if (!footerOk(lines.slice(end)) || !SELECT_FOOTER.test(lines.slice(end).join(' '))) return null;
   const entries = [];
   for (let i = top + 1; i < end; i++) {
     const option = asOption(lines[i]);

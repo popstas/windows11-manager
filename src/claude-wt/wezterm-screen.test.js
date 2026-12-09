@@ -316,6 +316,7 @@ describe('scrolledDialog (снимки nb: одиночный выбор 2.1.340
   it('без подвала выбора или курсора, с полем ввода — null', () => {
     const low = fixture('dialog-single-v340-scrolled.txt');
     expect(scrolledDialog(low.replace('Enter to select', 'Enter to go'))).toBe(null);
+    expect(scrolledDialog(low.replace(' · Esc to cancel', '\n  Esc to cancel'))).toMatchObject({ scrolled: true });
     expect(scrolledDialog(low.replace('❯', ' '))).toBe(null);
     expect(scrolledDialog(['  ↓ 1. Yes', '  2. No', '──────────', '❯ text', '──────────', ''].join('\n'))).toBe(null);
   });
