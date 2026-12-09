@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { normTitle, pickPane, plainScreen, inputBox, hasMark, dialogOptions } from './wezterm-screen.js';
+import { normTitle, pickPane, plainScreen, inputBox, hasMark, dialogOptions, scrolledDialog } from './wezterm-screen.js';
 
 // Тесты скопированных функций перенесены из ccfzf/tests/cli/session-type.test.mjs,
 // заголовки и тексты придуманы.
@@ -288,5 +288,36 @@ describe('dialogOptions: multi — диалог с несколькими отв
 
   it('прокрученный диалог в низком окне («↓ 3.», «↑ 1 more line») — не разбирается', () => {
     expect(dialogOptions(fixture('dialog-multiselect-scrolled.txt'))).toBe(null);
+  });
+});
+
+describe('scrolledDialog (снимки nb: одиночный выбор 2.1.340, multiSelect 06.12)', () => {
+  const fixture = (name) => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
+  it('прокрученный список: пункты за ↓, вопрос и Ask · header в body', () => {
+    expect(dialogOptions(fixture('dialog-single-v340-scrolled.txt'))).toBe(null);
+    expect(scrolledDialog(fixture('dialog-single-v340-scrolled.txt'))).toEqual({
+      scrolled: true, question: 'Какой цвет выбрать для теста?', body: 'Ask · Цвет\nКакой цвет выбрать для теста?',
+      options: [{ n: 1, text: 'Красный' }, { n: 2, text: 'Зелёный' }, { n: 3, text: 'Синий' }], typing: false, multi: false,
+    });
+  });
+
+  it('целый диалог без меток — null, его разбирает dialogOptions; «Type something else» — пункт со своим полем', () => {
+    const tall = fixture('dialog-single-v340.txt');
+    expect(scrolledDialog(tall)).toBe(null);
+    expect(dialogOptions(tall).options.at(-1)).toEqual({ n: 5, text: 'Type something else' });
+    const onFree = tall.replace('❯', ' ').replace('    \x1b[38;5;246m5. Type something else', '  ❯ 5. Type something else');
+    expect(dialogOptions(onFree).typing).toBe(true);
+  });
+
+  it('multiSelect в низком окне — null: «4. Type something» скрыт, а «5. Chat about this» под линией рвёт номера', () => {
+    expect(scrolledDialog(fixture('dialog-multiselect-scrolled.txt'))).toBe(null);
+  });
+
+  it('без подвала выбора или курсора, с полем ввода — null', () => {
+    const low = fixture('dialog-single-v340-scrolled.txt');
+    expect(scrolledDialog(low.replace('Enter to select', 'Enter to go'))).toBe(null);
+    expect(scrolledDialog(low.replace(' · Esc to cancel', '\n  Esc to cancel'))).toMatchObject({ scrolled: true });
+    expect(scrolledDialog(low.replace('❯', ' '))).toBe(null);
+    expect(scrolledDialog(['  ↓ 1. Yes', '  2. No', '──────────', '❯ text', '──────────', ''].join('\n'))).toBe(null);
   });
 });

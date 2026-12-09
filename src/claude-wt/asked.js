@@ -17,6 +17,7 @@ import path from 'node:path';
 import { readBypassingCache } from './net-reads.js';
 
 const askedFile = (dir, id) => path.join(dir, `${id}.asked.json`);
+const dialogFile = (dir, id) => path.join(dir, `${id}.dialog.json`);
 
 function readText(file) {
   try {
@@ -34,13 +35,36 @@ function readText(file) {
  */
 function readAsked(progressDir, sessionId, choicesId) {
   if (!progressDir || !sessionId || !choicesId) return null;
-  const text = readText(askedFile(progressDir, sessionId));
-  if (text === null) return null;
-  let raw;
-  try { raw = JSON.parse(text); } catch { return null; }
+  const raw = readJson(askedFile(progressDir, sessionId));
   if (!raw || raw.id !== choicesId || !Array.isArray(raw.questions)) return null;
-  // Текст хода без блока вопросов (хук режет до ~16 КБ); не строка или пусто — нет.
-  return { questions: raw.questions, ...(typeof raw.message === 'string' && raw.message ? { message: raw.message } : {}) };
+  return withMessage(raw);
 }
 
-export { readAsked };
+/**
+ * Открытый вызов AskUserQuestion: `<progressDir>/<id>.dialog.json`, пишет хук
+ * ccfzf на его tool-start, стирает на tool-done, новом промпте и stop:
+ * `{question, toolUseId?, message?, questions: [{header, question, multiSelect,
+ * options: [{label, description}]}]}` — `tool_input` вызова и текст хода.
+ * `message` хук дописывает позже, перезаписью файла. `{questions, message?, toolUseId?}`
+ * или `null`: файла нет, JSON кривой, вопросы не списком или `question` не
+ * тот, что в state.json сейчас (файл от другого вызова).
+ */
+function readDialog(progressDir, sessionId, question) {
+  if (!progressDir || !sessionId || !question) return null;
+  const raw = readJson(dialogFile(progressDir, sessionId));
+  if (!raw || raw.question !== question || !Array.isArray(raw.questions)) return null;
+  return { ...withMessage(raw), ...(typeof raw.toolUseId === 'string' && raw.toolUseId ? { toolUseId: raw.toolUseId } : {}) };
+}
+
+function readJson(file) {
+  const text = readText(file);
+  if (text === null) return null;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+// Текст хода без блока вопросов (хук режет до ~16 КБ); не строка или пусто — нет.
+const withMessage = (raw) => ({
+  questions: raw.questions, ...(typeof raw.message === 'string' && raw.message ? { message: raw.message } : {}),
+});
+
+export { readAsked, readDialog };
