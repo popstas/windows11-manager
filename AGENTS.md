@@ -644,6 +644,16 @@ Home Assistant и openHASP, ни в `waiting` сводки `sensor.claude_sessio
   `<id>.asked.json` того же `choices.id` (хук ccfzf, до ~16 КБ, 09.12), пикер
   рисует его под вопросами; не строка или пусто — поля нет. Он входит в
   содержимое кадра: сменился текст — новая версия. Доска asked.json не читает.
+  Кадр `dialog` (B2, 09.12, план `docs/superpowers/plans/2026-12-09-dialog-frame.md`)
+  берёт вопрос, подписи пунктов и `message` из `<progressDir>/<id>.dialog.json`
+  хука ccfzf (`readDialog` в `asked.js`, без кеша, как asked.json): файл пишется
+  на tool-start AskUserQuestion из `tool_input`, стирается на tool-done, новом
+  промпте и stop; `message` хук дописывает позже, перезаписью, — кадр получает
+  новую версию. Файл того же вызова — `question` равен `question` state.json;
+  чужой, кривой или без списка `questions` — как без файла: вопрос из
+  state.json, пункты с экрана. Вкладку выбирают подписи на экране (равны без
+  пробелов, по порядку): ровно одна — кадр из неё, иначе пункты с экрана;
+  вкладка с `multiSelect` — `none`. `description` пунктов в кадр не идёт.
   В `waiting` — правила доски (`waitingSessions`), окно WezTerm, вопрос с
   вариантами или диалог с текстом; у диалога экран читается тут же (только у
   них и только по запросу), multiSelect и прочие `none` не в списке.
