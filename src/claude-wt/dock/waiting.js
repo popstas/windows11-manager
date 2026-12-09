@@ -22,7 +22,10 @@
  *
  * `includeSeen` (режим ответов пикера, настройка Стаса 07.12; доска его не
  * передаёт) снимает только фильтр «просмотрено»: `agentSeen` и тихий ход —
- * тот гасит, лишь когда громкий итог уже видели (решение head 07.12).
+ * тот гасит, лишь когда громкий итог уже видели (решение head 07.12), — и
+ * только у сессий с вопросами (`agentAsks`, разрешение, AskUserQuestion).
+ * Готовые без вопросов (кадр `review`, ADR 0004) и с флагом — по правилу
+ * доски, иначе список проверки не пустеет и его топят тихие ходы.
  * Остальное действует: окно, дети, погашенные, `idle` только после
  * уведомления. Порядок общий: по давности (решение Стаса 07.12).
  */
@@ -34,13 +37,23 @@ import { quietHidesButton } from '../taskbar-helpers.js';
  */
 function isWaiting(s, children = new Set(), dimmed = new Set(), { includeSeen = false } = {}) {
   if (!s?.open || !s.windowId) return false;
-  const unread = s.agentUnread === true;
   const asks = s.agentState === 'question' || (s.agentState === 'active' && s.agentQuestionOpen === true);
-  const seen = !includeSeen && s.agentSeen === true;
-  if (asks) return unread || !seen;
-  if (s.agentState !== 'review' && s.agentState !== 'idle') return false;
-  if (unread) return true;
-  if (children.has(s.id) || dimmed.has(s.id) || seen || (!includeSeen && quietHidesButton(s))) return false;
+  const relax = includeSeen && (asks || s.agentAsks === true);
+  if (asks) return s.agentUnread === true || relax || s.agentSeen !== true;
+  return readyWaits(s, children, dimmed, { relax });
+}
+
+/**
+ * Ветка готовых: `review` или `idle` после уведомления, правило доски. `relax`
+ * — снять «просмотрено» и тихий ход (только `isWaiting` у сессии с вопросами).
+ * `seenOk` — снять только «просмотрено»: кадр `review` по id открывает и
+ * просмотренную, как кадр вопросов (в `waiting` её нет).
+ */
+function readyWaits(s, children = new Set(), dimmed = new Set(), { relax = false, seenOk = false } = {}) {
+  if (s?.agentState !== 'review' && s?.agentState !== 'idle') return false;
+  if (s.agentUnread === true) return true;
+  if (children.has(s.id) || dimmed.has(s.id)) return false;
+  if (!relax && ((!seenOk && s.agentSeen === true) || quietHidesButton(s))) return false;
   return s.agentState === 'review' || s.agentEvent === 'attention';
 }
 
@@ -62,4 +75,4 @@ function oldestWaiting(list, exceptId = null) {
   return (list ?? []).find((w) => w.id !== exceptId) ?? null;
 }
 
-export { isWaiting, waitingSessions, oldestWaiting };
+export { isWaiting, readyWaits, waitingSessions, oldestWaiting };

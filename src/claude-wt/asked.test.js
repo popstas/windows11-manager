@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readAsked, readDialog } from './asked.js';
+import { readAsked, readDialog, readAnswer } from './asked.js';
 
 describe('readAsked', () => {
   let dir;
@@ -90,5 +90,36 @@ describe('readDialog', () => {
     expect(readDialog(dir, 's', QUESTION)).toBeNull();
     fs.writeFileSync(file(), 'null');
     expect(readDialog(dir, 's', QUESTION)).toBeNull();
+  });
+});
+
+describe('readAnswer', () => {
+  let dir;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'answer-')); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const write = (v) => fs.writeFileSync(path.join(dir, 's.answer.json'), typeof v === 'string' ? v : JSON.stringify(v));
+
+  it('файл этого хода (at >= turnAt) — текст', () => {
+    write({ text: 'Полный ответ', at: 500 });
+    expect(readAnswer(dir, 's', 500)).toBe('Полный ответ');
+    expect(readAnswer(dir, 's', 400)).toBe('Полный ответ');
+  });
+
+  it('файл прошлого хода (at < turnAt) — null', () => {
+    write({ text: 'Старый ответ', at: 499 });
+    expect(readAnswer(dir, 's', 500)).toBeNull();
+  });
+
+  it('нет файла, кривой JSON, text не строка или пусто, at не число — null', () => {
+    expect(readAnswer(dir, 's', 0)).toBeNull();
+    for (const bad of ['{', 'null', '[]', { text: '', at: 5 }, { text: 5, at: 5 }, { text: 'x' }, { text: 'x', at: '5' }]) {
+      write(bad);
+      expect(readAnswer(dir, 's', 0), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('без каталога или id — null', () => {
+    expect(readAnswer('', 's', 0)).toBeNull();
+    expect(readAnswer(dir, '', 0)).toBeNull();
   });
 });

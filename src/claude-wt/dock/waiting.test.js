@@ -93,8 +93,8 @@ describe('includeSeen: режим ответов пикера', () => {
   const withSeen = { includeSeen: true };
 
   it.each([
-    ['review', {}],
-    ['idle после уведомления', { agentState: 'idle', agentEvent: 'attention' }],
+    ['review с вариантами', { agentAsks: true }],
+    ['idle после уведомления с вариантами', { agentState: 'idle', agentEvent: 'attention', agentAsks: true }],
     ['разрешение', { agentState: 'question' }],
     ['AskUserQuestion', { agentState: 'active', agentQuestionOpen: true }],
   ])('просмотренная ждёт только с флагом: %s', (_name, over) => {
@@ -113,19 +113,34 @@ describe('includeSeen: режим ответов пикера', () => {
     expect(waits({ open: false })).toBe(false);
   });
 
+  // Кадр review (ADR 0004): флаг возвращает только просмотренные с вопросами,
+  // иначе список проверки не пустеет и его топят тихие ходы.
+  it.each([
+    ['review', {}],
+    ['idle после уведомления', { agentState: 'idle', agentEvent: 'attention' }],
+  ])('готовая без вопросов просмотренная не ждёт и с флагом: %s', (_name, over) => {
+    expect(isWaiting(s({ ...over, agentSeen: true }), none, none, withSeen)).toBe(false);
+    expect(isWaiting(s(over), none, none, withSeen)).toBe(true);
+  });
+
+  it('тихая готовая без вопросов не ждёт и с флагом', () => {
+    expect(isWaiting(s({ agentQuiet: true }), none, none, withSeen)).toBe(false);
+    expect(isWaiting(s({ agentQuiet: true, agentAsks: true }), none, none, withSeen)).toBe(true);
+  });
+
   it('тихий ход с просмотренным громким итогом — тоже «просмотрено»', () => {
-    const quiet = s({ agentQuiet: true });
+    const quiet = s({ agentQuiet: true, agentAsks: true });
     expect(isWaiting(quiet)).toBe(false);
     expect(isWaiting(quiet, none, none, withSeen)).toBe(true);
-    const rows = [s({ id: 'quiet', agentQuiet: true, lastActivity: 10 }), s({ id: 'new', lastActivity: 400 })];
+    const rows = [s({ id: 'quiet', agentQuiet: true, agentAsks: true, lastActivity: 10 }), s({ id: 'new', lastActivity: 400 })];
     expect(waitingSessions(rows, none, none, withSeen).map((x) => x.id)).toEqual(['quiet', 'new']);
   });
 
   it('один список по давности: просмотренная старше непросмотренной стоит первой', () => {
     const rows = [
-      s({ id: 'seen-new', agentSeen: true, lastActivity: 50 }),
+      s({ id: 'seen-new', agentSeen: true, agentAsks: true, lastActivity: 50 }),
       s({ id: 'new', lastActivity: 400 }),
-      s({ id: 'seen-old', agentSeen: true, lastActivity: 10 }),
+      s({ id: 'seen-old', agentSeen: true, agentAsks: true, lastActivity: 10 }),
       s({ id: 'old', lastActivity: 300 }),
       s({ id: 'marked', agentSeen: true, agentUnread: true, lastActivity: 350 }),
     ];

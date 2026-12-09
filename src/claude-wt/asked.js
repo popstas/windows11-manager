@@ -18,6 +18,7 @@ import { readBypassingCache } from './net-reads.js';
 
 const askedFile = (dir, id) => path.join(dir, `${id}.asked.json`);
 const dialogFile = (dir, id) => path.join(dir, `${id}.dialog.json`);
+const answerFile = (dir, id) => path.join(dir, `${id}.answer.json`);
 
 function readText(file) {
   try {
@@ -56,6 +57,21 @@ function readDialog(progressDir, sessionId, question) {
   return { ...withMessage(raw), ...(typeof raw.toolUseId === 'string' && raw.toolUseId ? { toolUseId: raw.toolUseId } : {}) };
 }
 
+/**
+ * Полный текст последнего ответа для кадра `review` (ADR 0004):
+ * `<progressDir>/<id>.answer.json` `{text, at}`. Пишет хук ccfzf на stop любого
+ * хода с непустым ответом (до 16 KiB, обрезка с «…»), стирает на start и на
+ * stop с пустым ответом. `at` — unix-с, шкала `turnAt` state.json. Текст или
+ * `null`: файла нет, JSON кривой, `text` не непустая строка, `at` не число или
+ * файл прошлого хода (`at < turnAt`).
+ */
+function readAnswer(progressDir, sessionId, turnAt) {
+  if (!progressDir || !sessionId) return null;
+  const raw = readJson(answerFile(progressDir, sessionId));
+  if (!raw || typeof raw.text !== 'string' || !raw.text || !Number.isFinite(raw.at)) return null;
+  return raw.at >= (Number(turnAt) || 0) ? raw.text : null;
+}
+
 function readJson(file) {
   const text = readText(file);
   if (text === null) return null;
@@ -67,4 +83,4 @@ const withMessage = (raw) => ({
   questions: raw.questions, ...(typeof raw.message === 'string' && raw.message ? { message: raw.message } : {}),
 });
 
-export { readAsked, readDialog };
+export { readAsked, readDialog, readAnswer };

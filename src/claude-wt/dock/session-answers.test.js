@@ -60,6 +60,7 @@ function setup(deps = {}) {
     claudeWtWindowChoices: vi.fn(({ title }, { fresh = false } = {}) => (
       fresh && world.fresh[title] !== undefined ? world.fresh[title] : world.found[title] ?? null)),
     getClaudeWtConfig: () => ({ progressDir: 'p' }),
+    getVisibleWindowIds: vi.fn(() => Object.keys(world.windows).map(Number)),
   };
   const wezterm = {
     list: vi.fn(async (pid) => ({ ok: true, out: JSON.stringify([{ pane_id: 0, title: world.paneTitles[pid] }]) })),
@@ -165,7 +166,7 @@ describe('createSessionAnswers: кадр', () => {
     });
   });
 
-  it('waiting — только с вопросом: готовая без вопросов и разрешение не в списке', async () => {
+  it('waiting — с вопросом: готовая без окна и разрешение не в списке', async () => {
     const { answers, world } = setup();
     world.rows.push(
       row('s3', 'gamma', 30, { agentAsks: false }),
@@ -221,6 +222,7 @@ describe('createSessionAnswers: кадр', () => {
     world.found.alpha = { ...world.found.alpha, state: 'active', choices: null };
     expect((await answers.frame('s1')).reason).toBe('агент работает');
     world.found.alpha = { ...world.found.alpha, state: 'idle' };
+    world.rows[0].agentState = 'idle'; // idle без уведомления — не готовая (кадр review)
     expect((await answers.frame('s1')).reason).toBe('нет вопросов');
     expect((await answers.frame('nope')).reason).toBe('окна нет');
     world.windows[10].path = 'C:\\Windows\\notepad.exe';
@@ -1161,6 +1163,269 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
         asks(world, bottom('Type something else', ['    6. Ещё пункт']));
         expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'на экране не видно этого ответа' });
       });
+    });
+  });
+});
+
+// Кадр review (ADR 0004): готовая сессия без вопросов, текст из answer.json.
+describe('createSessionAnswers: review', () => {
+  const ids = (frame) => frame.waiting.map((w) => w.id);
+  const FULL = 'Внёс обе правки.\n\n| файл | что |\n|---|---|\n| a.md | правка |';
+
+  function reviewSetup(deps = {}) {
+    const files = { s3: { text: FULL, at: 510 } };
+    const readAnswer = vi.fn((dir, id, turnAt) => (files[id] && files[id].at >= turnAt ? files[id].text : null));
+    const ctx = setup({ readAnswer, ...deps });
+    const { world } = ctx;
+    world.rows.push(row('s3', 'gamma', 30, { agentAsks: false, lastActivity: 50 }));
+    world.windows[30] = { path: WEZ, processId: 44, title: 'gamma' };
+    world.found.gamma = { sessionId: 's3', title: 'gamma', state: 'review', choices: null, questionText: '', turnAt: 500, summary: 'Внёс обе правки.' };
+    world.screens[44] = choicesScreen('', 'Внёс обе правки.');
+    world.paneTitles[44] = '✳ gamma';
+    return { ...ctx, files, readAnswer };
+  }
+
+  it('готовая без вопросов — кадр review с текстом файла, экран не читается', async () => {
+    const { answers, wezterm } = reviewSetup();
+    expect(await answers.frame('s3')).toEqual({
+      version: expect.any(String), id: 's3', name: 'gamma', state: 'review', at: 50, kind: 'review',
+      text: FULL, textFrom: 'answer', notesOk: true,
+      waiting: [{ id: 's3', name: 'gamma' }, { id: 's2', name: 'beta' }, { id: 's1', name: 'alpha' }],
+    });
+    expect(wezterm.list).not.toHaveBeenCalledWith(44);
+    expect(wezterm.getText).not.toHaveBeenCalledWith(44, expect.anything());
+  });
+
+  it('кадр без id — самая давняя, готовая тоже', async () => {
+    const { answers } = reviewSetup();
+    expect(await answers.frame()).toMatchObject({ id: 's3', kind: 'review' });
+  });
+
+  it('answer.json читается только у цели кадра', async () => {
+    const { answers, world, readAnswer } = reviewSetup();
+    world.rows.push(row('s4', 'delta', 40, { agentAsks: false, lastActivity: 60 }));
+    world.windows[40] = { path: WEZ, processId: 45, title: 'delta' };
+    world.found.delta = { sessionId: 's4', title: 'delta', state: 'review', choices: null, turnAt: 1, summary: 'x' };
+    const frame = await answers.frame('s1');
+    expect(ids(frame)).toEqual(['s3', 's4', 's2', 's1']);
+    expect(readAnswer).not.toHaveBeenCalled();
+    await answers.frame('s4');
+    expect(readAnswer).toHaveBeenCalledTimes(1);
+    expect(readAnswer).toHaveBeenCalledWith('p', 's4', 1);
+  });
+
+  it('нет файла или файл прошлого хода — summary', async () => {
+    const { answers, files } = reviewSetup();
+    files.s3.at = 499;
+    expect(await answers.frame('s3')).toMatchObject({ kind: 'review', text: 'Внёс обе правки.', textFrom: 'summary' });
+    delete files.s3;
+    expect(await answers.frame('s3')).toMatchObject({ kind: 'review', text: 'Внёс обе правки.', textFrom: 'summary' });
+  });
+
+  it('просмотренная готовая не в waiting и с includeSeen, по id — review', async () => {
+    const { answers, world } = reviewSetup();
+    world.rows[2].agentSeen = true;
+    expect(ids(await answers.frame('s1'))).toEqual(['s2', 's1']);
+    expect(ids(await answers.frame('s1', { includeSeen: true }))).toEqual(['s2', 's1']);
+    expect(await answers.frame('s3')).toMatchObject({ kind: 'review', text: FULL });
+  });
+
+  it('просмотрена и кадр пересобран до нажатия — версия та же, нажатие проходит', async () => {
+    const { answers, world } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    world.rows[2].agentSeen = true;
+    expect((await answers.frame('s3')).version).toBe(version);
+    expect((await answers.press({ id: 's3', version, picks: [], notes: 'ок' })).body.result).toBe('sent');
+  });
+
+  it('ребёнок head и тихая по id — none', async () => {
+    const { answers } = reviewSetup({ childIds: () => new Set(['s3']) });
+    expect(await answers.frame('s3')).toMatchObject({ kind: 'none', reason: 'нет вопросов' });
+    const quiet = reviewSetup();
+    quiet.world.rows[2].agentQuiet = true;
+    expect(await quiet.answers.frame('s3')).toMatchObject({ kind: 'none', reason: 'нет вопросов' });
+  });
+
+  it('второе окно с тем же заголовком (индекс свёл к одной сессии) — refused, ничего не напечатано', async () => {
+    const { answers, world, sent } = reviewSetup();
+    world.windows[99] = { path: WEZ, processId: 49, title: '✳ gamma' };
+    const { version } = await answers.frame('s3');
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'у сессии есть тёзка, окно не однозначно' });
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    ['перечисление упало', (winMan) => { winMan.getVisibleWindowIds = () => { throw new Error('addon'); }; }],
+    ['своего окна нет в списке', (winMan) => { winMan.getVisibleWindowIds = () => [10, 20]; }],
+  ])('окна не сверить — refused, ничего не напечатано: %s', async (_name, arrange) => {
+    const { answers, winMan, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    arrange(winMan);
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'окна не сверены, окно не однозначно' });
+    expect(sent).toEqual([]);
+  });
+
+  it('isTerminalWindow службы: окно без данных пропускается, сбой — refused', async () => {
+    const { answers, world, winMan, sent } = reviewSetup();
+    winMan.isTerminalWindow = vi.fn((w) => w.path === WEZ);
+    winMan.getVisibleWindowIds = () => [10, 20, 30, 77]; // 77 — окна уже нет
+    const { version } = await answers.frame('s3');
+    expect((await answers.press({ id: 's3', version, picks: [], notes: 'ок' })).body.result).toBe('sent');
+    world.time += REPLY_HOLD_MS + 1;
+    world.found.gamma = { ...world.found.gamma, turnAt: 700 };
+    const next = await answers.frame('s3');
+    winMan.isTerminalWindow = () => { throw new Error('addon'); };
+    const res = await answers.press({ id: 's3', version: next.version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'окна не сверены, окно не однозначно' });
+    expect(sent).toHaveLength(2);
+  });
+
+  it('пока ложилась вставка, ход без промпта человека кончился новым ответом (без answer.json) — Enter не нажат', async () => {
+    const { answers, world, files, sent } = reviewSetup();
+    delete files.s3;
+    const { version } = await answers.frame('s3');
+    world.onSend = (text) => { if (text !== '\r') world.fresh.gamma = { ...world.found.gamma, summary: 'Новый ответ' }; };
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат' });
+    expect(sent).toEqual([[44, 'ок', true]]);
+  });
+
+  it('пока ложилась вставка, answer.json сменился — Enter не нажат', async () => {
+    const { answers, world, files, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    world.onSend = (text) => { if (text !== '\r') files.s3 = { text: `${FULL}\n\nДописано`, at: 520 }; };
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат' });
+    expect(sent).toEqual([[44, 'ок', true]]);
+  });
+
+  it('окно сессии сменилось между кадром и нажатием (тот же заголовок) — refused', async () => {
+    const { answers, world, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    world.windows[31] = { ...world.windows[30] };
+    delete world.windows[30];
+    world.rows[2].windowId = 31;
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'окно сессии сменилось' });
+    expect(sent).toEqual([]);
+  });
+
+  it('ход без промпта человека (turnAt тот же) кончился новым ответом — 409, ничего не напечатано', async () => {
+    const { answers, files, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    files.s3 = { text: 'Новый ответ после отчёта субагента', at: 520 };
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.status).toBe(409);
+    expect(res.body.frame).toMatchObject({ kind: 'review', text: 'Новый ответ после отчёта субагента' });
+    expect(sent).toEqual([]);
+  });
+
+  it('просмотренная с вариантами при includeSeen — в waiting, готовая просмотренная — нет', async () => {
+    const { answers, world } = reviewSetup();
+    world.rows[0].agentSeen = true;
+    world.rows[2].agentSeen = true;
+    expect(ids(await answers.frame('s1', { includeSeen: true }))).toEqual(['s2', 's1']);
+  });
+
+  it.each([
+    ['тихий ход', {}, (w) => { w.rows[2].agentQuiet = true; }],
+    ['ребёнок head', { childIds: () => new Set(['s3']) }, () => {}],
+    ['погашенная', { dimmedIds: () => new Set(['s3']) }, () => {}],
+  ])('готовая не в waiting ни с флагом, ни без: %s', async (_name, deps, arrange) => {
+    const { answers, world } = reviewSetup(deps);
+    arrange(world);
+    for (const includeSeen of [false, true]) {
+      expect(ids(await answers.frame('s1', { includeSeen }))).not.toContain('s3');
+    }
+  });
+
+  it('у готовой тёзка с тем же заголовком — none, не в waiting', async () => {
+    const { answers, world } = reviewSetup();
+    world.rows.push(row('s9', 'gamma', 90, { agentAsks: false, agentSeen: true }));
+    expect(await answers.frame('s3')).toMatchObject({ kind: 'none', reason: 'у сессии есть тёзка, окно не однозначно' });
+    expect(ids(await answers.frame('s1'))).not.toContain('s3');
+  });
+
+  it('review → idle по attention: turnAt тот же — версия та же, нажатие проходит', async () => {
+    const { answers, world, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    Object.assign(world.rows[2], { agentState: 'idle', agentEvent: 'attention', lastActivity: 110 });
+    // attention пересчитывает сводку: текст файла тот же — нажатие не stale.
+    world.found.gamma = { ...world.found.gamma, state: 'idle', summary: 'Внёс обе правки (дописано).' };
+    const again = await answers.frame('s3');
+    expect(again).toMatchObject({ kind: 'review', state: 'idle', at: 110, version });
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок, дальше' });
+    expect(res.status).toBe(200);
+    expect(res.body.result).toBe('sent');
+    expect(sent).toEqual([[44, 'ок, дальше', true], [44, '\r', false]]);
+    expect(res.body.frame).toMatchObject({ id: 's3', kind: 'none', reason: 'ответ отправлен' });
+  });
+
+  it('после отправки — none «ответ отправлен», повтор не печатается, в waiting нет', async () => {
+    const { answers, world, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    world.time += REPLY_HOLD_MS + 1;
+    const after = await answers.frame('s3');
+    expect(after).toMatchObject({ kind: 'none', reason: 'ответ отправлен' });
+    expect(ids(after)).not.toContain('s3');
+    const res = await answers.press({ id: 's3', version: after.version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'ответ отправлен' });
+    expect(sent).toHaveLength(2);
+  });
+
+  it.each([
+    ['новый ход (turnAt)', { turnAt: 600 }],
+    ['агент работает', { state: 'active' }],
+  ])('сменилось до печати — 409, ничего не напечатано: %s', async (_name, over) => {
+    const { answers, world, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    world.fresh.gamma = { ...world.found.gamma, ...over };
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.status).toBe(409);
+    expect(sent).toEqual([]);
+  });
+
+  it('поле ввода не пустое — refused, ничего не напечатано', async () => {
+    const { answers, world, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    world.screens[44] = choicesScreen('черновик', 'Внёс обе правки.');
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'поле ввода не пустое' });
+    expect(sent).toEqual([]);
+  });
+
+  it('просмотрена между кадром и нажатием — нажатие всё равно проходит', async () => {
+    const { answers, world } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    world.rows[2].agentSeen = true;
+    const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
+    expect(res.body.result).toBe('sent');
+  });
+
+  it('picks у готовой — 400, версия не сгорает; notes с / — 400', async () => {
+    const { answers, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    expect((await answers.press({ id: 's3', version, picks: [{ n: 1, letter: 'a' }], notes: 'ок' })).status).toBe(400);
+    const command = await answers.press({ id: 's3', version, picks: [], notes: '/clear' });
+    expect(command).toEqual({ status: 400, body: { error: 'Reply starts with ! or /: Claude Code would run it as a command. Rephrase it.' } });
+    expect((await answers.press({ id: 's3', version, picks: [], notes: '  !ls' })).body.error).toMatch(/^Reply starts/);
+    expect((await answers.press({ id: 's3', version, picks: [], notes: 'ок' })).body.result).toBe('sent');
+    expect(sent).toHaveLength(2);
+  });
+
+  it('кадр dialog не изменился: те же поля, без text и notesOk', async () => {
+    const { answers, world } = setup();
+    world.found.alpha = {
+      sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: 'Какой фрукт выбрать для теста?', turnAt: 5,
+    };
+    world.screens[42] = DIALOG;
+    expect(await answers.frame('s1')).toEqual({
+      version: expect.any(String), id: 's1', name: 'alpha', state: 'active', at: 200, kind: 'dialog',
+      dialog: { question: 'Какой фрукт выбрать для теста?', options: [{ n: 1, text: 'Яблоко' }, { n: 2, text: 'Груша' }, { n: 3, text: 'Слива' }] },
+      waiting: [{ id: 's2', name: 'beta' }, { id: 's1', name: 'alpha' }],
     });
   });
 });

@@ -266,6 +266,8 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
     contextPct, task: Boolean(task),
     cwd, projectCwd,
     codeBlock, afterSddCompact: SDD_COMPACT_RE.test(progress.codeBlocksCommand ?? ''),
+    // Кадр `review` пикера (ADR 0004): identity `review:<turnAt>`, сводка — текст без answer.json.
+    turnAt: Number(progress.turnAt) || 0, summary: typeof progress.summary === 'string' ? progress.summary : '',
     // Команды доски — по проекту-владельцу, как иконки окон (projectFor).
     // Клавиш под команды пять, при свободном вопросе — три (две заняты
     // `да` и `делай сам`): выученные получают только оставшиеся места.
