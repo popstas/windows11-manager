@@ -52,7 +52,7 @@
 import { randomUUID } from 'node:crypto';
 import { canAnswer } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
-import { pickPane, inputBox, hasMark, dialogOptions, scrolledDialog } from '../wezterm-screen.js';
+import { pickPane, inputBox, hasMark, dialogOptions, scrolledDialog, ASK_HEADER } from '../wezterm-screen.js';
 import { readAsked as readAskedFile, readDialog as readDialogFile } from '../asked.js';
 import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash } from './answer-checks.js';
 import { waitingSessions } from './waiting.js';
@@ -181,8 +181,6 @@ function tabOf(q) {
   return { header: isText(q.header) ? q.header.trim() : '', question: q.question, labels, multiSelect: q.multiSelect === true };
 }
 
-// Заголовок вкладки над вопросом: «Ask · <header>» (2.1.340).
-const ASK_HEADER = /^Ask · (.+)$/u;
 
 /**
  * Совпал ли экран с вкладкой. Целый диалог: пункты без «Type something» и
@@ -194,7 +192,9 @@ const ASK_HEADER = /^Ask · (.+)$/u;
 function screenMatches(screen, tab) {
   const k = tab.labels.length;
   if (!screen.scrolled) {
-    const real = screen.options.filter((o) => !AUX_OPTION.test(o.text));
+    // Над пунктами — конец вопроса вкладки: подписи одни у чужого диалога (разрешения) не годятся.
+    if (!squash(screen.question) || !squash(tab.question).endsWith(squash(screen.question))) return false;
+    const real = answerOptions(screen);
     return real.length === k && real.every((o, i) => o.n === i + 1 && labelStarts(o.text, tab.labels[i]));
   }
   const [head, ...question] = screen.body.split('\n');
@@ -202,6 +202,17 @@ function screenMatches(screen, tab) {
   if (!tab.header || header?.trim() !== tab.header || squash(question.join('')) !== squash(tab.question)) return false;
   return screen.options.length > 0 && screen.options.every(({ n, text }) => n <= k && sameLabel(text, tab.labels[n - 1]));
 }
+
+/**
+ * Пункты целого диалога, которые отвечают на вопрос: без «Type something» и
+ * «Chat about this», а у `Ask · …` (2.1.340) — и без последнего: это поле
+ * своего текста, его подпись заменяет набранный черновик.
+ */
+const answerOptions = (d) => {
+  const ask = ASK_HEADER.test(d.body.split('\n')[0]);
+  const last = d.options.at(-1)?.n;
+  return d.options.filter((o) => !AUX_OPTION.test(o.text) && !(ask && o.n === last));
+};
 
 /** Вкладка файла, которая на экране: одна — она, ни одной — `null`, две и больше — `AMBIGUOUS`. */
 function tabOnScreen(questions, screen) {
@@ -343,7 +354,8 @@ function createSessionAnswers({
     if (dialog.multi) return none('диалог с несколькими ответами не поддерживается', { ask, ctx });
     if (dialog.typing) return none('курсор в поле ввода диалога', { ask, ctx });
     const answered = answeredDialog.get(id);
-    if (answered && answered.sig === dialogSig(dialog) && now() - answered.at < REPLY_HOLD_MS) {
+    // Новый вызов с тем же экраном (другой `toolUseId`) — не «ответ отправлен».
+    if (answered && answered.sig === dialogSig(dialog) && answered.toolUseId === file?.toolUseId && now() - answered.at < REPLY_HOLD_MS) {
       return none('ответ отправлен', { ask, ctx });
     }
     const tab = file ? tabOnScreen(file.questions, dialog) : null;
@@ -362,7 +374,7 @@ function createSessionAnswers({
     // пока вызов открыт; у следующих вкладок вопрос — только с экрана. Полный
     // текст из state.json — когда на экране он и стоит (длинный вопрос экран переносит).
     const shownQuestion = squash(dialog.body).includes(squash(ask.question)) ? ask.question : dialog.question;
-    const options = dialog.options.filter((o) => !AUX_OPTION.test(o.text));
+    const options = answerOptions(dialog);
     if (!options.length) return none('на экране не видно этого ответа', { ask, ctx });
     return {
       base, kind: 'dialog', ask, ctx, screen: dialog, ...message,
@@ -482,8 +494,10 @@ function createSessionAnswers({
   async function type(id, seen, picked, deadline) {
     const now1 = await inspect(id, readRows(), { fresh: true });
     if (now1.windowFail) return { result: 'refused', reason: now1.twin ? 'в окне другая сессия' : now1.reason };
-    if (now1.ask?.identity !== seen.ask.identity || now1.toolUseId !== seen.toolUseId) return { result: 'stale' };
+    if (now1.ask?.identity !== seen.ask.identity) return { result: 'stale' };
     if (now1.kind !== seen.kind) return { result: 'refused', reason: now1.reason, detail: now1.detail };
+    // После проверки вида: отказ экрана несёт причину, а не 409 без `toolUseId`.
+    if (now1.toolUseId !== seen.toolUseId) return { result: 'stale' };
     const { pid, pane } = now1.ctx;
     if (seen.kind === 'dialog') {
       // Прокрученный — целиком: видимый кусок и вкладка файла; целый — как раньше, и ещё с файлом.
@@ -500,7 +514,7 @@ function createSessionAnswers({
       const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: false }));
       if (!sent.ok) return unsent(sent);
       repliedAt.set(id, now());
-      answeredDialog.set(id, { sig: dialogSig(now1.screen), at: now() });
+      answeredDialog.set(id, { sig: dialogSig(now1.screen), toolUseId: now1.toolUseId, at: now() });
       trim(answeredDialog);
       if (!await dialogGone(pid, pane, now1.screen, dialogAction(now1.screen, picked.option))) {
         return { result: 'unclear', reason: 'неясно, выбран ли пункт: посмотрите на окно сессии' };

@@ -877,9 +877,11 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
     const { answers, world } = setup();
     asking(world);
     world.screens[42] = DIALOG;
-    world.dialogs = { s1: { question: FRUIT, message: 'Текст хода', questions: [fruitTab({ question: 'Фрукт для теста — полный текст?' })] } };
+    // Экран показывает конец длинного вопроса: в кадре — полный из файла.
+    const full = `Начало длинного вопроса. ${FRUIT}`;
+    world.dialogs = { s1: { question: FRUIT, message: 'Текст хода', questions: [fruitTab({ question: full })] } };
     expect(await answers.frame('s1')).toMatchObject({
-      kind: 'dialog', message: 'Текст хода', dialog: { question: 'Фрукт для теста — полный текст?', options: FRUIT_OPTIONS },
+      kind: 'dialog', message: 'Текст хода', dialog: { question: full, options: FRUIT_OPTIONS },
     });
   });
 
@@ -913,7 +915,7 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
   it('две вкладки: кадр той, чьи подписи на экране', async () => {
     const { answers, world } = setup();
     asking(world);
-    world.screens[42] = DIALOG.replace('Яблоко', 'Красный').replace('Груша', 'Синий').replace('Слива', 'Белый');
+    world.screens[42] = DIALOG.replace(FRUIT, 'Какой цвет кнопки?').replace('Яблоко', 'Красный').replace('Груша', 'Синий').replace('Слива', 'Белый');
     world.dialogs = { s1: { question: FRUIT, questions: [fruitTab(), colorTab] } };
     expect(await answers.frame('s1')).toMatchObject({
       kind: 'dialog', dialog: { question: 'Какой цвет кнопки?', options: [{ n: 1, text: 'Красный' }, { n: 2, text: 'Синий' }, { n: 3, text: 'Белый' }] },
@@ -1087,6 +1089,51 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
       world.found.alpha.questionText = long;
       world.dialogs.s1.question = long;
       expect(await answers.frame('s1')).toMatchObject({ kind: 'dialog', dialog: { question: long } });
+    });
+
+    it('ревью codex 2: подписи вкладки, а над ними чужой вопрос (разрешение) — кадр с экрана, не из файла', async () => {
+      const { answers, world } = setup();
+      const perm = TALL.replace(COLOR, 'Do you want to proceed?').replace('Ask', 'Bash');
+      asks(world, perm);
+      const frame = await answers.frame('s1');
+      expect(frame).toMatchObject({ kind: 'dialog', dialog: { question: 'Do you want to proceed?' } });
+    });
+
+    it('ревью codex 2: черновик в поле своего текста 2.1.340 — не пункт; курсор на нём — none', async () => {
+      const { answers, world } = setup();
+      const draft = TALL.replace('Type something else', 'мой черновик');
+      asks(world, draft);
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'dialog', dialog: { options: COLOR_OPTIONS } });
+      world.dialogs = {};
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'dialog', dialog: { options: COLOR_OPTIONS } });
+      asks(world, draft.replace('❯', ' ').replace('    \x1b[38;5;246m5. мой черновик', '  ❯ 5. мой черновик'));
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'курсор в поле ввода диалога' });
+    });
+
+    it('ревью codex 2: экран перестал читаться при том же вызове — refused с причиной, не 409', async () => {
+      const { answers, world, wezterm, sent } = setup();
+      asks(world, LOW);
+      world.dialogs.s1.toolUseId = 'toolu_1';
+      const { version } = await answers.frame('s1');
+      wezterm.getText.mockImplementation(async () => ({ ok: false, reason: 'нет сокета' }));
+      const res = await answers.press({ id: 's1', version, picks: [{ option: 1 }] });
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ result: 'refused', reason: 'экран не прочитан' });
+      expect(sent).toEqual([]);
+    });
+
+    it('ревью codex 2: новый вызов с тем же экраном сразу после ответа — не «ответ отправлен»', async () => {
+      const { answers, world } = setup();
+      asks(world, LOW);
+      world.dialogs.s1.toolUseId = 'toolu_1';
+      world.onSend = () => { world.screens[42] = choicesScreen(''); };
+      const { version } = await answers.frame('s1');
+      expect((await answers.press({ id: 's1', version, picks: [{ option: 1 }] })).body.result).toBe('sent');
+      world.screens[42] = LOW;
+      world.dialogs.s1 = { ...world.dialogs.s1, toolUseId: 'toolu_2' };
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'dialog' });
+      world.dialogs.s1 = { ...world.dialogs.s1, toolUseId: 'toolu_1' };
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'ответ отправлен' });
     });
   });
 });

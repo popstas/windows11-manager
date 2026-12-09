@@ -230,13 +230,6 @@ function dialogOptions(screen) {
     while (i < end && deeper(lines[i])) hints.push(lines[i++]);
     return { hints, next: lines[i] ?? '' };
   };
-  const isFreeText = (entry) => {
-    if (FREE_TEXT.test(entry.text)) return true;
-    const { hints, next } = after(entry);
-    return hints.some((h) => FREE_TEXT_HINT.test(h)) || (RULE_SOLID.test(next) && entry !== entries.at(-1));
-  };
-  const typing = isFreeText(entries.find((e) => e.line === cursor));
-
   let question = '';
   let ruleAt = -1;
   for (let i = top; i >= 0; i--) {
@@ -245,6 +238,16 @@ function dialogOptions(screen) {
     if (RULE_SOLID.test(lines[i])) { ruleAt = i; break; }
   }
   const body = lines.slice(ruleAt + 1, top + 1).map((l) => l.trim()).filter(Boolean).join('\n').slice(0, MAX_BODY);
+
+  // В 2.1.340 у AskUserQuestion (`Ask · <header>`) пункт со своим полем —
+  // последний, без линии под ним, а набранный черновик заменяет его подпись.
+  const askLast = (entry) => ASK_HEADER.test(body.split('\n')[0]) && entry === entries.at(-1);
+  const isFreeText = (entry) => {
+    if (FREE_TEXT.test(entry.text) || askLast(entry)) return true;
+    const { hints, next } = after(entry);
+    return hints.some((h) => FREE_TEXT_HINT.test(h)) || (RULE_SOLID.test(next) && entry !== entries.at(-1));
+  };
+  const typing = isFreeText(entries.find((e) => e.line === cursor));
   // Флажки у двух и больше пунктов и строка Submit в блоке: подпись «[A] …»
   // у обычного диалога флажком не считается.
   const multi = options.filter((o) => CHECKBOX.test(o.text)).length >= 2
@@ -255,6 +258,8 @@ function dialogOptions(screen) {
 // Строка пункта в прокрученном списке: в колонке курсора — `❯`, `↓` (ниже
 // есть ещё пункты) или `↑` (выше есть), иначе пробелы. Живые снимки nb 06.12
 // (multiSelect, 2.1.336) и 09.12 (одиночный выбор, 2.1.340).
+// Заголовок вкладки AskUserQuestion над вопросом: «Ask · <header>» (2.1.340).
+const ASK_HEADER = /^Ask · (.+)$/u;
 // Подвал диалога выбора: «↑/↓ to navigate · Enter to select · Esc to cancel» (2.1.340), порядок частей бывает другим.
 const SELECT_FOOTER = /Enter to select.*Esc to cancel/u;
 const SCROLL_OPTION = /^(\s*(?:([❯↑↓])\s+)?)(\d)\.\s+(\S.*)$/u;
@@ -318,4 +323,4 @@ function scrolledDialog(screen) {
   return { scrolled: true, question, body, options, typing, multi };
 }
 
-export { plainScreen, inputBox, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog };
+export { plainScreen, inputBox, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog, ASK_HEADER };
