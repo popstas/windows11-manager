@@ -8,9 +8,10 @@
  * полный текст хода без блока вопросов, его пикер рисует под вопросами. Нужен пикеру: окна сессии
  * за ним не видно, и вопрос показывается целиком.
  *
- * Читается заново на каждый вызов, без кеша по mtime, и через `r+`: каталог
- * лежит на V:, а клиент SMB на nb отдаёт и старый mtime, и старое содержимое
- * при свежем (progress.js). Зовётся только по запросу пикера, не в цикле.
+ * Читается заново на каждый вызов, без кеша по mtime, обычным чтением и
+ * через `r+` (readText): каталог лежит на V:, а клиент SMB на nb отдаёт и
+ * старый mtime, и старое содержимое при свежем (progress.js). Зовётся только
+ * по запросу пикера, не в цикле.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,8 +21,15 @@ const askedFile = (dir, id) => path.join(dir, `${id}.asked.json`);
 const dialogFile = (dir, id) => path.join(dir, `${id}.dialog.json`);
 const answerFile = (dir, id) => path.join(dir, `${id}.answer.json`);
 
+/**
+ * Перед `r+` — обычное чтение. Замер 10.12 на nb: файл, который читали только
+ * через `r+`, хук заменил (rm на start, rename на stop) — `r+` ещё 30–40 с
+ * отдавал старое содержимое, и кадр шёл с `text: null`. Открытие в другом
+ * режиме идёт на сервер и приносит новое, после него и `r+`.
+ */
 function readText(file) {
   try {
+    fs.readFileSync(file);
     return readBypassingCache(file);
   } catch (e) {
     if (e.code === 'ENOENT') return null;
