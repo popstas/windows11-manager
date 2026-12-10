@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -121,5 +121,38 @@ describe('readAnswer', () => {
   it('без каталога или id — null', () => {
     expect(readAnswer('', 's', 0)).toBeNull();
     expect(readAnswer(dir, '', 0)).toBeNull();
+  });
+});
+
+describe('чтение мимо кеша SMB', () => {
+  // Замер 10.12 на nb: после одних r+ клиент SMB отдавал r+ старый файл 30–40 с.
+  let dir;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asked-')); });
+  afterEach(() => { vi.restoreAllMocks(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  it('каждый файл — сначала обычное чтение по пути, потом r+', () => {
+    fs.writeFileSync(path.join(dir, 's.asked.json'), JSON.stringify({ id: 'c1', questions: [] }));
+    fs.writeFileSync(path.join(dir, 's.dialog.json'), JSON.stringify({ question: 'Q?', questions: [] }));
+    fs.writeFileSync(path.join(dir, 's.answer.json'), JSON.stringify({ text: 'ok', at: 5 }));
+    const order = [];
+    const plain = fs.readFileSync;
+    vi.spyOn(fs, 'readFileSync').mockImplementation((f, ...rest) => {
+      if (typeof f === 'string') order.push(`read ${path.basename(f)}`);
+      return plain(f, ...rest);
+    });
+    const open = fs.openSync;
+    // readFileSync по пути внутри сам может звать openSync — смотрим только на r+.
+    vi.spyOn(fs, 'openSync').mockImplementation((f, mode) => {
+      if (mode === 'r+') order.push(`r+ ${path.basename(f)}`);
+      return open(f, mode);
+    });
+    expect(readAsked(dir, 's', 'c1')).toEqual({ questions: [] });
+    expect(readDialog(dir, 's', 'Q?')).toEqual({ questions: [] });
+    expect(readAnswer(dir, 's', 5)).toBe('ok');
+    expect(order).toEqual([
+      'read s.asked.json', 'r+ s.asked.json',
+      'read s.dialog.json', 'r+ s.dialog.json',
+      'read s.answer.json', 'r+ s.answer.json',
+    ]);
   });
 });
