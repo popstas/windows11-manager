@@ -40,11 +40,4 @@ Node.js CLI (ESM) и трей на Tauri v2, которые раскладыва
 - Версию манифестов `.claude-plugin/` и `.codex-plugin/` пишет `scripts/sync-tauri-version.js`, не рука.
 - Конфиг - только данные, кода из него не исполняется; без конфига CLI падает (Project layout ниже).
 
-### Что держать в синхроне
-
-- Версия: `npm version` синхронизирует `package.json`, `tauri-app/package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock` и манифесты плагинов и дописывает `CHANGELOG.md` через git-cliff.
-- Новый ключ конфига - в `config.example.yaml`; поля вкладки Claude - `src/commands/claude-config-fields.js` и его тест.
-- Формат строки `@@w11m-link` - в `src/mqtt/link.js` и `mqtt_link.rs` разом; файл окон - с `tauri-app/src-tauri/tests/fixtures/windows-file.json`.
-- Тело `claude-session-open` - с ccfzf-picker: новое поле выкатывают сначала здесь, потом в пикере.
-- CI: `eslint src/`, `vitest run`, `cargo clippy -- -D warnings`, `cargo test`.
-
+«Что держать в синхроне» — в корневом `AGENTS.md`.
