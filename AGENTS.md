@@ -12,6 +12,7 @@ This repository contains a Node.js tool for managing window placement on Windows
 - Конфиги машин не смешивать: правка «на nb» — только конфиг nb. Конфиг правится scp'ом целиком (UTF-8 без BOM), перед заливкой — бэкап `.bak-<дата>` рядом
 - FancyZones data: `C:\Users\popstas\AppData\Local\Microsoft\PowerToys\FancyZones\`
 - Run placement: `node src/index.js place`
+- If placement coordinates are wrong, check `editor-parameters.json` for stale DPI values — a reboot fixes it
 
 ## Build commands
 - Node CLI: `node src <command>` (place, store, restore, clear, reload, open-default, stats, dashboard, `claude-wt watch|status|restore|clear|windows-clear`)
@@ -23,7 +24,7 @@ This repository contains a Node.js tool for managing window placement on Windows
 - **src/index.js** -- command line entry point using `commander`. It wires commands like `place`, `store`, `restore` and `stats` to the functions in `src/*.js`.
 - **src/lib/index.js** -- library entry: re-exports the modules that live in `src/` (`placement.js`, `windows.js`, `monitors.js`, `virtual-desktop.js`, etc.).
 - **src/commands/** -- handlers of HTTP/MQTT commands (`buildCommandMap`, `createRouter`).
-- **src/mqtt/** -- the service process `node src/index.js mqtt`: MQTT client, Home Assistant export, autoplacer, taskbar, inboxes.
+- **src/mqtt/** -- the service process `node src/index.js mqtt`: MQTT client, autoplacer, taskbar, inboxes (Home Assistant export itself is in `src/claude-wt/ha/`).
 - **src/claude-wt/** -- window position memory for Claude Code sessions: remembers where the Windows Terminal window of each session sat and puts it back on re-entry, and can restore the whole layout after a crash. See `docs/specs/2026-07-31-claude-wt-design.md`.
 - **src/helpers/** -- helper types (TypeScript) used by the main code.
 - **examples/** -- small scripts showing how to call the library (e.g. `placeWindows.js`, `swapWindows.js`).
