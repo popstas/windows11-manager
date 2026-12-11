@@ -3,13 +3,12 @@
 This repository contains a Node.js tool for managing window placement on Windows 11 using PowerToys FancyZones and the VirtualDesktop11 utility. The codebase is small, but the main logic is in the **src** folder.
 
 ## Workflow
-- Закончил фичу — выкати её на ноутбук nb: `./data/scripts/deploy-pc.sh` (цель по умолчанию — `nb.popstas.pro`). Здесь проверить можно только тесты и сборку, работает код на той машине.
+- Закончил фичу — выкати её на ноутбук nb: `./data/scripts/deploy-pc.sh` (вне git, цель по умолчанию — `nb.popstas.pro`). Здесь проверить можно только тесты и сборку, работает код на той машине.
 - popstas-pc исключён из выкаток и правок (решение Стаса 2026-11-15: claude-wt там не используется с октября 2026). Не деплоить туда, не править его конфиг и AutoHotkey, не проверять на нём фичи — пока Стас не скажет иначе.
 
 ## Quick reference
 - Config (живой, на nb): `C:\Users\popstas\AppData\Roaming\windows-mqtt\windows11-manager.config.yaml` — первый путь в `resolveConfigPath()`; `~/.config/windows11-manager.config.yaml` там не существует
-- Деплой на Windows: `./data/scripts/deploy-pc.sh` (вне git), по умолчанию на nb
-- Ноутбук nb: ssh-хост `nb.popstas.pro` (голое `nb` не резолвится), репо `C:\projects\js\windows11-manager`, конфиг `%APPDATA%\windows-mqtt\windows11-manager.config.yaml`. Деплой: `./data/scripts/deploy-pc.sh`. Лог: `C:\projects\js\windows11-manager\data\windows11-manager.log`
+- Ноутбук nb: ssh-хост `nb.popstas.pro` (голое `nb` не резолвится), репо `C:\projects\js\windows11-manager`, конфиг `%APPDATA%\windows-mqtt\windows11-manager.config.yaml`. Лог: `C:\projects\js\windows11-manager\data\windows11-manager.log`
 - Конфиги машин не смешивать: правка «на nb» — только конфиг nb. Конфиг правится scp'ом целиком (UTF-8 без BOM), перед заливкой — бэкап `.bak-<дата>` рядом
 - FancyZones data: `C:\Users\popstas\AppData\Local\Microsoft\PowerToys\FancyZones\`
 - Run placement: `node src/index.js place`
@@ -21,8 +20,10 @@ This repository contains a Node.js tool for managing window placement on Windows
 
 ## Project layout
 
-- **src/index.js** -- command line entry point using `commander`. It wires commands like `place`, `store`, `restore` and `stats` to the functions exported from `src/lib/`.
-- **src/lib/** -- directory with modularized logic (`placement.js`, `windows.js`, `monitors.js`, `virtual-desktop.js`, etc.).
+- **src/index.js** -- command line entry point using `commander`. It wires commands like `place`, `store`, `restore` and `stats` to the functions in `src/*.js`.
+- **src/lib/index.js** -- library entry: re-exports the modules that live in `src/` (`placement.js`, `windows.js`, `monitors.js`, `virtual-desktop.js`, etc.).
+- **src/commands/** -- handlers of HTTP/MQTT commands (`buildCommandMap`, `createRouter`).
+- **src/mqtt/** -- the service process `node src/index.js mqtt`: MQTT client, Home Assistant export, autoplacer, taskbar, inboxes.
 - **src/claude-wt/** -- window position memory for Claude Code sessions: remembers where the Windows Terminal window of each session sat and puts it back on re-entry, and can restore the whole layout after a crash. See `docs/specs/2026-07-31-claude-wt-design.md`.
 - **src/helpers/** -- helper types (TypeScript) used by the main code.
 - **examples/** -- small scripts showing how to call the library (e.g. `placeWindows.js`, `swapWindows.js`).
@@ -33,7 +34,7 @@ This repository contains a Node.js tool for managing window placement on Windows
 - **tauri-app/** -- Tauri v2 system tray app that wraps the CLI (place windows, store, restore, autoplacer, MQTT). Runs node commands via the `tauri-plugin-shell` shell plugin. All tray menu logic is in `tauri-app/src-tauri/src/lib.rs`.
 
 ## Architecture
-- Node.js CLI (`src/index.js`) uses commander, delegates to `src/lib/` modules
+- Node.js CLI (`src/index.js`) uses commander, delegates to modules in `src/`
 - Pure helper extraction: I/O-heavy modules (placement, windows, store, fancyzones, monitors) extract pure logic into `*-helpers.js` files for unit testing. Tests import from helpers to avoid loading node-window-manager
 - Tauri v2 app (`tauri-app/src-tauri/src/lib.rs`) wraps the CLI via `tauri-plugin-shell`
 - `run_node_command()` helper in lib.rs for spawning node commands with logging
@@ -46,7 +47,7 @@ This repository contains a Node.js tool for managing window placement on Windows
 - Время в пункте версии трея — `running_stamp()`: позднее из штампа сборки (`WM_BUILD_UNIX`) и последней записи рефлога `<project_path>/.git/logs/HEAD`, считанное один раз на старте. Одна сборка Rust о js-выкатке не знает, поэтому `build_time()` напрямую в подпись не подставлять
 - MQTT lifecycle managed in AppState behind Mutex (`mqtt_running`/`mqtt_child`/`mqtt_desired`)
 
-## Key lib exports (src/lib/)
+## Key exports (re-exported by `src/lib/index.js`)
 
 - `src/store.js` exports: `storeWindows`, `restoreWindows`, `openWindows`, `openPaths`, `openStore`, `clearWindows`
 - `src/config.js` exports: `getConfig`, `reloadConfigs`, `watchAppliedLayouts`, `loadConfigFile`, `resolveConfigPath`, `candidates`
