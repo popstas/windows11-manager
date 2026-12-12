@@ -500,6 +500,29 @@ describe('claude-session-open', () => {
     expect(d.winMan.focusTerminalWindow).not.toHaveBeenCalled();
   });
 
+  it('terminal-new везёт модель', async () => {
+    const d = deps();
+    await claudeCommands(d)['claude-session-open']({
+      action: 'terminal-new', cwd: '/p/site', name: 'site-2', model: 'sonnet',
+    });
+    expect(d.winMan.openClaudeProject).toHaveBeenCalledWith({
+      cwd: '/p/site', name: 'site-2', reuseOpen: false, model: 'sonnet',
+    });
+  });
+
+  it('terminal-new с кривой моделью - отказ 400 вслух, окна нет', async () => {
+    // Тело http без авторизации: модель с символами шелла не должна дойти до команды.
+    for (const model of ['sonnet; rm', '$(x)', "a'b", '--resume', 7]) {
+      const d = deps();
+      const res = await claudeCommands(d)['claude-session-open']({
+        action: 'terminal-new', cwd: '/p/site', model,
+      });
+      expect(res).toEqual({ httpStatus: 400, error: expect.stringContaining('model') });
+      expect(d.winMan.openClaudeProject).not.toHaveBeenCalled();
+      expect(d.notify).toHaveBeenCalled();
+    }
+  });
+
   it('terminal-prompt заводит новую сессию и везёт промпт base64-ом', async () => {
     // `/p <проект> <промпт>` в пикере: новая сессия, открытую не ищем, а
     // промпт до шелла едет только base64-ом — сито знаков здесь не нужно.
