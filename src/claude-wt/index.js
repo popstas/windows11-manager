@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getConfig } from '../config.js';
-import { getVisibleWindowIds, getWindowById, getActiveWindowId, focusWindowById } from '../windows.js';
+import { getVisibleWindowIds, getWindowById, getActiveWindowId, focusWindowById, getLastInputAt } from '../windows.js';
 import { placeWindowByConfig } from '../placement.js';
 import { movedDesktop } from '../placement-helpers.js';
 import { noAutoplaceIds } from '../no-autoplace.js';
@@ -128,7 +128,10 @@ let stateWriteError = '';
 // свои. Местная копия (`features.localSource`) — свой отпечаток и своё
 // сердцебиение: отвалившийся V: (частая беда nb) не должен глушить местную
 // запись, а удачная местная — притворяться, что удалённая дошла.
-const unpublished = () => ({ remote: { fingerprint: '', at: 0 }, local: { fingerprint: '', at: 0 } });
+const unpublished = () => ({
+  remote: { fingerprint: '', at: 0, input: null },
+  local: { fingerprint: '', at: 0, input: null },
+});
 let windowsPublished = unpublished();
 
 /** `~/.ccfzf/windows/<host>.json` — умолчание `CCFZF_WINDOWS_DIR` у ccfzf. */
@@ -143,10 +146,13 @@ function localWindowsFile() {
  */
 function writeWindowsIfDue(target, fileOf, payload, fingerprint, nowMs, what) {
   const last = windowsPublished[target];
-  if (!shouldWriteWindowsFile({ fingerprint, lastFingerprint: last.fingerprint, lastWriteMs: last.at, nowMs })) return;
+  if (!shouldWriteWindowsFile({
+    fingerprint, lastFingerprint: last.fingerprint, lastWriteMs: last.at, nowMs,
+    lastInputAt: payload.lastInputAt, lastInputAtPublished: last.input,
+  })) return;
   try {
     writeWindowsFile(fileOf(), payload);
-    windowsPublished[target] = { fingerprint, at: nowMs };
+    windowsPublished[target] = { fingerprint, at: nowMs, input: payload.lastInputAt ?? null };
   } catch (e) {
     console.error(`[claude-wt] ${what} failed: ${e.message}`);
   }
@@ -521,6 +527,7 @@ function publishWindows(cfg, windows, slots) {
     // Тоже верхнего уровня, рядом с портом: адрес слушателя, доступный с
     // pc-virt (`nb.popstas.pro`). Пусто — читатель берёт имя машины.
     httpHost: getConfig().httpHost,
+    lastInputAt: getLastInputAt(nowMs),
   });
   // Сигнал пикеру: узкий отпечаток (без сердцебиения, см. signalPrint) — до
   // гейта ниже, у него своё правило записи.
@@ -799,5 +806,7 @@ export {
   publishWindows,
   // Ради index.test.js: отказ записи состояния не должен ронять тик.
   saveState,
+  // Ради write-windows-if-due.test.js: учёт удачной записи по адресам.
+  writeWindowsIfDue,
 };
 export { removeWindowsFile } from './windows-file.js';

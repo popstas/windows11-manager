@@ -39,7 +39,7 @@ const WINDOWS_FILE_HEARTBEAT_MS = 30_000;
  */
 function buildWindowsFile({
   windows, slots, host, pid, nowMs, snapshots, projects, httpPort, httpHost, layout = null, headZones = {},
-  icons = {}, projectIcons = {}, headIcon = '',
+  icons = {}, projectIcons = {}, headIcon = '', lastInputAt = null,
 }) {
   const out = {};
   for (const w of windows ?? []) {
@@ -157,6 +157,12 @@ function buildWindowsFile({
     // Значок head абсолютным путём — для закрытой head-сессии в истории
     // читателя. Ключа нет, когда пути нет: то же правило, что у `http`.
     ...(typeof headIcon === 'string' && headIcon ? { headIcon } : {}),
+    // Когда человек в последний раз трогал мышь или клавиатуру этой машины,
+    // секунды Unix по её часам, как `generated`. По нему ccfzf решает, «за
+    // компом» ли Стас. Нет данных (аддон старый, отказ системы) - ключа нет:
+    // читатель отличает «не знаю» от «давно не трогал». В отпечатки не входит
+    // намеренно: меняется каждую секунду и ехать должно сердцебиением.
+    ...(Number.isInteger(lastInputAt) && lastInputAt > 0 ? { lastInputAt } : {}),
     ...(http ? { http } : {}),
     // Раскладка, по которой посчитаны zone/slot выше. Ключ на месте всегда:
     // пустая карта значит «основные зоны здесь не заданы».
@@ -239,9 +245,17 @@ function windowsFingerprint(windows, snapshots, projects, headIcon = '') {
   return tail ? `${win}${tail}` : win;
 }
 
-function shouldWriteWindowsFile({ fingerprint, lastFingerprint, lastWriteMs, nowMs }) {
+function shouldWriteWindowsFile({
+  fingerprint, lastFingerprint, lastWriteMs, nowMs, lastInputAt = null, lastInputAtPublished = null,
+}) {
   if (!lastWriteMs) return true;
   if (fingerprint !== lastFingerprint) return true;
+  // Вернувшийся за комп не ждёт сердцебиения: отметка ввода обогнала
+  // опубликованную на период сердцебиения - пишем сразу, иначе читатель до
+  // следующей записи считал бы человека отошедшим. Нет отметки у любой из двух -
+  // правило молчит, решает сердцебиение. Секунды против миллисекунд периода.
+  if (Number.isInteger(lastInputAt) && Number.isInteger(lastInputAtPublished)
+    && lastInputAt - lastInputAtPublished >= WINDOWS_FILE_HEARTBEAT_MS / 1000) return true;
   return nowMs - lastWriteMs >= WINDOWS_FILE_HEARTBEAT_MS;
 }
 
