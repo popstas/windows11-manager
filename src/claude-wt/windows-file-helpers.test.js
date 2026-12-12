@@ -285,6 +285,27 @@ describe('shouldWriteWindowsFile', () => {
     expect(shouldWriteWindowsFile({ ...args, nowMs })).toBe(true);
     expect(shouldWriteWindowsFile({ ...args, nowMs: nowMs - 1 })).toBe(false);
   });
+
+  // Вернувшийся за комп не ждёт сердцебиения: отметка ввода обогнала
+  // опубликованную на период сердцебиения - пишем сразу.
+  describe('lastInputAt ahead of the published one', () => {
+    const hb = WINDOWS_FILE_HEARTBEAT_MS / 1000;
+    const input = { ...args, lastInputAtPublished: 5000 };
+
+    it('writes at the heartbeat gap', () => {
+      expect(shouldWriteWindowsFile({ ...input, lastInputAt: 5000 + hb })).toBe(true);
+    });
+
+    it('stays quiet one second short of it', () => {
+      expect(shouldWriteWindowsFile({ ...input, lastInputAt: 5000 + hb - 1 })).toBe(false);
+    });
+
+    it('stays quiet when either mark is missing', () => {
+      expect(shouldWriteWindowsFile({ ...input, lastInputAt: null })).toBe(false);
+      expect(shouldWriteWindowsFile({ ...input, lastInputAt: 9000, lastInputAtPublished: null })).toBe(false);
+      expect(shouldWriteWindowsFile({ ...input, lastInputAt: undefined })).toBe(false);
+    });
+  });
 });
 
 const SNAPSHOTS = [{

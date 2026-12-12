@@ -245,9 +245,17 @@ function windowsFingerprint(windows, snapshots, projects, headIcon = '') {
   return tail ? `${win}${tail}` : win;
 }
 
-function shouldWriteWindowsFile({ fingerprint, lastFingerprint, lastWriteMs, nowMs }) {
+function shouldWriteWindowsFile({
+  fingerprint, lastFingerprint, lastWriteMs, nowMs, lastInputAt = null, lastInputAtPublished = null,
+}) {
   if (!lastWriteMs) return true;
   if (fingerprint !== lastFingerprint) return true;
+  // Вернувшийся за комп не ждёт сердцебиения: отметка ввода обогнала
+  // опубликованную на период сердцебиения - пишем сразу, иначе читатель до
+  // следующей записи считал бы человека отошедшим. Нет отметки у любой из двух -
+  // правило молчит, решает сердцебиение. Секунды против миллисекунд периода.
+  if (Number.isInteger(lastInputAt) && Number.isInteger(lastInputAtPublished)
+    && lastInputAt - lastInputAtPublished >= WINDOWS_FILE_HEARTBEAT_MS / 1000) return true;
   return nowMs - lastWriteMs >= WINDOWS_FILE_HEARTBEAT_MS;
 }
 
