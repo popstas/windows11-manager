@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getConfig } from '../config.js';
-import { getVisibleWindowIds, getWindowById, getActiveWindowId, focusWindowById } from '../windows.js';
+import { getVisibleWindowIds, getWindowById, getActiveWindowId, focusWindowById, getLastInputAt } from '../windows.js';
 import { placeWindowByConfig } from '../placement.js';
 import { movedDesktop } from '../placement-helpers.js';
 import { noAutoplaceIds } from '../no-autoplace.js';
@@ -521,6 +521,7 @@ function publishWindows(cfg, windows, slots) {
     // Тоже верхнего уровня, рядом с портом: адрес слушателя, доступный с
     // pc-virt (`nb.popstas.pro`). Пусто — читатель берёт имя машины.
     httpHost: getConfig().httpHost,
+    lastInputAt: getLastInputAt(nowMs),
   });
   // Сигнал пикеру: узкий отпечаток (без сердцебиения, см. signalPrint) — до
   // гейта ниже, у него своё правило записи.

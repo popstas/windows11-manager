@@ -663,6 +663,26 @@ describe('buildWindowsFile — зоны head', () => {
   });
 });
 
+describe('lastInputAt', () => {
+  const base = { windows: WINDOWS, slots: SLOTS, host: 'pc', pid: 42, nowMs: 1_800_000 };
+
+  it('целое > 0 едет в файл как есть', () => {
+    expect(buildWindowsFile({ ...base, lastInputAt: 1797113000 }).lastInputAt).toBe(1797113000);
+  });
+
+  // Нет данных - ключа нет: читатель (ccfzf) отличает «не знаю» от «давно не трогал».
+  it.each([null, 0, -1, 1.5, 'x', undefined, NaN])('%j - ключа нет', (v) => {
+    expect('lastInputAt' in buildWindowsFile({ ...base, lastInputAt: v })).toBe(false);
+  });
+
+  it('отпечатки от lastInputAt не зависят', () => {
+    const a = buildWindowsFile({ ...base, lastInputAt: 1797113000 });
+    const b = buildWindowsFile({ ...base, lastInputAt: 1797113999 });
+    expect(windowsFingerprint(a.windows, a.snapshots, a.projects)).toBe(windowsFingerprint(b.windows, b.snapshots, b.projects));
+    expect(signalPrint(a)).toBe(signalPrint(b));
+  });
+});
+
 describe('localWindowsFileName', () => {
   it('имя по машине, чужие знаки — подчёркивание', () => {
     expect(localWindowsFileName('popstas-nb')).toBe('popstas-nb.json');

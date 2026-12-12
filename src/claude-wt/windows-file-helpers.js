@@ -39,7 +39,7 @@ const WINDOWS_FILE_HEARTBEAT_MS = 30_000;
  */
 function buildWindowsFile({
   windows, slots, host, pid, nowMs, snapshots, projects, httpPort, httpHost, layout = null, headZones = {},
-  icons = {}, projectIcons = {}, headIcon = '',
+  icons = {}, projectIcons = {}, headIcon = '', lastInputAt = null,
 }) {
   const out = {};
   for (const w of windows ?? []) {
@@ -157,6 +157,12 @@ function buildWindowsFile({
     // Значок head абсолютным путём — для закрытой head-сессии в истории
     // читателя. Ключа нет, когда пути нет: то же правило, что у `http`.
     ...(typeof headIcon === 'string' && headIcon ? { headIcon } : {}),
+    // Когда человек в последний раз трогал мышь или клавиатуру этой машины,
+    // секунды Unix по её часам, как `generated`. По нему ccfzf решает, «за
+    // компом» ли Стас. Нет данных (аддон старый, отказ системы) - ключа нет:
+    // читатель отличает «не знаю» от «давно не трогал». В отпечатки не входит
+    // намеренно: меняется каждую секунду и ехать должно сердцебиением.
+    ...(Number.isInteger(lastInputAt) && lastInputAt > 0 ? { lastInputAt } : {}),
     ...(http ? { http } : {}),
     // Раскладка, по которой посчитаны zone/slot выше. Ключ на месте всегда:
     // пустая карта значит «основные зоны здесь не заданы».

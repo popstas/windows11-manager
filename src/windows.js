@@ -31,6 +31,19 @@ function getActiveWindowId() {
   return addon.getActiveWindow();
 }
 
+// Когда человек в последний раз трогал ввод этой машины, секунды Unix, или null
+// (аддон собран до getUserIdleMs, GetLastInputInfo отказал, исключение). Один
+// системный вызов без перебора окон - в цикле можно.
+function getLastInputAt(nowMs = Date.now()) {
+  try {
+    const idleMs = addon?.getUserIdleMs?.();
+    if (!Number.isFinite(idleMs) || idleMs < 0) return null;
+    return Math.floor((nowMs - idleMs) / 1000);
+  } catch {
+    return null;
+  }
+}
+
 // A single known hwnd, at the cost of one initWindow (OpenProcess + exe path)
 // instead of the whole getWindows() sweep. For pollers that already know which
 // handles they care about; returns null for a handle that is no longer a window.
@@ -248,6 +261,7 @@ function focusWindow(rule) {
 export { matchRules, isWindowExcluded } from './windows-helpers.js';
 export {
   getVisibleWindowIds,
+  getLastInputAt,
   hasTaskbarControl,
   setTaskbarProgress,
   flashWindow,
