@@ -42,10 +42,11 @@ function readText(file) {
  * `{questions, message?}` ответа `choicesId` сессии `sessionId` или `null`: файла нет, JSON
  * кривой, вопросы не списком или файл от другого ответа.
  */
-function readAsked(progressDir, sessionId, choicesId) {
+function readAsked(progressDir, sessionId, choicesId, progress = null) {
   if (!progressDir || !sessionId || !choicesId) return null;
   const raw = readJson(askedFile(progressDir, sessionId));
   if (!raw || raw.id !== choicesId || !Array.isArray(raw.questions)) return null;
+  if (!sameTurn(raw, progress) || (progress?.source === 'codex-choices' && choicesId !== progress.turnId)) return null;
   return withMessage(raw);
 }
 
@@ -73,12 +74,18 @@ function readDialog(progressDir, sessionId, question) {
  * `null`: файла нет, JSON кривой, `text` не непустая строка, `at` не число или
  * файл прошлого хода (`at < turnAt`).
  */
-function readAnswer(progressDir, sessionId, turnAt) {
+function readAnswer(progressDir, sessionId, turnAt, progress = null) {
   if (!progressDir || !sessionId) return null;
   const raw = readJson(answerFile(progressDir, sessionId));
   if (!raw || typeof raw.text !== 'string' || !raw.text || !Number.isFinite(raw.at)) return null;
+  if (!sameTurn(raw, progress)) return null;
   return raw.at >= (Number(turnAt) || 0) ? raw.text : null;
 }
+
+// Codex publishes data before state. A timestamp alone can accept the next
+// turn's file while state still names the old turn (or a stale SMB copy).
+const sameTurn = (raw, progress) => progress?.source !== 'codex-choices'
+  || (typeof progress.turnId === 'string' && Boolean(progress.turnId) && raw.turnId === progress.turnId);
 
 function readJson(file) {
   const text = readText(file);

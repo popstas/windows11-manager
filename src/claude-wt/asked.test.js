@@ -33,6 +33,15 @@ describe('readAsked', () => {
     expect(readAsked(dir, 's', 'c2')).toBeNull();
   });
 
+  it('Codex asked must match both the choices id and the published turn', () => {
+    const progress = { source: 'codex-choices', turnId: 'new' };
+    fs.writeFileSync(path.join(dir, 's.asked.json'), JSON.stringify({ ...asked, turnId: 'old' }));
+    expect(readAsked(dir, 's', 'c1', progress)).toBeNull();
+    fs.writeFileSync(path.join(dir, 's.asked.json'), JSON.stringify({ ...asked, id: 'new', turnId: 'new' }));
+    expect(readAsked(dir, 's', 'new', progress)).toEqual({ questions: asked.questions });
+    expect(readAsked(dir, 's', 'new', { source: 'codex-choices' })).toBeNull();
+  });
+
   it('нет файла — null', () => {
     expect(readAsked(dir, 's', 'c1')).toBeNull();
   });
@@ -108,6 +117,18 @@ describe('readAnswer', () => {
   it('файл прошлого хода (at < turnAt) — null', () => {
     write({ text: 'Старый ответ', at: 499 });
     expect(readAnswer(dir, 's', 500)).toBeNull();
+  });
+
+  it('Codex answer requires the published turnId even with a newer timestamp', () => {
+    const progress = { source: 'codex-choices', turnId: 'new' };
+    write({ text: 'Other turn', at: 500.8, turnId: 'old' });
+    expect(readAnswer(dir, 's', 500.2, progress)).toBeNull();
+    write({ text: 'This turn', at: 500.2, turnId: 'new' });
+    expect(readAnswer(dir, 's', 500.2, progress)).toBe('This turn');
+    expect(readAnswer(dir, 's', 500.3, progress)).toBeNull();
+    expect(readAnswer(dir, 's', 500.2, { source: 'codex-choices' })).toBeNull();
+    write({ text: 'Unversioned', at: 500.8 });
+    expect(readAnswer(dir, 's', 500.2, progress)).toBeNull();
   });
 
   it('нет файла, кривой JSON, text не строка или пусто, at не число — null', () => {

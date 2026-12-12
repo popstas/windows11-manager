@@ -242,12 +242,14 @@ let choicesReader = null;
  */
 function claudeWtWindowChoices(win, { fresh = false } = {}) {
   if (!win) return null;
-  const [found] = claudeWtWindowSessions([win]);
+  const { out: [found], vendors } = windowSessions([win]);
   if (!found) return null;
   choicesReader ??= createProgressReader();
   const cfg = getClaudeWtConfig();
-  const progress = choicesReader.read(cfg.progressDir, found.sessionId, { fresh });
-  if (!progress) return null;
+  const hook = choicesReader.read(cfg.progressDir, found.sessionId, { fresh });
+  // Fresh file failure must still refuse typing, even with rollout telemetry.
+  if (!hook) return null;
+  const progress = withVendorAgents({ [found.sessionId]: hook }, [found.sessionId], vendors)[found.sessionId];
   const { cwd, projectCwd, task } = found;
   const owner = projectCwd || cwd;
   const isFresh = progress.fresh === true;
@@ -260,6 +262,8 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
   const codeBlock = lastBlock && !lastBlock.truncated ? { lang: lastBlock.lang, text: lastBlock.text } : null;
   return {
     sessionId: found.sessionId, title: found.title, state: progress.state, choices: progress.choices,
+    ...(found.vendor ? { vendor: found.vendor } : {}),
+    ...(progress.source === 'codex-choices' ? { source: progress.source, turnId: progress.turnId } : {}),
     question: Boolean(progress.question),
     questionText: typeof progress.question === 'string' ? progress.question : '',
     freeQuestion: progress.freeQuestion === true, apiError: progress.apiError === true, fresh: isFresh,

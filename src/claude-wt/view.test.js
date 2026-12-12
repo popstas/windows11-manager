@@ -1,11 +1,16 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const fixture = vi.hoisted(() => ({ dir: '', vendors: {} }));
 
 // Тяжёлые соседи view.js (аддон окон, мониторы) здесь не нужны — только
 // сопоставление заголовка с сессией.
 vi.mock('../windows.js', () => ({ getWindows: () => [] }));
 vi.mock('../monitors.js', () => ({ getMons: () => [] }));
 vi.mock('./index.js', () => ({
-  getClaudeWtConfig: () => ({ enabled: true, statePath: 's' }),
+  getClaudeWtConfig: () => ({ enabled: true, statePath: 's', progressDir: fixture.dir }),
   isTerminalWindow: () => true,
 }));
 vi.mock('./state.js', () => ({
@@ -18,11 +23,44 @@ vi.mock('./sessions.js', () => ({
       'wt-child': { id: 'w2', cwd: '/p/exp.feat' },
     },
     owners: { w1: '/p/exp', w2: '/p/exp' },
+    vendors: fixture.vendors,
   }),
   loadShellSessionsFor: () => [],
 }));
 
-const { claudeWtWindowSessions } = await import('./view.js');
+const { claudeWtWindowSessions, claudeWtWindowChoices } = await import('./view.js');
+
+describe('Codex choices use indexed vendor and rollout telemetry', () => {
+  beforeEach(() => {
+    fixture.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'view-codex-'));
+    fixture.vendors = { w2: { vendor: 'codex', agent: { state: 'review', updated: 100, contextPct: 42 } } };
+  });
+  afterEach(() => {
+    fs.rmSync(fixture.dir, { recursive: true, force: true });
+    fixture.dir = '';
+    fixture.vendors = {};
+  });
+  const write = (value) => fs.writeFileSync(path.join(fixture.dir, 'w2.state.json'), JSON.stringify(value));
+
+  it('carries vendor, source and turnId to screen and file checks without losing context', () => {
+    write({ source: 'codex-choices', turnId: 'turn-a', state: 'review', updated: 101.5, turnAt: 101.5, summary: 'Done' });
+    expect(claudeWtWindowChoices({ id: 8, title: 'wt-child' }, { fresh: true })).toMatchObject({
+      sessionId: 'w2', vendor: 'codex', source: 'codex-choices', turnId: 'turn-a', contextPct: 42, turnAt: 101.5, summary: 'Done',
+    });
+  });
+
+  it('a newer active dump removes review and questions from the hook', () => {
+    write({ source: 'codex-choices', turnId: 'old', state: 'review', updated: 100, freeQuestion: true });
+    fixture.vendors.w2.agent = { state: 'active', updated: 102, contextPct: 43 };
+    expect(claudeWtWindowChoices({ id: 8, title: 'wt-child' }, { fresh: true })).toMatchObject({
+      vendor: 'codex', state: 'active', choices: null, freeQuestion: false, contextPct: 43,
+    });
+  });
+
+  it('failed fresh hook read cannot enable input from a cached dump', () => {
+    expect(claudeWtWindowChoices({ id: 8, title: 'wt-child' }, { fresh: true })).toBeNull();
+  });
+});
 
 describe('claudeWtWindowSessions — заголовок для значков проекта', () => {
   // По этому полю iconFor выбирает значок badges: сырой заголовок с глифом

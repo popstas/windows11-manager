@@ -11,6 +11,40 @@ const screen = (box) => (box === null
   : ['● Done.', '', `${RULE} .child-one ─`, `❯\u00a0${box}`, RULE, '  ⏵⏵ auto mode on', ''].join('\r\n'));
 const LIST = JSON.stringify([{ window_id: 0, tab_id: 0, pane_id: 0, title: '✳ child-one' }]);
 
+describe('Codex input safety', () => {
+  const fixture = (name) => fs.readFileSync(new URL(`./fixtures/codex-${name}.txt`, import.meta.url), 'utf8');
+  const footer = fixture('empty-full').split('\n').slice(3).join('\n');
+
+  it('real faint placeholder is empty; real draft and wrapped text are read', () => {
+    expect(inputBox(fixture('empty-full'), 'codex')).toBe('');
+    expect(inputBox(`${fixture('draft')}\n${footer}`, 'codex')).toBe('1a 2b');
+    expect(inputBox(`${fixture('wrap')}\n${footer}`, 'codex')).toBe(
+      'DraftProbe-\nabc1234567abc1234567abc1234567abc1234567abc1234567abc1234567abc123456\n7abc1234567abc1234567abc1234567abc1234567abc1234567',
+    );
+    expect(inputBox(`${fixture('long')}\n${footer}`, 'codex')).toBeNull();
+  });
+
+  it('visible placeholder text is a draft, and copy mode is unknown', () => {
+    const full = fixture('empty-full');
+    expect(inputBox(full.replace('[0;2mAsk', '[0mAsk'), 'codex')).toBe('Ask Codex to do anything');
+    expect(inputBox(full.replace('←', 'copy & follow ←'), 'codex')).toBeNull();
+    expect(inputBox(full.split('\n').filter((line) => !line.includes('for shortcuts')).join('\n'), 'codex')).toBeNull();
+  });
+
+  it('never accepts the Claude prompt for an indexed Codex session', () => {
+    expect(inputBox(screen(''), 'codex')).toBeNull();
+    expect(inputBox(screen('1a'), 'unknown')).toBeNull();
+    expect(inputBox(screen('1a'), 'claude')).toBe('1a');
+  });
+
+  it('a quoted prompt or a frame without its footer is unknown', () => {
+    const empty = fs.readFileSync(new URL('./fixtures/codex-empty.txt', import.meta.url), 'utf8');
+    expect(inputBox(empty, 'codex')).toBeNull();
+    expect(inputBox(`An example:\n${empty}\nAnd more explanation`, 'codex')).toBeNull();
+    expect(inputBox(`${RULE}\n› Ask Codex to do anything\n${RULE}`, 'codex')).toBeNull();
+  });
+});
+
 describe('normTitle', () => {
   it('глиф и └ снимаются, точка в имени остаётся', () => {
     expect(normTitle('✳ .waiting')).toBe('.waiting');

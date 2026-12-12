@@ -84,7 +84,9 @@ function plainScreen(raw) {
 // Поле ввода Claude Code: строка `❯ …` и её продолжения между двумя линиями
 // `────`, последняя такая пара на экране. Нет поля — null (на экране диалог).
 // Экран — сырой из `get-text --escapes` или уже простой: бледное снимается.
-function inputBox(screen) {
+function inputBox(screen, vendor = 'claude') {
+  if (vendor === 'codex') return codexInputBox(screen);
+  if (vendor !== 'claude') return null;
   const lines = plainScreen(screen).split(/\r?\n/).map((l) => l.replace(/\r$/, ''));
   for (let end = lines.length - 1; end > 0; end--) {
     if (!RULE.test(lines[end])) continue;
@@ -97,6 +99,32 @@ function inputBox(screen) {
     return text.replace(/\s+$/, '').replace(/^\s+/, '');
   }
   return null;
+}
+
+// nb get-text --escapes, Codex 2026-12-13: bold ›, faint placeholder,
+// two-space continuation indent, bottom rule followed by the shortcuts footer.
+// Unlike Claude, collapsed Codex pastes expose no verifiable full text.
+function codexInputBox(screen) {
+  const raw = String(screen ?? '').split(/\r?\n/);
+  const lines = plainScreen(screen).split(/\r?\n/).map((line) => line.replace(/\r$/, ''));
+  const rule = (line) => /^─{8,}$/.test(line.trim());
+  let end = lines.length - 1;
+  while (end >= 0 && !rule(lines[end])) end--;
+  if (end < 0) return null;
+  const footer = lines.slice(end + 1).filter((line) => line.trim());
+  const hints = footer.join(' ');
+  if (footer.length > 4 || !/←\s+for agents/u.test(hints) || !/\?\s+for shortcuts/u.test(hints)
+    || /copy & follow|copy mode/u.test(hints)) return null;
+  let start = end - 1;
+  while (start >= 0 && !rule(lines[start])) start--;
+  if (start < 0 || lines[start].trim().length !== lines[end].trim().length) return null;
+  const body = lines.slice(start + 1, end);
+  // Require the observed styled prompt, not a quote containing a bare ›.
+  // eslint-disable-next-line no-control-regex -- terminal SGR marks the real prompt
+  if (!body.length || !/^›(?: |$)/u.test(body[0]) || !/\x1b\[(?:0;)?1m›/u.test(raw[start + 1])) return null;
+  if (body.slice(1).some((line) => line.trim() && !line.startsWith('  '))) return null;
+  const text = body.map((line, i) => i === 0 ? line.replace(/^› ?/u, '') : line.slice(2)).join('\n').trim();
+  return /\[Pasted Content \d+ chars\]/u.test(text) ? null : text;
 }
 
 /**

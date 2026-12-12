@@ -257,7 +257,8 @@ const dialogAction = (d, option) => ({
  * становится `idle` по `attention`, и набранный ответ получил бы 409 (ADR 0004).
  */
 function askOf(found, { ready = false } = {}) {
-  if (canAnswer(found)) return { kind: 'choices', identity: `choices:${found.choices.id}`, choices: found.choices };
+  const turn = found.source === 'codex-choices' ? { source: found.source, turnId: found.turnId } : {};
+  if (canAnswer(found)) return { kind: 'choices', identity: `choices:${found.choices.id}`, choices: found.choices, ...turn };
   if (awaitsDialog(found)) {
     const question = dialogQuestionText(found);
     if (!question) return { reason: 'диалог разрешения не поддерживается' };
@@ -265,7 +266,7 @@ function askOf(found, { ready = false } = {}) {
   }
   if (ready && isReady(found.state)) {
     const turnAt = Number(found.turnAt) || 0;
-    return { kind: 'review', identity: `review:${turnAt}`, turnAt };
+    return { kind: 'review', identity: `review:${turn.turnId || turnAt}`, turnAt, ...turn };
   }
   return { reason: found.state === 'active' ? 'агент работает' : 'нет вопросов' };
 }
@@ -407,7 +408,7 @@ function createSessionAnswers({
       if (box === null) return none('на экране нет поля ввода', { ask, ctx });
       if (box !== '') return none('поле ввода не пустое', { ask, ctx });
       if (ask.kind === 'review') return { base, kind: 'review', ask, ctx, hwnd: r.windowId, summary: found.summary ?? '' };
-      const asked = readAsked(winMan.getClaudeWtConfig().progressDir, id, found.choices.id);
+      const asked = readAsked(winMan.getClaudeWtConfig().progressDir, id, found.choices.id, found);
       return {
         base, kind: 'choices', ask, ctx,
         questions: questionsOf(found.choices, asked), ...(asked ? {} : { textMissing: true }),
@@ -501,7 +502,7 @@ function createSessionAnswers({
   /** Текст кадра `review` — из answer.json этого хода, иначе сводка state.json. Только у цели кадра. */
   function withText(seen) {
     if (seen.kind !== 'review') return seen;
-    const text = readAnswer(winMan.getClaudeWtConfig().progressDir, seen.base.id, seen.ask.turnAt);
+    const text = readAnswer(winMan.getClaudeWtConfig().progressDir, seen.base.id, seen.ask.turnAt, seen.ask);
     return { ...seen, text: text ?? seen.summary, textFrom: text ? 'answer' : 'summary' };
   }
 

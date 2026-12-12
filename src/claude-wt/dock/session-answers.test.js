@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createSessionAnswers, badPressBody, REPLY_HOLD_MS } from './session-answers.js';
+import { readAnswer as readAnswerFile } from '../asked.js';
 
 // Всё внешнее подменено: ни окон, ни wezterm, ни сети. Тексты придуманы.
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
@@ -1185,6 +1188,25 @@ describe('createSessionAnswers: review', () => {
     return { ...ctx, files, readAnswer };
   }
 
+  it('Codex review rejects another turn file and versions turns independently of timestamps', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-review-'));
+    try {
+      const { answers, world } = reviewSetup({ readAnswer: (_dir, id, at, progress) => readAnswerFile(dir, id, at, progress) });
+      Object.assign(world.found.gamma, { vendor: 'codex', source: 'codex-choices', turnId: 'one', turnAt: 500.25 });
+      const file = path.join(dir, 's3.answer.json');
+      fs.writeFileSync(file, JSON.stringify({ text: FULL, at: 500.5, turnId: 'two' }));
+      const first = await answers.frame('s3');
+      expect(first).toMatchObject({ kind: 'review', text: 'Внёс обе правки.', textFrom: 'summary' });
+      world.found.gamma.turnId = 'three';
+      const next = await answers.frame('s3');
+      expect(next.version).not.toBe(first.version);
+      fs.writeFileSync(file, JSON.stringify({ text: FULL, at: 500.25, turnId: 'three' }));
+      expect(await answers.frame('s3')).toMatchObject({ kind: 'review', text: FULL, textFrom: 'answer' });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('готовая без вопросов — кадр review с текстом файла, экран не читается', async () => {
     const { answers, wezterm } = reviewSetup();
     expect(await answers.frame('s3')).toEqual({
@@ -1211,7 +1233,7 @@ describe('createSessionAnswers: review', () => {
     expect(readAnswer).not.toHaveBeenCalled();
     await answers.frame('s4');
     expect(readAnswer).toHaveBeenCalledTimes(1);
-    expect(readAnswer).toHaveBeenCalledWith('p', 's4', 1);
+    expect(readAnswer).toHaveBeenCalledWith('p', 's4', 1, expect.objectContaining({ turnAt: 1 }));
   });
 
   it('нет файла или файл прошлого хода — summary', async () => {

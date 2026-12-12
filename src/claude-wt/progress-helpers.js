@@ -92,7 +92,8 @@ const ANSWER_STATES = ['review', 'idle'];
  * кнопки ответов появятся. `choices` — уже после `normalizeChoices`.
  */
 function canAnswer(progress) {
-  return ANSWER_STATES.includes(progress?.state) && Boolean(progress.choices);
+  return ANSWER_STATES.includes(progress?.state) && Boolean(progress.choices)
+    && (progress.source !== 'codex-choices' || (Boolean(progress.turnId) && progress.turnId === progress.choices.id));
 }
 
 /**
@@ -111,6 +112,9 @@ function normalizeProgress(raw) {
   return {
     state,
     updated,
+    ...(raw.source === 'codex-choices' ? {
+      source: raw.source, turnId: typeof raw.turnId === 'string' ? raw.turnId : '',
+    } : {}),
     event: typeof raw.event === 'string' ? raw.event : '',
     message: typeof raw.message === 'string' ? raw.message : '',
     // Первая строка последнего ответа агента, одной строкой и без разметки.
@@ -227,11 +231,19 @@ function settleStale(progress, nowSec) {
 function withVendorAgents(progress, ids, vendors, nowSec = Date.now() / 1000) {
   const out = { ...(progress ?? {}) };
   for (const id of ids ?? []) {
-    if (out[id]) continue;
     const agent = vendors?.[id]?.agent;
     if (!agent) continue;
     const value = normalizeProgress(agent);
-    if (value) out[id] = settleStale(value, nowSec);
+    if (!value) continue;
+    const hook = out[id];
+    if (!hook) out[id] = settleStale(value, nowSec);
+    else if (hook.source === 'codex-choices' && vendors[id].vendor === 'codex') {
+      // Rollout telemetry keeps context usage; the choices hook does not
+      // receive it. A newer working turn must hide old answers immediately.
+      // Dump updated is integer mtime; turnAt retains subsecond precision.
+      const current = value.state === 'active' && Math.max(value.updated, value.turnAt) > hook.updated ? value : hook;
+      out[id] = { ...current, contextPct: value.contextPct || hook.contextPct };
+    }
   }
   return out;
 }

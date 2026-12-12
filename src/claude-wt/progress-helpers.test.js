@@ -398,6 +398,25 @@ describe('withVendorAgents', () => {
     x3: { vendor: 'codex', agent: null },
   };
 
+  it('Codex hook keeps turn identity and dump context without losing questions', () => {
+    const hook = normalizeProgress({ state: 'review', source: 'codex-choices', turnId: 'new', updated: NOW, turnAt: NOW, freeQuestion: true });
+    const got = withVendorAgents({ x1: hook }, ['x1'], vendors, NOW).x1;
+    expect(got).toMatchObject({ source: 'codex-choices', turnId: 'new', state: 'review', contextPct: 31, freeQuestion: true });
+  });
+
+  it('a newer active dump supersedes a stale Codex review and its buttons', () => {
+    const hook = normalizeProgress({ state: 'review', source: 'codex-choices', turnId: 'old', updated: NOW - 10, freeQuestion: true });
+    const got = withVendorAgents({ x2: hook }, ['x2'], vendors, NOW).x2;
+    expect(got).toMatchObject({ state: 'active', contextPct: 5, choices: null, freeQuestion: false });
+    expect(got.turnId).not.toBe('old');
+  });
+
+  it('an active turn in the same second supersedes review using fractional turnAt', () => {
+    const hook = normalizeProgress({ state: 'review', source: 'codex-choices', turnId: 'old', updated: NOW + 0.2 });
+    const dump = { x1: { vendor: 'codex', agent: { state: 'active', updated: NOW, turnAt: NOW + 0.8, contextPct: 32 } } };
+    expect(withVendorAgents({ x1: hook }, ['x1'], dump, NOW + 1).x1).toMatchObject({ state: 'active', contextPct: 32 });
+  });
+
   it('codex без state.json берёт agent из дампа — как запись хука с тем же состоянием', () => {
     const got = withVendorAgents({}, ['x1'], vendors, NOW);
     expect(got.x1).toEqual(normalizeProgress({
@@ -430,6 +449,17 @@ describe('withVendorAgents', () => {
   it('строки Claude (нет в vendors) не трогаются', () => {
     const claude = { c1: normalizeProgress({ state: 'active', updated: NOW }) };
     expect(withVendorAgents(claude, ['c1', 'c2'], vendors, NOW)).toEqual(claude);
+  });
+});
+
+describe('Codex turn consistency', () => {
+  it('cannot answer choices published under another turnId', () => {
+    const raw = { state: 'review', source: 'codex-choices', turnId: 'new', choices: {
+      id: 'old', questions: [{ n: 1, options: ['a', 'b'] }], marks: ['Придуманныйответпровыборцветакнопки'],
+    } };
+    expect(canAnswer(normalizeProgress(raw))).toBe(false);
+    expect(canAnswer(normalizeProgress({ ...raw, turnId: 'old' }))).toBe(true);
+    expect(canAnswer(normalizeProgress({ ...raw, turnId: undefined }))).toBe(false);
   });
 });
 
