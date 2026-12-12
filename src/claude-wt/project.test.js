@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { focusSpawnedWindow, focusNewTerminalWindow, openClaudeProject, resumeClaudeSession, openCodexInDir, openShellInDir } from './project.js';
+import { focusSpawnedWindow, focusNewTerminalWindow, openClaudeProject, resumeClaudeSession, openCodexInDir, openAgyInDir, openShellInDir } from './project.js';
 import { cursorRule } from './cursor-place.js';
 
 /**
@@ -598,5 +598,44 @@ describe('openCodexInDir', () => {
     await vi.waitFor(() => expect(h.focused).toEqual([33]));
     expect(h.seen).toEqual([[11, 22]]);
     expect(h.spawned[0].args.join(' ')).not.toMatch(/--retry/);
+  });
+});
+
+describe('openAgyInDir', () => {
+  it('открывает окно launch-шаблоном с ccfzf --agy-new <cwd> --kiosk и профилем каталога', async () => {
+    const h = resumeHarness();
+    const res = await openAgyInDir({ cwd: '/home/popstas/projects/ExpertizeMe' }, h.deps);
+    expect(res).toEqual({ ok: true, action: 'agy-new' });
+    expect(h.spawned).toEqual([{
+      command: 'wt.exe',
+      args: ['-w', '-1', '-p', 'Work', 'ssh', '-t', 'pc-virt', "ccfzf --agy-new '/home/popstas/projects/ExpertizeMe' --kiosk"],
+    }]);
+  });
+
+  it("каталог экранируется под одинарные кавычки", async () => {
+    const h = resumeHarness();
+    await openAgyInDir({ cwd: "/p/it's here" }, h.deps);
+    expect(h.spawned[0].args.at(-1)).toBe("ccfzf --agy-new '/p/it'\\''s here' --kiosk");
+  });
+
+  it('свой launchAgy главнее выведенного из launch', async () => {
+    const h = resumeHarness({ cfg: { launchAgy: { args: ['ssh', 'other', "agy-here '{cwd}'"] } } });
+    await openAgyInDir({ cwd: '/p/x' }, h.deps);
+    expect(h.spawned[0].args.slice(-3)).toEqual(['ssh', 'other', "agy-here '/p/x'"]);
+  });
+
+  it('launch без ccfzf --session {id} и без launchAgy — отказ, окно не открывается', async () => {
+    const h = resumeHarness({ cfg: { launch: { args: ['ssh', 'pc-virt', 'claude --resume {id}'] } } });
+    const res = await openAgyInDir({ cwd: '/p/x' }, h.deps);
+    expect(res.ok).toBe(false);
+    expect(res.reason).toMatch(/launchAgy/);
+    expect(h.spawned).toEqual([]);
+  });
+
+  it('кривой каталог — отказ без запуска', async () => {
+    const h = resumeHarness();
+    const res = await openAgyInDir({ cwd: '/p/a;calc' }, h.deps);
+    expect(res.ok).toBe(false);
+    expect(h.spawned).toEqual([]);
   });
 });

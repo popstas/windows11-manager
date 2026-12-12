@@ -28,6 +28,7 @@ describe('commandFromTopic', () => {
   it('снимает префикс', () => {
     expect(commandFromTopic(`${BASE}/store`, BASE)).toBe('store');
     expect(commandFromTopic(`${BASE}/claude-codex-new`, BASE)).toBe('claude-codex-new');
+    expect(commandFromTopic(`${BASE}/claude-agy-new`, BASE)).toBe('claude-agy-new');
     expect(commandFromTopic(`${BASE}/claude-focus`, BASE)).toBe('claude-focus');
   });
 

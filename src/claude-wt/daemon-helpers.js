@@ -53,6 +53,10 @@ const CLAUDE_WT_DEFAULTS = {
   // `claude-codex-new`). Пусто — шаблон выводится из `launch`
   // (`codexLaunch` в project-helpers.js). Placeholder: {cwd}.
   launchCodex: { args: [] },
+  // Новый Antigravity CLI (agy) в каталоге («Open in Antigravity» пикера,
+  // просьба `claude-agy-new`). Пусто — шаблон выводится из `launch`
+  // (`agyLaunch` в project-helpers.js). Placeholder: {cwd}.
+  launchAgy: { args: [] },
   launchShell: { args: [] },
   // Сессия на входящий файл из inbox'а (`inboxes`, у telegram — `name: telegram`). Свой шаблон рядом с
   // launchNew, а не он сам: удалённая команда другая — скрипт vault вместо
@@ -146,7 +150,7 @@ const launchBlock = (cfg, key) => ({
   ...CLAUDE_WT_DEFAULTS[key], args: [...CLAUDE_WT_DEFAULTS[key].args], ...(cfg[key] ?? {}),
 });
 
-/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchShell / launchInbox / launchInboxSpec / launchSession / restore / snapshots / say / features / windowIcons merged key by key. */
+/** Deep-ish merge: launch / launchNew / launchPrompt / launchCodex / launchAgy / launchShell / launchInbox / launchInboxSpec / launchSession / restore / snapshots / say / features / windowIcons merged key by key. */
 function mergeClaudeWtConfig(raw) {
   const cfg = raw ?? {};
   return {
@@ -158,6 +162,7 @@ function mergeClaudeWtConfig(raw) {
     launchNew: launchBlock(cfg, 'launchNew'),
     launchPrompt: launchBlock(cfg, 'launchPrompt'),
     launchCodex: launchBlock(cfg, 'launchCodex'),
+    launchAgy: launchBlock(cfg, 'launchAgy'),
     launchShell: launchBlock(cfg, 'launchShell'),
     launchInbox: launchBlock(cfg, 'launchInbox'),
     launchInboxSpec: launchBlock(cfg, 'launchInboxSpec'),

@@ -176,7 +176,7 @@ describe('buildCommandMap', () => {
   it('каждая команда, которую пикер шлёт в MQTT, есть в карте', () => {
     const m = full();
     for (const c of ['claude-focus', 'claude-focus-slot', 'claude-place', 'claude-session-open', 'claude-session-seen',
-      'claude-session-unread', 'claude-snapshot-restore', 'claude-project-type', 'claude-codex-new']) {
+      'claude-session-unread', 'claude-snapshot-restore', 'claude-project-type', 'claude-codex-new', 'claude-agy-new']) {
       expect(typeof m[c], c).toBe('function');
     }
   });

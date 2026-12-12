@@ -22,6 +22,7 @@ function deps(overrides = {}) {
       openClaudeProject: vi.fn().mockResolvedValue({ ok: true, action: 'focus' }),
       resumeClaudeSession: vi.fn().mockResolvedValue({ ok: true, action: 'resume', sessionId: 'zzz' }),
       openCodexInDir: vi.fn().mockResolvedValue({ ok: true, action: 'codex-new' }),
+      openAgyInDir: vi.fn().mockResolvedValue({ ok: true, action: 'agy-new' }),
       openNewSession: vi.fn().mockResolvedValue({ ok: true, action: 'spawn', sessionId: 'u-1', name: 'task-a' }),
       virtualDesktop: {
         GetWindowDesktopNumber: vi.fn().mockResolvedValue(1),
@@ -1110,5 +1111,44 @@ describe('claude-codex-new', () => {
     await cmds['claude-session-open']({ id: 'zzz', action: 'terminal', cwd: '/p/x' });
     expect(d.winMan.resumeClaudeSession).toHaveBeenCalledWith({ id: 'zzz', cwd: '/p/x' });
     expect(d.winMan.openCodexInDir).not.toHaveBeenCalled();
+  });
+});
+
+describe('claude-agy-new', () => {
+  it('открывает agy в каталоге из тела', async () => {
+    const d = deps();
+    const res = await claudeCommands(d)['claude-agy-new']({ cwd: '/home/popstas/projects/js/ccfzf-picker' });
+    expect(res).toEqual({ action: 'agy-new' });
+    expect(d.winMan.openAgyInDir).toHaveBeenCalledWith({ cwd: '/home/popstas/projects/js/ccfzf-picker' });
+    expect(d.winMan.openClaudeProject).not.toHaveBeenCalled();
+    expect(d.winMan.openCodexInDir).not.toHaveBeenCalled();
+  });
+
+  it('принимает тело JSON-строкой (MQTT) и размещение ключами верхнего уровня', async () => {
+    const d = deps();
+    await claudeCommands(d)['claude-agy-new'](JSON.stringify({ cwd: ' /p/x ', cursor: { x: -100, y: 5 }, noAutoplace: true }));
+    expect(d.winMan.openAgyInDir).toHaveBeenCalledWith({ cwd: '/p/x', cursor: { x: -100, y: 5, noAutoplace: true } });
+  });
+
+  it.each([[{}], [{ cwd: 'C:\\x' }], [{ cwd: '/p;calc' }], ['']])('кривое тело %j — 400, без запуска', async (body) => {
+    const d = deps();
+    const res = await claudeCommands(d)['claude-agy-new'](body);
+    expect(res.httpStatus).toBe(400);
+    expect(d.notify).toHaveBeenCalled();
+    expect(d.winMan.openAgyInDir).not.toHaveBeenCalled();
+  });
+
+  it('отказ менеджера — 500 с причиной', async () => {
+    const d = deps({ winMan: { openAgyInDir: vi.fn().mockResolvedValue({ ok: false, reason: 'no launch' }) } });
+    expect(await claudeCommands(d)['claude-agy-new']({ cwd: '/p/x' })).toEqual({ httpStatus: 500, error: 'no launch' });
+  });
+
+  it('повтор той же просьбы сразу второе окно не открывает', async () => {
+    const d = deps();
+    const cmds = claudeCommands(d);
+    await cmds['claude-agy-new']({ cwd: '/p/x' });
+    expect(await cmds['claude-agy-new']({ cwd: '/p/x' })).toEqual({ action: 'pending' });
+    await cmds['claude-agy-new']({ cwd: '/p/y' });
+    expect(d.winMan.openAgyInDir).toHaveBeenCalledTimes(2);
   });
 });

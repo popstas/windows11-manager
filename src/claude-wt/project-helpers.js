@@ -527,6 +527,19 @@ function codexLaunch(cfg) {
   return deriveLaunch(cfg, 'launchCodex', 'launch', SESSION_RESUME, "ccfzf --codex-new '{cwd}'");
 }
 
+/**
+ * Шаблон окна нового Antigravity CLI в каталоге («Open in Antigravity» пикера,
+ * просьба `claude-agy-new`).
+ *
+ * Свой `claudeWt.launchAgy` главнее. Нет его — шаблон выводится из `launch`,
+ * как у `codexLaunch`: `--session {id}` меняется на `--agy-new '{cwd}'`.
+ *
+ * @returns {{ args: string[], command?: string } | null}
+ */
+function agyLaunch(cfg) {
+  return deriveLaunch(cfg, 'launchAgy', 'launch', SESSION_RESUME, "ccfzf --agy-new '{cwd}'");
+}
+
 // `ccfzf --session {id}` вместе с `--kiosk`: у шелла его нет, это флаг ccfzf.
 const SESSION_RESUME_KIOSK = /\bccfzf\s+--session\s+\{id\}(?:\s+--kiosk)?/;
 // Шелл в каталоге, как «Open terminal» пикера (`terminalCommand`): через
@@ -617,7 +630,7 @@ export {
   promptFromRequest,
   promptLaunch,
   modelFromRequest, modelLaunch,
-  codexLaunch, shellLaunch,
+  codexLaunch, agyLaunch, shellLaunch,
   codexCwdProblem,
   basenameOfCwd,
   parseCursorPoint,
