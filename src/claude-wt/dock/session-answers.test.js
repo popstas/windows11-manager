@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createSessionAnswers, badPressBody, REPLY_HOLD_MS } from './session-answers.js';
 import { readAnswer as readAnswerFile } from '../asked.js';
+import { codexScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
 
 // Всё внешнее подменено: ни окон, ни wezterm, ни сети. Тексты придуманы.
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
@@ -49,6 +50,7 @@ function setup(deps = {}) {
     paneTitles: { 42: '✳ alpha', 43: '✳ beta' },
     sendResult: () => ({ ok: true }),
     onSend: null, // что случится, пока send выполняется
+    screen: choicesScreen,
     time: 1_000_000,
   };
   const sent = [];
@@ -66,7 +68,7 @@ function setup(deps = {}) {
     getVisibleWindowIds: vi.fn(() => Object.keys(world.windows).map(Number)),
   };
   const wezterm = {
-    list: vi.fn(async (pid) => ({ ok: true, out: JSON.stringify([{ pane_id: 0, title: world.paneTitles[pid] }]) })),
+    list: vi.fn(async (pid) => ({ ok: true, out: JSON.stringify(world.panes?.[pid] ?? [{ pane_id: 0, title: world.paneTitles[pid] }]) })),
     getText: vi.fn(async (pid) => {
       await world.onGetText?.(pid);
       return { ok: true, out: world.screens[pid] };
@@ -76,8 +78,8 @@ function setup(deps = {}) {
       await world.onSend?.(text);
       const res = world.sendResult(text);
       // `pasteShows` — как поле показывает вставку (плашка, отступы).
-      if (res.ok && opts.paste && world.lands !== false) world.screens[pid] = choicesScreen(world.pasteShows?.(text) ?? text);
-      if (res.ok && text === '\r' && !world.enterKept) world.screens[pid] = choicesScreen('');
+      if (res.ok && opts.paste && world.lands !== false) world.screens[pid] = world.screen(world.pasteShows?.(text) ?? text);
+      if (res.ok && text === '\r' && !world.enterKept) world.screens[pid] = world.screen('');
       return res;
     }),
   };
@@ -98,6 +100,93 @@ function setup(deps = {}) {
   });
   return { world, sent, logs, winMan, wezterm, answers };
 }
+
+describe('Codex Answer delivery', () => {
+  function codexSetup() {
+    const ctx = setup();
+    const { world } = ctx;
+    Object.assign(world.found.alpha, { vendor: 'codex', source: 'codex-choices', turnId: 'c1' });
+    world.screen = (text) => codexScreen(text, LINE);
+    world.screens[42] = world.screen('');
+    return ctx;
+  }
+  const picks = [{ n: 1, letter: 'a' }, { n: 2, letter: 'b' }];
+
+  it.each([
+    ['choices plus Alt+Q note', picks, 'Please explain this part', '1a 2b\n\nPlease explain this part'],
+    ['Alt+Q alone', [], 'Please explain this part', 'Please explain this part'],
+    ['choices', picks, undefined, '1a 2b'],
+  ])('%s uses the same parser before paste, Enter and confirmation', async (_name, selected, notes, text) => {
+    const { answers, sent } = codexSetup();
+    const frame = await answers.frame('s1');
+    expect(frame.kind).toBe('choices');
+    expect((await answers.press({ id: 's1', version: frame.version, picks: selected, notes })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, text, true], [42, '\r', false]]);
+  });
+
+  it('review accepts a free reply and sends it only once', async () => {
+    const { answers, world, sent } = codexSetup();
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Finished' });
+    world.rows[0].agentAsks = false;
+    const { version } = await answers.frame('s1');
+    expect((await answers.press({ id: 's1', version, picks: [], notes: 'Continue' })).body.result).toBe('sent');
+    expect((await answers.press({ id: 's1', version, picks: [], notes: 'Continue' })).status).toBe(409);
+    expect(sent).toEqual([[42, 'Continue', true], [42, '\r', false]]);
+  });
+
+  it('never routes indexed Codex through a Claude prompt', async () => {
+    const { answers, world, sent } = codexSetup();
+    world.screens[42] = choicesScreen('');
+    expect(await answers.frame('s1')).toMatchObject({ kind: 'none' });
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    ['new pane', (world) => { world.panes = { 42: [{ pane_id: 1, title: 'alpha' }] }; }],
+    ['new question', (world) => { world.found.alpha = { ...world.found.alpha, choices: choices('next'), turnId: 'next' }; }],
+    ['hidden marks', (world) => { world.screen = (text) => codexScreen(text, 'Another reply'); }],
+    ['manual edit', (world) => { world.pasteShows = (text) => text + ' foreign draft'; }],
+    ['spaces removed', (world) => { world.pasteShows = (text) => text.replaceAll(' ', ''); }],
+    ['collapsed paste', (world) => { world.screen = () => collapsedCodexScreen(LINE); }],
+    ['unverifiable Claude paste token', (world) => { world.pasteShows = () => '[Pasted text #1]'; }],
+    ['timeout', (world) => { world.lands = false; }],
+  ])('%s after paste leaves the draft and never presses Enter or retries', async (_name, change) => {
+    const { answers, world, sent } = codexSetup();
+    const { version } = await answers.frame('s1');
+    world.onSend = (text) => { if (text !== '\r') change(world); };
+    const result = await answers.press({ id: 's1', version, picks });
+    expect(result.body.result).toBe('unclear');
+    expect(sent).toEqual([[42, '1a 2b', true]]);
+    const frame = await answers.frame('s1');
+    if (frame.kind === 'choices') await answers.press({ id: 's1', version: frame.version, picks });
+    expect(sent).toHaveLength(1);
+  });
+
+  it('a new draft before pressing is preserved', async () => {
+    const { answers, world, sent } = codexSetup();
+    const { version } = await answers.frame('s1');
+    world.screens[42] = world.screen('My draft');
+    expect((await answers.press({ id: 's1', version, picks })).body.result).toBe('refused');
+    expect(sent).toEqual([]);
+  });
+
+  it('an unknown screen after Enter is not reported as confirmed delivery', async () => {
+    const { answers, world, sent } = codexSetup();
+    const { version } = await answers.frame('s1');
+    world.onSend = (text) => { if (text === '\r') { world.enterKept = true; world.screens[42] = 'Unknown screen'; } };
+    expect((await answers.press({ id: 's1', version, picks })).body.result).toBe('unclear');
+    expect(sent).toEqual([[42, '1a 2b', true], [42, '\r', false]]);
+  });
+
+  it('does not answer native Codex dialogs through the Claude dialog parser', async () => {
+    const { answers, world, sent } = codexSetup();
+    Object.assign(world.found.alpha, { choices: null, state: 'question', questionText: 'Which color?', question: true });
+    Object.assign(world.rows[0], { agentAsks: false, agentQuestionOpen: true, agentState: 'question' });
+    world.screens[42] = DIALOG;
+    expect(await answers.frame('s1')).toMatchObject({ kind: 'none' });
+    expect(sent).toEqual([]);
+  });
+});
 
 describe('createSessionAnswers: кадр', () => {
   it('кадр choices с текстами из asked.json и waiting самой давней первой', async () => {

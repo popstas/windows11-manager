@@ -60,7 +60,7 @@ import { randomUUID } from 'node:crypto';
 import { canAnswer } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
 import { stripTitleDecoration } from '../title-helpers.js';
-import { pickPane, inputBox, hasMark, dialogOptions, scrolledDialog, ASK_HEADER } from '../wezterm-screen.js';
+import { pickPane, inputBox, sameInput, hasMark, dialogOptions, scrolledDialog, ASK_HEADER } from '../wezterm-screen.js';
 import { readAsked as readAskedFile, readDialog as readDialogFile, readAnswer as readAnswerFile } from '../asked.js';
 import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash } from './answer-checks.js';
 import { readyWaits, waitingSessions } from './waiting.js';
@@ -142,8 +142,9 @@ const COLLAPSE_CHARS = 700;
  * свёрнутой вставки с его числом строк, если такой текст сворачивается.
  * Чужой текст рядом с плашкой — нет.
  */
-function landedAs(box, text) {
-  if (squash(box) === squash(text)) return true;
+function landedAs(box, text, vendor = 'claude') {
+  if (sameInput(box, text, vendor)) return true;
+  if (vendor === 'codex') return false;
   const m = PASTED.exec(box);
   if (!m) return false;
   const lines = (text.match(/\n/g) ?? []).length;
@@ -257,9 +258,10 @@ const dialogAction = (d, option) => ({
  * становится `idle` по `attention`, и набранный ответ получил бы 409 (ADR 0004).
  */
 function askOf(found, { ready = false } = {}) {
-  const turn = found.source === 'codex-choices' ? { source: found.source, turnId: found.turnId } : {};
+  const turn = { vendor: found.vendor ?? 'claude', ...(found.source === 'codex-choices' ? { source: found.source, turnId: found.turnId } : {}) };
   if (canAnswer(found)) return { kind: 'choices', identity: `choices:${found.choices.id}`, choices: found.choices, ...turn };
   if (awaitsDialog(found)) {
+    if (found.vendor === 'codex') return { reason: 'диалог Codex не поддерживается' };
     const question = dialogQuestionText(found);
     if (!question) return { reason: 'диалог разрешения не поддерживается' };
     return { kind: 'dialog', identity: `dialog:${question}`, question };
@@ -400,11 +402,11 @@ function createSessionAnswers({
     if (picked.error) return none('в окне не та панель или их несколько', { ask, detail: picked.error });
     const shown = await wezterm.getText(pid, picked.pane);
     if (!shown.ok) return none('экран не прочитан', { ask, detail: shown.reason });
-    const ctx = { pid, pane: picked.pane, hwnd: r.windowId, winTitle: win.getTitle(), raw: shown.out };
+    const ctx = { pid, pane: picked.pane, hwnd: r.windowId, winTitle: win.getTitle(), raw: shown.out, vendor: found.vendor ?? 'claude', title: found.title };
 
     if (ask.kind === 'choices' || ask.kind === 'review') {
       if (ask.kind === 'choices' && !hasMark(ctx.raw, found.choices.marks)) return none('на экране не видно этого ответа', { ask, ctx });
-      const box = inputBox(ctx.raw);
+      const box = inputBox(ctx.raw, ctx.vendor);
       if (box === null) return none('на экране нет поля ввода', { ask, ctx });
       if (box !== '') return none('поле ввода не пустое', { ask, ctx });
       if (ask.kind === 'review') return { base, kind: 'review', ask, ctx, hwnd: r.windowId, summary: found.summary ?? '' };
@@ -566,6 +568,10 @@ function createSessionAnswers({
     } finally {
       busy = false;
     }
+    if (result.result === 'unclear' && seen.ask.vendor === 'codex') {
+      answeredIds.set(id, seen.ask.identity);
+      trim(answeredIds);
+    }
     const level = result.result === 'sent' ? 'info' : result.result === 'unclear' ? 'error' : 'warn';
     const tail = result.reason ? `: ${result.reason}${result.detail ? ` (${result.detail})` : ''}` : '';
     note(`${seen.base.name} (${id}): ${seen.kind === 'dialog' ? 'пункт диалога' : 'ответ'} ${picked.label} — ${result.result}${tail}`, level);
@@ -613,7 +619,7 @@ function createSessionAnswers({
     if (live) return live;
     const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: true }));
     if (!sent.ok) return unsent(sent);
-    const landed = await textLanded(pid, pane, picked.text, deadline);
+    const landed = await textLanded(now1.ctx, picked.text, deadline, now1.ask.choices?.marks);
     if (!landed.ok) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
     const changed = recheck(id, now1.ctx, seen);
@@ -628,7 +634,7 @@ function createSessionAnswers({
     answeredIds.set(id, seen.ask.identity);
     trim(answeredIds);
     trim(repliedAt);
-    const left = await textLeft(pid, pane, deadline);
+    const left = await textLeft(now1.ctx, deadline);
     if (!left.ok) return { result: 'unclear', reason: 'Enter нажат, а поле ввода не опустело: посмотрите на окно сессии', detail: left.reason };
     return { result: 'sent' };
   }
@@ -642,8 +648,10 @@ function createSessionAnswers({
   function recheck(id, ctx, seen) {
     const win = winMan.getWindowById(ctx.hwnd);
     if (!win || !isWeztermPath(win.path)) return { result: 'refused', reason: 'окна нет' };
+    if (ctx.vendor === 'codex' && win.processId !== ctx.pid) return { result: 'refused', reason: 'процесс окна сменился' };
     const found = winMan.claudeWtWindowChoices({ id: ctx.hwnd, title: win.getTitle() }, { fresh: true });
     if (found?.sessionId !== id) return { result: 'refused', reason: 'в окне другая сессия' };
+    if ((found.vendor ?? 'claude') !== ctx.vendor) return { result: 'refused', reason: 'агент в окне сменился' };
     if (askOf(found, { ready: true }).identity !== seen.ask.identity) return { result: 'stale' };
     // Сводку саму по себе не сверяем: на `attention` хук пересчитывает её, и
     // недописанный на stop ответ сменил бы её при том же тексте файла.
@@ -657,14 +665,23 @@ function createSessionAnswers({
   }
 
   /** Вставка легла в поле ввода (`landedAs`), не дольше `WAIT_MS` и срока нажатия. */
-  async function textLanded(pid, pane, text, deadline) {
+  async function samePane(ctx) {
+    const list = await wezterm.list(ctx.pid);
+    if (!list.ok) return false;
+    const picked = pickPane(list.out, [ctx.title]);
+    return !picked.error && picked.pane === ctx.pane;
+  }
+
+  async function textLanded(ctx, text, deadline, marks) {
     const until = Math.min(now() + WAIT_MS, deadline);
     for (;;) {
-      const shown = await wezterm.getText(pid, pane);
+      if (ctx.vendor === 'codex' && !await samePane(ctx)) return { ok: false, reason: 'панель сессии сменилась' };
+      const shown = await wezterm.getText(ctx.pid, ctx.pane);
       if (!shown.ok) return { ok: false, reason: shown.reason };
-      const box = inputBox(shown.out);
+      const box = inputBox(shown.out, ctx.vendor);
       if (box === null) return { ok: false, reason: 'на экране нет поля ввода' };
-      if (landedAs(box, text)) return { ok: true };
+      if (ctx.vendor === 'codex' && marks && !hasMark(shown.out, marks)) return { ok: false, reason: 'на экране не видно этого ответа' };
+      if (landedAs(box, text, ctx.vendor)) return { ok: true };
       if (now() >= until) return { ok: false, reason: 'в поле ввода не тот текст' };
       await sleep(WAIT_STEP_MS);
     }
@@ -677,14 +694,15 @@ function createSessionAnswers({
    * и ждёт второго Enter, или кто-то правит черновик) или срок вышел —
    * не подтверждено.
    */
-  async function textLeft(pid, pane, deadline) {
+  async function textLeft(ctx, deadline) {
     if (now() >= deadline) return { ok: false, reason: 'срок нажатия вышел до проверки' };
     const until = Math.min(now() + LEFT_WAIT_MS, deadline);
     for (;;) {
-      const shown = await wezterm.getText(pid, pane);
+      if (ctx.vendor === 'codex' && !await samePane(ctx)) return { ok: false, reason: 'панель сессии сменилась' };
+      const shown = await wezterm.getText(ctx.pid, ctx.pane);
       if (!shown.ok) return { ok: false, reason: shown.reason };
-      const box = inputBox(shown.out);
-      if (box === null || box === '') return { ok: true };
+      const box = inputBox(shown.out, ctx.vendor);
+      if (box === '' || (box === null && ctx.vendor !== 'codex')) return { ok: true };
       if (now() >= until) return { ok: false, reason: 'в поле ввода текст' };
       await sleep(WAIT_STEP_MS);
     }

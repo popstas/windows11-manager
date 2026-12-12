@@ -4,6 +4,7 @@
  * `normTitle`, `titleMatches`, `pickPane`, `plainScreen`, `inputBox` — копии из
  * `ccfzf/cli/lib/type.mjs` (их тесты — из `tests/cli/session-type.test.mjs`
  * там же). Если изменится экран Claude Code, править надо обе копии.
+ * Codex выбирается только по vendor индекса; его разбор — по снимкам nb.
  */
 
 // Заголовок панели — `<глиф> <имя>` (`✳ demo`), внутри zellij —
@@ -126,6 +127,13 @@ function codexInputBox(screen) {
   const text = body.map((line, i) => i === 0 ? line.replace(/^› ?/u, '') : line.slice(2)).join('\n').trim();
   return /\[Pasted Content \d+ chars\]/u.test(text) ? null : text;
 }
+
+// Codex wraps display lines; preserve typed spaces so a manual edit cannot
+// pass verification just because all whitespace was discarded.
+const sameInput = (box, text, vendor = 'claude') => typeof box === 'string'
+  && (vendor === 'codex'
+    ? box.replaceAll('\n', '') === String(text).trim().replaceAll('\n', '')
+    : box.replace(/\s/gu, '') === String(text).replace(/\s/gu, ''));
 
 /**
  * Видна ли на экране хоть одна метка ответа (`choices.marks`).
@@ -352,4 +360,4 @@ function scrolledDialog(screen) {
   return { scrolled: true, question, body, options, typing, multi };
 }
 
-export { plainScreen, inputBox, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog, ASK_HEADER };
+export { plainScreen, inputBox, sameInput, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog, ASK_HEADER };

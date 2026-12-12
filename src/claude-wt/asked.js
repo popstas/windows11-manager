@@ -40,7 +40,8 @@ function readText(file) {
 
 /**
  * `{questions, message?}` ответа `choicesId` сессии `sessionId` или `null`: файла нет, JSON
- * кривой, вопросы не списком или файл от другого ответа.
+ * кривой, вопросы не списком или файл от другого ответа. У codex-choices
+ * дополнительно state.turnId = choicesId = raw.turnId (публикация state последней).
  */
 function readAsked(progressDir, sessionId, choicesId, progress = null) {
   if (!progressDir || !sessionId || !choicesId) return null;
@@ -72,7 +73,8 @@ function readDialog(progressDir, sessionId, question) {
  * хода с непустым ответом (до 16 KiB, обрезка с «…»), стирает на start и на
  * stop с пустым ответом. `at` — unix-с, шкала `turnAt` state.json. Текст или
  * `null`: файла нет, JSON кривой, `text` не непустая строка, `at` не число или
- * файл прошлого хода (`at < turnAt`).
+ * файл прошлого хода (`at < turnAt`). У codex-choices нужен ещё raw.turnId,
+ * совпадающий с опубликованным state.turnId: одного времени недостаточно.
  */
 function readAnswer(progressDir, sessionId, turnAt, progress = null) {
   if (!progressDir || !sessionId) return null;

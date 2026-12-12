@@ -111,7 +111,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { startLoopWatch } from '../../loop-watch.js';
 import { canAnswer } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
-import { pickPane, inputBox, hasMark, dialogOptions } from '../wezterm-screen.js';
+import { pickPane, inputBox, sameInput, hasMark, dialogOptions } from '../wezterm-screen.js';
 import {
   refusalOf, refuseIf, squash, settle, awaitsDialog, sameDialog, endsWithText,
 } from './answer-checks.js';
@@ -327,7 +327,11 @@ const dialogActions = (dialog) => (dialog.typing ? [] : dialog.options.slice(0, 
 })));
 
 /** То же окно, сессия и ответ? Показанный шаг и очередь действуют только для них. */
-const sameAnswer = (a, b) => a.hwnd === b.hwnd && a.sessionId === b.sessionId && a.choicesId === b.choicesId;
+const codexIdentity = (found) => found.vendor === 'codex'
+  ? { vendor: 'codex', turnId: found.turnId ?? '', turnAt: found.turnAt ?? 0 } : {};
+const codexTurn = (found) => JSON.stringify([found.turnId ?? '', found.choices?.id ?? found.choicesId ?? '', found.turnAt ?? 0]);
+const sameAnswer = (a, b) => a.hwnd === b.hwnd && a.sessionId === b.sessionId && a.choicesId === b.choicesId
+  && a.vendor === b.vendor && a.turnId === b.turnId && a.turnAt === b.turnAt;
 
 /**
  * Какой шаг ответов и где Enter после этого нажатия из очереди. Скилл,
@@ -367,6 +371,10 @@ function createAnswers({
   // sessionId → { choicesId, step, key }; дольше всех не активная — первая.
   // `key` — клавиша последнего напечатанного нажатия, на первом шаге её нет.
   const memory = new Map();
+  // Codex continues only drafts whose complete text we verified ourselves.
+  const codexDrafts = new Map();
+  const unclearTurns = new Map();
+  const answeredTurns = new Map();
   const queue = createPressQueue({ run, onFail: rollback, defer });
   // Ответы, напечатанные подряд, пока очередь не опустела: { sessionId, choicesId, text, at }.
   let series = null;
@@ -503,13 +511,15 @@ function createAnswers({
     // Активное окно — не сессия Claude: ряд пуст, кроме «Ждёт меня».
     if (!found) return gotoView({ hwnd }, null) ?? { hwnd, actions: [] };
     const { sessionId, state, choices } = found;
-    const answer = { hwnd, sessionId, choicesId: choices?.id };
+    const answer = { hwnd, sessionId, choicesId: choices?.id, ...codexIdentity(found) };
     // `stepOf` нужен и при непустой очереди: он отмечает сессию активной и
     // сбрасывает шаг на новом ответе.
     const confirmed = stepOf(sessionId, choices);
     const last = queue.last();
     const { step, key } = last && sameAnswer(last, answer) ? shownAfter(last) : confirmed;
     const base = { ...answer, state, step };
+    if (found.vendor === 'codex' && unclearTurns.get(sessionId) === codexTurn(found)) return { ...base, actions: [] };
+    if (found.vendor === 'codex' && answeredTurns.get(sessionId) === codexTurn(found)) return { ...base, actions: [] };
     // Ответ с Enter ушёл или уходит: агент вот-вот начнёт работу, а state.json
     // ещё говорит review. Клавиши пустые, пока срок не выйдет.
     const replied = replyHeld(sessionId);
@@ -618,7 +628,7 @@ function createAnswers({
    */
   function openSkills(hwnd, found) {
     const amid = canAnswer(found);
-    const answer = { hwnd, sessionId: found.sessionId, choicesId: found.choices?.id };
+    const answer = { hwnd, sessionId: found.sessionId, choicesId: found.choices?.id, ...codexIdentity(found) };
     const mark = amid ? { amid: true } : { busy: true };
     const actions = commandActions(found.commands).map((a) => ({ ...a, ...mark }));
     setMenu({ kind: 'skills', answer, actions }, menuConfig().timeoutMs);
@@ -789,19 +799,27 @@ function createAnswers({
   }
 
   /** Всё то же, что при приёме нажатия? Читает state.json мимо кеша. */
-  function checkSession({ hwnd, sessionId, choicesId, step, key, action }) {
+  function checkSession(target) {
+    const { hwnd, sessionId, choicesId, step, key, action } = target;
     refuseIfInactive(hwnd);
     const win = readWindow(hwnd, { fresh: true });
     refuseIf(!win, 'окно закрыто или это не WezTerm');
     const { pid, found } = win;
     refuseIf(!found, 'состояние сессии не прочитано');
     refuseIf(found.sessionId !== sessionId, 'в окне другая сессия');
-    const ok = (extra) => ({ pid, title: found.title, marks: null, ...extra });
+    refuseIf((found.vendor === 'codex') !== (target.vendor === 'codex'), 'агент в окне сменился');
+    if (target.vendor === 'codex') {
+      refuseIf(codexTurn(found) !== codexTurn(target), 'пришёл новый ответ');
+      refuseIf(unclearTurns.get(sessionId) === codexTurn(target), 'предыдущая отправка неясна: проверьте поле');
+      refuseIf(answeredTurns.get(sessionId) === codexTurn(target), 'ответ уже отправлен');
+    }
+    const ok = (extra) => ({ pid, title: found.title, vendor: found.vendor ?? 'claude', marks: null, ...extra });
     const refuseIfSkillChanged = () => refuseIf(
       !isSame(commandActions(found.commands)[key - 1], action), 'список скиллов изменился');
     if (action.kind === 'dialog') {
       // Пункт сверяется с экраном (`checkScreen`), здесь — что сессия всё ещё ждёт.
       refuseIf(!awaitsDialog(found), 'агент не ждёт выбора в диалоге');
+      refuseIf(found.vendor === 'codex', 'диалог Codex не поддерживается');
       return ok();
     }
     if (action.busy) {
@@ -819,7 +837,7 @@ function createAnswers({
       // Скилл при ответах: агент всё ещё ждёт ответов, на клавише тот же скилл.
       refuseIf(!canAnswer(found), 'агент не ждёт ответа');
       refuseIfSkillChanged();
-      return ok();
+      return ok({ marks: found.vendor === 'codex' ? found.choices.marks : null });
     }
     if (action.kind === 'command' || action.kind === 'reply' || action.kind === 'compact') {
       // Своя отметка `compact →` поставлена при приёме: ряд сверяется без неё.
@@ -843,13 +861,19 @@ function createAnswers({
    * Проверить экран. Возвращает `false`, если в поле ещё нет всех ответов
    * (`awaited`) и их надо подождать. Тогда и пустое поле — не отказ.
    */
-  function checkScreen(raw, marks, action, awaited) {
+  function checkScreen(raw, marks, action, awaited, vendor = 'claude', ownDraft = '') {
     if (action.kind === 'dialog') {
       refuseIf(!sameDialog(dialogOptions(raw), action), 'на экране не тот диалог');
       return true;
     }
-    const box = inputBox(raw);
+    const box = inputBox(raw, vendor);
     refuseIf(box === null, 'на экране нет поля ввода');
+    if (vendor === 'codex' && (action.kind === 'option' || action.kind === 'enter' || action.amid)) {
+      refuseIf(!hasMark(raw, marks), 'на экране не видно этого ответа');
+      refuseIf(!sameInput(box, ownDraft, vendor), 'поле ввода изменено вручную');
+      refuseIf(action.kind === 'enter' && !box, 'поле ввода пустое');
+      return true;
+    }
     // Команда вставляется в любое поле, лишь бы оно было: диалог разрешения
     // поля не показывает.
     if (action.kind === 'command' && !action.submit) return true;
@@ -912,11 +936,35 @@ function createAnswers({
    * вставки жмётся Enter. Поле изменилось — обычная вставка. Остальные проверки
    * (окно, сессия, панель, поле ввода) идут как у вставки.
    */
-  function repeatsPaste({ sessionId, action }, screen) {
+  function repeatsPaste({ sessionId, action, vendor = 'claude' }, screen) {
     if (action.kind !== 'command' || action.submit) return false;
     if (lastPaste?.sessionId !== sessionId || lastPaste.text !== action.text) return false;
-    const box = screen.ok ? inputBox(screen.out) : null;
-    return box !== null && endsWithText(box, action.text);
+    const box = screen.ok ? inputBox(screen.out, vendor) : null;
+    return box !== null && (vendor === 'codex' ? sameInput(box, action.text, vendor) : endsWithText(box, action.text));
+  }
+
+  /** Full Codex input plus the same single pane. Unknown or collapsed input
+   * never proves either a paste or its departure after Enter. */
+  async function verifyCodexInput(target, pid, pane, checked, expected, marks = false) {
+    const until = Math.min(now() + WAIT_MS, target.acceptedAt + MAX_AGE_MS);
+    for (;;) {
+      refuseIf(now() > until, 'срок проверки поля вышел');
+      const list = await keepPause(() => wezterm.list(pid));
+      refuseIf(!list.ok, 'список панелей WezTerm не прочитан');
+      const picked = pickPane(list.out, [checked.title]);
+      refuseIf(picked.error || picked.pane !== pane, 'панель сессии сменилась');
+      const shown = await keepPause(() => wezterm.getText(pid, pane));
+      refuseIf(!shown.ok, 'экран не прочитан');
+      const box = inputBox(shown.out, 'codex');
+      refuseIf(box === null, 'поле Codex не проверяется или вставка свёрнута');
+      refuseIf(marks && checked.marks && !hasMark(shown.out, checked.marks), 'на экране не видно этого ответа');
+      refuseIfInactive(target.hwnd);
+      const live = readWindow(target.hwnd, { fresh: true });
+      refuseIf(live?.pid !== pid || live.found?.sessionId !== target.sessionId, 'окно сессии сменилось');
+      if (sameInput(box, expected, 'codex')) return;
+      refuseIf(now() >= until, 'в поле ввода не тот текст');
+      await sleep(WAIT_STEP_MS);
+    }
   }
 
   /** Проверить и отправить одно нажатие. Возвращает его результат. */
@@ -958,10 +1006,12 @@ function createAnswers({
     let pane;
     let sending;
     let prompt = null;
+    let checked;
+    let ownDraft = '';
     // Повтор скилла, пока поле кончается его вставкой: Enter вместо второй вставки.
     let repeatEnter = false;
     try {
-      const checked = check();
+      checked = check();
       pid = checked.pid;
       prompt = checked.prompt ?? null;
       const list = await timed('list', () => wezterm.list(pid));
@@ -971,9 +1021,15 @@ function createAnswers({
       pane = picked.pane;
       const readScreen = () => wezterm.getText(pid, pane);
       const awaited = awaitedText(target);
+      if (checked.vendor === 'codex' && (action.kind === 'option' || action.kind === 'enter' || action.amid)) {
+        const known = codexDrafts.get(target.sessionId);
+        const owned = known?.choicesId === target.choicesId;
+        refuseIf(target.step > 0 && !owned, 'своя серия ответов не подтверждена');
+        ownDraft = owned ? known.text : '';
+      }
       const isReady = (screen) => {
         refuseIf(!screen.ok, 'экран не прочитан', screen.reason);
-        return checkScreen(screen.out, checked.marks, action, awaited);
+        return checkScreen(screen.out, checked.marks, action, awaited, checked.vendor, ownDraft);
       };
       const screen = await timed('get-text', readScreen);
       const readAt = now();
@@ -989,6 +1045,11 @@ function createAnswers({
         }
         // За время ожидания мог прийти новый ответ, а агент — начать работу.
         check();
+      }
+      if (checked.vendor === 'codex') {
+        await verifyCodexInput(target, pid, pane, checked, inputBox(screen.out, 'codex'), Boolean(checked.marks));
+        const live = check();
+        refuseIf(live.pid !== pid, 'процесс окна сменился');
       }
       note('отправляю');
       // Пока читался экран, мог выйти срок, а активным стать другое окно. Между
@@ -1008,9 +1069,17 @@ function createAnswers({
 
     // Отправка началась: отсюда исключение — уже не отказ, текст мог уйти.
     const sent = await settle(sending);
+    if (target.vendor === 'codex' && !sent.ok && sent.unknown) {
+      note(`неясно, отправлено ли — ${sent.reason}`, 'error');
+      return { result: 'unclear', reason: 'неясно, отправлено ли: посмотрите на поле ввода' };
+    }
     if (repeatEnter) {
       lastPaste = null;
       if (sent.ok) {
+        if (target.vendor === 'codex') {
+          try { await verifyCodexInput(target, pid, pane, checked, ''); }
+          catch { return { result: 'unclear', reason: 'Enter нажат, уход текста не подтверждён' }; }
+        }
         note('отправлено с Enter');
         return { result: 'sent' };
       }
@@ -1026,6 +1095,20 @@ function createAnswers({
       return sendEnter(target, pid, pane, { note, timed, check, prompt });
     }
     if (sent.ok) {
+      if (target.vendor === 'codex' && (action.kind === 'option' || action.kind === 'enter' || action.amid)) {
+        const expected = action.kind === 'enter' ? '' : ownDraft + action.text;
+        try {
+          await verifyCodexInput(target, pid, pane, checked, expected, action.kind !== 'enter');
+          if (action.kind !== 'enter') check();
+        } catch (e) {
+          const { reason } = refusalOf(e);
+          note(`неясно, подтверждена ли отправка — ${reason}`, 'error');
+          return { result: 'unclear', reason: 'отправка не подтверждена: посмотрите на поле ввода' };
+        }
+        codexDrafts.delete(target.sessionId);
+        codexDrafts.set(target.sessionId, { choicesId: target.choicesId, text: expected });
+        trimOldest(codexDrafts, MAX_SESSIONS);
+      }
       advance(target);
       rememberPaste(target);
       note('отправлено');
@@ -1041,7 +1124,7 @@ function createAnswers({
     let box = null;
     try {
       const screen = await timed('get-text', () => wezterm.getText(pid, pane));
-      if (screen.ok) box = inputBox(screen.out);
+      if (screen.ok) box = inputBox(screen.out, target.vendor ?? 'claude');
     } catch (e) {
       note(`поле не прочитано — ${e.message}`, 'warn');
     }
@@ -1067,10 +1150,13 @@ function createAnswers({
     let sending;
     try {
       const startedAt = now();
-      for (;;) {
+      if (target.vendor === 'codex') {
+        const checked = check();
+        await verifyCodexInput(target, pid, pane, checked, action.text, Boolean(action.amid));
+      } else for (;;) {
         const shown = await keepPause(() => wezterm.getText(pid, pane));
         refuseIf(!shown.ok, 'экран не прочитан', shown.reason);
-        const box = inputBox(shown.out);
+        const box = inputBox(shown.out, target.vendor ?? 'claude');
         refuseIf(box === null, 'на экране нет поля ввода');
         if (squash(box) === squash(action.text)) break;
         refuseIf(now() - startedAt >= WAIT_MS, 'в поле ввода не тот текст');
@@ -1078,6 +1164,7 @@ function createAnswers({
       }
       check();
       refuseIfInactive(hwnd);
+      refuseIf(target.vendor === 'codex' && now() - target.acceptedAt > MAX_AGE_MS, 'нажатие ждало слишком долго');
       sending = timed('send', () => wezterm.send(pid, pane, '\r', { paste: false }));
     } catch (e) {
       const { reason, tail } = refusalOf(e);
@@ -1087,6 +1174,16 @@ function createAnswers({
     const sent = await settle(sending);
     if (sent.ok && action.kind === 'compact') return sendPrompt(target, pid, pane, prompt, { note, timed });
     if (sent.ok) {
+      if (target.vendor === 'codex') {
+        try {
+          const live = readWindow(hwnd);
+          refuseIf(!live?.found, 'окна нет');
+          await verifyCodexInput(target, pid, pane, { title: live.found.title }, '');
+        } catch {
+          note('Enter нажат, уход текста не подтверждён', 'error');
+          return { result: 'unclear', reason: 'Enter нажат, уход текста не подтверждён' };
+        }
+      }
       note('отправлено с Enter');
       return { result: 'sent' };
     }
@@ -1098,11 +1195,11 @@ function createAnswers({
    * Перечитывать поле ввода, пока `done(box)` не скажет «да», не дольше
    * `WAIT_MS`. Экран не прочитан — поля нет (`box` — `null`).
    */
-  async function waitBox(pid, pane, done, timeoutReason) {
+  async function waitBox(pid, pane, done, timeoutReason, vendor = 'claude') {
     const startedAt = now();
     for (;;) {
       const shown = await keepPause(() => wezterm.getText(pid, pane));
-      if (done(shown.ok ? inputBox(shown.out) : null)) return;
+      if (done(shown.ok ? inputBox(shown.out, vendor) : null)) return;
       refuseIf(now() - startedAt >= WAIT_MS, timeoutReason);
       await sleep(WAIT_STEP_MS);
     }
@@ -1122,7 +1219,7 @@ function createAnswers({
       // `/compact` должен уйти: иначе вставка допишется к нему, и блок уйдёт
       // аргументом сжатия. Поле с `/compact` — отказ; пустое поле или экран
       // без поля (идёт сжатие) — дальше.
-      await waitBox(pid, pane, (box) => box === null || squash(box) !== squash(target.action.text), '/compact остался в поле');
+      await waitBox(pid, pane, (box) => box === null || squash(box) !== squash(target.action.text), '/compact остался в поле', target.vendor);
       refuseIfInactive(hwnd);
       const pasted = await timed('send', () => wezterm.send(pid, pane, prompt, { paste: true }));
       refuseIf(!pasted.ok, pasted.unknown ? 'неясно, ушла ли вставка' : 'вставка не ушла', pasted.reason);
@@ -1165,7 +1262,7 @@ function createAnswers({
       return;
     }
     try {
-      await waitBox(pid, pane, (box) => box !== null && endsWithText(box, action.text), 'ответа не видно в поле');
+      await waitBox(pid, pane, (box) => box !== null && endsWithText(box, action.text), 'ответа не видно в поле', target.vendor);
       refuseIfInactive(hwnd);
       refuseIf(readWindow(hwnd)?.found?.sessionId !== sessionId, 'в окне другая сессия');
       refuseIf(!input?.sendKeys, 'нажатие клавиш недоступно');
@@ -1183,6 +1280,14 @@ function createAnswers({
     const loop = watchLoop();
     try {
       const outcome = await type(target, loop);
+      if (target.vendor === 'codex' && outcome.result === 'sent' && (sendsEnter(target.action) || target.action.kind === 'enter')) {
+        answeredTurns.set(target.sessionId, codexTurn(target));
+        trimOldest(answeredTurns, MAX_SESSIONS);
+      }
+      if (target.vendor === 'codex' && outcome.result === 'unclear') {
+        unclearTurns.set(target.sessionId, codexTurn(target));
+        trimOldest(unclearTurns, MAX_SESSIONS);
+      }
       // Ответ не ушёл — клавиши не должны стоять пустыми весь `REPLY_HOLD_MS`.
       const { kind, block } = target.action;
       if (sendsEnter(target.action) && outcome.result === 'refused') lastReplyPress = null;
@@ -1194,6 +1299,10 @@ function createAnswers({
       }
       return outcome;
     } catch (e) {
+      if (target.vendor === 'codex') {
+        unclearTurns.set(target.sessionId, codexTurn(target));
+        trimOldest(unclearTurns, MAX_SESSIONS);
+      }
       // Текст исключения очередь наружу не отдаёт, а откат должен быть виден в логе.
       log(`streamdock: печать сорвалась, сессия ${target.sessionId} — ${e.message}`, 'error');
       throw e;
@@ -1303,6 +1412,7 @@ function createAnswers({
     if (action.kind === 'dialog') dropScreen();
     const target = {
       hwnd, sessionId, choicesId, step, key, action: sentAction, acceptedAt: now(), first: !last,
+      ...codexIdentity(current.view),
       ...(action.amid || action.busy ? { enterKey } : {}),
     };
     // Диктовка — только у ответа на вопрос с буквами (спека c).

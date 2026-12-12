@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createAnswers } from './answers.js';
+import { codexScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
 
 // Всё внешнее подменено: ни окон, ни wezterm, ни сети. Тексты придуманы.
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
@@ -30,6 +31,7 @@ function setup({ dock = null } = {}) {
     },
     fresh: undefined, // ответ свежего чтения, если он должен отличаться
     box: '',
+    screen,
     raw: undefined, // экран целиком, если он должен отличаться
     panes: undefined,
     send: () => ({ ok: true }), // получает отправленный текст
@@ -78,7 +80,7 @@ function setup({ dock = null } = {}) {
     list: vi.fn((pid) => step('list', [pid], () => (
       world.listFails ?? { ok: true, out: JSON.stringify(world.panes ?? [{ pane_id: 0, title: '✳ demo' }]) }))),
     getText: vi.fn((pid, pane) => step('getText', [pid, pane], () => (
-      world.textFails ?? { ok: true, out: world.raw ?? screen(world.box) }))),
+      world.textFails ?? { ok: true, out: world.raw ?? world.screen(world.box) }))),
     send: vi.fn((pid, pane, text, opts) => step('send', [pid, pane, text, opts], () => world.send(text))),
   };
   const sleep = vi.fn((ms) => {
@@ -172,6 +174,146 @@ const BLANK = ['', '', '', '', ''];
 const SENT = { result: 'sent' };
 const REFUSED = { result: 'refused', reason: expect.stringMatching(/\S/) };
 const UNCLEAR = { result: 'unclear', reason: expect.stringMatching(/\S/) };
+
+describe('Codex StreamDock delivery', () => {
+  function codexSetup(over = {}) {
+    const ctx = setup();
+    const { world } = ctx;
+    Object.assign(world.sessions.demo, { vendor: 'codex', source: 'codex-choices', turnId: 'c1', turnAt: 100.2 }, over);
+    world.screen = (text) => codexScreen(text, LINE);
+    world.send = (text) => {
+      world.box = text === '\r' ? '' : world.box + text;
+      return { ok: true };
+    };
+    return ctx;
+  }
+
+  it('1a then 2b then separate Enter verifies the whole own draft even after pauses', async () => {
+    const { pressNow, sends } = codexSetup();
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    expect((await pressNow(2)).outcome).toEqual(SENT);
+    expect((await pressNow(2)).outcome).toEqual(SENT);
+    expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ', '\r']);
+  });
+
+  it('queued 1a 2b Enter uses the same Codex parser for every step', async () => {
+    const { world, pressSeries, finish, sends, answers } = codexSetup();
+    answers.frame();
+    world.time += 1000;
+    const { versions } = await pressSeries([1, 2, 2], 1000);
+    expect(await finish(versions)).toEqual([SENT, SENT, SENT]);
+    expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ', '\r']);
+  });
+
+  it('refuses the legacy Claude screen for an indexed Codex session', async () => {
+    const { world, pressNow, sends } = codexSetup();
+    world.screen = screen;
+    expect((await pressNow(1)).outcome).toEqual(REFUSED);
+    expect(sends()).toEqual([]);
+  });
+
+  it('leaves a foreign initial draft intact', async () => {
+    const { world, pressNow, sends } = codexSetup();
+    world.box = 'My draft';
+    expect((await pressNow(1)).outcome).toEqual(REFUSED);
+    expect(sends()).toEqual([]);
+    expect(world.box).toBe('My draft');
+  });
+
+  it.each(['before next option', 'before Enter'])('refuses manual changes %s', async (when) => {
+    const { world, pressNow, sends } = codexSetup();
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    if (when === 'before Enter') expect((await pressNow(2)).outcome).toEqual(SENT);
+    const count = sends().length;
+    world.box += 'foreign text';
+    expect((await pressNow(2)).outcome).toEqual(REFUSED);
+    expect(sends()).toHaveLength(count);
+  });
+
+  it('short free reply verifies insertion, sends Enter once and confirms empty input', async () => {
+    const { pressNow, sends } = codexSetup({ choices: null, freeQuestion: true });
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    expect(sends().map(([, , , text]) => text)).toEqual(['да', '\r']);
+  });
+
+  it('a delivered short reply is not sent again while the same turn is published', async () => {
+    const { world, pressNow, sends } = codexSetup({ choices: null, freeQuestion: true });
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    world.time += 10000;
+    await pressNow(1);
+    expect(sends()).toHaveLength(2);
+  });
+
+  it('a paste that never appears times out without Enter or a later retry', async () => {
+    const { world, pressNow, sends } = codexSetup({ choices: null, freeQuestion: true });
+    world.send = () => ({ ok: true });
+    expect((await pressNow(1)).outcome).toEqual(UNCLEAR);
+    world.time += 10000;
+    await pressNow(1);
+    expect(sends()).toHaveLength(1);
+  });
+
+  it('Enter keeping a draft is unclear and cannot be sent again', async () => {
+    const { world, pressNow, sends } = codexSetup({ choices: null, freeQuestion: true });
+    world.send = (text) => {
+      if (text !== '\r') world.box += text;
+      return { ok: true };
+    };
+    expect((await pressNow(1)).outcome).toEqual(UNCLEAR);
+    world.time += 10000;
+    await pressNow(1);
+    expect(sends()).toHaveLength(2);
+  });
+
+  it.each([
+    ['pane changed', (world) => { world.panes = [{ pane_id: 1, title: 'demo' }]; }],
+    ['version changed', (world) => { world.sessions.demo = { ...world.sessions.demo, turnId: 'next' }; }],
+    ['manual edit', (world) => { world.box += 'foreign'; }],
+    ['spacing changed', (world) => { world.box = world.box.replaceAll(' ', ''); }],
+    ['collapsed', (world) => { world.raw = collapsedCodexScreen(LINE); }],
+  ])('%s after a reply insertion never presses Enter', async (_name, change) => {
+    const { world, pressNow, sends } = codexSetup({ choices: null, freeQuestion: true });
+    const original = world.send;
+    world.send = (text) => {
+      const result = original(text);
+      change(world);
+      return result;
+    };
+    // A reply containing a space makes removal of spaces observable.
+    const key = _name === 'spacing changed' ? 2 : 1;
+    expect((await pressNow(key)).outcome).toEqual(UNCLEAR);
+    expect(sends()).toHaveLength(1);
+  });
+
+  it('uncertain insertion cannot be retried after the usual debounce expires', async () => {
+    const { world, pressNow, sends } = codexSetup({ choices: null, freeQuestion: true });
+    world.send = () => ({ ok: false, unknown: true, reason: 'timeout' });
+    expect((await pressNow(1)).outcome).toEqual(UNCLEAR);
+    world.time += 10000;
+    await pressNow(1);
+    expect(sends()).toHaveLength(1);
+  });
+
+  it('a new turn before printing refuses a stale short reply', async () => {
+    const { world, answers, pressDone, sends } = codexSetup({ choices: null, freeQuestion: true });
+    const { version } = answers.frame();
+    world.time += 1000;
+    world.sessions.demo.turnId = 'next';
+    expect((await pressDone(1, version)).outcome).toEqual(REFUSED);
+    expect(sends()).toEqual([]);
+  });
+
+  it('two presses on one version paste only once', async () => {
+    const { world, answers, flush, outcomeOf, sends } = codexSetup();
+    const { version } = answers.frame();
+    world.time += 1000;
+    expect((await answers.press(1, version)).status).toBe(200);
+    expect((await answers.press(1, version)).status).toBe(409);
+    flush();
+    expect(await outcomeOf(version)).toEqual(SENT);
+    expect(sends()).toHaveLength(1);
+  });
+});
 const DROPPED = { result: 'dropped' };
 const THREE = [Q(1, 'ab'), Q(2, 'abc'), Q(3, 'ab')];
 // Экран, на котором нет ни одной метки ответа.
