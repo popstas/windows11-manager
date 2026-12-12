@@ -668,6 +668,37 @@ function claudeCommands({
     },
 
     /**
+     * «Open in Antigravity» пикера: новый `agy` в каталоге проекта или сессии.
+     * Зеркало `claude-codex-new`: свой маршрут `/claude-wt/agy-new` и топик
+     * `<base>/claude-agy-new`, тело `{cwd, cursor?, noAutoplace?}`.
+     */
+    async 'claude-agy-new'(payload) {
+      const { cwd, cursor, noAutoplace } = parseIdPayload(payload);
+      const refuse = (reason, status = 400) => {
+        log(`claude-wt agy-new: ${reason}`, 'warn');
+        notify(`claude-wt: agy-new — ${reason}`);
+        return { httpStatus: status, error: reason };
+      };
+      const problem = codexCwdProblem(cwd);
+      if (problem) return refuse(problem);
+      const dir = cwd.trim();
+      const at = parseCursorPoint(cursor, { noAutoplace: noAutoplace === true });
+      const res = await guardOpen(`agy-new:${dir}`, async () => {
+        const opts = { cwd: dir };
+        if (at) opts.cursor = at;
+        try {
+          return await winMan.openAgyInDir(opts);
+        } catch (e) {
+          log(`claude-wt agy-new ${dir}: ${e.message}`, 'error');
+          return { ok: false, reason: e.message };
+        }
+      });
+      if (!res?.ok) return refuse(res?.reason ?? 'не удалось открыть agy', 500);
+      log(`claude-wt agy-new ${dir}: ${res.action}`);
+      return { action: res.action };
+    },
+
+    /**
      * Новая сессия по просьбе head-session — в отличие от session-open, с
      * ответом: голове нужен id новой сессии, а отказ (каталог не в списке,
      * кривое тело) — кодом. `httpStatus` http-слушатель превращает в код

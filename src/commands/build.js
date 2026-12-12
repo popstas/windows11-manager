@@ -173,6 +173,8 @@ function buildCommandMap({
     'claude-session-new': claude['claude-session-new'],
     // «Открыть в codex» из пикера: http /claude-wt/codex-new, MQTT <base>/claude-codex-new.
     'claude-codex-new': claude['claude-codex-new'],
+    // «Open in Antigravity» из пикера: http /claude-wt/agy-new, MQTT <base>/claude-agy-new.
+    'claude-agy-new': claude['claude-agy-new'],
     'claude-terminal': claude['claude-terminal'],
     'claude-project-type': claude['claude-project-type'],
     'claude-snapshot-restore': throttlePress(claude['claude-snapshot-restore'], {

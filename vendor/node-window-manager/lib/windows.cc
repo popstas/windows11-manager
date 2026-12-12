@@ -446,6 +446,22 @@ Napi::Number getTaskbarWindow (const Napi::CallbackInfo& info) {
     return Napi::Number::New (env, static_cast<double> (reinterpret_cast<int64_t> (tray)));
 }
 
+// getUserIdleMs(): milliseconds since the last keyboard or mouse input of the
+// human on this machine, -1 when GetLastInputInfo refuses. A locked screen
+// counts as idle by itself: input on the secure desktop bypasses the stamp.
+// Both ticks are 32-bit milliseconds since boot and wrap every 49.7 days, so the
+// difference is taken in unsigned 32 bits. One syscall, no enumeration.
+Napi::Number getUserIdleMs (const Napi::CallbackInfo& info) {
+    Napi::Env env{ info.Env () };
+    LASTINPUTINFO lii{};
+    lii.cbSize = sizeof (lii);
+    if (!GetLastInputInfo (&lii)) {
+        return Napi::Number::New (env, -1);
+    }
+    DWORD idle{ GetTickCount () - lii.dwTime };
+    return Napi::Number::New (env, static_cast<double> (idle));
+}
+
 // setTaskbarProgress(hwnd, state, value): state is a TBPFLAG (0 none,
 // 1 indeterminate, 2 normal, 4 error, 8 paused), value is 0..100. The value is
 // set only for states that draw a bar.
@@ -711,6 +727,7 @@ Napi::Object Init (Napi::Env env, Napi::Object exports) {
     exports.Set (Napi::String::New (env, "setWindowIcon"), Napi::Function::New (env, setWindowIcon));
     exports.Set (Napi::String::New (env, "setOverlayIcon"), Napi::Function::New (env, setOverlayIcon));
     exports.Set (Napi::String::New (env, "getTaskbarWindow"), Napi::Function::New (env, getTaskbarWindow));
+    exports.Set (Napi::String::New (env, "getUserIdleMs"), Napi::Function::New (env, getUserIdleMs));
     exports.Set (Napi::String::New (env, "setTaskbarProgress"), Napi::Function::New (env, setTaskbarProgress));
     exports.Set (Napi::String::New (env, "deleteTab"), Napi::Function::New (env, deleteTab));
     exports.Set (Napi::String::New (env, "addTab"), Napi::Function::New (env, addTab));

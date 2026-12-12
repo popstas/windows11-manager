@@ -25,8 +25,9 @@ describe('routeToCommand', () => {
     expect(routeToCommand('/claude-wt/cache-warn')).toBe('claude-cache-warn');
   });
 
-  it('«Открыть в codex» — свой маршрут codex-new, session-open прежний', () => {
+  it('«Открыть в codex» и «Open in Antigravity» — свои маршруты, session-open прежний', () => {
     expect(routeToCommand('/claude-wt/codex-new')).toBe('claude-codex-new');
+    expect(routeToCommand('/claude-wt/agy-new')).toBe('claude-agy-new');
     expect(routeToCommand('/claude-wt/session-open')).toBe('claude-session-open');
   });
 

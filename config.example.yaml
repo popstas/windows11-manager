@@ -460,6 +460,12 @@ claudeWt:
   # rights from the codex config). Set it only when launch has no such command.
   # launchCodex:
   #   args: ['ssh', '-A', 'popstas@pc-virt.popstas.pro', '-t', "ccfzf --codex-new '{cwd}' --kiosk"]
+  # New Antigravity CLI in a folder ("Open in Antigravity" in ccfzf-picker): POST
+  # /claude-wt/agy-new or MQTT <base>/claude-agy-new, body {cwd, cursor?,
+  # noAutoplace?}. Usually left unset: derived from launch by replacing
+  # `ccfzf --session {id}` with `ccfzf --agy-new '{cwd}'`.
+  # launchAgy:
+  #   args: ['ssh', '-A', 'popstas@pc-virt.popstas.pro', '-t', "ccfzf --agy-new '{cwd}' --kiosk"]
   # Shell in a folder (the `terminal` item of the dock "more" menu, same as
   # "Open terminal" in ccfzf-picker). Usually left unset: derived from launch by
   # replacing `ccfzf --session {id} [--kiosk]` with

@@ -285,6 +285,27 @@ describe('shouldWriteWindowsFile', () => {
     expect(shouldWriteWindowsFile({ ...args, nowMs })).toBe(true);
     expect(shouldWriteWindowsFile({ ...args, nowMs: nowMs - 1 })).toBe(false);
   });
+
+  // Вернувшийся за комп не ждёт сердцебиения: отметка ввода обогнала
+  // опубликованную на период сердцебиения - пишем сразу.
+  describe('lastInputAt ahead of the published one', () => {
+    const hb = WINDOWS_FILE_HEARTBEAT_MS / 1000;
+    const input = { ...args, lastInputAtPublished: 5000 };
+
+    it('writes at the heartbeat gap', () => {
+      expect(shouldWriteWindowsFile({ ...input, lastInputAt: 5000 + hb })).toBe(true);
+    });
+
+    it('stays quiet one second short of it', () => {
+      expect(shouldWriteWindowsFile({ ...input, lastInputAt: 5000 + hb - 1 })).toBe(false);
+    });
+
+    it('stays quiet when either mark is missing', () => {
+      expect(shouldWriteWindowsFile({ ...input, lastInputAt: null })).toBe(false);
+      expect(shouldWriteWindowsFile({ ...input, lastInputAt: 9000, lastInputAtPublished: null })).toBe(false);
+      expect(shouldWriteWindowsFile({ ...input, lastInputAt: undefined })).toBe(false);
+    });
+  });
 });
 
 const SNAPSHOTS = [{
@@ -659,6 +680,26 @@ describe('buildWindowsFile — зоны head', () => {
   it('signalPrint от зоны не зависит', () => {
     const a = build([HEAD], { layout: LAYOUT });
     const b = build([{ ...HEAD, bounds: { x: 892, y: 0, width: 838, height: 1208 } }], { layout: LAYOUT });
+    expect(signalPrint(a)).toBe(signalPrint(b));
+  });
+});
+
+describe('lastInputAt', () => {
+  const base = { windows: WINDOWS, slots: SLOTS, host: 'pc', pid: 42, nowMs: 1_800_000 };
+
+  it('целое > 0 едет в файл как есть', () => {
+    expect(buildWindowsFile({ ...base, lastInputAt: 1797113000 }).lastInputAt).toBe(1797113000);
+  });
+
+  // Нет данных - ключа нет: читатель (ccfzf) отличает «не знаю» от «давно не трогал».
+  it.each([null, 0, -1, 1.5, 'x', undefined, NaN])('%j - ключа нет', (v) => {
+    expect('lastInputAt' in buildWindowsFile({ ...base, lastInputAt: v })).toBe(false);
+  });
+
+  it('отпечатки от lastInputAt не зависят', () => {
+    const a = buildWindowsFile({ ...base, lastInputAt: 1797113000 });
+    const b = buildWindowsFile({ ...base, lastInputAt: 1797113999 });
+    expect(windowsFingerprint(a.windows, a.snapshots, a.projects)).toBe(windowsFingerprint(b.windows, b.snapshots, b.projects));
     expect(signalPrint(a)).toBe(signalPrint(b));
   });
 });

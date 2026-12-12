@@ -48,3 +48,38 @@ describe('deleteTab / addTab', () => {
     expect(typeof lib.hasTabControl).toBe('function');
   });
 });
+
+describe('getLastInputAt', () => {
+  beforeEach(() => {
+    fakeAddon.current = undefined;
+  });
+
+  it('секунды Unix: now минус простой, округление вниз', async () => {
+    fakeAddon.current = { getUserIdleMs: () => 10_500 };
+    const w = await load();
+    expect(w.getLastInputAt(1_797_113_000_000)).toBe(1_797_112_989);
+  });
+
+  it('без аддона - null', async () => {
+    const w = await load();
+    expect(w.getLastInputAt(1_797_113_000_000)).toBeNull();
+  });
+
+  it('аддон без функции (собран раньше) - null', async () => {
+    fakeAddon.current = { getActiveWindow() {} };
+    const w = await load();
+    expect(w.getLastInputAt(1_797_113_000_000)).toBeNull();
+  });
+
+  it('-1 (GetLastInputInfo отказал) - null', async () => {
+    fakeAddon.current = { getUserIdleMs: () => -1 };
+    const w = await load();
+    expect(w.getLastInputAt(1_797_113_000_000)).toBeNull();
+  });
+
+  it('исключение аддона - null, не падает', async () => {
+    fakeAddon.current = { getUserIdleMs: () => { throw new Error('boom'); } };
+    const w = await load();
+    expect(w.getLastInputAt(1_797_113_000_000)).toBeNull();
+  });
+});
