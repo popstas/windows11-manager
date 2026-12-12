@@ -493,6 +493,44 @@ describe('openClaudeProject: первый промпт', () => {
   });
 });
 
+describe('openClaudeProject: модель', () => {
+  const REMOTE = `exec $SHELL -ic 'cd -- "$1" && exec claude -n "$2"' x '{cwd}' '{name}'`;
+  function run(cfg, opts) {
+    const spawned = [];
+    const deps = {
+      cfg: { projects: [], ...cfg },
+      spawnProcess: (command, args) => { spawned.push([command, ...args]); return { unref: () => {} }; },
+      listWindows: () => [],
+      focusNew: async () => true,
+      focusByTitle: async () => true,
+    };
+    return openClaudeProject({ cwd: '/p/site', name: 'site-2', reuseOpen: false, ...opts }, deps)
+      .then(res => ({ res, spawned }));
+  }
+
+  it('с моделью в команде есть --model', async () => {
+    const { res, spawned } = await run({ launchNew: { args: ['ssh', '-t', 'h', REMOTE] } }, { model: 'sonnet' });
+    expect(res.ok).toBe(true);
+    expect(spawned[0].at(-1)).toContain(`exec claude -n "$2" --model sonnet'`);
+  });
+
+  it('без модели - прежний launchNew, --model нет', async () => {
+    const { spawned } = await run({ launchNew: { args: ['ssh', '-t', 'h', REMOTE] } }, {});
+    expect(spawned[0].at(-1)).not.toContain('--model');
+  });
+
+  it('launchNew старой формы - отказ с названным ключом, терминал не запускается', async () => {
+    const { res, spawned } = await run(
+      { launchNew: { args: ['ssh', '-t', 'h', 'claude -n {name}'] } },
+      { model: 'sonnet' },
+    );
+    expect(res.ok).toBe(false);
+    expect(res.reason).toMatch(/claudeWt\.launchNew/);
+    expect(res.reason).toMatch(/model/);
+    expect(spawned).toEqual([]);
+  });
+});
+
 describe('openShellInDir', () => {
   it('открывает шелл в каталоге шаблоном из launch, каталог экранирован', async () => {
     const h = resumeHarness();

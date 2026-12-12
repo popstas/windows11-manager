@@ -453,8 +453,40 @@ const PROMPT_TAIL = ' -- "$(printf %s {promptB64} | base64 --decode)"';
  * @returns {{ args: string[], command?: string } | null}
  */
 function promptLaunch(cfg) {
-  const script = /(-ic\s+'[^']*\bclaude\b[^']*)'/;
-  return deriveLaunch(cfg, 'launchPrompt', 'launchNew', script, (_, body) => `${body}${PROMPT_TAIL}'`);
+  return deriveLaunch(cfg, 'launchPrompt', 'launchNew', CLAUDE_SCRIPT, (_, body) => `${body}${PROMPT_TAIL}'`);
+}
+
+// Скрипт `-ic '… claude …'` в удалённой команде `launchNew`: хвосты промпта и
+// модели встают перед его закрывающей кавычкой.
+const CLAUDE_SCRIPT = /(-ic\s+'[^']*\bclaude\b[^']*)'/;
+
+// Образец модели одинаков у пикера и здесь. Тело http приходит без
+// авторизации, а модель попадает в командную строку шелла: всё, что не
+// прошло образец, - отказ, а не экранирование.
+const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * Модель из тела просьбы `terminal-new` - или причина отказа. Нет модели
+ * (`undefined`, `''`) - `{ model: '' }`: модель по умолчанию.
+ */
+function modelFromRequest(raw) {
+  if (raw === undefined || raw === '') return { model: '' };
+  if (typeof raw !== 'string' || !MODEL_RE.test(raw)) {
+    return { error: 'model must match [A-Za-z0-9][A-Za-z0-9._-]*' };
+  }
+  return { model: raw };
+}
+
+/**
+ * Шаблон окна новой сессии с `--model`: `launchNew` с флагом внутри скрипта
+ * `$SHELL -ic '… claude …'`, как у `promptLaunch`. Своего блока в конфиге у
+ * модели нет, живой конфиг править не нужно. Скрипта с claude нет - `null`:
+ * молча открыть модель по умолчанию нельзя. `model` уже прошла `modelFromRequest`.
+ *
+ * @returns {{ args: string[], command?: string } | null}
+ */
+function modelLaunch(cfg, model) {
+  return deriveLaunch(cfg, null, 'launchNew', CLAUDE_SCRIPT, (_, body) => `${body} --model ${model}'`);
 }
 
 /**
@@ -584,6 +616,7 @@ export {
   PROMPT_MAX_BYTES,
   promptFromRequest,
   promptLaunch,
+  modelFromRequest, modelLaunch,
   codexLaunch, shellLaunch,
   codexCwdProblem,
   basenameOfCwd,

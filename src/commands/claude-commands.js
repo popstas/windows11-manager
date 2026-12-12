@@ -10,7 +10,7 @@
 import { chooseAction } from '../claude-wt/ha/session-groups.js';
 import { sessionIdForSlot } from '../claude-wt/ha/session-slots.js';
 import {
-  basenameOfCwd, parseCursorPoint, promptFromRequest, codexCwdProblem,
+  basenameOfCwd, parseCursorPoint, promptFromRequest, modelFromRequest, codexCwdProblem,
 } from '../claude-wt/project-helpers.js';
 import { parseRestorePayload } from './restore-payload.js';
 import { parseArrangePayload } from '../claude-layout-helpers.js';
@@ -213,7 +213,7 @@ function claudeCommands({
    * из каталога — ровно так же его считает сам `openClaudeProject`, и так же
    * называет новую сессию ccfzf.
    */
-  async function openProject(cwd, name, { reuseOpen = true, terminal = '', cursor = null, promptB64 = '' } = {}) {
+  async function openProject(cwd, name, { reuseOpen = true, terminal = '', cursor = null, promptB64 = '', model = '' } = {}) {
     const opts = { cwd, name: name || basenameOfCwd(cwd) };
     // Ключа `reuseOpen: true` в обычной просьбе нет: у `openClaudeProject` это
     // и так умолчание, а лишний ключ пришлось бы дописать в каждый
@@ -228,6 +228,8 @@ function claudeCommands({
     if (cursor) opts.cursor = cursor;
     // Ключ только у просьбы с промптом — то же правило пустых ключей.
     if (promptB64) opts.promptB64 = promptB64;
+    // И модель - только непустая, тем же правилом.
+    if (model) opts.model = model;
     let res;
     try {
       res = await winMan.openClaudeProject(opts);
@@ -521,7 +523,7 @@ function claudeCommands({
      * head-session второй проход session-new.
      */
     async 'claude-session-open'(payload) {
-      const { id, action, cwd, name, terminal, cursor, noAutoplace, prompt } = parseIdPayload(payload);
+      const { id, action, cwd, name, terminal, cursor, noAutoplace, prompt, model } = parseIdPayload(payload);
       // Отказ: в журнал и человеку — у публикации в MQTT ответа нет, и
       // молчание было бы неотличимо от успеха, — и кодом для http.
       const refuse = (reason, status = 400) => {
@@ -566,7 +568,13 @@ function claudeCommands({
       // первого — обратное тому, о чём просил.
       if (action === 'terminal-new') {
         if (!dir) return refuse('session-open: terminal-new нужен cwd проекта');
-        return answer(await openProject(dir, asked, { reuseOpen: false, terminal: wantedTerminal, cursor: at }));
+        // Модель - в командную строку шелла, а тело http без авторизации:
+        // не прошедшая образец - отказ, окно не открывается.
+        const { model: wantedModel, error } = modelFromRequest(model);
+        if (error) return refuse(`session-open: ${error}`);
+        return answer(await openProject(dir, asked, {
+          reuseOpen: false, terminal: wantedTerminal, cursor: at, model: wantedModel,
+        }));
       }
       // «Заведи новую и отдай ей этот промпт» (`/p <проект> <промпт>` в
       // пикере). Своё действие, а не поле `prompt` у `terminal-new`: менеджер

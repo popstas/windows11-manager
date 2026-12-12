@@ -11,7 +11,7 @@ import { isLocalCwd } from './restore-helpers.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import {
-  pickOpenProjectSession, planLaunchNew, planWtLaunch, profileForTerminal, promptLaunch, sessionNameFor,
+  pickOpenProjectSession, planLaunchNew, planWtLaunch, profileForTerminal, promptLaunch, modelLaunch, sessionNameFor,
   codexLaunch, codexCwdProblem, shellLaunch,
 } from './project-helpers.js';
 import { chooseTerminal } from './terminal-helpers.js';
@@ -458,10 +458,13 @@ async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, miss
  * промпт в claude. Искать открытую сессию с промптом бессмысленно — промпт
  * просили отдать новой, — поэтому вызывающий ставит `reuseOpen: false`.
  *
- * @param {{ cwd: string, name: string, profile?: string, reuseOpen?: boolean, terminal?: string, cursor?: {x: number, y: number} | null, promptB64?: string }} opts
+ * `model` — модель новой сессии (просьба `terminal-new`, разбор — `modelFromRequest`):
+ * команда берётся из `modelLaunch`, `--model` встаёт внутрь скрипта `launchNew`.
+ *
+ * @param {{ cwd: string, name: string, profile?: string, reuseOpen?: boolean, terminal?: string, cursor?: {x: number, y: number} | null, promptB64?: string, model?: string }} opts
  * @returns {Promise<{ ok: boolean, action?: string, reason?: string, sessionId?: string, sessionName?: string }>}
  */
-async function openClaudeProject({ cwd, name, profile, reuseOpen = true, terminal, cursor = null, promptB64 = '' } = {}, deps = {}) {
+async function openClaudeProject({ cwd, name, profile, reuseOpen = true, terminal, cursor = null, promptB64 = '', model = '' } = {}, deps = {}) {
   const {
     spawnProcess = spawn,
     listWindows = terminalWindows,
@@ -522,11 +525,15 @@ async function openClaudeProject({ cwd, name, profile, reuseOpen = true, termina
   // тогда и переподключения нет (см. planWtLaunch).
   // Шаблона под промпт нет — отказ вслух, а не сессия без промпта: человек
   // написал текст и ждёт, что агент его получит.
-  const launchNew = promptB64 ? promptLaunch(cfg) : cfg.launchNew;
+  // С моделью — то же: отказ вслух, а не сессия на модели по умолчанию.
+  // Промпт главнее: `promptB64` вместе с `model` не приходит.
+  const launchNew = promptB64 ? promptLaunch(cfg) : model ? modelLaunch(cfg, model) : cfg.launchNew;
   if (!launchNew) {
     return {
       ok: false,
-      reason: "claudeWt.launchNew has no $SHELL -ic '… claude …' script to carry a prompt; set claudeWt.launchPrompt",
+      reason: promptB64
+        ? "claudeWt.launchNew has no $SHELL -ic '… claude …' script to carry a prompt; set claudeWt.launchPrompt"
+        : "claudeWt.launchNew has no $SHELL -ic '… claude …' script to carry the model",
     };
   }
   const { command, args } = planLaunchNew({
