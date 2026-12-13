@@ -114,7 +114,11 @@ function codexInputBox(screen) {
   if (end < 0) return null;
   const footer = lines.slice(end + 1).filter((line) => line.trim());
   const hints = footer.join(' ');
-  if (footer.length > 4 || !/←\s+for agents/u.test(hints) || !/\?\s+for shortcuts/u.test(hints)
+  const shortcutFooter = /←\s+for agents/u.test(hints) && /\?\s+for shortcuts/u.test(hints);
+  // nb live acceptance: typing hides the shortcut hints, while the status
+  // template still has model · session · Context N% used below the rule.
+  const statusFooter = footer.some((line) => /^\s*\S.*\s·\s+\S.*\s·\s+Context (?:100|[1-9]?\d)% used(?:\s|·|$)/u.test(line));
+  if (footer.length > 4 || (!shortcutFooter && !statusFooter)
     || /copy & follow|copy mode/u.test(hints)) return null;
   let start = end - 1;
   while (start >= 0 && !rule(lines[start])) start--;

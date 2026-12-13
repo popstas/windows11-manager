@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createAnswers } from './answers.js';
-import { codexScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
+import { codexScreen, codexStatusScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
 import { createSessionAnswers } from './session-answers.js';
 import { createReplyGuard } from './reply-guard.js';
 
@@ -364,6 +364,31 @@ describe('Codex StreamDock delivery', () => {
     world.time += 10000;
     await pressNow(1);
     expect(sends()).toHaveLength(2);
+  });
+
+  it('series verify the live status footer after inserting 1a and 2b', async () => {
+    const { world, pressNow, sends } = codexSetup();
+    const original = world.send;
+    world.send = (text) => {
+      const result = original(text);
+      world.screen = (box) => codexStatusScreen(box, LINE);
+      return result;
+    };
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    expect((await pressNow(2)).outcome).toEqual(SENT);
+    expect((await pressNow(2)).outcome).toEqual(SENT);
+    expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ', '\r']);
+  });
+
+  it('known refusal without a paste allows another deliberate choice after the screen is fixed', async () => {
+    const { world, pressNow, sends } = codexSetup();
+    world.raw = codexScreen('', LINE).split('\n').slice(0, 4).join('\n');
+    expect((await pressNow(1)).outcome).toEqual(REFUSED);
+    expect(sends()).toEqual([]);
+    world.raw = undefined;
+    world.screen = (box) => codexStatusScreen(box, LINE);
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    expect(sends()).toHaveLength(1);
   });
 
   it.each([
