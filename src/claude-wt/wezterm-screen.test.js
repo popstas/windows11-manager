@@ -28,7 +28,15 @@ describe('Codex input safety', () => {
     const full = fixture('empty-full');
     expect(inputBox(full.replace('[0;2mAsk', '[0mAsk'), 'codex')).toBe('Ask Codex to do anything');
     expect(inputBox(full.replace('←', 'copy & follow ←'), 'codex')).toBeNull();
-    expect(inputBox(full.split('\n').filter((line) => !line.includes('for shortcuts')).join('\n'), 'codex')).toBeNull();
+    expect(inputBox(full.split('\n').slice(0, 3).join('\n'), 'codex')).toBeNull();
+  });
+
+  it('real inserted text keeps a known status footer after shortcut hints disappear', () => {
+    const shown = fixture('draft-status');
+    expect(inputBox(shown, 'codex')).toBe('1a');
+    expect(inputBox(`${shown}\nNew activity · ^c copy · enter copy & follow · esc clear`, 'codex')).toBeNull();
+    expect(inputBox(shown.split('\n').slice(0, 3).join('\n'), 'codex')).toBeNull();
+    expect(inputBox(shown.replace('Context 15% used', 'No recognized status'), 'codex')).toBeNull();
   });
 
   it('never accepts the Claude prompt for an indexed Codex session', () => {

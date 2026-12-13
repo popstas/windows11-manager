@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createSessionAnswers, badPressBody, REPLY_HOLD_MS } from './session-answers.js';
 import { readAnswer as readAnswerFile } from '../asked.js';
-import { codexScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
+import { codexScreen, codexStatusScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
 
 // Всё внешнее подменено: ни окон, ни wezterm, ни сети. Тексты придуманы.
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
@@ -229,6 +229,28 @@ describe('Codex Answer delivery', () => {
     expect(response.body.reason).toMatch(/свёрнут|провер|подтвержд/);
     expect(response.body.frame.reason).not.toBe('ответ отправлен');
     expect(response.body.frame.waiting.some((s) => s.id === 's1')).toBe(false);
+  });
+
+  it('the live post-paste status footer without shortcut hints still permits verified Enter', async () => {
+    const { answers, world, sent } = codexSetup();
+    const { version } = await answers.frame('s1');
+    world.onSend = () => { world.screen = (text) => codexStatusScreen(text, LINE); };
+    expect((await answers.press({ id: 's1', version, picks })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, '1a 2b', true], [42, '\r', false]]);
+  });
+
+  it('an explicit new choice works after a known refusal before any paste', async () => {
+    const { answers, world, sent } = codexSetup();
+    const { version } = await answers.frame('s1');
+    world.screens[42] = codexScreen('', LINE).split('\n').slice(0, 4).join('\n');
+    expect((await answers.press({ id: 's1', version, picks })).body.result).toBe('refused');
+    expect(sent).toEqual([]);
+    world.screens[42] = codexStatusScreen('', LINE);
+    world.screen = (text) => codexStatusScreen(text, LINE);
+    const next = await answers.frame('s1');
+    expect(next.kind).toBe('choices');
+    expect((await answers.press({ id: 's1', version: next.version, picks })).body.result).toBe('sent');
+    expect(sent).toHaveLength(2);
   });
 });
 
