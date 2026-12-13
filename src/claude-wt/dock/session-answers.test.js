@@ -186,6 +186,50 @@ describe('Codex Answer delivery', () => {
     expect(await answers.frame('s1')).toMatchObject({ kind: 'none' });
     expect(sent).toEqual([]);
   });
+
+  it.each([
+    { turnId: undefined, turnAt: 0 }, { turnId: 'another' }, { vendor: undefined },
+  ])('invalid Codex metadata never falls back to review: %j', async (change) => {
+    const { answers, world, sent } = codexSetup();
+    Object.assign(world.found.alpha, change);
+    expect(await answers.frame('s1')).toMatchObject({ kind: 'none' });
+    expect(sent).toEqual([]);
+  });
+
+  it.each(['pane', 'window', 'process'])('a choices frame is bound to its original Codex %s', async (what) => {
+    const { answers, world, sent } = codexSetup();
+    const { version } = await answers.frame('s1');
+    if (what === 'pane') world.panes = { 42: [{ pane_id: 1, title: 'alpha' }] };
+    else {
+      if (what === 'window') {
+        world.rows[0].windowId = 20;
+        world.windows[20] = { ...world.windows[10], processId: 50 };
+      } else world.windows[10].processId = 50;
+      world.screens[50] = world.screen('');
+      world.paneTitles[50] = 'alpha';
+    }
+    expect((await answers.press({ id: 's1', version, picks })).body.result).toBe('refused');
+    expect(sent).toEqual([]);
+  });
+
+  it('marks copied into Alt+Q notes do not prove the original output is visible', async () => {
+    const { answers, world, sent } = codexSetup();
+    const { version } = await answers.frame('s1');
+    world.onSend = () => { world.screen = (text) => codexScreen(text, 'No original output'); };
+    expect((await answers.press({ id: 's1', version, picks, notes: LINE })).body.result).toBe('unclear');
+    expect(sent).toHaveLength(1);
+  });
+
+  it('collapsed insertion explains the uncertainty and removes this turn from waiting', async () => {
+    const { answers, world } = codexSetup();
+    const { version } = await answers.frame('s1');
+    world.onSend = () => { world.screen = () => collapsedCodexScreen(LINE); };
+    const response = await answers.press({ id: 's1', version, picks });
+    expect(response.body.result).toBe('unclear');
+    expect(response.body.reason).toMatch(/свёрнут|провер|подтвержд/);
+    expect(response.body.frame.reason).not.toBe('ответ отправлен');
+    expect(response.body.frame.waiting.some((s) => s.id === 's1')).toBe(false);
+  });
 });
 
 describe('createSessionAnswers: кадр', () => {

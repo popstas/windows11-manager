@@ -37,6 +37,7 @@ import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
 import { createAnswersWait } from '../claude-wt/dock/answers-wait.js';
 import { createSessionAnswers } from '../claude-wt/dock/session-answers.js';
+import { createReplyGuard } from '../claude-wt/dock/reply-guard.js';
 import { createWinInput } from '../claude-wt/dock/win-input.js';
 import { createDashboard } from '../claude-wt/dashboard/index.js';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
@@ -134,8 +135,9 @@ function startService({
   // Долгий опрос кнопок ответов (`GET /claude-wt/answers?wait=`): плагин ждёт
   // смены кадра, а не опрашивает раз в 2 с. Таймеры только пока кто-то ждёт.
   let answersWait = null;
+  const replyGuard = createReplyGuard();
   const answers = dock ? createAnswers({
-    winMan, wezterm: createWezterm(), log, dock, focus: focusSession, input: createWinInput(),
+    winMan, wezterm: createWezterm(), log, dock, focus: focusSession, input: createWinInput(), replyGuard,
     onChange: () => answersWait?.poke(),
   }) : null;
   answersWait = answers ? createAnswersWait({
@@ -147,7 +149,7 @@ function startService({
   // правилам, что у доски (дети, погашенные); служба кнопок панели задач
   // заводится ниже, отсюда замыкание.
   const sessionAnswers = createSessionAnswers({
-    winMan, wezterm: createWezterm(), log,
+    winMan, wezterm: createWezterm(), log, replyGuard,
     childIds,
     dimmedIds: () => taskbarHide.dimmedSessions(),
   });

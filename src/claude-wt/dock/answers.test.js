@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createAnswers } from './answers.js';
 import { codexScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
+import { createSessionAnswers } from './session-answers.js';
+import { createReplyGuard } from './reply-guard.js';
 
 // Всё внешнее подменено: ни окон, ни wezterm, ни сети. Тексты придуманы.
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
@@ -15,7 +17,7 @@ const Q = (n, letters) => ({ n, options: [...letters] });
 const choices = (id = 'c1', questions = [Q(1, 'ab'), Q(2, 'abc')]) => ({ id, questions, marks: [MARK] });
 const session = (sessionId, title, over = {}) => ({ sessionId, title, state: 'review', choices: choices(), ...over });
 
-function setup({ dock = null } = {}) {
+function setup({ dock = null, replyGuard } = {}) {
   const world = {
     time: 10_000,
     timers: [], // таймеры возврата из меню и экрана скиллов
@@ -63,6 +65,10 @@ function setup({ dock = null } = {}) {
       if (fresh && world.fresh !== undefined) return world.fresh;
       return world.sessions[title] ?? null;
     }),
+    claudeWtWindowSessions: (windows) => windows.flatMap(({ title }) => {
+      const found = world.sessions[title];
+      return found ? [{ sessionId: found.sessionId, vendor: found.vendor }] : [];
+    }),
     // Сессии трекера для меню «ещё»: каталог есть — пункт terminal виден.
     claudeWtSessions: vi.fn(() => ({ ok: true, sessions: [{ id: 'sess-demo', cwd: '/home/u/demo', pr_url: '', vendor: '' }] })),
   };
@@ -101,6 +107,7 @@ function setup({ dock = null } = {}) {
   const answers = createAnswers({
     winMan, wezterm, log, now: () => world.time, randomId, watchLoop, sleep, defer: (fn) => deferred.push(fn), input,
     onChange, setTimer, clearTimer, dock, openers: {}, findZedExe: () => '',
+    replyGuard,
   });
   /** Часы вперёд; сработают таймеры, чей срок пришёл. */
   const tick = (ms) => {
@@ -174,6 +181,100 @@ const BLANK = ['', '', '', '', ''];
 const SENT = { result: 'sent' };
 const REFUSED = { result: 'refused', reason: expect.stringMatching(/\S/) };
 const UNCLEAR = { result: 'unclear', reason: expect.stringMatching(/\S/) };
+
+describe('Codex reply guard shared by Answer and StreamDock', () => {
+  function bothSetup() {
+    const replyGuard = createReplyGuard();
+    const ctx = setup({ replyGuard });
+    const { world, winMan, wezterm } = ctx;
+    Object.assign(world.sessions.demo, {
+      vendor: 'codex', source: 'codex-choices', turnId: 'c1', turnAt: 100,
+      choices: choices('c1', [Q(1, 'ab')]),
+    });
+    world.screen = (text) => codexScreen(text, LINE);
+    world.send = (text) => { world.box = text === '\r' ? '' : world.box + text; return { ok: true }; };
+    winMan.getClaudeWtConfig = () => ({ progressDir: 'p' });
+    winMan.claudeWtSessions = () => ({ ok: true, sessions: [{
+      id: 'sess-demo', title: 'demo', label: 'demo', windowId: 10, open: true,
+      agentState: 'review', agentAsks: true, agentSeen: false, lastActivity: 100,
+    }] });
+    const picker = createSessionAnswers({
+      winMan, wezterm, replyGuard, readAsked: () => null,
+      now: () => world.time, sleep: async (ms) => { world.time += ms; },
+    });
+    const pickerPress = async (frame) => {
+      const shown = frame ?? await picker.frame('sess-demo');
+      return shown.kind === 'choices'
+        ? picker.press({ id: 'sess-demo', version: shown.version, picks: [{ n: 1, letter: 'a' }] }) : null;
+    };
+    return { ...ctx, picker, pickerPress };
+  }
+
+  it.each(['picker first', 'dock first'])('%s prevents a second interface from submitting the same published turn', async (order) => {
+    const ctx = bothSetup();
+    const { picker, pickerPress, pressNow, sends } = ctx;
+    const frame = await picker.frame('sess-demo');
+    if (order === 'picker first') {
+      expect((await pickerPress(frame)).body.result).toBe('sent');
+      await pressNow(1);
+    } else {
+      expect((await pressNow(1)).outcome).toEqual(SENT);
+      expect((await pressNow(1)).outcome).toEqual(SENT);
+      await pickerPress(frame);
+    }
+    expect(sends()).toHaveLength(2);
+  });
+
+  it.each(['picker first', 'dock first'])('%s shares an unknown outcome with the other interface', async (order) => {
+    const { world, pickerPress, pressNow, sends } = bothSetup();
+    world.send = () => ({ ok: false, unknown: true, reason: 'timeout' });
+    if (order === 'picker first') {
+      expect((await pickerPress()).body.result).toBe('unclear');
+      await pressNow(1);
+    } else {
+      expect((await pressNow(1)).outcome).toEqual(UNCLEAR);
+      await pickerPress();
+    }
+    expect(sends()).toHaveLength(1);
+  });
+
+  it('a later turn can acquire the shared guard', async () => {
+    const { world, pickerPress, pressNow, sends } = bothSetup();
+    expect((await pickerPress()).body.result).toBe('sent');
+    Object.assign(world.sessions.demo, { turnId: 'c2', choices: choices('c2', [Q(1, 'ab')]) });
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    expect(sends()).toHaveLength(4);
+  });
+
+  it('a stale frame cannot erase protection for a later submitted turn', async () => {
+    const { world, picker, pickerPress, pressNow, sends } = bothSetup();
+    const old = await picker.frame('sess-demo');
+    await pressNow(1);
+    await pressNow(1);
+    Object.assign(world.sessions.demo, { turnId: 'c2', choices: choices('c2', [Q(1, 'ab')]) });
+    await pressNow(1);
+    await pressNow(1);
+    expect(sends()).toHaveLength(4);
+    await pickerPress(old);
+    await pickerPress();
+    expect(sends()).toHaveLength(4);
+  });
+
+  it('an in-flight picker operation excludes a simultaneous dock paste', async () => {
+    const { world, picker, pickerPress, pressNow, sends } = bothSetup();
+    const frame = await picker.frame('sess-demo');
+    let release;
+    world.on.list = () => new Promise((resolve) => { release = resolve; });
+    const pending = pickerPress(frame);
+    await new Promise((resolve) => setImmediate(resolve));
+    world.on.list = undefined;
+    await pressNow(1);
+    release();
+    expect((await pending).body.result).toBe('sent');
+    expect(sends()).toHaveLength(2);
+  });
+});
 
 describe('Codex StreamDock delivery', () => {
   function codexSetup(over = {}) {
@@ -312,6 +413,48 @@ describe('Codex StreamDock delivery', () => {
     flush();
     expect(await outcomeOf(version)).toEqual(SENT);
     expect(sends()).toHaveLength(1);
+  });
+
+  it('Codex source missing its indexed vendor cannot fall through to Claude', async () => {
+    const { world, pressNow, sends } = codexSetup();
+    delete world.sessions.demo.vendor;
+    world.screen = screen;
+    await pressNow(1);
+    expect(sends()).toEqual([]);
+  });
+
+  it.each(['pane', 'window', 'process'])('a different %s cannot continue a verified Codex draft', async (what) => {
+    const { world, pressNow, sends } = codexSetup();
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    if (what === 'pane') world.panes = [{ pane_id: 1, title: 'demo' }];
+    else if (what === 'window') {
+      world.sessions.other = world.sessions.demo;
+      world.active = 20;
+    } else world.windows[10].processId = 50;
+    expect((await pressNow(2)).outcome).toEqual(REFUSED);
+    expect(sends()).toHaveLength(1);
+  });
+
+  it('manual newlines inside short answer tokens cannot be mistaken for wraps', async () => {
+    const { world, pressNow, sends } = codexSetup({ choices: choices('c1', [Q(1, 'ab')]) });
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    world.box = '1\na';
+    expect((await pressNow(1)).outcome).toEqual(REFUSED);
+    expect(sends()).toHaveLength(1);
+  });
+
+  it.each(['short reply', 'series'])('hook state can disappear after Enter: %s', async (kind) => {
+    const { world, winMan, pressNow } = codexSetup(kind === 'short reply'
+      ? { choices: null, freeQuestion: true } : { choices: choices('c1', [Q(1, 'ab')]) });
+    winMan.claudeWtWindowSessions = () => [{ sessionId: 'sess-demo', vendor: 'codex' }];
+    const original = world.send;
+    world.send = (text) => {
+      const result = original(text);
+      if (text === '\r') world.fresh = null;
+      return result;
+    };
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    if (kind === 'series') expect((await pressNow(1)).outcome).toEqual(SENT);
   });
 });
 const DROPPED = { result: 'dropped' };
