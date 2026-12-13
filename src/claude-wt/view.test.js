@@ -66,6 +66,16 @@ describe('Codex choices use indexed vendor and rollout telemetry', () => {
     fixture.vendors = {};
     expect(claudeWtWindowChoices({ id: 8, title: 'wt-child' }, { fresh: true })).toBeNull();
   });
+
+  it('agy передаёт vendor, source и turnId, а без vendor в индексе не откатывается на Claude', () => {
+    fixture.vendors = { w2: { vendor: 'agy', agent: { state: 'review', updated: 100, contextPct: 18 } } };
+    write({ source: 'agy', turnId: 'agy-1', state: 'review', updated: 102, turnAt: 101.5, summary: 'Готово', contextPct: 22 });
+    expect(claudeWtWindowChoices({ id: 8, title: 'wt-child' }, { fresh: true })).toMatchObject({
+      sessionId: 'w2', vendor: 'agy', source: 'agy', turnId: 'agy-1', contextPct: 22, turnAt: 101.5, summary: 'Готово',
+    });
+    fixture.vendors = {};
+    expect(claudeWtWindowChoices({ id: 8, title: 'wt-child' }, { fresh: true })).toBeNull();
+  });
 });
 
 describe('claudeWtWindowSessions — заголовок для значков проекта', () => {

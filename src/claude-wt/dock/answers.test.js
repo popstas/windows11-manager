@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createAnswers } from './answers.js';
 import { codexScreen, codexStatusScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
+import { agyScreen } from '../fixtures/agy-screen.fixture.js';
 import { createSessionAnswers } from './session-answers.js';
 import { createReplyGuard } from './reply-guard.js';
 
@@ -273,6 +274,77 @@ describe('Codex reply guard shared by Answer and StreamDock', () => {
     release();
     expect((await pending).body.result).toBe('sent');
     expect(sends()).toHaveLength(2);
+  });
+});
+
+describe('agy StreamDock & shared replyGuard delivery', () => {
+  function agyDockSetup(over = {}) {
+    const replyGuard = createReplyGuard();
+    const ctx = setup({ replyGuard });
+    const { world, winMan, wezterm } = ctx;
+    Object.assign(world.sessions.demo, { vendor: 'agy', source: 'agy', turnId: 'c1', turnAt: 100.2 }, over);
+    world.screen = (text) => agyScreen(text, LINE);
+    world.send = (text) => {
+      world.box = text === '\r' ? '' : world.box + text;
+      return { ok: true };
+    };
+    winMan.getClaudeWtConfig = () => ({ progressDir: 'p' });
+    winMan.claudeWtSessions = () => ({ ok: true, sessions: [{
+      id: 'sess-demo', title: 'demo', label: 'demo', windowId: 10, open: true,
+      agentState: 'review', agentAsks: true, agentSeen: false, lastActivity: 100,
+    }] });
+    const picker = createSessionAnswers({
+      winMan, wezterm, replyGuard, readAsked: () => null,
+      now: () => world.time, sleep: async (ms) => { world.time += ms; },
+    });
+    return { ...ctx, picker };
+  }
+
+  it('доска печатает 1a → 2b → Enter в поле agy с проверкой серии и ухода текста', async () => {
+    const { pressNow, sends } = agyDockSetup();
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    expect((await pressNow(2)).outcome).toEqual(SENT);
+    expect((await pressNow(2)).outcome).toEqual(SENT);
+    expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ', '\r']);
+  });
+
+  it('ручная правка поля agy между клавишами или смена вендора в окне — отказ', async () => {
+    const { world, pressNow, sends } = agyDockSetup();
+    expect((await pressNow(1)).outcome).toEqual(SENT);
+    world.box = '1a чужой текст';
+    expect((await pressNow(2)).outcome.result).toBe('refused');
+    expect(sends()).toHaveLength(1);
+
+    // Смена вендора в окне (agy -> codex) не даёт печатать
+    const ctx2 = agyDockSetup();
+    ctx2.answers.frame();
+    ctx2.world.sessions.demo.vendor = 'codex';
+    ctx2.world.sessions.demo.source = 'codex-choices';
+    expect((await ctx2.pressNow(1)).outcome.result).toBe('refused');
+    expect(ctx2.sends()).toHaveLength(0);
+  });
+
+  it('общий replyGuard защищает agy от двойной отправки из пикера и доски', async () => {
+    const { picker, pressNow, sends } = agyDockSetup({ choices: choices('c1', [Q(1, 'ab')]) });
+    const frame = await picker.frame('sess-demo');
+    expect((await picker.press({ id: 'sess-demo', version: frame.version, picks: [{ n: 1, letter: 'a' }] })).body.result).toBe('sent');
+    await pressNow(1);
+    expect(sends()).toHaveLength(2);
+  });
+
+  it('команда на чистой agy-сессии (turnId: "") и свободный вопрос («да») работают на доске', async () => {
+    const ctx = agyDockSetup({
+      state: 'idle', choices: null, turnId: '', turnAt: 0, freeQuestion: false,
+      commands: [{ label: 'brs', text: '/brainstorming' }],
+    });
+    expect((await ctx.pressNow(1)).outcome).toEqual(SENT);
+    expect(ctx.sends().map(([, , , text]) => text)).toEqual(['/brainstorming\n']);
+
+    const ctx2 = agyDockSetup({
+      state: 'review', choices: null, turnId: 't-free', turnAt: 101, freeQuestion: true, commands: [],
+    });
+    expect((await ctx2.pressNow(1)).outcome).toEqual(SENT);
+    expect(ctx2.sends().map(([, , , text]) => text)).toEqual(['да', '\r']);
   });
 });
 

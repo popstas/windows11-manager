@@ -87,6 +87,7 @@ function plainScreen(raw) {
 // Экран — сырой из `get-text --escapes` или уже простой: бледное снимается.
 function inputBox(screen, vendor = 'claude') {
   if (vendor === 'codex') return codexInputBox(screen)?.text ?? null;
+  if (vendor === 'agy') return agyInputBox(screen)?.text ?? null;
   if (vendor !== 'claude') return null;
   const lines = plainScreen(screen).split(/\r?\n/).map((l) => l.replace(/\r$/, ''));
   for (let end = lines.length - 1; end > 0; end--) {
@@ -132,10 +133,109 @@ function codexInputBox(screen) {
   return { text: /\[Pasted Content \d+ chars\]/u.test(text) ? null : text, output: lines.slice(0, start).join('\n') };
 }
 
+// Снимает серый placeholder agy (SGR 38;5;246) и faint (SGR 2) из хвоста строки после `>`.
+function agyNonPlaceholderText(rawTail) {
+  const s = String(rawTail ?? '');
+  let out = '';
+  let hidden = false;
+  for (let i = 0; i < s.length;) {
+    const c = s[i];
+    if (c !== '\u001b') {
+      if (!hidden) out += c;
+      i += 1;
+      continue;
+    }
+    const n = s[i + 1];
+    if (n === '[') {
+      let j = i + 2;
+      while (j < s.length && !/[@-~]/.test(s[j])) j += 1;
+      if (s[j] === 'm') {
+        const params = s.slice(i + 2, j).split(';');
+        for (let k = 0; k < params.length; k++) {
+          const v = params[k].split(':')[0];
+          if (v === '38' && params[k + 1] === '5') {
+            hidden = params[k + 2] === '246';
+            k += 2;
+          } else if ((v === '38' || v === '48' || v === '58') && !params[k].includes(':')) {
+            if (v === '38') hidden = false;
+            k += params[k + 1] === '5' ? 2 : params[k + 1] === '2' ? 4 : 0;
+          } else if (v === '' || v === '0' || v === '39' || v === '22') {
+            hidden = false;
+          } else if (v === '2') {
+            hidden = true;
+          }
+        }
+      }
+      i = j + 1;
+    } else if (n === ']') {
+      let j = i + 2;
+      while (j < s.length && s[j] !== '\u0007' && !(s[j] === '\u001b' && s[j + 1] === '\\')) j += 1;
+      i = s[j] === '\u0007' ? j + 1 : j + 2;
+    } else if (n === '(' || n === ')') {
+      i += 3;
+    } else {
+      i += 2;
+    }
+  }
+  return out.trim();
+}
+
+// nb get-text --escapes, Antigravity CLI (agy) 1.5.30 (2026-12-13):
+// рамка `────` (нижняя может нести `ctx N% ──`), приглашение `\x1b[38;5;32m> `
+// (без bold: в истории промптов — bold `\x1b[0;1m\x1b[38;5;32m>`), серый placeholder
+// `\x1b[38;5;246m`, продолжения с отступом 2 пробела, подвал `<mode> · <model>`.
+// Под нижней рамкой может быть блок фоновых задач между двумя `────`, поэтому
+// пары рамок просматриваются снизу вверх. Прокрученный ввод (`↑/↓ N more lines`)
+// не даёт проверить полный текст и возвращает `{ text: null, output }`.
+// eslint-disable-next-line no-control-regex -- terminal SGR marks the real agy prompt
+const AGY_PROMPT_RAW = /^(?:\x1b\(B|\x1b\[(?:0|39|49)m)*\x1b\[38;5;32m>(?: |$)/u;
+// eslint-disable-next-line no-control-regex -- terminal SGR marks agy scroll indicator
+const AGY_SCROLL_RAW = /\x1b\[38;5;246m[↑↓] \d+ more lines/u;
+const AGY_TOP_RULE = /^─{8,}$/u;
+const AGY_BOTTOM_RULE = /^─{8,}(?:\s+ctx\s+(?:100|[1-9]?\d)%\s+─+)?$/u;
+const AGY_MODE_STATUS = /(?:^|\s)(?:plan|auto|accept-edits|ask)\s+·\s+\S/u;
+const AGY_MODE_ONLY = /^(?:\? for shortcuts|esc to cancel)?\s+(?:plan|auto|accept-edits|ask)\s*$/u;
+
+function agyInputBox(screen) {
+  const raw = String(screen ?? '').split(/\r?\n/);
+  const lines = plainScreen(screen).split(/\r?\n/).map((line) => line.replace(/\r$/, ''));
+  for (let end = lines.length - 1; end > 0; end--) {
+    if (!AGY_BOTTOM_RULE.test(lines[end].trim())) continue;
+    const footer = lines.slice(end + 1).filter((line) => line.trim());
+    const hints = footer.join(' ');
+    if (!footer.length || footer.length > 10 || /copy & follow|copy mode/u.test(hints)) return null;
+    if (!footer.some((line) => AGY_MODE_STATUS.test(line) || AGY_MODE_ONLY.test(line.trim()))) return null;
+    let start = end - 1;
+    while (start >= 0 && !AGY_TOP_RULE.test(lines[start].trim()) && !AGY_BOTTOM_RULE.test(lines[start].trim())) start--;
+    if (start < 0 || !AGY_TOP_RULE.test(lines[start].trim())) continue;
+    if (lines[start].trim().length !== lines[end].trim().length) continue;
+    const body = lines.slice(start + 1, end);
+    const firstRaw = raw[start + 1] ?? '';
+    if (!body.length || !/^>(?: |$)/u.test(body[0]) || !AGY_PROMPT_RAW.test(firstRaw)) {
+      end = start + 1;
+      continue;
+    }
+    if (body.slice(1).some((line) => line.trim() && !line.startsWith('  '))) continue;
+    const output = lines.slice(0, start).join('\n');
+    if (body.length > 1 && (AGY_SCROLL_RAW.test(firstRaw) || AGY_SCROLL_RAW.test(raw[end - 1] ?? ''))) {
+      return { text: null, output };
+    }
+    if (body.length === 1) {
+      const m = AGY_PROMPT_RAW.exec(firstRaw);
+      if (agyNonPlaceholderText(firstRaw.slice(m[0].length)) === '') {
+        return { text: '', output };
+      }
+    }
+    const text = body.map((line, i) => (i === 0 ? line.replace(/^> ?/u, '') : line.slice(2))).join('\n').trim();
+    return { text, output };
+  }
+  return null;
+}
+
 // A soft wrap and a typed newline cannot be distinguished from get-text.
 // Accept only the exact layout; ambiguous wrapping leaves the draft unsent.
 const sameInput = (box, text, vendor = 'claude') => typeof box === 'string'
-  && (vendor === 'codex'
+  && (vendor === 'codex' || vendor === 'agy'
     ? box === String(text).trim()
     : box.replace(/\s/gu, '') === String(text).replace(/\s/gu, ''));
 
@@ -147,7 +247,11 @@ const sameInput = (box, text, vendor = 'claude') => typeof box === 'string'
  * которую терминал перенёс. Бледное не считается — это подсказка, а не ответ.
  */
 function hasMark(rawScreen, marks, vendor = 'claude') {
-  const visible = vendor === 'codex' ? codexInputBox(rawScreen)?.output ?? '' : plainScreen(rawScreen);
+  const visible = vendor === 'codex'
+    ? codexInputBox(rawScreen)?.output ?? ''
+    : vendor === 'agy'
+      ? agyInputBox(rawScreen)?.output ?? ''
+      : plainScreen(rawScreen);
   const text = visible.replace(/[^\p{L}\p{N}]+/gu, '');
   return (marks ?? []).some((mark) => Boolean(mark) && text.includes(mark));
 }

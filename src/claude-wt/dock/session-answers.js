@@ -57,7 +57,7 @@
  * Показ кадра просмотром не считается и `session-seen` не шлёт.
  */
 import { randomUUID } from 'node:crypto';
-import { canAnswer, validCodexTurn } from '../progress-helpers.js';
+import { canAnswer, validVendorTurn, isStrictVendor } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
 import { stripTitleDecoration } from '../title-helpers.js';
 import { pickPane, inputBox, sameInput, hasMark, dialogOptions, scrolledDialog, ASK_HEADER } from '../wezterm-screen.js';
@@ -145,7 +145,7 @@ const COLLAPSE_CHARS = 700;
  */
 function landedAs(box, text, vendor = 'claude') {
   if (sameInput(box, text, vendor)) return true;
-  if (vendor === 'codex') return false;
+  if (isStrictVendor(vendor)) return false;
   const m = PASTED.exec(box);
   if (!m) return false;
   const lines = (text.match(/\n/g) ?? []).length;
@@ -258,12 +258,18 @@ const dialogAction = (d, option) => ({
  * хода), а не `lastActivity`: тот сдвигается, когда `review` через минуту
  * становится `idle` по `attention`, и набранный ответ получил бы 409 (ADR 0004).
  */
+const guardTurnId = (ask) => (ask?.vendor === 'agy' ? (ask.turnId || `idle:${ask.turnAt || 0}`) : ask?.turnId);
+
 function askOf(found, { ready = false } = {}) {
-  if (!validCodexTurn(found)) return { reason: 'данные хода Codex не согласованы' };
-  const turn = { vendor: found.vendor ?? 'claude', ...(found.source === 'codex-choices' ? { source: found.source, turnId: found.turnId } : {}) };
+  if (!validVendorTurn(found)) return { reason: `данные хода ${found?.vendor === 'agy' ? 'agy' : 'Codex'} не согласованы` };
+  const turn = {
+    vendor: found.vendor ?? 'claude',
+    ...(found.source === 'codex-choices' || found.source === 'agy' ? { source: found.source, turnId: found.turnId } : {}),
+  };
   if (canAnswer(found)) return { kind: 'choices', identity: `choices:${found.choices.id}`, choices: found.choices, ...turn };
   if (awaitsDialog(found)) {
     if (found.vendor === 'codex') return { reason: 'диалог Codex не поддерживается' };
+    if (found.vendor === 'agy') return { reason: 'диалог agy не поддерживается' };
     const question = dialogQuestionText(found);
     if (!question) return { reason: 'диалог разрешения не поддерживается' };
     return { kind: 'dialog', identity: `dialog:${question}`, question };
@@ -287,7 +293,7 @@ function createSessionAnswers({
   const repliedAt = new Map();
   // sessionId → отвеченный identity (`choices:<id>`, `review:<turnAt>`); sessionId → { sig, at } отвеченного диалога.
   const answeredIds = new Map();
-  const codexAnsweredIds = new Map();
+  const strictAnsweredIds = new Map();
   const uncertainIds = new Map();
   const answeredDialog = new Map();
   let busy = false;
@@ -355,7 +361,7 @@ function createSessionAnswers({
     for (const w of waitingSessions(rows, sets.children, sets.dimmed, { includeSeen })) {
       const s = byId.get(w.id);
       if (!askable(s) || held(w.id) || !inWezterm(s)) continue;
-      if (s.agentAsks !== true || uncertainIds.has(w.id) || codexAnsweredIds.has(w.id) || replyGuard.hasSession(w.id)) {
+      if (s.agentAsks !== true || uncertainIds.has(w.id) || strictAnsweredIds.has(w.id) || replyGuard.hasSession(w.id)) {
         const inspected = await inspect(w.id, rows, { sets });
         seen.set(w.id, inspected);
         if (inspected.kind === 'none') continue;
@@ -387,7 +393,7 @@ function createSessionAnswers({
 
     const ask = askOf(found, { ready: press || readyWaits(r, sets?.children ?? childIds(), sets?.dimmed ?? dimmedIds(), { seenOk: true }) });
     if (!ask.kind) return none(ask.reason);
-    const shared = ask.vendor === 'codex' ? replyGuard.state(id, ask.turnId) : null;
+    const shared = isStrictVendor(ask.vendor) ? replyGuard.state(id, guardTurnId(ask)) : null;
     if (shared === 'unclear') return none('отправка не подтверждена: проверьте поле сессии', { ask });
     if (shared === 'sent') return none('ответ отправлен', { ask });
     if (uncertainIds.get(id) === ask.identity) return none('отправка не подтверждена: проверьте поле сессии', { ask });
@@ -567,8 +573,8 @@ function createSessionAnswers({
       note(`${seen.base.name} (${id}): ответ ${picked.label} — отказ, идёт другая отправка`, 'warn');
       return refused(id, 'идёт другая отправка', includeSeen);
     }
-    const ticket = seen.ask.vendor === 'codex' ? replyGuard.start(id, seen.ask.turnId) : null;
-    if (seen.ask.vendor === 'codex' && !ticket) return refused(id, 'ответ уже отправляется или отправлен', includeSeen);
+    const ticket = isStrictVendor(seen.ask.vendor) ? replyGuard.start(id, guardTurnId(seen.ask)) : null;
+    if (isStrictVendor(seen.ask.vendor) && !ticket) return refused(id, 'ответ уже отправляется или отправлен', includeSeen);
     // Синхронно, до первого `await`: версия сгорает, второе нажатие по ней — 409.
     versions.delete(id);
     busy = true;
@@ -580,7 +586,7 @@ function createSessionAnswers({
       busy = false;
       replyGuard.finish(ticket, result?.result ?? 'unclear', true);
     }
-    if (result.result === 'unclear' && seen.ask.vendor === 'codex') {
+    if (result.result === 'unclear' && isStrictVendor(seen.ask.vendor)) {
       uncertainIds.set(id, seen.ask.identity);
       trim(uncertainIds);
     }
@@ -602,9 +608,9 @@ function createSessionAnswers({
     if (now1.toolUseId !== seen.toolUseId) return { result: 'stale' };
     // Метки у готовой нет: окно кадра и окно нажатия — одно hwnd (окно-тёзка на месте закрытого — нет).
     if (seen.kind === 'review' && now1.hwnd !== seen.hwnd) return { result: 'refused', reason: 'окно сессии сменилось' };
-    if (seen.ask.vendor === 'codex' && seen.ctx
+    if (isStrictVendor(seen.ask.vendor) && seen.ctx
       && ['hwnd', 'pid', 'pane', 'vendor'].some((key) => now1.ctx?.[key] !== seen.ctx[key])) {
-      return { result: 'refused', reason: 'адресат кадра Codex сменился' };
+      return { result: 'refused', reason: `адресат кадра ${seen.ask.vendor === 'agy' ? 'agy' : 'Codex'} сменился` };
     }
     const { pid, pane } = now1.ctx;
     if (seen.kind === 'dialog') {
@@ -636,7 +642,7 @@ function createSessionAnswers({
     const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: true }));
     if (!sent.ok) return unsent(sent);
     const landed = await textLanded(now1.ctx, picked.text, deadline, now1.ask.choices?.marks);
-    if (!landed.ok) return { result: 'unclear', reason: now1.ctx.vendor === 'codex'
+    if (!landed.ok) return { result: 'unclear', reason: isStrictVendor(now1.ctx.vendor)
       ? `ответ не подтверждён, Enter не нажат: ${landed.reason}` : 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
     const changed = recheck(id, now1.ctx, seen);
@@ -649,9 +655,9 @@ function createSessionAnswers({
     // подтвердится, — иначе вторая вставка легла бы поверх первой.
     repliedAt.set(id, now());
     answeredIds.set(id, seen.ask.identity);
-    if (now1.ctx.vendor === 'codex') {
-      codexAnsweredIds.set(id, seen.ask.identity);
-      trim(codexAnsweredIds);
+    if (isStrictVendor(now1.ctx.vendor)) {
+      strictAnsweredIds.set(id, seen.ask.identity);
+      trim(strictAnsweredIds);
     }
     trim(answeredIds);
     trim(repliedAt);
@@ -669,7 +675,7 @@ function createSessionAnswers({
   function recheck(id, ctx, seen) {
     const win = winMan.getWindowById(ctx.hwnd);
     if (!win || !isWeztermPath(win.path)) return { result: 'refused', reason: 'окна нет' };
-    if (ctx.vendor === 'codex' && win.processId !== ctx.pid) return { result: 'refused', reason: 'процесс окна сменился' };
+    if (isStrictVendor(ctx.vendor) && win.processId !== ctx.pid) return { result: 'refused', reason: 'процесс окна сменился' };
     const found = winMan.claudeWtWindowChoices({ id: ctx.hwnd, title: win.getTitle() }, { fresh: true });
     if (found?.sessionId !== id) return { result: 'refused', reason: 'в окне другая сессия' };
     if ((found.vendor ?? 'claude') !== ctx.vendor) return { result: 'refused', reason: 'агент в окне сменился' };
@@ -696,12 +702,16 @@ function createSessionAnswers({
   async function textLanded(ctx, text, deadline, marks) {
     const until = Math.min(now() + WAIT_MS, deadline);
     for (;;) {
-      if (ctx.vendor === 'codex' && !await samePane(ctx)) return { ok: false, reason: 'панель сессии сменилась' };
+      if (isStrictVendor(ctx.vendor) && !await samePane(ctx)) return { ok: false, reason: 'панель сессии сменилась' };
       const shown = await wezterm.getText(ctx.pid, ctx.pane);
       if (!shown.ok) return { ok: false, reason: shown.reason };
       const box = inputBox(shown.out, ctx.vendor);
-      if (box === null) return { ok: false, reason: ctx.vendor === 'codex' ? 'поле Codex не проверяется или вставка свёрнута' : 'на экране нет поля ввода' };
-      if (ctx.vendor === 'codex' && marks && !hasMark(shown.out, marks, ctx.vendor)) return { ok: false, reason: 'на экране не видно этого ответа' };
+      if (box === null) return {
+        ok: false,
+        reason: isStrictVendor(ctx.vendor)
+          ? `поле ${ctx.vendor === 'agy' ? 'agy' : 'Codex'} не проверяется или вставка свёрнута` : 'на экране нет поля ввода',
+      };
+      if (isStrictVendor(ctx.vendor) && marks && !hasMark(shown.out, marks, ctx.vendor)) return { ok: false, reason: 'на экране не видно этого ответа' };
       if (landedAs(box, text, ctx.vendor)) return { ok: true };
       if (now() >= until) return { ok: false, reason: 'в поле ввода не тот текст' };
       await sleep(WAIT_STEP_MS);
@@ -719,11 +729,11 @@ function createSessionAnswers({
     if (now() >= deadline) return { ok: false, reason: 'срок нажатия вышел до проверки' };
     const until = Math.min(now() + LEFT_WAIT_MS, deadline);
     for (;;) {
-      if (ctx.vendor === 'codex' && !await samePane(ctx)) return { ok: false, reason: 'панель сессии сменилась' };
+      if (isStrictVendor(ctx.vendor) && !await samePane(ctx)) return { ok: false, reason: 'панель сессии сменилась' };
       const shown = await wezterm.getText(ctx.pid, ctx.pane);
       if (!shown.ok) return { ok: false, reason: shown.reason };
       const box = inputBox(shown.out, ctx.vendor);
-      if (box === '' || (box === null && ctx.vendor !== 'codex')) return { ok: true };
+      if (box === '' || (box === null && !isStrictVendor(ctx.vendor))) return { ok: true };
       if (now() >= until) return { ok: false, reason: 'в поле ввода текст' };
       await sleep(WAIT_STEP_MS);
     }

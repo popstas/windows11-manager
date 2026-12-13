@@ -10,7 +10,7 @@ import { stripTitleDecoration } from './title-helpers.js';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
 import { buildSessionList, agentIds } from './view-helpers.js';
 import { loadProgress, createProgressReader } from './progress.js';
-import { quietFlags, seenSinceUpdate, withVendorAgents, validCodexTurn } from './progress-helpers.js';
+import { quietFlags, seenSinceUpdate, withVendorAgents, validVendorTurn } from './progress-helpers.js';
 import { loadMeta } from './meta.js';
 import { listSnapshots } from './snapshotter.js';
 import { noTiming } from './timing.js';
@@ -249,7 +249,7 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
   const hook = choicesReader.read(cfg.progressDir, found.sessionId, { fresh });
   // Fresh file failure must still refuse typing, even with rollout telemetry.
   if (!hook) return null;
-  if (!validCodexTurn({ ...hook, vendor: found.vendor })) return null;
+  if (!validVendorTurn({ ...hook, vendor: found.vendor })) return null;
   const progress = withVendorAgents({ [found.sessionId]: hook }, [found.sessionId], vendors)[found.sessionId];
   const { cwd, projectCwd, task } = found;
   const owner = projectCwd || cwd;
@@ -264,7 +264,8 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
   return {
     sessionId: found.sessionId, title: found.title, state: progress.state, choices: progress.choices,
     ...(found.vendor ? { vendor: found.vendor } : {}),
-    ...(progress.source === 'codex-choices' ? { source: progress.source, turnId: progress.turnId } : {}),
+    ...(progress.source === 'codex-choices' || progress.source === 'agy'
+      ? { source: progress.source, turnId: progress.turnId } : {}),
     question: Boolean(progress.question),
     questionText: typeof progress.question === 'string' ? progress.question : '',
     freeQuestion: progress.freeQuestion === true, apiError: progress.apiError === true, fresh: isFresh,

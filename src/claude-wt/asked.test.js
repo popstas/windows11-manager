@@ -42,6 +42,15 @@ describe('readAsked', () => {
     expect(readAsked(dir, 's', 'new', { source: 'codex-choices' })).toBeNull();
   });
 
+  it('agy asked должен совпадать и по choicesId, и по turnId', () => {
+    const progress = { source: 'agy', turnId: 't-new' };
+    fs.writeFileSync(path.join(dir, 's.asked.json'), JSON.stringify({ ...asked, id: 't-new', turnId: 't-old' }));
+    expect(readAsked(dir, 's', 't-new', progress)).toBeNull();
+    fs.writeFileSync(path.join(dir, 's.asked.json'), JSON.stringify({ ...asked, id: 't-new', turnId: 't-new' }));
+    expect(readAsked(dir, 's', 't-new', progress)).toEqual({ questions: asked.questions });
+    expect(readAsked(dir, 's', 't-new', { source: 'agy', turnId: '' })).toBeNull();
+  });
+
   it('нет файла — null', () => {
     expect(readAsked(dir, 's', 'c1')).toBeNull();
   });
@@ -129,6 +138,15 @@ describe('readAnswer', () => {
     expect(readAnswer(dir, 's', 500.2, { source: 'codex-choices' })).toBeNull();
     write({ text: 'Unversioned', at: 500.8 });
     expect(readAnswer(dir, 's', 500.2, progress)).toBeNull();
+  });
+
+  it('agy answer требует совпадения turnId с опубликованным ходом', () => {
+    const progress = { source: 'agy', turnId: 't-new' };
+    write({ text: 'Другой ход', at: 500.8, turnId: 't-old' });
+    expect(readAnswer(dir, 's', 500.2, progress)).toBeNull();
+    write({ text: 'Этот ход', at: 500.2, turnId: 't-new' });
+    expect(readAnswer(dir, 's', 500.2, progress)).toBe('Этот ход');
+    expect(readAnswer(dir, 's', 500.2, { source: 'agy', turnId: '' })).toBeNull();
   });
 
   it('нет файла, кривой JSON, text не строка или пусто, at не число — null', () => {

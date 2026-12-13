@@ -85,6 +85,8 @@ function normalizeCodeBlocks(raw) {
 // В остальных состояниях агент работает, спрашивает сам или о нём ничего не
 // известно: печатать некуда.
 const ANSWER_STATES = ['review', 'idle'];
+const TURN_SOURCES = ['codex-choices', 'agy'];
+const isStrictVendor = (vendor) => vendor === 'codex' || vendor === 'agy';
 
 /**
  * Можно ли ответить на вопросы кнопками доски. Условие одно для самих кнопок
@@ -93,15 +95,24 @@ const ANSWER_STATES = ['review', 'idle'];
  */
 function canAnswer(progress) {
   return ANSWER_STATES.includes(progress?.state) && Boolean(progress.choices)
-    && (progress.source !== 'codex-choices' || (Boolean(progress.turnId) && progress.turnId === progress.choices.id));
+    && (!TURN_SOURCES.includes(progress.source) || (Boolean(progress.turnId) && progress.turnId === progress.choices.id));
 }
 
-// Input must never fall back to Claude when a Codex hook and index disagree.
+// Input must never fall back to Claude when a Codex/agy hook and index disagree.
 function validCodexTurn(progress) {
   if (progress?.vendor !== 'codex' && progress?.source !== 'codex-choices') return true;
   return progress.vendor === 'codex' && progress.source === 'codex-choices'
     && typeof progress.turnId === 'string' && Boolean(progress.turnId)
     && (!progress.choices || progress.choices.id === progress.turnId);
+}
+
+function validVendorTurn(progress) {
+  if (progress?.vendor === 'codex' || progress?.source === 'codex-choices') return validCodexTurn(progress);
+  if (progress?.vendor === 'agy' || progress?.source === 'agy') {
+    return progress.vendor === 'agy' && progress.source === 'agy'
+      && (!progress.choices || (typeof progress.turnId === 'string' && Boolean(progress.turnId) && progress.choices.id === progress.turnId));
+  }
+  return true;
 }
 
 /**
@@ -120,7 +131,7 @@ function normalizeProgress(raw) {
   return {
     state,
     updated,
-    ...(raw.source === 'codex-choices' ? {
+    ...(TURN_SOURCES.includes(raw.source) ? {
       source: raw.source, turnId: typeof raw.turnId === 'string' ? raw.turnId : '',
     } : {}),
     event: typeof raw.event === 'string' ? raw.event : '',
@@ -348,5 +359,6 @@ function quietFlags(slot, progress) {
 
 export {
   AGENT_STATES, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
-  quietFlags, settleStale, canAnswer, validCodexTurn, withVendorAgents, normalizeCodeBlocks, PR_URL_RE,
+  quietFlags, settleStale, canAnswer, validCodexTurn, validVendorTurn, isStrictVendor, withVendorAgents,
+  normalizeCodeBlocks, PR_URL_RE,
 };

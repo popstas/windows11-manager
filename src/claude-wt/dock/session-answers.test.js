@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createSessionAnswers, badPressBody, REPLY_HOLD_MS } from './session-answers.js';
 import { readAnswer as readAnswerFile } from '../asked.js';
 import { codexScreen, codexStatusScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
+import { agyScreen, scrolledAgyScreen } from '../fixtures/agy-screen.fixture.js';
 
 // Всё внешнее подменено: ни окон, ни wezterm, ни сети. Тексты придуманы.
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
@@ -251,6 +252,87 @@ describe('Codex Answer delivery', () => {
     expect(next.kind).toBe('choices');
     expect((await answers.press({ id: 's1', version: next.version, picks })).body.result).toBe('sent');
     expect(sent).toHaveLength(2);
+  });
+});
+
+describe('agy Answer delivery', () => {
+  function agySetup(deps = {}) {
+    const ctx = setup(deps);
+    const { world } = ctx;
+    Object.assign(world.found.alpha, { vendor: 'agy', source: 'agy', turnId: 'c1' });
+    world.screen = (text) => agyScreen(text, LINE);
+    world.screens[42] = world.screen('');
+    return ctx;
+  }
+  const picks = [{ n: 1, letter: 'a' }, { n: 2, letter: 'b' }];
+
+  it.each([
+    ['choices plus note', picks, 'Пояснение к ответу', '1a 2b\n\nПояснение к ответу'],
+    ['notes alone', [], 'Только комментарий', 'Только комментарий'],
+    ['choices', picks, undefined, '1a 2b'],
+  ])('%s доставляется в поле agy с проверкой экрана и Enter', async (_name, selected, notes, text) => {
+    const { answers, sent } = agySetup();
+    const frame = await answers.frame('s1');
+    expect(frame.kind).toBe('choices');
+    expect((await answers.press({ id: 's1', version: frame.version, picks: selected, notes })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, text, true], [42, '\r', false]]);
+  });
+
+  it('review agy отдаёт полный ответ и отправляет свободную реплику ровно один раз', async () => {
+    const { answers, world, sent } = agySetup({
+      readAnswer: (_dir, _sid, _turnAt, progress) => (progress?.turnId === 'c1' ? 'Полный ответ agy' : null),
+    });
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Кратко' });
+    world.rows[0].agentAsks = false;
+    const frame = await answers.frame('s1');
+    expect(frame).toMatchObject({ kind: 'review', text: 'Полный ответ agy', textFrom: 'answer' });
+    expect((await answers.press({ id: 's1', version: frame.version, picks: [], notes: 'Продолжай' })).body.result).toBe('sent');
+    expect((await answers.press({ id: 's1', version: frame.version, picks: [], notes: 'Продолжай' })).status).toBe(409);
+    expect(sent).toEqual([[42, 'Продолжай', true], [42, '\r', false]]);
+  });
+
+  it('не принимает экран Claude, сохраняет черновик, отказывает в диалоге agy и при прокрученной вставке не жмёт Enter', async () => {
+    const { answers, world, sent } = agySetup();
+    // Экран Claude для agy не подходит
+    world.screens[42] = choicesScreen('');
+    expect(await answers.frame('s1')).toMatchObject({ kind: 'none' });
+
+    // Черновик пользователя сохраняется
+    world.screens[42] = world.screen('');
+    const f1 = await answers.frame('s1');
+    world.screens[42] = world.screen('Мой черновик');
+    expect((await answers.press({ id: 's1', version: f1.version, picks })).body.result).toBe('refused');
+    expect(sent).toEqual([]);
+
+    // Прокрученная вставка (`↑ 14 more lines`) -> unclear без Enter и выпадает из waiting
+    world.screens[42] = world.screen('');
+    const f2 = await answers.frame('s1');
+    world.onSend = () => { world.screen = () => scrolledAgyScreen(LINE); };
+    const r2 = await answers.press({ id: 's1', version: f2.version, picks });
+    expect(r2.body.result).toBe('unclear');
+    expect(r2.body.frame.waiting.some((s) => s.id === 's1')).toBe(false);
+    expect(sent).toEqual([[42, '1a 2b', true]]);
+
+    // Нативный диалог agy не поддерживается
+    const { answers: a2, world: w2, sent: s2 } = agySetup();
+    Object.assign(w2.found.alpha, { choices: null, state: 'question', questionText: 'Разрешить?', question: true });
+    Object.assign(w2.rows[0], { agentAsks: false, agentQuestionOpen: true, agentState: 'question' });
+    expect(await a2.frame('s1')).toMatchObject({ kind: 'none', reason: 'диалог agy не поддерживается' });
+    expect(s2).toEqual([]);
+  });
+
+  it('неподтверждённый уход после Enter (неизвестный экран) — unclear, а смена адресата — refused', async () => {
+    const { answers, world, sent } = agySetup();
+    const f1 = await answers.frame('s1');
+    world.onSend = (text) => { if (text === '\r') { world.enterKept = true; world.screens[42] = 'Unknown screen'; } };
+    expect((await answers.press({ id: 's1', version: f1.version, picks })).body.result).toBe('unclear');
+    expect(sent).toEqual([[42, '1a 2b', true], [42, '\r', false]]);
+
+    const { answers: a2, world: w2, sent: s2 } = agySetup();
+    const f2 = await a2.frame('s1');
+    w2.panes = { 42: [{ pane_id: 1, title: 'alpha' }] };
+    expect((await a2.press({ id: 's1', version: f2.version, picks })).body.result).toBe('refused');
+    expect(s2).toEqual([]);
   });
 });
 

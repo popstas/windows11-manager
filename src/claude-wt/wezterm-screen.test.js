@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { normTitle, pickPane, plainScreen, inputBox, hasMark, dialogOptions, scrolledDialog } from './wezterm-screen.js';
+import { normTitle, pickPane, plainScreen, inputBox, sameInput, hasMark, dialogOptions, scrolledDialog } from './wezterm-screen.js';
 
 // Тесты скопированных функций перенесены из ccfzf/tests/cli/session-type.test.mjs,
 // заголовки и тексты придуманы.
@@ -50,6 +50,56 @@ describe('Codex input safety', () => {
     expect(inputBox(empty, 'codex')).toBeNull();
     expect(inputBox(`An example:\n${empty}\nAnd more explanation`, 'codex')).toBeNull();
     expect(inputBox(`${RULE}\n› Ask Codex to do anything\n${RULE}`, 'codex')).toBeNull();
+  });
+});
+
+describe('agy input safety', () => {
+  const fixture = (name) => fs.readFileSync(new URL(`./fixtures/agy-${name}.txt`, import.meta.url), 'utf8');
+
+  it('пустое поле с серым placeholder (38;5;246) и без него читается как пустое; черновик, перенос и многострочка читаются точно', () => {
+    expect(inputBox(fixture('empty'), 'agy')).toBe('');
+    expect(inputBox(fixture('empty-accept'), 'agy')).toBe('');
+    expect(inputBox(fixture('empty').replace('\u001b[38;5;246mPlan mode: research & plan only (shift+tab to cycle)', ''), 'agy')).toBe('');
+    expect(inputBox(fixture('draft'), 'agy')).toBe('1a 2b');
+    expect(inputBox(fixture('wrap'), 'agy')).toBe(
+      '1a 2b и ещё длинный комментарий чтобы текст гарантированно перенёсся на\nвторую строку в поле ввода agy',
+    );
+    expect(inputBox(fixture('multiline'), 'agy')).toBe('1a 2b\n\nКомментарий на третьей строке');
+  });
+
+  it('видимый текст (не 38;5;246) с текстом подсказки считается черновиком; прокрученная вставка и copy mode — null', () => {
+    const empty = fixture('empty');
+    expect(inputBox(empty.replace('\u001b[38;5;246mPlan mode:', '\u001b[39mPlan mode:'), 'agy'))
+      .toBe('Plan mode: research & plan only (shift+tab to cycle)');
+    expect(inputBox(fixture('scrolled'), 'agy')).toBeNull();
+    expect(inputBox(empty.replace('? for shortcuts', 'copy & follow · ? for shortcuts'), 'agy')).toBeNull();
+    expect(inputBox(empty.replace('? for shortcuts', 'copy mode'), 'agy')).toBeNull();
+  });
+
+  it('блок фоновых задач под нижней рамкой поля не мешает найти поле ввода agy', () => {
+    expect(inputBox(fixture('bg-task'), 'agy')).toBe('1a 2b');
+  });
+
+  it('нативный диалог, цитата с обычным >, история с жирным > и чужой вендор — null', () => {
+    expect(inputBox(fixture('dialog'), 'agy')).toBeNull();
+    expect(inputBox(screen(''), 'agy')).toBeNull();
+    // Без подвала режима agy — не поле
+    const empty = fixture('empty');
+    expect(inputBox(empty.split('\n').slice(0, 3).join('\n'), 'agy')).toBeNull();
+    // Обычный нестилизованный > или жирный > из истории промптов — не поле
+    expect(inputBox(fixture('draft').replace('\u001b[38;5;32m> ', '> '), 'agy')).toBeNull();
+    expect(inputBox(fixture('draft').replace('\u001b[38;5;32m> ', '\u001b(B\u001b[0;1m\u001b[38;5;32m> '), 'agy')).toBeNull();
+  });
+
+  it('sameInput для agy требует точного совпадения; hasMark ищет метку только над полем ввода', () => {
+    const MARK = 'Придуманныйвопросдляпроверкиметкиэкрана';
+    const shown = `  Придуманный вопрос для проверки метки экрана?\n${fixture('empty')}`;
+    expect(hasMark(shown, [MARK], 'agy')).toBe(true);
+    // Метка только внутри самого поля (черновик/цитата) не считается ответом агента!
+    const inDraftOnly = fixture('draft').replace('1a 2b', 'Придуманный вопрос для проверки метки экрана?');
+    expect(hasMark(inDraftOnly, [MARK], 'agy')).toBe(false);
+    expect(sameInput('1a 2b', '1a 2b', 'agy')).toBe(true);
+    expect(sameInput('1a\n2b', '1a 2b', 'agy')).toBe(false);
   });
 });
 

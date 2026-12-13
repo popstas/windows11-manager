@@ -47,7 +47,7 @@ function readAsked(progressDir, sessionId, choicesId, progress = null) {
   if (!progressDir || !sessionId || !choicesId) return null;
   const raw = readJson(askedFile(progressDir, sessionId));
   if (!raw || raw.id !== choicesId || !Array.isArray(raw.questions)) return null;
-  if (!sameTurn(raw, progress) || (progress?.source === 'codex-choices' && choicesId !== progress.turnId)) return null;
+  if (!sameTurn(raw, progress) || (TURN_SOURCES.includes(progress?.source) && choicesId !== progress.turnId)) return null;
   return withMessage(raw);
 }
 
@@ -84,9 +84,10 @@ function readAnswer(progressDir, sessionId, turnAt, progress = null) {
   return raw.at >= (Number(turnAt) || 0) ? raw.text : null;
 }
 
-// Codex publishes data before state. A timestamp alone can accept the next
+// Codex and agy publish data before state. A timestamp alone can accept the next
 // turn's file while state still names the old turn (or a stale SMB copy).
-const sameTurn = (raw, progress) => progress?.source !== 'codex-choices'
+const TURN_SOURCES = ['codex-choices', 'agy'];
+const sameTurn = (raw, progress) => !TURN_SOURCES.includes(progress?.source)
   || (typeof progress.turnId === 'string' && Boolean(progress.turnId) && raw.turnId === progress.turnId);
 
 function readJson(file) {

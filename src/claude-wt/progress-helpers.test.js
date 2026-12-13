@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate, settleStale,
-  canAnswer, withVendorAgents, normalizeCodeBlocks,
+  canAnswer, validVendorTurn, withVendorAgents, normalizeCodeBlocks,
 } from './progress-helpers.js';
 
 describe('normalizeProgress', () => {
@@ -489,6 +489,38 @@ describe('Codex turn consistency', () => {
     expect(canAnswer(normalizeProgress(raw))).toBe(false);
     expect(canAnswer(normalizeProgress({ ...raw, turnId: 'old' }))).toBe(true);
     expect(canAnswer(normalizeProgress({ ...raw, turnId: undefined }))).toBe(false);
+  });
+});
+
+describe('agy turn consistency', () => {
+  const choices = {
+    id: 't1',
+    questions: [{ n: 1, options: ['a', 'b'] }],
+    marks: ['Придуманныйответпровыборцветакнопки'],
+  };
+
+  it('normalizeProgress сохраняет source: agy и turnId', () => {
+    const got = normalizeProgress({ state: 'review', source: 'agy', turnId: 't1', updated: 100 });
+    expect(got).toMatchObject({ source: 'agy', turnId: 't1', state: 'review' });
+    expect(normalizeProgress({ state: 'idle', source: 'agy', updated: 100 })).toMatchObject({ source: 'agy', turnId: '' });
+  });
+
+  it('canAnswer для agy требует совпадения turnId и choices.id', () => {
+    expect(canAnswer(normalizeProgress({ state: 'review', source: 'agy', turnId: 't1', choices }))).toBe(true);
+    expect(canAnswer(normalizeProgress({ state: 'review', source: 'agy', turnId: 'other', choices }))).toBe(false);
+    expect(canAnswer(normalizeProgress({ state: 'review', source: 'agy', turnId: '', choices }))).toBe(false);
+  });
+
+  it('validVendorTurn проверяет согласованность vendor/source и turnId для agy и codex', () => {
+    expect(validVendorTurn({ vendor: 'agy', source: 'agy', turnId: 't1', choices })).toBe(true);
+    expect(validVendorTurn({ vendor: 'agy', source: 'agy', turnId: '', choices: null })).toBe(true);
+    expect(validVendorTurn({ vendor: 'agy', source: 'agy', turnId: 'other', choices })).toBe(false);
+    expect(validVendorTurn({ vendor: 'agy', source: 'agy', turnId: '', choices })).toBe(false);
+    expect(validVendorTurn({ vendor: 'agy', source: undefined, turnId: '' })).toBe(false);
+    expect(validVendorTurn({ vendor: undefined, source: 'agy', turnId: 't1' })).toBe(false);
+    expect(validVendorTurn({ vendor: 'codex', source: 'agy', turnId: 't1' })).toBe(false);
+    expect(validVendorTurn({ vendor: 'codex', source: 'codex-choices', turnId: 'c1', choices: null })).toBe(true);
+    expect(validVendorTurn({ vendor: undefined, source: undefined, choices: null })).toBe(true);
   });
 });
 
