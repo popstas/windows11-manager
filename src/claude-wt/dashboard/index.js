@@ -9,8 +9,12 @@
 import os from 'node:os';
 import { buildTree } from './tree.js';
 import { dashboardHtml } from './render.js';
+import { contextThresholds } from '../dock/slots.js';
 
-function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = () => new Date() }) {
+function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = () => new Date(), config }) {
+  // Пороги цвета колец — те же ключи `streamdock`, что у доски (читаются при
+  // старте службы, как весь блок); секции нет — умолчания.
+  const thresholds = contextThresholds(config);
   return {
     html() {
       let roots = [];
@@ -31,7 +35,7 @@ function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = (
         error = e.message;
         log(`dashboard: сессии не прочитаны — ${error}`, 'error');
       }
-      return dashboardHtml(roots, { now: now(), host, error, staleHours });
+      return dashboardHtml(roots, { now: now(), host, error, staleHours, ...thresholds });
     },
   };
 }

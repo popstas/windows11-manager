@@ -7,7 +7,7 @@
 доски (дети непрочитанными не бывают: их вопрос виден только меткой `?`), кольцо
 контекста с `?`/`>`; `meta refresh` 10 с; JS только для Wake Lock (на смотрящем
 Chrome нужен флаг `#unsafely-treat-insecure-origin-as-secure`). Подключается всегда,
-от блока `streamdock` не зависит; цвета, метки и правило `childrenActiveFor` — с доски.
+от блока `streamdock` не зависит (но пороги цвета колец, `contextTokenLevels` и `contextLevels`, берёт из него, секции нет — умолчания); цвета, метки и правило `childrenActiveFor` — с доски.
 Погашенные сессии (решение head 06.12, как строка `stale` пикера): молчит
 `claudeWt.dashboard.staleHours` часов и дольше (умолчание 2, `lastActivity`) или
 окно свёрнуто — класс `dimmed`, вся карточка на 0.3 (решение Стаса 06.12,

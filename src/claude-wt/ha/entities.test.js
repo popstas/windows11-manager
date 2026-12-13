@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { slotText, sessionEntity, VENDOR_LABEL } from './entities.js';
+import { slotText, slotUsage, sessionEntity, VENDOR_LABEL } from './entities.js';
 import { buildSlots } from './session-slots.js';
 
 const NOW = 1_800_000_000;
@@ -27,6 +27,23 @@ describe('slotText и вендор', () => {
 
   it('метка — только ASCII: встроенный шрифт openHASP другого не рисует', () => {
     for (const label of Object.values(VENDOR_LABEL)) expect(label).toMatch(/^[\x20-\x7e]+$/);
+  });
+});
+
+describe('slotUsage', () => {
+  it('токены — `243k`; токенов нет — процент; ничего нет — `-`', () => {
+    expect(slotUsage({ status: 'active', contextTokens: 243000, contextPct: 24 })).toBe('243k');
+    expect(slotUsage({ status: 'active', contextTokens: 0, contextPct: 47 })).toBe('47%');
+    expect(slotUsage({ status: 'active', contextPct: 47 })).toBe('47%');
+    expect(slotUsage({ status: 'active', contextTokens: 0, contextPct: 0 })).toBe('-');
+    expect(slotUsage({ status: 'empty', contextTokens: 243000 })).toBe('-');
+    expect(slotUsage(null)).toBe('-');
+  });
+
+  it('атрибут context_tokens рядом с context_pct', () => {
+    const [slot] = buildSlots([{ id: 'c', title: 't', cwd: '/p', open: true, agentState: 'active',
+      agentContextPct: 24, agentContextTokens: 243000, agentCompactPct: 61 }], 1);
+    expect(sessionEntity(slot, NOW).attributes).toMatchObject({ usage: '243k', context_pct: 24, context_tokens: 243000 });
   });
 });
 
@@ -58,7 +75,7 @@ describe('sessionEntity: атрибут vendor', () => {
       friendly_name: 'Claude session 1', icon: 'mdi:console', slot: 1, session_id: 'c1',
       text: '> ccfzf', title: 'ccfzf', cwd: '/p', status: 'active', open: true, desktop: null, monitor: null,
       last_activity: NOW - 5, message: '', summary: 'итог', last_summary: '', usage: '40%', time: '1m',
-      turn_at: NOW - 60, cost_usd: 3, context_pct: 40,
+      turn_at: NOW - 60, cost_usd: 3, context_pct: 40, context_tokens: 0,
     });
   });
 });

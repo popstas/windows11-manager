@@ -16,8 +16,8 @@ import { quietHidesButton } from '../taskbar-helpers.js';
 import { basenameOfCwd } from '../project-helpers.js';
 import { childrenActiveFor } from '../dock/slots.js';
 import {
-  BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_SIZE, markFor, markStroke, CONTEXT_LEVELS,
-  contextLevel, shortTitle, esc, FONT, modelLetter, MODEL_OPACITY, round2,
+  BG, BG_CHILDREN, RING_DISC, MARK_SIZE, markFor, markStroke, contextRing,
+  shortTitle, esc, FONT, modelLetter, MODEL_OPACITY, round2,
 } from '../dock/render.js';
 import { DIM_OPACITY, STALE_HOURS, isDimmed } from './dimmed.js';
 import { dimmedLast } from './tree.js';
@@ -100,14 +100,20 @@ function dimFill(fill) {
 /**
  * Кольцо контекста с меткой. Геометрия из демо, правила — как у `ring` доски:
  * ноль — один тёмный круг, 100 и больше — целая окружность (дуга на 360°
- * вырождается в точку), мусор считается нулём.
+ * вырождается в точку), мусор считается нулём. Дуга и цвет — `contextRing`
+ * доски: цвет по токенам, дуга по доле до автокомпакта; `levels` — пороги из
+ * `streamdock` (`contextThresholds`).
  */
-function ring(pct, size, mark) {
-  const p = Math.min(100, Math.max(0, Number(pct) || 0));
+function ring(session, size, mark, levels) {
+  const { pct: p, fill } = contextRing({
+    contextPct: session.agentContextPct,
+    contextTokens: session.agentContextTokens,
+    compactPct: session.agentCompactPct,
+  }, levels);
   const c = size / 2;
   const r = round2(size * 0.36);
   const w = round2(size * 0.14);
-  const stroke = `stroke="${RING_FILL[contextLevel(p, CONTEXT_LEVELS)]}" stroke-width="${w}" fill="none"`;
+  const stroke = `stroke="${fill}" stroke-width="${w}" fill="none"`;
   let arc = '';
   if (p >= 100) {
     arc = `<circle cx="${c}" cy="${c}" r="${r}" ${stroke}/>`;
@@ -149,7 +155,7 @@ function sameProject(child, parent) {
   return child === parent || child.startsWith(`${parent}.`);
 }
 
-function block({ session, children }, depth, parentProject, dim) {
+function block({ session, children }, depth, parentProject, dim, levels) {
   // Проект — владелец worktree, как у иконок окон (`iconFor`), иначе cwd.
   const project = basenameOfCwd(session.projectCwd || session.cwd);
   const { status, fill } = fillOf(session, depth > 0);
@@ -168,10 +174,10 @@ function block({ session, children }, depth, parentProject, dim) {
   const model = letter ? `<div class="model">${esc(letter)}</div>` : '';
   const size = RING_SIZES[Math.min(depth, RING_SIZES.length - 1)];
   const kids = children.length
-    ? `<div class="kids">${children.map((k) => block(k, depth + 1, project, dim)).join('')}</div>`
+    ? `<div class="kids">${children.map((k) => block(k, depth + 1, project, dim, levels)).join('')}</div>`
     : '';
   return `<div class="s ${status}${model ? ' m' : ''}${dimmed ? ' dimmed' : ''}" style="background:${dimmed ? dimFill(fill) : fill}">`
-    + `<div class="head"><div class="txt">${proj}${title}</div>${ring(session.agentContextPct, size, markOf(session))}</div>`
+    + `<div class="head"><div class="txt">${proj}${title}</div>${ring(session, size, markOf(session), levels)}</div>`
     + `${kids}${model}</div>`;
 }
 
@@ -193,18 +199,20 @@ const clock = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.get
 /**
  * `roots` — дерево из `buildTree`. `error` — сессии не прочитаны: страница всё
  * равно отдаётся и перечитывается, причина видна вместо дерева.
+ * `contextLevels`, `contextTokenLevels` — пороги цвета колец (умолчания доски).
  * `staleHours` — порог затемнения (`claudeWt.dashboard.staleHours`); погашенные
  * узлы уходят в конец своего уровня (`dimmedLast`).
  */
 function dashboardHtml(roots, {
-  now = new Date(), host = '', error = '', staleHours = STALE_HOURS,
+  now = new Date(), host = '', error = '', staleHours = STALE_HOURS, contextLevels, contextTokenLevels,
 } = {}) {
+  const levels = { contextLevels, contextTokenLevels };
   const nowSec = now.getTime() / 1000;
   const dim = (session) => isDimmed(session, nowSec, staleHours);
   let body;
   if (error) body = `<div class="empty error">сессии не прочитаны: ${esc(error)}</div>`;
   else if (!roots?.length) body = '<div class="empty">нет живых сессий</div>';
-  else body = `<div class="grid">${dimmedLast(roots, dim).map((n) => block(n, 0, null, dim)).join('')}</div>`;
+  else body = `<div class="grid">${dimmedLast(roots, dim).map((n) => block(n, 0, null, dim, levels)).join('')}</div>`;
   return [
     '<!DOCTYPE html>',
     '<html lang="ru">',

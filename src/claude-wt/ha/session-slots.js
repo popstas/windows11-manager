@@ -67,6 +67,8 @@ function emptySlot(index) {
     description: '',
     costUsd: 0,
     contextPct: 0,
+    contextTokens: 0,
+    compactPct: 0,
   };
 }
 
@@ -105,6 +107,9 @@ function buildSlots(sessions, count = DEFAULT_SLOTS, sort = DEFAULT_SORT) {
       // нет: перехват статуслайна стоит не у всех.
       costUsd: s.agentCostUsd ?? 0,
       contextPct: s.agentContextPct ?? 0,
+      // Токены (подпись панели, цвет кольца) и доля до автокомпакта (дуга).
+      contextTokens: s.agentContextTokens ?? 0,
+      compactPct: s.agentCompactPct ?? 0,
     };
   });
 }

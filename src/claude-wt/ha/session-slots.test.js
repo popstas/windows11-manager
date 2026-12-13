@@ -23,6 +23,16 @@ describe('session-slots', () => {
     expect(empty.description).toBe('');
   });
 
+  it('buildSlots несёт токены и долю до автокомпакта; пустой слот и старый ccfzf — нули', () => {
+    const [filled, bare, empty] = buildSlots([
+      s({ agentContextPct: 24, agentContextTokens: 243000, agentCompactPct: 61 }),
+      s({ id: 'y', agentContextPct: 24 }),
+    ], 3);
+    expect(filled).toMatchObject({ contextPct: 24, contextTokens: 243000, compactPct: 61 });
+    expect(bare).toMatchObject({ contextTokens: 0, compactPct: 0 });
+    expect(empty).toMatchObject({ contextTokens: 0, compactPct: 0 });
+  });
+
   it('orderSessions puts live sessions first', () => {
     const out = orderSessions([
       s({ id: 'closed', open: false, lastActivity: 999 }),

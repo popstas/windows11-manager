@@ -108,10 +108,13 @@ const RING_CX = 128 - PAD - RING_OUTER;
 const RING_CY = 16;
 const RING_DISC = '#18181a';
 
-// Ступени и цвета те же, что у процента контекста в ccfzf-picker: `contextLevel`
-// и CONTEXT_LEVELS в session-glyph.js, тёмная палитра theme.css (--fg-dim, --fg,
-// --attention, --danger). Менять вместе с пикером.
-const CONTEXT_LEVELS = Object.freeze({ bright: 15, warn: 30, hot: 40 });
+// Ступени и цвета те же, что у контекста в ccfzf-picker: `contextLevel`,
+// CONTEXT_LEVELS и CONTEXT_TOKEN_LEVELS в session-glyph.js, тёмная палитра
+// theme.css (--fg-dim, --fg, --attention, --danger). Менять вместе с пикером.
+// Цвет считается по токенам (пороги в тысячах), а когда ccfzf их не дал — по
+// проценту окна (CONTEXT_LEVELS, запасной путь).
+const CONTEXT_LEVELS = Object.freeze({ bright: 15, warn: 20, hot: 30 });
+const CONTEXT_TOKEN_LEVELS = Object.freeze({ bright: 150, warn: 200, hot: 300 });
 const RING_FILL = { '': '#7d838c', bright: '#e6e6e6', warn: '#dfd94f', hot: '#f85149' };
 
 /** Самая тревожная из достигнутых ступеней или ''. Порог 0 выключает ступень. */
@@ -266,10 +269,26 @@ function layoutTitle(text, { height = TITLE_BOTTOM - TITLE_TOP, max = TITLE_MAX 
   return { size: TITLE_MIN, lines: [...lines, fit(rest, TEXT_W, TITLE_MIN)] };
 }
 
-function ring(pct, levels) {
-  const p = Math.min(100, Math.max(0, Number(pct) || 0));
+/**
+ * Дуга и цвет кольца по полям слота (`contextPct`, `contextTokens`, `compactPct`),
+ * общее для доски и дашборда. Дуга — доля до автокомпакта, а без неё доля окна.
+ * Цвет — по токенам, а без них по `contextPct`. Мусор в полях — ноль.
+ */
+function contextRing(ctx, { contextLevels = CONTEXT_LEVELS, contextTokenLevels = CONTEXT_TOKEN_LEVELS } = {}) {
+  const num = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const clamp = (v) => Math.min(100, num(v));
+  const tokens = num(ctx?.contextTokens);
+  const pct = clamp(ctx?.compactPct) || clamp(ctx?.contextPct);
+  const level = tokens > 0
+    ? contextLevel(tokens / 1000, contextTokenLevels)
+    : contextLevel(clamp(ctx?.contextPct), contextLevels);
+  return { pct, fill: RING_FILL[level] };
+}
+
+function ring(ctx, levels) {
+  const { pct: p, fill } = contextRing(ctx, levels);
   const geom = `cx="${RING_CX}" cy="${RING_CY}" r="${RING_R}" fill="none"`;
-  const stroke = `stroke="${RING_FILL[contextLevel(p, levels)]}" stroke-width="${RING_W}"`;
+  const stroke = `stroke="${fill}" stroke-width="${RING_W}"`;
   // Круг рисуется всегда: пустое место на его месте читалось бы как сломанная
   // кнопка, а круг без дуги — как нетронутое окно.
   const track = `<circle cx="${RING_CX}" cy="${RING_CY}" r="${RING_OUTER + 1}" fill="${RING_DISC}"/>`;
@@ -354,7 +373,7 @@ function open(size) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 128 128">`;
 }
 
-function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
+function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS, contextTokenLevels = CONTEXT_TOKEN_LEVELS } = {}) {
   const status = BG[slot?.status] ? slot.status : 'empty';
   const fill = status === 'idle' && slot.childrenActive === true ? BG_CHILDREN : BG[status];
   const bg = `<rect width="128" height="128" fill="${fill}"/>`;
@@ -376,7 +395,6 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
   // оставалась пустая строка.
   const title = layoutBeside(shortTitle(slot?.title), letter);
   const baselines = titleBaselines(title.size, title.lines.length);
-  const pct = Number(slot?.contextPct) || 0;
 
   return [
     open(size),
@@ -385,7 +403,7 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
     ...title.lines.map((line, i) => (
       `<text x="${PAD}" y="${baselines[i]}" font-family="${FONT}" font-size="${title.size}" fill="#ffffff">${esc(line)}</text>`
     )),
-    ring(pct, contextLevels),
+    ring(slot, { contextLevels, contextTokenLevels }),
     ringMark(slot),
     modelMark(letter),
     '</svg>',
@@ -396,7 +414,7 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS } = {}) {
 // Цвета, пороги кольца, метки и `shortTitle` — для HTTP-дашборда
 // (dashboard/render.js): он красит блоки теми же цветами, что и доска.
 export {
-  slotSvg, CONTEXT_LEVELS, textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO, TITLE_TOP, PAD,
+  slotSvg, CONTEXT_LEVELS, CONTEXT_TOKEN_LEVELS, contextRing, textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO, TITLE_TOP, PAD,
   BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_DEPLOY, MARK_SHELL, MARK_SIZE, markFor, markStroke, contextLevel, shortTitle,
   modelLetter, MODEL_OPACITY, titleBaselines, round2,
 };
