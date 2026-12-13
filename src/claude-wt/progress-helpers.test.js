@@ -450,6 +450,13 @@ describe('withVendorAgents', () => {
     const claude = { c1: normalizeProgress({ state: 'active', updated: NOW }) };
     expect(withVendorAgents(claude, ['c1', 'c2'], vendors, NOW)).toEqual(claude);
   });
+
+  it('для agy файл хука (.state.json, source: agy) главнее дампа, без хука — запись из дампа', () => {
+    const agyVendors = { a1: { vendor: 'agy', agent: { state: 'review', summary: 'из дампа', turnAt: 100, contextPct: 20, updated: NOW } } };
+    const hook = { state: 'active', summary: '', source: 'agy', updated: NOW + 2, contextPct: 25 };
+    expect(withVendorAgents({ a1: hook }, ['a1'], agyVendors, NOW).a1).toBe(hook);
+    expect(withVendorAgents({}, ['a1'], agyVendors, NOW).a1).toMatchObject({ state: 'review', summary: 'из дампа', contextPct: 20 });
+  });
 });
 
 describe('Codex turn consistency', () => {

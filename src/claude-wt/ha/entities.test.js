@@ -5,10 +5,12 @@ import { buildSlots } from './session-slots.js';
 const NOW = 1_800_000_000;
 
 describe('slotText и вендор', () => {
-  it('строка codex начинается с метки после глифа состояния', () => {
+  it('строка codex и agy начинается с метки после глифа состояния', () => {
     expect(slotText({ status: 'active', title: 'bus-smoke-codex', vendor: 'codex' })).toBe('> cx:bus-smoke-codex');
     expect(slotText({ status: 'review', title: 'ccfzf-codex', vendor: 'codex' })).toBe('! cx:ccfzf-codex');
     expect(slotText({ status: 'closed', title: 'x', vendor: 'codex' })).toBe('x cx:x');
+    expect(slotText({ status: 'active', title: 'agy-adopt', vendor: 'agy' })).toBe('> ag:agy-adopt');
+    expect(slotText({ status: 'review', title: 'agy-adopt', vendor: 'agy' })).toBe('! ag:agy-adopt');
   });
 
   it('у Claude текст прежний: и с vendor claude, и без поля', () => {
@@ -35,13 +37,17 @@ describe('sessionEntity: атрибут vendor', () => {
   };
   const codexSession = { ...claudeSession, id: 'x1', title: 'bus-smoke-codex', vendor: 'codex' };
 
-  it('claude у строки без поля, codex у строки codex', () => {
-    const entities = buildSlots([claudeSession, codexSession], 2).map(s => sessionEntity(s, NOW));
+  it('claude у строки без поля, codex и agy у своих строк', () => {
+    const agySession = { ...claudeSession, id: 'a1', title: 'agy-adopt', vendor: 'agy' };
+    const entities = buildSlots([claudeSession, codexSession, agySession], 3).map(s => sessionEntity(s, NOW));
     const claude = entities.find(e => e.attributes.session_id === 'c1');
     const codex = entities.find(e => e.attributes.session_id === 'x1');
+    const agy = entities.find(e => e.attributes.session_id === 'a1');
     expect(claude.attributes.vendor).toBe('claude');
     expect(codex.attributes.vendor).toBe('codex');
     expect(codex.attributes.text).toBe('> cx:bus-smoke-codex');
+    expect(agy.attributes.vendor).toBe('agy');
+    expect(agy.attributes.text).toBe('> ag:agy-adopt');
   });
 
   it('атрибуты Claude — прежние, плюс один vendor: claude', () => {

@@ -287,7 +287,7 @@ function indexLeaves(dump) {
 
 // Вендоры, которых менеджер знает кроме Claude. У строк Claude поля `vendor`
 // в дампе нет вовсе (план «Codex в связке claude-wt», Global Constraints).
-const VENDORS = new Set(['codex']);
+const VENDORS = new Set(['codex', 'agy']);
 
 /**
  * id → `{vendor, agent}` у строк дампа чужого вендора (codex).

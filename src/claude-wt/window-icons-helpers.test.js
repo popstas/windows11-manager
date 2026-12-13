@@ -463,9 +463,12 @@ describe('iconFor: значок вендора (windowIcons.vendorBadges)', () =
     projects: [...cfg.projects, { name: 'tg', cwd: '/p/tg', badges: [{ match: '.', icon: PF }] }],
   });
 
-  it('строка codex получает значок вендора, иконка окна — прежняя (проекта)', () => {
+  it('строка codex и agy получает значок вендора, иконка окна — прежняя (проекта)', () => {
     expect(iconFor({ sessionId: 'x', cwd: '/p/own', title: 'bus-smoke', vendor: 'codex' }, { heads: new Set(), cfg: withVendor }))
       .toEqual({ icon: 'D:\\pics\\own.png', overlay: GPT });
+    const withAgy = mergeClaudeWtConfig({ ...withVendor, windowIcons: { ...withVendor.windowIcons, vendorBadges: { codex: GPT, agy: CO } } });
+    expect(iconFor({ sessionId: 'a', cwd: '/p/own', title: 'agy-adopt', vendor: 'agy' }, { heads: new Set(), cfg: withAgy }))
+      .toEqual({ icon: 'D:\\pics\\own.png', overlay: CO });
   });
 
   it('вендор выше общих правил, значка head и проектных badges', () => {

@@ -407,9 +407,11 @@ describe('codex в дампе', () => {
     }
   });
 
-  it('indexVendors: только codex, agent с updated из activityAt', () => {
-    expect(indexVendors({ sessions: [session(), codex()] })).toEqual({
+  it('indexVendors: только codex и agy, agent с updated из activityAt', () => {
+    const agy = { ...codex({ id: 'a1', title: 'agy-adopt' }), vendor: 'agy' };
+    expect(indexVendors({ sessions: [session(), codex(), agy] })).toEqual({
       x1: { vendor: 'codex', agent: { state: 'review', summary: 'Готово', turnAt: 205, contextPct: 31, updated: 210 } },
+      a1: { vendor: 'agy', agent: { state: 'review', summary: 'Готово', turnAt: 205, contextPct: 31, updated: 210 } },
     });
   });
 

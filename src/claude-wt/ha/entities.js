@@ -40,6 +40,7 @@ const STATUS_GLYPH = {
 // Claude метки нет — его строка остаётся прежней.
 const VENDOR_LABEL = {
   codex: 'cx:',
+  agy: 'ag:',
 };
 
 /**

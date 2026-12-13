@@ -35,4 +35,8 @@ noAutoplace?}`. Окно открывает `openAgyInDir` (`project.js`, общ
 `claudeWt.launchAgy` главнее, иначе из `launch` — `ccfzf --session {id}` →
 `ccfzf --agy-new '{cwd}'`. Проверка `cwd` (`codexCwdProblem`) и сторож
 повтора (ключ `agy-new:<cwd>`, `pending`) те же; обёртки переподключения
-нет. Сессий agy менеджер не опознаёт — в его списках их нет.
+нет. Сессии `agy` в дампе несут `vendor: "agy"` (`VENDORS` в
+`sessions-helpers.js`), на плате openHASP имеют метку `ag:` (`VENDOR_LABEL` в
+`ha/entities.js`), поддерживают `windowIcons.vendorBadges.agy`, а их хук
+(`agy-progress.py` / `agy-title.py`) пишет стандартный `<id>.state.json`
+(`source: "agy"`), который в `withVendorAgents` главнее дампа.
