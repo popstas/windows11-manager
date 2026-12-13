@@ -82,7 +82,7 @@ This repository contains a Node.js tool for managing window placement on Windows
 | координат FancyZones, DPI, неверной расстановки | `docs/rules/fancyzones-dpi.md` |
 | частоты опроса, нагрузки цикла демона | `docs/rules/polling-budget.md` |
 | раскладок `claude-place`, зон head и детей | `docs/rules/claude-place.md`, `docs/rules/head-zones.md` |
-| входящих, озвучки, Codex-сессий, местных сессий | `docs/rules/inbox.md`, `say.md`, `codex-sessions.md`, `local-sessions.md` |
+| входящих, озвучки, Codex-сессий и `claude-agy-new`, местных сессий | `docs/rules/inbox.md`, `say.md`, `codex-sessions.md`, `local-sessions.md` |
 | службы `node src/index.js mqtt`: статистика, autoplace, сторож демона | `docs/rules/mqtt-service.md` |
 | правки живого конфига на nb, ключей верхнего уровня | `docs/rules/live-config.md` |
 | окна, которое переносит «кто-то», второго издателя слотов | `docs/rules/daemon-pitfalls.md` |

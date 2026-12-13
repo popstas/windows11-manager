@@ -28,3 +28,11 @@ noAutoplace?}`; тело и поведение `claude-session-open` не мен
 `pending`. Обёртки переподключения у такого окна нет: id нового codex менеджер
 не знает.
 
+«Открыть в Antigravity» пикера — зеркало, команда `claude-agy-new` (http
+`/claude-wt/agy-new`, MQTT `<base>/claude-agy-new`), тело то же `{cwd, cursor?,
+noAutoplace?}`. Окно открывает `openAgyInDir` (`project.js`, общий `openInDir`
+с `openCodexInDir`) шаблоном `agyLaunch` (`project-helpers.js`): свой
+`claudeWt.launchAgy` главнее, иначе из `launch` — `ccfzf --session {id}` →
+`ccfzf --agy-new '{cwd}'`. Проверка `cwd` (`codexCwdProblem`) и сторож
+повтора (ключ `agy-new:<cwd>`, `pending`) те же; обёртки переподключения
+нет. Сессий agy менеджер не опознаёт — в его списках их нет.
