@@ -155,7 +155,7 @@ function startService({
   });
   // Дашборд агентов в браузере (GET /claude-wt/dashboard). От блока
   // `streamdock` не зависит: страница нужна и без доски.
-  const dashboard = createDashboard({ winMan, log });
+  const dashboard = createDashboard({ winMan, log, config: withBase });
 
   // Кнопки окон WezTerm на панели задач (прогресс и подсветка по состоянию
   // агента) — wt рисует их сам, WezTerm не умеет. Брокер не нужен. Заводится

@@ -190,6 +190,30 @@ describe('dashboardHtml', () => {
     expect(part).toContain('<path');
   });
 
+  describe('кольцо по токенам, пороги из конфига streamdock', () => {
+    const color = (over, opts) => page([node(sess(over))], opts).match(/<(?:path|circle)[^>]*stroke="(#[0-9a-f]{6})"/)[1];
+    const [GRAY, WHITE, YELLOW, RED] = ['#7d838c', '#e6e6e6', '#dfd94f', '#f85149'];
+
+    it('умолчания 150/200/300k, без токенов — проценты 15/20/30', () => {
+      const tok = (agentContextTokens) => color({ agentContextTokens, agentContextPct: 5 });
+      expect([149999, 150000, 200000, 300000].map(tok)).toEqual([GRAY, WHITE, YELLOW, RED]);
+      expect([14, 15, 20, 30].map((agentContextPct) => color({ agentContextPct }))).toEqual([GRAY, WHITE, YELLOW, RED]);
+    });
+
+    it('своё contextTokenLevels.warn: 100 красит 120000 в жёлтый', () => {
+      const opts = { contextTokenLevels: { bright: 50, warn: 100, hot: 300 } };
+      expect(color({ agentContextTokens: 120000, agentContextPct: 5 }, opts)).toBe(YELLOW);
+      expect(color({ agentContextTokens: 120000, agentContextPct: 5 })).toBe(GRAY);
+      expect(color({ agentContextPct: 20 }, { contextLevels: { bright: 5, warn: 10, hot: 15 } })).toBe(RED);
+    });
+
+    it('дуга по agentCompactPct, без него по agentContextPct', () => {
+      const arc = (over) => page([node(sess(over))]).match(/<path d="([^"]+)"/)[1];
+      expect(arc({ agentContextPct: 25, agentCompactPct: 61 })).toBe(arc({ agentContextPct: 61 }));
+      expect(arc({ agentContextPct: 61, agentCompactPct: 0 })).toBe(arc({ agentContextPct: 61 }));
+    });
+  });
+
   it('пустой список — «нет живых сессий»', () => {
     expect(page([])).toContain('нет живых сессий');
   });

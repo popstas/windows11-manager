@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createDashboard } from './index.js';
+import { createDock } from '../dock/slots.js';
 
 const NOW = () => new Date(2026, 11, 2, 9, 5, 7);
 const make = (claudeWtSessions, log = vi.fn()) => createDashboard({
@@ -59,5 +60,24 @@ describe('createDashboard', () => {
       sessions: [{ id: 'a', title: 'quiet', cwd: '/p/x', open: true, agentState: 'idle', lastActivity: nowSec - 2 * 3600 }],
     })).html();
     expect(html).toContain(' dimmed"');
+  });
+
+  it('свои contextTokenLevels из streamdock красят кольцо и на доске, и на дашборде', () => {
+    const YELLOW = '#dfd94f';
+    const sessions = [{
+      id: 'a', title: 'alpha', cwd: '/p/alpha', open: true, agentState: 'active',
+      agentContextPct: 5, agentContextTokens: 120000, lastActivity: NOW().getTime() / 1000,
+    }];
+    const winMan = { claudeWtSessions: () => ({ ok: true, sessions }) };
+    const stroke = (svg) => svg.match(/(?:path|circle)[^>]*stroke="(#[0-9a-f]{6})"/)[1];
+    for (const streamdock of [{ enabled: true, contextTokenLevels: { warn: 100 } }, { enabled: false, contextTokenLevels: { warn: 100 } }]) {
+      const config = { streamdock };
+      const dash = createDashboard({ winMan, config, log: vi.fn(), host: 'nb', now: NOW });
+      expect(stroke(dash.html()), JSON.stringify(streamdock)).toBe(YELLOW);
+    }
+    const dock = createDock({ winMan, config: { streamdock: { enabled: true, slots: 1, contextTokenLevels: { warn: 100 } } }, log: vi.fn() });
+    expect(stroke(dock.svg(1))).toBe(YELLOW);
+    // Секции нет — умолчания: 120k тут ещё серые.
+    expect(stroke(createDashboard({ winMan, log: vi.fn(), host: 'nb', now: NOW }).html())).toBe('#7d838c');
   });
 });

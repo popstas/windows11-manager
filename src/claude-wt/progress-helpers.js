@@ -154,6 +154,12 @@ function normalizeProgress(raw) {
     // вовсе, а показывать «$0 0%» значило бы утверждать, что она бесплатна.
     costUsd: Number.isFinite(raw.costUsd) ? raw.costUsd : 0,
     contextPct: Number.isFinite(raw.contextPct) ? raw.contextPct : 0,
+    // Токены в контексте и доля до автокомпакта (ccfzf, Task 1): цвет и дугу
+    // считают потребители по этим числам. Оба необязательны: старый ccfzf их не
+    // пишет, и тогда всё остаётся на `contextPct`. Ноль — «не знаем»; мусор,
+    // отрицательное и доля вне 0–100 читаются как ноль.
+    contextTokens: Number.isFinite(raw.contextTokens) && raw.contextTokens > 0 ? Math.trunc(raw.contextTokens) : 0,
+    compactPct: Number.isFinite(raw.compactPct) && raw.compactPct > 0 && raw.compactPct <= 100 ? Math.round(raw.compactPct) : 0,
     // Начало текущего хода: момент последнего промпта. Ставит хук на своём
     // событии start. Ни `updated`, ни `started` из meta.json на вопрос «сколько
     // уже работает эта команда» не отвечают — первый сдвигается каждым вызовом
@@ -251,7 +257,12 @@ function withVendorAgents(progress, ids, vendors, nowSec = Date.now() / 1000) {
       // receive it. A newer working turn must hide old answers immediately.
       // Dump updated is integer mtime; turnAt retains subsecond precision.
       const current = value.state === 'active' && Math.max(value.updated, value.turnAt) > hook.updated ? value : hook;
-      out[id] = { ...current, contextPct: value.contextPct || hook.contextPct };
+      out[id] = {
+        ...current,
+        contextPct: value.contextPct || hook.contextPct,
+        contextTokens: value.contextTokens || hook.contextTokens,
+        compactPct: value.compactPct || hook.compactPct,
+      };
     }
   }
   return out;

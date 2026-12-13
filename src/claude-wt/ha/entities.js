@@ -2,6 +2,7 @@
 
 import { buildSlots } from './session-slots.js';
 import { formatAge } from './format-age.js';
+import { formatTokens } from './format-tokens.js';
 
 // switch, а не binary_sensor: через MQTT Discovery у переключателя есть
 // command_topic, и нажатие в интерфейсе Home Assistant переводит фокус на эту
@@ -73,13 +74,15 @@ function slotText(slot) {
  * строке нужно ровно одно — не пора ли сессии в компакт. Цифра осталась в
  * атрибуте `cost_usd` и в пикере, где места хватает.
  *
- * Ноль в context — «данных нет»: перехват статуслайна стоит не у каждой
+ * Токены (`243k`) важнее процента: они у всех агентов считаются одинаково, а
+ * процент у каждого от своего окна. Ноль в context — «данных нет»: перехват статуслайна стоит не у каждой
  * сессии. Пустую строку сюда класть нельзя: openHASP не стирает текст пустым
  * payload, а HA ещё обрезает пробел из шаблона — угол залипал бы значением
  * предыдущей сессии при смене порядка. Поэтому без цифры — `-`, а не пусто.
  */
 function slotUsage(slot) {
   if (!slot || slot.status === 'empty') return '-';
+  if (slot.contextTokens > 0) return formatTokens(slot.contextTokens);
   if (slot.contextPct > 0) return `${slot.contextPct}%`;
   return '-';
 }
@@ -173,6 +176,7 @@ function sessionEntity(slot, nowSec = Math.floor(Date.now() / 1000)) {
       turn_at: slot.turnAt,
       cost_usd: slot.costUsd,
       context_pct: slot.contextPct,
+      context_tokens: slot.contextTokens ?? 0,
     },
   };
 }

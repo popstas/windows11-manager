@@ -83,6 +83,13 @@ describe('buildSessionList', () => {
     const a1 = list.find(s => s.id === 'a1');
     expect(a1.agentCostUsd).toBe(12);
     expect(a1.agentContextPct).toBe(47);
+    expect(a1.agentContextTokens).toBe(0);
+    expect(a1.agentCompactPct).toBe(0);
+    const withTokens = buildSessionList({
+      slots, openMap: new Map([['a1', 777]]), mons,
+      progress: { a1: { state: 'active', updated: 5, contextPct: 24, contextTokens: 243000, compactPct: 61 } },
+    }).find(s => s.id === 'a1');
+    expect(withTokens).toMatchObject({ agentContextTokens: 243000, agentCompactPct: 61 });
     // Сессия без перехватчика статуслайна: ноль, а не undefined — читателю
     // ниже по цепочке отличать «не знаем» приходится по нему.
     const b2 = list.find(s => s.id === 'b2');

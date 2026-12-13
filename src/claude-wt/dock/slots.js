@@ -21,7 +21,7 @@ import { labelSessions, normalizeSort } from '../ha/session-groups.js';
 import { quietHidesButton } from '../taskbar-helpers.js';
 import { quietChildSession } from '../bell-children-helpers.js';
 import { childrenMutedNow } from '../child-ids.js';
-import { slotSvg, CONTEXT_LEVELS, modelLetter } from './render.js';
+import { slotSvg, CONTEXT_LEVELS, CONTEXT_TOKEN_LEVELS, modelLetter } from './render.js';
 import { waitingSessions } from './waiting.js';
 import { navRow } from './nav-row.js';
 
@@ -62,14 +62,28 @@ function nonNegativeInt(value, fallback) {
  * (`normalizeContextLevels` в config-shape.js), чтобы строку можно было
  * скопировать оттуда: мусор сбрасывает только свой порог, 0 выключает ступень.
  */
-function normalizeContextLevels(raw) {
-  const percent = (value, fallback) => {
+function normalizeContextLevels(raw, defaults = CONTEXT_LEVELS, max = 100) {
+  const level = (value, fallback) => {
     const isText = typeof value === 'string' && value.trim();
     const n = typeof value === 'number' || isText ? Number(value) : NaN;
-    return n >= 0 && n <= 100 ? n : fallback;
+    return n >= 0 && n <= max ? n : fallback;
   };
-  return Object.fromEntries(Object.entries(CONTEXT_LEVELS)
-    .map(([level, fallback]) => [level, percent(raw?.[level], fallback)]));
+  return Object.fromEntries(Object.entries(defaults)
+    .map(([name, fallback]) => [name, level(raw?.[name], fallback)]));
+}
+
+/**
+ * Пороги цвета кольца из блока `streamdock`: проценты окна (запасные, без
+ * токенов) и токены в тысячах. Блок не обязан быть включён: дашборд читает
+ * пороги и когда доски нет, а секции нет вовсе — умолчания.
+ */
+function contextThresholds(config) {
+  const raw = config?.streamdock;
+  return {
+    contextLevels: normalizeContextLevels(raw?.contextLevels),
+    // Потолок 10 млн токенов: выше — опечатка, а не порог.
+    contextTokenLevels: normalizeContextLevels(raw?.contextTokenLevels, CONTEXT_TOKEN_LEVELS, 10_000),
+  };
 }
 
 /**
@@ -89,7 +103,7 @@ function dockConfig(config) {
     openOnly: raw.openOnly !== false,
     hideChildren: raw.hideChildren !== false,
     hideDimmed: raw.hideDimmed !== false,
-    contextLevels: normalizeContextLevels(raw.contextLevels),
+    ...contextThresholds(config),
   };
 }
 
@@ -105,8 +119,8 @@ function dockConfig(config) {
  * совпадут по версии даже при одинаковых картинках, а повторно открытое меню
  * той же сессии получит новую версию.
  */
-function makeFrame(snapshot, { contextLevels }, mode = '') {
-  const slots = snapshot.map((s) => ({ slot: s.slot, svg: slotSvg(s, { contextLevels }) }));
+function makeFrame(snapshot, { contextLevels, contextTokenLevels }, mode = '') {
+  const slots = snapshot.map((s) => ({ slot: s.slot, svg: slotSvg(s, { contextLevels, contextTokenLevels }) }));
   const version = createHash('sha256')
     .update(JSON.stringify([mode, slots.map(({ svg }, i) => [snapshot[i].id, svg])]))
     .digest('hex')
@@ -376,4 +390,4 @@ function createDock({
 // Наружу — только `createDock`. `DEFAULT_SLOTS` не экспортируется нарочно: имя
 // занято и в `ha/session-slots.js`, где оно значит другое число (9 против 5), и
 // два одноимённых экспорта рано или поздно импортируют не тот.
-export { createDock, childrenActiveFor, SLOTS_WAIT_HEADER, SLOTS_REBUILD_MS };
+export { createDock, contextThresholds, childrenActiveFor, SLOTS_WAIT_HEADER, SLOTS_REBUILD_MS };

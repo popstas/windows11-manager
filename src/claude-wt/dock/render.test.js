@@ -258,14 +258,45 @@ describe('slotSvg', () => {
     expect(full).toContain('<circle cx="109" cy="16" r="9" fill="none" stroke="#f85149" stroke-width="4"/>');
   });
 
+  it('дуга по compactPct, а без него по contextPct', () => {
+    // Слот с долей до автокомпакта рисует ту же дугу, что старый слот с тем же процентом.
+    expect(slotSvg(slot({ contextPct: 25, compactPct: 61 }))).toMatch(/<path[^>]*A 9 9 0 1 1[^>]*\/>/);
+    const arc = (over) => slotSvg(slot(over)).match(/<path d="([^"]+)"/)[1];
+    expect(arc({ contextPct: 25, compactPct: 61 })).toBe(arc({ contextPct: 61 }));
+    expect(arc({ contextPct: 61, compactPct: 0 })).toBe(arc({ contextPct: 61 }));
+    expect(arc({ contextPct: 61, compactPct: undefined })).toBe(arc({ contextPct: 61 }));
+    // Кольцо не пустое от одних токенов: без долей оно остаётся дорожкой.
+    expect(slotSvg(slot({ contextPct: 0, compactPct: 0, contextTokens: 243000 }))).not.toContain('<path');
+  });
+
   describe('цвет кольца — ступени и цвета пикера', () => {
     const color = (contextPct, contextLevels) => (
       slotSvg(slot({ contextPct }), { contextLevels }).match(/ stroke="(#[0-9a-f]{6})"/)[1]);
     const [GRAY, WHITE, YELLOW, RED] = ['#7d838c', '#e6e6e6', '#dfd94f', '#f85149'];
 
-    it('умолчания 15/30/40, порог входит в ступень', () => {
-      expect([1, 14, 15, 29, 30, 39, 40, 100].map((pct) => color(pct)))
+    it('умолчания в процентах 15/20/30, порог входит в ступень', () => {
+      expect([1, 14, 15, 19, 20, 29, 30, 100].map((pct) => color(pct)))
         .toEqual([GRAY, GRAY, WHITE, WHITE, YELLOW, YELLOW, RED, RED]);
+    });
+
+    it('есть токены — цвет по ним, а не по проценту; пороги 150/200/300k', () => {
+      const byTokens = (contextTokens, over = {}, levels) => (
+        slotSvg(slot({ contextPct: 5, contextTokens, ...over }), levels)
+          .match(/ stroke="(#[0-9a-f]{6})"/)[1]);
+      expect([100, 149999, 150000, 199999, 200000, 299999, 300000, 900000].map((t) => byTokens(t)))
+        .toEqual([GRAY, GRAY, WHITE, WHITE, YELLOW, YELLOW, RED, RED]);
+      // Проценты при токенах не мешают: 90% от окна на 100k токенов — серое.
+      expect(byTokens(100000, { contextPct: 90 })).toBe(GRAY);
+      // Свои пороги в тысячах; ноль выключает ступень.
+      expect(byTokens(120000, {}, { contextTokenLevels: { bright: 50, warn: 100, hot: 0 } })).toBe(YELLOW);
+      expect(byTokens(900000, {}, { contextTokenLevels: { bright: 50, warn: 100, hot: 0 } })).toBe(YELLOW);
+    });
+
+    it('токенов нет (старый ccfzf, мусор) — цвет по contextPct и contextLevels', () => {
+      for (const contextTokens of [undefined, 0, -5, null, '9', NaN]) {
+        const c = slotSvg(slot({ contextPct: 20, contextTokens })).match(/ stroke="(#[0-9a-f]{6})"/)[1];
+        expect(c, String(contextTokens)).toBe(YELLOW);
+      }
     });
 
     it('свои пороги, ноль выключает ступень', () => {

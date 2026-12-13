@@ -11,7 +11,7 @@ describe('normalizeProgress', () => {
       prompt: 'добавь тесты', costUsd: 12, contextPct: 47,
     })).toEqual({
       state: 'active', updated: 100, event: '', message: 'hi', summary: '', lastSummary: 'Закоммитил',
-      prompt: 'добавь тесты', question: '', costUsd: 12, contextPct: 47, turnAt: 0, modelFamily: '', branch: '', pr_url: '',
+      prompt: 'добавь тесты', question: '', costUsd: 12, contextPct: 47, contextTokens: 0, compactPct: 0, turnAt: 0, modelFamily: '', branch: '', pr_url: '',
       quiet: false, turnFrom: '', loudAt: 0, choices: null,
       freeQuestion: false, apiError: false, fresh: false, codeBlocks: [], codeBlocksCommand: '',
     });
@@ -67,6 +67,19 @@ describe('normalizeProgress', () => {
     expect(normalizeProgress({ state: 'active', updated: 1, costUsd: '12' }).costUsd).toBe(0);
   });
 
+  it('contextTokens и compactPct: целые из ccfzf, мусор и отрицательное — ноль', () => {
+    const read = (extra) => normalizeProgress({ state: 'active', updated: 1, ...extra });
+    expect(read({ contextTokens: 243000, compactPct: 61 })).toMatchObject({ contextTokens: 243000, compactPct: 61 });
+    for (const bad of ['5', -1, null, NaN, [], {}, true]) {
+      expect(read({ contextTokens: bad, compactPct: bad }), String(bad)).toMatchObject({ contextTokens: 0, compactPct: 0 });
+    }
+    // Доля вне 0-100 — тоже мусор: дуга не должна ехать за круг.
+    expect(read({ compactPct: 101 }).compactPct).toBe(0);
+    expect(read({ compactPct: 100 }).compactPct).toBe(100);
+    // Старый ccfzf без полей.
+    expect(read({})).toMatchObject({ contextTokens: 0, compactPct: 0 });
+  });
+
   it('treats a missing turn mark as no turn mark', () => {
     // Ноль — «сессия старше правки в хуке», и показывающий откатывается на
     // прежний возраст, а не рисует ход длиной с эпоху Unix.
@@ -101,7 +114,7 @@ describe('normalizeProgress', () => {
     expect(normalizeProgress({ state: 'unknown', updated: 42 }))
       .toEqual({
         state: null, updated: 42, event: '', message: '', summary: '', lastSummary: '',
-        prompt: '', question: '', costUsd: 0, contextPct: 0, turnAt: 0, modelFamily: '', branch: '', pr_url: '',
+        prompt: '', question: '', costUsd: 0, contextPct: 0, contextTokens: 0, compactPct: 0, turnAt: 0, modelFamily: '', branch: '', pr_url: '',
         quiet: false, turnFrom: '', loudAt: 0, choices: null,
         freeQuestion: false, apiError: false, fresh: false, codeBlocks: [], codeBlocksCommand: '',
       });
@@ -118,7 +131,7 @@ describe('normalizeProgress', () => {
     expect(normalizeProgress({ state: 'idle', updated: 'soon' }))
       .toEqual({
         state: 'idle', updated: 0, event: '', message: '', summary: '', lastSummary: '',
-        prompt: '', question: '', costUsd: 0, contextPct: 0, turnAt: 0, modelFamily: '', branch: '', pr_url: '',
+        prompt: '', question: '', costUsd: 0, contextPct: 0, contextTokens: 0, compactPct: 0, turnAt: 0, modelFamily: '', branch: '', pr_url: '',
         quiet: false, turnFrom: '', loudAt: 0, choices: null,
         freeQuestion: false, apiError: false, fresh: false, codeBlocks: [], codeBlocksCommand: '',
       });
@@ -402,6 +415,15 @@ describe('withVendorAgents', () => {
     const hook = normalizeProgress({ state: 'review', source: 'codex-choices', turnId: 'new', updated: NOW, turnAt: NOW, freeQuestion: true });
     const got = withVendorAgents({ x1: hook }, ['x1'], vendors, NOW).x1;
     expect(got).toMatchObject({ source: 'codex-choices', turnId: 'new', state: 'review', contextPct: 31, freeQuestion: true });
+  });
+
+  it('Codex hook берёт токены и долю до компакта из дампа, как contextPct', () => {
+    const hook = normalizeProgress({ state: 'review', source: 'codex-choices', turnId: 'new', updated: NOW, turnAt: NOW });
+    const dump = { x1: { vendor: 'codex', agent: { state: 'review', updated: NOW - 10, contextPct: 31, contextTokens: 174400, compactPct: 50 } } };
+    expect(withVendorAgents({ x1: hook }, ['x1'], dump, NOW).x1).toMatchObject({ contextPct: 31, contextTokens: 174400, compactPct: 50 });
+    // Дамп старого ccfzf без полей: нули, а не undefined.
+    const old = { x1: { vendor: 'codex', agent: { state: 'review', updated: NOW - 10, contextPct: 31 } } };
+    expect(withVendorAgents({ x1: hook }, ['x1'], old, NOW).x1).toMatchObject({ contextTokens: 0, compactPct: 0 });
   });
 
   it('a newer active dump supersedes a stale Codex review and its buttons', () => {

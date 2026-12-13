@@ -134,6 +134,10 @@ function buildSessionList({
       // потратила» приходится по нулю, других признаков тут нет.
       agentCostUsd: agent?.costUsd ?? 0,
       agentContextPct: agent?.contextPct ?? 0,
+      // Токены и доля до автокомпакта: цвет и дуга колец считаются по ним, без
+      // них (старый ccfzf) — по agentContextPct. Ноль — «не знаем».
+      agentContextTokens: agent?.contextTokens ?? 0,
+      agentCompactPct: agent?.compactPct ?? 0,
       // Ветка и PR. Имя `pr_url` держится одинаковым во всей цепочке — от
       // файла хука до пункта меню, — чтобы поле искалось по одному слову.
       branch: agent?.branch ?? '',
