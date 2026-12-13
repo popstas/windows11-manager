@@ -86,7 +86,7 @@ function plainScreen(raw) {
 // `────`, последняя такая пара на экране. Нет поля — null (на экране диалог).
 // Экран — сырой из `get-text --escapes` или уже простой: бледное снимается.
 function inputBox(screen, vendor = 'claude') {
-  if (vendor === 'codex') return codexInputBox(screen);
+  if (vendor === 'codex') return codexInputBox(screen)?.text ?? null;
   if (vendor !== 'claude') return null;
   const lines = plainScreen(screen).split(/\r?\n/).map((l) => l.replace(/\r$/, ''));
   for (let end = lines.length - 1; end > 0; end--) {
@@ -125,14 +125,14 @@ function codexInputBox(screen) {
   if (!body.length || !/^›(?: |$)/u.test(body[0]) || !/\x1b\[(?:0;)?1m›/u.test(raw[start + 1])) return null;
   if (body.slice(1).some((line) => line.trim() && !line.startsWith('  '))) return null;
   const text = body.map((line, i) => i === 0 ? line.replace(/^› ?/u, '') : line.slice(2)).join('\n').trim();
-  return /\[Pasted Content \d+ chars\]/u.test(text) ? null : text;
+  return { text: /\[Pasted Content \d+ chars\]/u.test(text) ? null : text, output: lines.slice(0, start).join('\n') };
 }
 
-// Codex wraps display lines; preserve typed spaces so a manual edit cannot
-// pass verification just because all whitespace was discarded.
+// A soft wrap and a typed newline cannot be distinguished from get-text.
+// Accept only the exact layout; ambiguous wrapping leaves the draft unsent.
 const sameInput = (box, text, vendor = 'claude') => typeof box === 'string'
   && (vendor === 'codex'
-    ? box.replaceAll('\n', '') === String(text).trim().replaceAll('\n', '')
+    ? box === String(text).trim()
     : box.replace(/\s/gu, '') === String(text).replace(/\s/gu, ''));
 
 /**
@@ -142,8 +142,9 @@ const sameInput = (box, text, vendor = 'claude') => typeof box === 'string'
  * оставляется то же самое, через все строки сразу: так находится и строка,
  * которую терминал перенёс. Бледное не считается — это подсказка, а не ответ.
  */
-function hasMark(rawScreen, marks) {
-  const text = plainScreen(rawScreen).replace(/[^\p{L}\p{N}]+/gu, '');
+function hasMark(rawScreen, marks, vendor = 'claude') {
+  const visible = vendor === 'codex' ? codexInputBox(rawScreen)?.output ?? '' : plainScreen(rawScreen);
+  const text = visible.replace(/[^\p{L}\p{N}]+/gu, '');
   return (marks ?? []).some((mark) => Boolean(mark) && text.includes(mark));
 }
 

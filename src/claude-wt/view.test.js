@@ -60,6 +60,12 @@ describe('Codex choices use indexed vendor and rollout telemetry', () => {
   it('failed fresh hook read cannot enable input from a cached dump', () => {
     expect(claudeWtWindowChoices({ id: 8, title: 'wt-child' }, { fresh: true })).toBeNull();
   });
+
+  it('a Codex source without its indexed vendor cannot use the Claude path', () => {
+    write({ source: 'codex-choices', turnId: 'turn-a', state: 'review', updated: 101.5, turnAt: 101.5 });
+    fixture.vendors = {};
+    expect(claudeWtWindowChoices({ id: 8, title: 'wt-child' }, { fresh: true })).toBeNull();
+  });
 });
 
 describe('claudeWtWindowSessions — заголовок для значков проекта', () => {

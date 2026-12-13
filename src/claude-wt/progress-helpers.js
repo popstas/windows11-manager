@@ -96,6 +96,14 @@ function canAnswer(progress) {
     && (progress.source !== 'codex-choices' || (Boolean(progress.turnId) && progress.turnId === progress.choices.id));
 }
 
+// Input must never fall back to Claude when a Codex hook and index disagree.
+function validCodexTurn(progress) {
+  if (progress?.vendor !== 'codex' && progress?.source !== 'codex-choices') return true;
+  return progress.vendor === 'codex' && progress.source === 'codex-choices'
+    && typeof progress.turnId === 'string' && Boolean(progress.turnId)
+    && (!progress.choices || progress.choices.id === progress.turnId);
+}
+
 /**
  * Привести запись хука к тому, на что можно смотреть.
  *
@@ -329,5 +337,5 @@ function quietFlags(slot, progress) {
 
 export {
   AGENT_STATES, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
-  quietFlags, settleStale, canAnswer, withVendorAgents, normalizeCodeBlocks, PR_URL_RE,
+  quietFlags, settleStale, canAnswer, validCodexTurn, withVendorAgents, normalizeCodeBlocks, PR_URL_RE,
 };

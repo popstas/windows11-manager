@@ -57,13 +57,14 @@
  * Показ кадра просмотром не считается и `session-seen` не шлёт.
  */
 import { randomUUID } from 'node:crypto';
-import { canAnswer } from '../progress-helpers.js';
+import { canAnswer, validCodexTurn } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
 import { stripTitleDecoration } from '../title-helpers.js';
 import { pickPane, inputBox, sameInput, hasMark, dialogOptions, scrolledDialog, ASK_HEADER } from '../wezterm-screen.js';
 import { readAsked as readAskedFile, readDialog as readDialogFile, readAnswer as readAnswerFile } from '../asked.js';
 import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash } from './answer-checks.js';
 import { readyWaits, waitingSessions } from './waiting.js';
+import { createReplyGuard } from './reply-guard.js';
 
 const REPLY_HOLD_MS = 3000;
 // Вставка ложится в поле не сразу: ждать её перед Enter не дольше. С запасом
@@ -258,6 +259,7 @@ const dialogAction = (d, option) => ({
  * становится `idle` по `attention`, и набранный ответ получил бы 409 (ADR 0004).
  */
 function askOf(found, { ready = false } = {}) {
+  if (!validCodexTurn(found)) return { reason: 'данные хода Codex не согласованы' };
   const turn = { vendor: found.vendor ?? 'claude', ...(found.source === 'codex-choices' ? { source: found.source, turnId: found.turnId } : {}) };
   if (canAnswer(found)) return { kind: 'choices', identity: `choices:${found.choices.id}`, choices: found.choices, ...turn };
   if (awaitsDialog(found)) {
@@ -277,6 +279,7 @@ function createSessionAnswers({
   winMan, wezterm, log = () => {}, childIds = () => new Set(), dimmedIds = () => new Set(),
   now = Date.now, randomId = randomUUID, sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }),
   readAsked = readAskedFile, readDialog = readDialogFile, readAnswer = readAnswerFile,
+  replyGuard = createReplyGuard(),
 }) {
   // sessionId ('' — кадр «никто не ждёт») → { content, version, snap, frame }.
   const versions = new Map();
@@ -284,6 +287,8 @@ function createSessionAnswers({
   const repliedAt = new Map();
   // sessionId → отвеченный identity (`choices:<id>`, `review:<turnAt>`); sessionId → { sig, at } отвеченного диалога.
   const answeredIds = new Map();
+  const codexAnsweredIds = new Map();
+  const uncertainIds = new Map();
   const answeredDialog = new Map();
   let busy = false;
   // Номер сборки кадра и последний записанный на сессию: медленная старая
@@ -350,7 +355,7 @@ function createSessionAnswers({
     for (const w of waitingSessions(rows, sets.children, sets.dimmed, { includeSeen })) {
       const s = byId.get(w.id);
       if (!askable(s) || held(w.id) || !inWezterm(s)) continue;
-      if (s.agentAsks !== true) {
+      if (s.agentAsks !== true || uncertainIds.has(w.id) || codexAnsweredIds.has(w.id) || replyGuard.hasSession(w.id)) {
         const inspected = await inspect(w.id, rows, { sets });
         seen.set(w.id, inspected);
         if (inspected.kind === 'none') continue;
@@ -382,6 +387,10 @@ function createSessionAnswers({
 
     const ask = askOf(found, { ready: press || readyWaits(r, sets?.children ?? childIds(), sets?.dimmed ?? dimmedIds(), { seenOk: true }) });
     if (!ask.kind) return none(ask.reason);
+    const shared = ask.vendor === 'codex' ? replyGuard.state(id, ask.turnId) : null;
+    if (shared === 'unclear') return none('отправка не подтверждена: проверьте поле сессии', { ask });
+    if (shared === 'sent') return none('ответ отправлен', { ask });
+    if (uncertainIds.get(id) === ask.identity) return none('отправка не подтверждена: проверьте поле сессии', { ask });
     if (ask.kind !== 'dialog' && answeredIds.get(id) === ask.identity) return none('ответ отправлен', { ask });
     // Окно тёзки сопоставлено по тому же заголовку: варианты сверяет метка
     // ответа на экране, а у диалога и готовой сверить нечем.
@@ -405,7 +414,7 @@ function createSessionAnswers({
     const ctx = { pid, pane: picked.pane, hwnd: r.windowId, winTitle: win.getTitle(), raw: shown.out, vendor: found.vendor ?? 'claude', title: found.title };
 
     if (ask.kind === 'choices' || ask.kind === 'review') {
-      if (ask.kind === 'choices' && !hasMark(ctx.raw, found.choices.marks)) return none('на экране не видно этого ответа', { ask, ctx });
+      if (ask.kind === 'choices' && !hasMark(ctx.raw, found.choices.marks, ctx.vendor)) return none('на экране не видно этого ответа', { ask, ctx });
       const box = inputBox(ctx.raw, ctx.vendor);
       if (box === null) return none('на экране нет поля ввода', { ask, ctx });
       if (box !== '') return none('поле ввода не пустое', { ask, ctx });
@@ -558,6 +567,8 @@ function createSessionAnswers({
       note(`${seen.base.name} (${id}): ответ ${picked.label} — отказ, идёт другая отправка`, 'warn');
       return refused(id, 'идёт другая отправка', includeSeen);
     }
+    const ticket = seen.ask.vendor === 'codex' ? replyGuard.start(id, seen.ask.turnId) : null;
+    if (seen.ask.vendor === 'codex' && !ticket) return refused(id, 'ответ уже отправляется или отправлен', includeSeen);
     // Синхронно, до первого `await`: версия сгорает, второе нажатие по ней — 409.
     versions.delete(id);
     busy = true;
@@ -567,10 +578,11 @@ function createSessionAnswers({
       result = await type(id, seen, picked, deadline);
     } finally {
       busy = false;
+      replyGuard.finish(ticket, result?.result ?? 'unclear', true);
     }
     if (result.result === 'unclear' && seen.ask.vendor === 'codex') {
-      answeredIds.set(id, seen.ask.identity);
-      trim(answeredIds);
+      uncertainIds.set(id, seen.ask.identity);
+      trim(uncertainIds);
     }
     const level = result.result === 'sent' ? 'info' : result.result === 'unclear' ? 'error' : 'warn';
     const tail = result.reason ? `: ${result.reason}${result.detail ? ` (${result.detail})` : ''}` : '';
@@ -590,6 +602,10 @@ function createSessionAnswers({
     if (now1.toolUseId !== seen.toolUseId) return { result: 'stale' };
     // Метки у готовой нет: окно кадра и окно нажатия — одно hwnd (окно-тёзка на месте закрытого — нет).
     if (seen.kind === 'review' && now1.hwnd !== seen.hwnd) return { result: 'refused', reason: 'окно сессии сменилось' };
+    if (seen.ask.vendor === 'codex' && seen.ctx
+      && ['hwnd', 'pid', 'pane', 'vendor'].some((key) => now1.ctx?.[key] !== seen.ctx[key])) {
+      return { result: 'refused', reason: 'адресат кадра Codex сменился' };
+    }
     const { pid, pane } = now1.ctx;
     if (seen.kind === 'dialog') {
       // Прокрученный — целиком: видимый кусок и вкладка файла; целый — как раньше, и ещё с файлом.
@@ -620,7 +636,8 @@ function createSessionAnswers({
     const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: true }));
     if (!sent.ok) return unsent(sent);
     const landed = await textLanded(now1.ctx, picked.text, deadline, now1.ask.choices?.marks);
-    if (!landed.ok) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
+    if (!landed.ok) return { result: 'unclear', reason: now1.ctx.vendor === 'codex'
+      ? `ответ не подтверждён, Enter не нажат: ${landed.reason}` : 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
     const changed = recheck(id, now1.ctx, seen);
     if (changed) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: changed.reason ?? 'вопрос сменился' };
@@ -632,6 +649,10 @@ function createSessionAnswers({
     // подтвердится, — иначе вторая вставка легла бы поверх первой.
     repliedAt.set(id, now());
     answeredIds.set(id, seen.ask.identity);
+    if (now1.ctx.vendor === 'codex') {
+      codexAnsweredIds.set(id, seen.ask.identity);
+      trim(codexAnsweredIds);
+    }
     trim(answeredIds);
     trim(repliedAt);
     const left = await textLeft(now1.ctx, deadline);
@@ -679,8 +700,8 @@ function createSessionAnswers({
       const shown = await wezterm.getText(ctx.pid, ctx.pane);
       if (!shown.ok) return { ok: false, reason: shown.reason };
       const box = inputBox(shown.out, ctx.vendor);
-      if (box === null) return { ok: false, reason: 'на экране нет поля ввода' };
-      if (ctx.vendor === 'codex' && marks && !hasMark(shown.out, marks)) return { ok: false, reason: 'на экране не видно этого ответа' };
+      if (box === null) return { ok: false, reason: ctx.vendor === 'codex' ? 'поле Codex не проверяется или вставка свёрнута' : 'на экране нет поля ввода' };
+      if (ctx.vendor === 'codex' && marks && !hasMark(shown.out, marks, ctx.vendor)) return { ok: false, reason: 'на экране не видно этого ответа' };
       if (landedAs(box, text, ctx.vendor)) return { ok: true };
       if (now() >= until) return { ok: false, reason: 'в поле ввода не тот текст' };
       await sleep(WAIT_STEP_MS);
