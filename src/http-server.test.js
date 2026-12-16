@@ -624,6 +624,17 @@ describe('ответы пикера: /claude-wt/session-answers', () => {
     ]);
   });
 
+  it('GET hwnd доходит до модуля только целым положительным числом', async () => {
+    const { base } = await listen();
+    for (const query of ['?hwnd=222&includeSeen=1', '?hwnd=abc', '?hwnd=-1', '?hwnd=0', '?hwnd=1.5', '?hwnd=']) {
+      expect((await fetch(`${base}${query}`)).status).toBe(200);
+    }
+    expect(sessionAnswers.frame.mock.calls.map(([, opts]) => opts.hwnd)).toEqual([
+      222, undefined, undefined, undefined, undefined, undefined,
+    ]);
+    expect(sessionAnswers.frame.mock.calls[0]).toEqual([undefined, { includeSeen: true, hwnd: 222 }]);
+  });
+
   it('POST /press — includeSeen из тела доходит до модуля', async () => {
     const { base } = await listen();
     await post(`${base}/press`, { ...PICKS, includeSeen: true });

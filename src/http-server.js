@@ -107,7 +107,8 @@ const ANSWER_MORE = `${ANSWERS}/more`;
  * dock/session-answers.js): `GET ?id=` — кадр сессии (без id — самой давней
  * ждущей), `POST /press` с телом `{id, version, picks, notes?}` — ответ.
  * `includeSeen=1` в query и `includeSeen: true` в теле добавляют в ждущие уже
- * просмотренные; другие значения — как без флага. Печатают в
+ * просмотренные; другие значения — как без флага. `hwnd=N` у GET без `id` —
+ * сначала сессия этого окна; не целое положительное — как без него. Печатают в
  * терминал, поэтому только этой машине (`isLocalRequest`), доступ — по
  * префиксу, как у кнопок доски. От блока `streamdock` не зависят.
  */
@@ -275,7 +276,11 @@ async function handleSessionAnswers(req, res, sessionAnswers, log) {
   try {
     if (req.method === 'GET' && url === SESSION_ANSWERS) {
       const query = new URLSearchParams(String(req.url ?? '').split('?').slice(1).join('?'));
-      json(200, await sessionAnswers.frame(query.get('id') || undefined, { includeSeen: query.get('includeSeen') === '1' }));
+      const hwnd = Number(query.get('hwnd'));
+      json(200, await sessionAnswers.frame(query.get('id') || undefined, {
+        includeSeen: query.get('includeSeen') === '1',
+        hwnd: Number.isSafeInteger(hwnd) && hwnd > 0 ? hwnd : undefined,
+      }));
       return;
     }
     if (req.method === 'POST' && url === SESSION_ANSWERS_PRESS) {
