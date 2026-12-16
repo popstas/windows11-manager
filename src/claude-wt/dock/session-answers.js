@@ -53,6 +53,11 @@
  * (waiting.js). Флаг действует на этот запрос, в том числе на кадр в ответе
  * нажатия: по его `waiting` пикер переходит дальше. Без флага — как прежде.
  *
+ * `hwnd` (`?hwnd=N` у кадра без `id`) — окно, бывшее впереди при хоткее ответов
+ * пикера (решение Стаса 16.12): сессия этого окна (`windowId` строки) идёт
+ * первой с `active: true`, если её кадр не `none` (просмотренная готовая тоже);
+ * иначе обычный порядок. `waiting` и версия кадра от `active` не зависят.
+ *
  * Фонового опроса нет: окна, состояние и экран читаются только по запросу.
  * Показ кадра просмотром не считается и `session-seen` не шлёт.
  */
@@ -503,17 +508,25 @@ function createSessionAnswers({
     return out(entry.version);
   }
 
-  async function frame(id, { fresh = false, includeSeen = false } = {}) {
+  async function frame(id, { fresh = false, includeSeen = false, hwnd } = {}) {
     const seq = ++frameSeq;
     const rows = readRows();
     const seen = new Map();
     const waiting = await waitingOf(rows, seen, includeSeen);
-    const target = id || waiting[0]?.id;
+    const look = async (sid) => {
+      if (fresh || !seen.has(sid)) seen.set(sid, await inspect(sid, rows, { fresh }));
+      return seen.get(sid);
+    };
+    // Окно хоткея пикера: его сессия идёт первой, если ей есть что отвечать.
+    const front = !id && hwnd ? rows.find((s) => Number(s.windowId) === hwnd) : null;
+    const active = Boolean(front) && (await look(front.id)).kind !== 'none';
+    const target = active ? front.id : id || waiting[0]?.id;
     if (!target) {
       return remember('', { base: { id: null, name: '', state: '', at: 0 }, kind: 'none', reason: 'никто не ждёт' }, waiting, seq);
     }
-    const inspected = !fresh && seen.has(target) ? seen.get(target) : await inspect(target, rows, { fresh });
-    return remember(target, withText(inspected), waiting, seq);
+    const out = remember(target, withText(await look(target)), waiting, seq);
+    // `active` — не содержимое кадра: тот же кадр по id не меняет версию.
+    return active ? { ...out, active: true } : out;
   }
 
   /** Текст кадра `review` — из answer.json этого хода, иначе сводка state.json. Только у цели кадра. */

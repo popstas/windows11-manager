@@ -1688,3 +1688,56 @@ describe('createSessionAnswers: review', () => {
     });
   });
 });
+
+// По умолчанию обе ждут, самая давняя — beta (окно 20); alpha (окно 10) вторая.
+describe('createSessionAnswers: кадр по hwnd окна', () => {
+  const byHwnd = (answers, hwnd) => answers.frame(undefined, { hwnd });
+  const ids = (frame) => frame.waiting.map((w) => w.id);
+
+  it('frame by hwnd shows that window\'s session first', async () => {
+    const { answers } = setup();
+    const got = await byHwnd(answers, 10);
+    expect(got).toMatchObject({ id: 's1', kind: 'choices', active: true });
+    expect(ids(got)).toEqual(['s2', 's1']);
+  });
+
+  it('frame by hwnd falls back when that session has nothing to answer', async () => {
+    const { answers, world } = setup();
+    Object.assign(world.rows[0], { agentState: 'active', agentAsks: false });
+    Object.assign(world.found.alpha, { state: 'active', choices: null });
+    const got = await byHwnd(answers, 10);
+    expect(got.id).toBe('s2');
+    expect(got).not.toHaveProperty('active');
+  });
+
+  it('frame by hwnd opens a seen ready session', async () => {
+    const { answers, world } = setup();
+    Object.assign(world.rows[0], { agentSeen: true, agentAsks: false });
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Finished' });
+    const got = await byHwnd(answers, 10);
+    expect(got).toMatchObject({ id: 's1', kind: 'review', text: 'Finished', active: true });
+    expect(ids(got)).toEqual(['s2']);
+  });
+
+  it('id wins over hwnd', async () => {
+    const { answers } = setup();
+    const got = await answers.frame('s1', { hwnd: 20 });
+    expect(got.id).toBe('s1');
+    expect(got).not.toHaveProperty('active');
+  });
+
+  it('unknown hwnd', async () => {
+    const { answers } = setup();
+    const got = await byHwnd(answers, 999);
+    expect(got.id).toBe('s2');
+    expect(got).not.toHaveProperty('active');
+  });
+
+  // Пикер после «непросмотрено» перечитывает кадр по id и жмёт по его версии.
+  it('active не меняет версию кадра', async () => {
+    const { answers } = setup();
+    const active = await byHwnd(answers, 10);
+    const same = await answers.frame('s1');
+    expect(same.version).toBe(active.version);
+  });
+});
