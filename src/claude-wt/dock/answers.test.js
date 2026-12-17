@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createAnswers } from './answers.js';
 import { codexScreen, codexStatusScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
-import { agyScreen } from '../fixtures/agy-screen.fixture.js';
+import { agyScreen, scrolledAgyScreen } from '../fixtures/agy-screen.fixture.js';
 import { createSessionAnswers } from './session-answers.js';
 import { createReplyGuard } from './reply-guard.js';
 
@@ -308,14 +308,7 @@ describe('agy StreamDock & shared replyGuard delivery', () => {
     expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ', '\r']);
   });
 
-  it('ручная правка поля agy между клавишами или смена вендора в окне — отказ', async () => {
-    const { world, pressNow, sends } = agyDockSetup();
-    expect((await pressNow(1)).outcome).toEqual(SENT);
-    world.box = '1a чужой текст';
-    expect((await pressNow(2)).outcome.result).toBe('refused');
-    expect(sends()).toHaveLength(1);
-
-    // Смена вендора в окне (agy -> codex) не даёт печатать
+  it('смена вендора в окне (agy -> codex) не даёт печатать', async () => {
     const ctx2 = agyDockSetup();
     ctx2.answers.frame();
     ctx2.world.sessions.demo.vendor = 'codex';
@@ -385,22 +378,23 @@ describe('Codex StreamDock delivery', () => {
     expect(sends()).toEqual([]);
   });
 
-  it('leaves a foreign initial draft intact', async () => {
-    const { world, pressNow, sends } = codexSetup();
+  it('leaves a foreign initial draft intact for auto-Enter reply', async () => {
+    const { world, pressNow, sends } = codexSetup({ choices: null, freeQuestion: true });
     world.box = 'My draft';
-    expect((await pressNow(1)).outcome).toEqual(REFUSED);
+    expect((await pressNow(1)).outcome).toEqual({ result: 'refused', reason: 'поле ввода не пустое' });
     expect(sends()).toEqual([]);
     expect(world.box).toBe('My draft');
   });
 
-  it.each(['before next option', 'before Enter'])('refuses manual changes %s', async (when) => {
+  it('appends 1a and 2b alongside manual edits and sends standalone Enter', async () => {
     const { world, pressNow, sends } = codexSetup();
+    world.box = 'My draft ';
     expect((await pressNow(1)).outcome).toEqual(SENT);
-    if (when === 'before Enter') expect((await pressNow(2)).outcome).toEqual(SENT);
-    const count = sends().length;
-    world.box += 'foreign text';
-    expect((await pressNow(2)).outcome).toEqual(REFUSED);
-    expect(sends()).toHaveLength(count);
+    world.box += 'manual ';
+    expect((await pressNow(2)).outcome).toEqual(SENT);
+    world.box += 'tail';
+    expect((await pressNow(2)).outcome).toEqual(SENT);
+    expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ', '\r']);
   });
 
   it('short free reply verifies insertion, sends Enter once and confirms empty input', async () => {
@@ -520,23 +514,23 @@ describe('Codex StreamDock delivery', () => {
     expect(sends()).toEqual([]);
   });
 
-  it.each(['pane', 'window', 'process'])('a different %s cannot continue a verified Codex draft', async (what) => {
+  it.each(['window', 'process'])('a mid-press %s change refuses before send in Codex', async (what) => {
     const { world, pressNow, sends } = codexSetup();
-    expect((await pressNow(1)).outcome).toEqual(SENT);
-    if (what === 'pane') world.panes = [{ pane_id: 1, title: 'demo' }];
-    else if (what === 'window') {
-      world.sessions.other = world.sessions.demo;
-      world.active = 20;
-    } else world.windows[10].processId = 50;
-    expect((await pressNow(2)).outcome).toEqual(REFUSED);
-    expect(sends()).toHaveLength(1);
+    world.on.getText = () => {
+      if (what === 'window') world.active = 20;
+      else world.windows[10].processId = 50;
+    };
+    expect((await pressNow(1)).outcome).toEqual(REFUSED);
+    expect(sends()).toEqual([]);
   });
 
-  it('manual newlines inside short answer tokens cannot be mistaken for wraps', async () => {
-    const { world, pressNow, sends } = codexSetup({ choices: choices('c1', [Q(1, 'ab')]) });
-    expect((await pressNow(1)).outcome).toEqual(SENT);
-    world.box = '1\na';
-    expect((await pressNow(1)).outcome).toEqual(REFUSED);
+  it('manual newlines inside a reply cannot be mistaken for wraps before Enter', async () => {
+    const { world, pressNow, sends } = codexSetup({ choices: null, freeQuestion: true });
+    world.send = (text) => {
+      if (text !== '\r') world.box = 'д\nа';
+      return { ok: true };
+    };
+    expect((await pressNow(1)).outcome).toEqual(UNCLEAR);
     expect(sends()).toHaveLength(1);
   });
 
@@ -552,6 +546,301 @@ describe('Codex StreamDock delivery', () => {
     };
     expect((await pressNow(1)).outcome).toEqual(SENT);
     if (kind === 'series') expect((await pressNow(1)).outcome).toEqual(SENT);
+  });
+});
+
+describe('StreamDock manual-typing parity for agy and codex', () => {
+  const bottomScrolledAgyScreen = (output = '') => {
+    const s = scrolledAgyScreen(output).replace(
+      '  в плашку или нет\n\u001b[38;5;23m─',
+      '  \u001b[38;5;246m↓ 3 more lines\u001b[39m\n\u001b[38;5;23m─',
+    );
+    expect(s).toContain('↓ 3 more lines');
+    return s;
+  };
+
+  function vendorSetup(vendor, over = {}) {
+    const replyGuard = createReplyGuard();
+    const ctx = setup({ replyGuard });
+    const { world, winMan, wezterm } = ctx;
+    const source = vendor === 'agy' ? 'agy' : 'codex-choices';
+    Object.assign(world.sessions.demo, { vendor, source, turnId: 'c1', turnAt: 100.2 }, over);
+    world.screen = (text) => (vendor === 'agy' ? agyScreen(text, LINE) : codexScreen(text, LINE));
+    world.send = (text) => {
+      world.box = text === '\r' ? '' : world.box + text;
+      return { ok: true };
+    };
+    winMan.getClaudeWtConfig = () => ({ progressDir: 'p', dockDictation: 'ctrl+space' });
+    winMan.claudeWtSessions = () => ({ ok: true, sessions: [{
+      id: 'sess-demo', title: 'demo', label: 'demo', windowId: 10, open: true,
+      agentState: 'review', agentAsks: true, agentSeen: false, lastActivity: 100,
+    }] });
+    const picker = createSessionAnswers({
+      winMan, wezterm, replyGuard, readAsked: () => null,
+      now: () => world.time, sleep: async (ms) => { world.time += ms; },
+    });
+    const hold = async (key) => {
+      world.time += 1000;
+      const { version } = ctx.answers.frame();
+      const accepted = await ctx.answers.press(key, version, { hold: true });
+      ctx.flush();
+      return { accepted, outcome: accepted.status === 200 ? await ctx.outcomeOf(version) : null };
+    };
+    return { ...ctx, replyGuard, picker, hold };
+  }
+
+  describe.each(['agy', 'codex'])('%s', (vendor) => {
+    it('appends 1a to a pre-existing manual draft', async () => {
+      const { world, pressNow, sends } = vendorSetup(vendor);
+      world.box = 'Мой черновик ';
+      expect((await pressNow(1)).outcome).toEqual(SENT);
+      expect(sends().map(([, , , text]) => text)).toEqual(['1a ']);
+      expect(world.box).toBe('Мой черновик 1a ');
+    });
+
+    it('allows manual edits between 1a, 2b and standalone Enter, then locks turn in replyGuard and answeredTurns', async () => {
+      const { world, pressNow, sends, answers, replyGuard, picker } = vendorSetup(vendor);
+      world.box = 'Черновик: ';
+      expect((await pressNow(1)).outcome).toEqual(SENT);
+      world.box += 'уточнение ';
+      expect((await pressNow(2)).outcome).toEqual(SENT);
+      world.box += 'и ещё';
+      expect((await pressNow(2)).outcome).toEqual(SENT);
+      expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ', '\r']);
+      expect(replyGuard.state('sess-demo', 'c1')).toBe('sent');
+      world.time += 10_000;
+      expect(labels(answers.frame())).toEqual(BLANK);
+      const pickerFrame = await picker.frame('sess-demo');
+      expect(pickerFrame.kind).toBe('none');
+    });
+
+    it('sends fast queued 1a 2b Enter with pre-existing manual draft', async () => {
+      const { world, pressSeries, finish, sends, answers } = vendorSetup(vendor);
+      world.box = 'Контекст: ';
+      answers.frame();
+      world.time += 1000;
+      const { versions } = await pressSeries([1, 2, 2], 1000);
+      expect(await finish(versions)).toEqual([SENT, SENT, SENT]);
+      expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ', '\r']);
+    });
+
+    it('simultaneous typing during option does not cause unclear or hide keys', async () => {
+      const { world, pressNow, answers, replyGuard } = vendorSetup(vendor);
+      world.box = 'Набираю ';
+      world.on.getText = () => { world.box += 'ещё '; };
+      const res = await pressNow(1);
+      expect(res.outcome).toEqual(SENT);
+      expect(replyGuard.state('sess-demo', 'c1')).toBeNull();
+      expect(labels(answers.frame())).toEqual(['2a', '2b', '2c', '', '']);
+    });
+
+    it('repeat-skill → Enter with manual prefix sends \\r and marks turn in replyGuard and answeredTurns', async () => {
+      const { world, pressNow, sends, answers, replyGuard, picker } = vendorSetup(vendor, {
+        choices: null,
+        commands: [{ label: 'brs', text: '/brainstorming' }],
+      });
+      world.box = 'Мой текст ';
+      expect((await pressNow(1)).outcome).toEqual(SENT);
+      expect(world.box).toBe('Мой текст /brainstorming\n');
+      expect(replyGuard.state('sess-demo', 'c1')).toBeNull();
+
+      expect((await pressNow(1)).outcome).toEqual(SENT);
+      expect(sends().map(([, , , text, opts]) => [text, opts])).toEqual([
+        ['/brainstorming\n', { paste: true }],
+        ['\r', { paste: false }],
+      ]);
+      expect(replyGuard.state('sess-demo', 'c1')).toBe('sent');
+      world.time += 10_000;
+      expect(labels(answers.frame())).toEqual(BLANK);
+      // Picker cannot submit a review note on the same submitted turn either.
+      const pickerFrame = await picker.frame('sess-demo');
+      expect(pickerFrame.kind).toBe('none');
+    });
+
+    it('hold-on-skill (submit: true) during questions (amid) refuses non-empty field before non-submit branch', async () => {
+      const { world, answers, hold, sends } = vendorSetup(vendor, {
+        commands: [{ label: 'brs', text: '/brainstorming' }],
+      });
+      world.box = 'Черновик';
+      answers.more();
+      const { outcome } = await hold(1);
+      expect(outcome).toEqual({ result: 'refused', reason: 'поле ввода не пустое' });
+      expect(sends()).toEqual([]);
+    });
+
+    it('non-submit skill during questions (amid) works with non-empty field and still checks hasMark above box', async () => {
+      const { world, answers, pressNow, sends } = vendorSetup(vendor, {
+        commands: [{ label: 'brs', text: '/brainstorming' }],
+      });
+      world.box = 'Черновик ';
+      answers.more();
+      expect((await pressNow(1)).outcome).toEqual(SENT);
+      expect(sends().map(([, , , text]) => text)).toEqual(['/brainstorming\n']);
+
+      // Mark only inside draft (not above input box) is still refused.
+      const ctx2 = vendorSetup(vendor, {
+        commands: [{ label: 'brs', text: '/brainstorming' }],
+      });
+      ctx2.world.screen = (text) => (vendor === 'agy'
+        ? agyScreen(text, 'Другой ответ без метки')
+        : codexScreen(text, 'Другой ответ без метки'));
+      ctx2.world.box = LINE;
+      ctx2.answers.more();
+      expect((await ctx2.pressNow(1)).outcome).toEqual({ result: 'refused', reason: 'на экране не видно этого ответа' });
+      expect(ctx2.sends()).toEqual([]);
+    });
+
+    it('hold-on-option dictation triggers with existing manual text', async () => {
+      const { world, hold, calls } = vendorSetup(vendor);
+      world.box = 'Контекст: ';
+      expect((await hold(1)).outcome).toEqual(SENT);
+      expect(calls.filter(([n]) => n === 'keys')).toEqual([['keys', { mods: [17], key: 32 }, 10]]);
+    });
+
+    it('hasMark only inside draft is refused for option and enter', async () => {
+      const { world, pressNow, sends } = vendorSetup(vendor);
+      world.screen = (text) => (vendor === 'agy'
+        ? agyScreen(text, 'Совсем другой ответ')
+        : codexScreen(text, 'Совсем другой ответ'));
+      world.box = LINE;
+      expect((await pressNow(1)).outcome).toEqual({ result: 'refused', reason: 'на экране не видно этого ответа' });
+      expect(sends()).toEqual([]);
+    });
+
+    it('no microtask gap between final refuseIfInactive and wezterm.send', async () => {
+      const { winMan, wezterm, world, pressNow } = vendorSetup(vendor);
+      let gap = true;
+      winMan.getActiveWindowId.mockImplementation(() => {
+        gap = false;
+        queueMicrotask(() => { gap = true; });
+        return world.active;
+      });
+      let gapAtSend;
+      const send = wezterm.send.getMockImplementation();
+      wezterm.send.mockImplementation((...args) => {
+        gapAtSend = gap;
+        return send(...args);
+      });
+      expect((await pressNow(1)).outcome).toEqual(SENT);
+      expect(gapAtSend).toBe(false);
+    });
+
+    it('pid change during fast-series Enter wait loop refuses before send', async () => {
+      const { world, pressSeries, finish, sends, answers } = vendorSetup(vendor, {
+        choices: choices('c1', [Q(1, 'ab')]),
+      });
+      let pasteCalls = 0;
+      world.send = (text) => {
+        pasteCalls += 1;
+        if (pasteCalls === 1) return { ok: true };
+        world.box = text === '\r' ? '' : world.box + text;
+        return { ok: true };
+      };
+      world.on.sleep = () => {
+        world.box = '1a ';
+        world.windows[10].processId = 99;
+      };
+      answers.frame();
+      world.time += 1000;
+      const { versions } = await pressSeries([1, 1], 100);
+      expect(await finish(versions)).toEqual([
+        SENT,
+        { result: 'refused', reason: 'процесс окна сменился' },
+      ]);
+      expect(sends().map(([, , , text]) => text)).toEqual(['1a ']);
+    });
+  });
+
+  it('scrolled agy (top-only and bottom ↓ N more lines): option, command, standalone Enter pass; sendsEnter and bottom-hidden fast-series Enter refuse', async () => {
+    // 1) Bottom-scrolled agy (↓ 3 more lines): option, non-submit amid command, standalone Enter pass.
+    const ctx1 = vendorSetup('agy', {
+      choices: choices('c1', [Q(1, 'ab')]),
+      commands: [{ label: 'brs', text: '/brainstorming' }],
+    });
+    ctx1.world.raw = bottomScrolledAgyScreen(LINE);
+    ctx1.answers.more();
+    expect((await ctx1.pressNow(1)).outcome).toEqual(SENT); // amid non-submit command
+    expect((await ctx1.pressNow(1)).outcome).toEqual(SENT); // option 1a
+    expect((await ctx1.pressNow(1)).outcome).toEqual(SENT); // standalone Enter (> SERIES_MS)
+    expect(ctx1.sends().map(([, , , text]) => text)).toEqual(['/brainstorming\n', '1a ', '\r']);
+
+    // 2) Bottom-scrolled agy: fast-series Enter (awaited !== null) refuses 'в поле ввода не все ответы'.
+    const ctx2 = vendorSetup('agy', { choices: choices('c1', [Q(1, 'ab')]) });
+    ctx2.world.raw = bottomScrolledAgyScreen(LINE);
+    ctx2.answers.frame();
+    ctx2.world.time += 1000;
+    const { versions } = await ctx2.pressSeries([1, 1], 100);
+    expect(await ctx2.finish(versions)).toEqual([
+      SENT,
+      { result: 'refused', reason: 'в поле ввода не все ответы' },
+    ]);
+    expect(ctx2.sends().map(([, , , text]) => text)).toEqual(['1a ']);
+
+    // 3) Scrolled agy (both top-only and bottom-scrolled): reply ('да') and hold-on-skill (amid submit) refuse 'поле ввода не пустое'.
+    for (const raw of [scrolledAgyScreen(LINE), bottomScrolledAgyScreen(LINE)]) {
+      const ctxReply = vendorSetup('agy', { choices: null, freeQuestion: true });
+      ctxReply.world.raw = raw;
+      expect((await ctxReply.pressNow(1)).outcome).toEqual({ result: 'refused', reason: 'поле ввода не пустое' });
+      expect(ctxReply.sends()).toEqual([]);
+
+      const ctxSubmit = vendorSetup('agy', { commands: [{ label: 'brs', text: '/brainstorming' }] });
+      ctxSubmit.world.raw = raw;
+      ctxSubmit.answers.more();
+      expect((await ctxSubmit.hold(1)).outcome).toEqual({ result: 'refused', reason: 'поле ввода не пустое' });
+      expect(ctxSubmit.sends()).toEqual([]);
+    }
+
+    // 4) Hold-on-option dictation on top-scrolled agy works when visible tail ends with '1a '.
+    const ctxDict = vendorSetup('agy');
+    ctxDict.world.raw = scrolledAgyScreen(LINE);
+    ctxDict.world.send = (text) => {
+      ctxDict.world.raw = scrolledAgyScreen(LINE).replace(
+        '  в плашку или нет\n\u001b[38;5;23m─',
+        `  в плашку или нет ${text}\n\u001b[38;5;23m─`,
+      );
+      return { ok: true };
+    };
+    expect((await ctxDict.hold(1)).outcome).toEqual(SENT);
+    expect(ctxDict.calls.filter(([n]) => n === 'keys')).toEqual([['keys', { mods: [17], key: 32 }, 10]]);
+  });
+
+  it('collapsed codex ([Pasted Content N chars]): option, command, standalone Enter, dictation pass; sendsEnter refuses', async () => {
+    // 1) option, amid non-submit command, standalone Enter pass.
+    const ctx1 = vendorSetup('codex', {
+      choices: choices('c1', [Q(1, 'ab')]),
+      commands: [{ label: 'brs', text: '/brainstorming' }],
+    });
+    ctx1.world.raw = collapsedCodexScreen(LINE);
+    ctx1.answers.more();
+    expect((await ctx1.pressNow(1)).outcome).toEqual(SENT);
+    expect((await ctx1.pressNow(1)).outcome).toEqual(SENT);
+    expect((await ctx1.pressNow(1)).outcome).toEqual(SENT);
+    expect(ctx1.sends().map(([, , , text]) => text)).toEqual(['/brainstorming\n', '1a ', '\r']);
+
+    // 2) reply ('да') and hold-on-skill (amid submit) refuse 'поле ввода не пустое'.
+    const ctxReply = vendorSetup('codex', { choices: null, freeQuestion: true });
+    ctxReply.world.raw = collapsedCodexScreen(LINE);
+    expect((await ctxReply.pressNow(1)).outcome).toEqual({ result: 'refused', reason: 'поле ввода не пустое' });
+    expect(ctxReply.sends()).toEqual([]);
+
+    const ctxSubmit = vendorSetup('codex', { commands: [{ label: 'brs', text: '/brainstorming' }] });
+    ctxSubmit.world.raw = collapsedCodexScreen(LINE);
+    ctxSubmit.answers.more();
+    expect((await ctxSubmit.hold(1)).outcome).toEqual({ result: 'refused', reason: 'поле ввода не пустое' });
+    expect(ctxSubmit.sends()).toEqual([]);
+
+    // 3) Hold-on-option dictation on collapsed codex triggers when visible tail ends with '1a '.
+    const ctxDict = vendorSetup('codex');
+    ctxDict.world.raw = collapsedCodexScreen(LINE);
+    ctxDict.world.send = (text) => {
+      ctxDict.world.raw = collapsedCodexScreen(LINE).replace(
+        '[Pasted Content 2110 chars]',
+        `[Pasted Content 2110 chars] ${text}`,
+      );
+      return { ok: true };
+    };
+    expect((await ctxDict.hold(1)).outcome).toEqual(SENT);
+    expect(ctxDict.calls.filter(([n]) => n === 'keys')).toEqual([['keys', { mods: [17], key: 32 }, 10]]);
   });
 });
 const DROPPED = { result: 'dropped' };
