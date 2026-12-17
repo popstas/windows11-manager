@@ -37,7 +37,7 @@
  */
 import {
   TBPF, taskbarLook, isWeztermPath, planTaskbar, resetOps, markHolds, pruneMarks,
-  isQuietAgent, quietHidesButton, childHidesButton, BLINK_MS, cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, newTurnSince,
+  isQuietAgent, quietHidesButton, childHidesButton, BLINK_MS, cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, newTurnToRemember,
 } from '../claude-wt/taskbar-helpers.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -180,8 +180,10 @@ function startTaskbarState({
       if (!w || warnDismissed.has(key)) continue;
       // Новый ход запоминается насовсем для этой метки: через минуту хук
       // переведёт сессию в idle, а idle по `updated` от старого хода не
-      // отличить — и старый набор зажёг бы мигание на свежем кеше.
-      if (newTurnSince(warn.cacheAt, w.agent)) {
+      // отличить — и старый набор зажёг бы мигание на свежем кеше. Одного
+      // `active` для этого мало (`newTurnToRemember`): не мигать, пока идёт
+      // работа, — дело `cacheWarnDue`.
+      if (newTurnToRemember(warn.cacheAt, w.agent)) {
         warnDismissed.add(key);
         continue;
       }
