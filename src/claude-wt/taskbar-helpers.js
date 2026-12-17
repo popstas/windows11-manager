@@ -241,6 +241,17 @@ function newTurnSince(cacheAt, agent) {
   return agent.agentState !== 'idle' && updated > (Number(cacheAt) || 0) + NEW_TURN_MARGIN_SEC;
 }
 
+/**
+ * Новый ход, который можно помнить насовсем для этой метки. Уже, чем
+ * `newTurnSince`: тот истинен при любой `active`, а дамп может нести метку
+ * последней реплики, пока запись ещё `active` (Stop-хук не успел, ход прерван).
+ * Такая метка живая: пока идёт работа, не мигать, но и не забывать её.
+ */
+function newTurnToRemember(cacheAt, agent) {
+  if (!agent || agent.agentState === 'idle') return false;
+  return (Number(agent.agentUpdated) || 0) > (Number(cacheAt) || 0) + NEW_TURN_MARGIN_SEC;
+}
+
 /** Полоса кадра мигания: `on` — жёлтая полная, иначе полоса вида `look`. */
 function blinkBar(look, on) {
   if (on) return { state: 'paused', value: 100 };
@@ -281,5 +292,5 @@ function parseCacheWarn(body) {
 export {
   TBPF, taskbarLook, isQuietAgent, quietHidesButton, childHidesButton, isWeztermPath, planTaskbar, resetOps, markHolds, pruneMarks,
   CACHE_TTL_SEC, CACHE_SAFETY_SEC, NEW_TURN_MARGIN_SEC, BLINK_MS,
-  cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, newTurnSince,
+  cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, newTurnSince, newTurnToRemember,
 };
