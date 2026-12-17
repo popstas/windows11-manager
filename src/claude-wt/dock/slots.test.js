@@ -909,3 +909,33 @@ describe('остывающий кеш на доске', () => {
     expect(kid.svg).not.toContain(BG_CACHE);
   });
 });
+
+describe('порог красной кнопки из конфига', () => {
+  const AT = 1_800_000_000;
+  // 20 минут до остывания: при 15 ещё рано, при 25 уже красная.
+  const NOW_SEC = AT + 3595 - 1200;
+  const cached = session({ agentState: 'idle', cacheAt: AT, cacheOwn: { agentState: 'idle', agentUpdated: AT } });
+
+  it('claudeWt.cacheRedMin берётся на каждой сборке, без перезапуска', () => {
+    let cacheRedMin = 25;
+    let now = NOW_SEC * 1000;
+    const winMan = { ...fakeWinMan([cached]), getClaudeWtConfig: () => ({ cacheRedMin }) };
+    const dock = createDock({ winMan, config: CONFIG, log: () => {}, now: () => now });
+    const red = () => dock.frame().slots[0].svg.includes(BG_CACHE);
+    expect(red()).toBe(true);
+    for (const [min, expected] of [[15, false], [0, false], [25, true]]) {
+      cacheRedMin = min;
+      now += 11000;
+      expect(red(), `порог ${min}`).toBe(expected);
+    }
+  });
+
+  it('конфиг не читается или его нет — 15 минут', () => {
+    const broken = { ...fakeWinMan([cached]), getClaudeWtConfig: () => { throw new Error('boom'); } };
+    for (const winMan of [broken, fakeWinMan([cached])]) {
+      const at = (sec) => createDock({ winMan, config: CONFIG, log: () => {}, now: () => sec * 1000 }).frame().slots[0].svg;
+      expect(at(NOW_SEC)).not.toContain(BG_CACHE);
+      expect(at(AT + 3595 - 900)).toContain(BG_CACHE);
+    }
+  });
+});

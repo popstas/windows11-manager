@@ -4,12 +4,26 @@
  *
  * Метка `cacheAt` приходит из дампа ccfzf (`indexCacheAts`), окно и признак
  * нового хода — те же, что у мигания кнопки панели задач (`cacheWarnDue`).
- * С `cacheWarnMinutes` пикера порог не связан.
+ * Порог — `claudeWt.cacheRedMin` (минуты), с `cacheWarnMinutes` пикера не
+ * связан.
  */
 import { cacheWarnDue, newTurnToRemember } from './taskbar-helpers.js';
 
-/** За сколько секунд до остывания карточка краснеет. */
-const CACHE_RED_SEC = 900;
+/** Умолчание `claudeWt.cacheRedMin`: за сколько минут до остывания краснеть. */
+const CACHE_RED_MIN = 15;
+
+// Кеш живёт час: с 60 и больше каждая ждущая сессия была бы красной всегда.
+const MAX_CACHE_RED_MIN = 59;
+
+/**
+ * Порог из конфига: 0…59 минут, 0 выключает красный. Всё прочее — умолчание.
+ * Пустой ключ YAML (`null`) и пустая строка — тоже: `Number` сделал бы из них 0.
+ */
+function cacheRedMinOf(value) {
+  const isText = typeof value === 'string' && value.trim();
+  const n = typeof value === 'number' || isText ? Number(value) : NaN;
+  return n >= 0 && n <= MAX_CACHE_RED_MIN ? n : CACHE_RED_MIN;
+}
 
 /** Статусы карточки, которые не краснеют: работает, закрыта, слот пуст. */
 const NOT_RED = new Set(['active', 'closed', 'empty']);
@@ -34,10 +48,12 @@ function ownCache(id, cacheAt, record, spent) {
 
 /**
  * Красить ли карточку. `status` — статус карточки (`slotStatus`), `nowSec` —
- * на каждой сборке свой: флаг меняется от одного хода времени.
+ * на каждой сборке свой: флаг меняется от одного хода времени. `redMin` —
+ * порог из конфига, тоже свой на каждой сборке.
  */
-function cacheRed(session, status, nowSec) {
-  return !NOT_RED.has(status) && cacheWarnDue(session, CACHE_RED_SEC, nowSec, session?.cacheOwn);
+function cacheRed(session, status, nowSec, redMin) {
+  return !NOT_RED.has(status)
+    && cacheWarnDue(session, cacheRedMinOf(redMin) * 60, nowSec, session?.cacheOwn);
 }
 
-export { CACHE_RED_SEC, ownCache, cacheRed };
+export { CACHE_RED_MIN, MAX_CACHE_RED_MIN, cacheRedMinOf, ownCache, cacheRed };

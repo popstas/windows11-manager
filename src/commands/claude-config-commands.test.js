@@ -308,3 +308,24 @@ describe('правки конфига не трогают badges', () => {
     expect(fs.readFileSync(file, 'utf8')).toContain(BADGES);
   });
 });
+
+describe('claudeWt.cacheRedMin — get и set', () => {
+  let dir;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-config-'));
+    file = path.join(dir, 'windows11-manager.config.yaml');
+    fs.writeFileSync(file, YAML);
+    config = parse(YAML);
+  });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); config = {}; });
+
+  it('set дописывает ключ, get отдаёт его, пустое значение убирает', () => {
+    expect(readClaudeConfig()['claudeWt.cacheRedMin']).toBeNull();
+    writeClaudeConfig({ 'claudeWt.cacheRedMin': '25' });
+    config = parse(fs.readFileSync(file, 'utf8'));
+    expect(config.claudeWt.cacheRedMin).toBe(25);
+    expect(readClaudeConfig()['claudeWt.cacheRedMin']).toBe(25);
+    writeClaudeConfig({ 'claudeWt.cacheRedMin': '' });
+    expect(fs.readFileSync(file, 'utf8')).toBe(YAML);
+  });
+});

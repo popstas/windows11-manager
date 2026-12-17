@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { cacheRed, ownCache } from './cache-red-helpers.js';
+import { cacheRed, ownCache, cacheRedMinOf } from './cache-red-helpers.js';
+import { mergeClaudeWtConfig } from './daemon-helpers.js';
 
 const AT = 1_800_000_000;
 // Кеш остывает в AT + 3600 - 5, красная — последние 900 секунд до этого.
@@ -73,5 +74,32 @@ describe('ownCache', () => {
     expect(ownCache('a', AT + 500, rec('idle', AT + 500), spent).cacheAt).toBe(AT + 500);
     // Память своя у каждой сессии.
     expect(ownCache('b', AT, rec('idle', AT + 100), spent).cacheAt).toBe(AT);
+  });
+});
+
+describe('порог claudeWt.cacheRedMin', () => {
+  it('умолчание 15 и у пустого, и у кривого значения', () => {
+    for (const bad of [undefined, null, '', '  ', 'abc', -1, NaN, Infinity, true, [], {}, 60, 1000]) {
+      expect(cacheRedMinOf(bad), JSON.stringify(bad) ?? String(bad)).toBe(15);
+    }
+  });
+
+  it('0…59 берётся как есть, строка из YAML тоже', () => {
+    for (const [raw, min] of [[0, 0], [25, 25], ['25', 25], [59, 59]]) expect(cacheRedMinOf(raw)).toBe(min);
+  });
+
+  it('конфиг claudeWt несёт уже проверенное значение', () => {
+    expect(mergeClaudeWtConfig({}).cacheRedMin).toBe(15);
+    expect(mergeClaudeWtConfig({ cacheRedMin: 25 }).cacheRedMin).toBe(25);
+    expect(mergeClaudeWtConfig({ cacheRedMin: -5 }).cacheRedMin).toBe(15);
+    expect(mergeClaudeWtConfig({ cacheRedMin: 0 }).cacheRedMin).toBe(0);
+  });
+
+  it('окно по порогу: 25 минут — шире, 0 — красного нет', () => {
+    const from = END - 1500;
+    expect(cacheRed(sess(), 'idle', from - 1, 25)).toBe(false);
+    expect(cacheRed(sess(), 'idle', from, 25)).toBe(true);
+    expect(cacheRed(sess(), 'idle', END, 25)).toBe(false);
+    for (const now of [FROM, END - 1]) expect(cacheRed(sess(), 'idle', now, 0)).toBe(false);
   });
 });
