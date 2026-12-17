@@ -101,6 +101,71 @@ describe('agy input safety', () => {
     expect(sameInput('1a 2b', '1a 2b', 'agy')).toBe(true);
     expect(sameInput('1a\n2b', '1a 2b', 'agy')).toBe(false);
   });
+
+  it('подвал agy 1.6.0 в auto-режиме без префикса режима: idle, busy, черновик с effort и с фиксированным effort', () => {
+    const top = `\u001b[38;5;23m${'─'.repeat(96)}`;
+    const bottomCtx = `\u001b[38;5;23m${'─'.repeat(85)} \u001b[38;5;246mctx \u001b[38;5;32m38% \u001b[38;5;23m──`;
+    const bottomPlain = `\u001b[38;5;23m${'─'.repeat(96)}`;
+    const emptyBody = '\u001b[38;5;32m> \u001b[38;5;246mType your message...';
+    const draftBody = '\u001b[38;5;32m> \u001b[39m1a\u001b[38;5;32m                                                                                            ';
+    const build = (body, bottom, footer) => [top, body, bottom, footer, ''].join('\n');
+
+    // 1. auto idle (? for shortcuts + модель с effort и без effort)
+    const idleEffort = build(emptyBody, bottomCtx, '\u001b[38;5;246m? for shortcuts                                                             Gemini 4 Neon · high');
+    expect(inputBox(idleEffort, 'agy')).toBe('');
+    expect(inputBoxState(idleEffort, 'agy')).toEqual({ text: '', visibleText: '' });
+
+    const idleFixed = build(emptyBody, bottomPlain, '\u001b[38;5;246m? for shortcuts                                                                 Gemini 4 Flash');
+    expect(inputBox(idleFixed, 'agy')).toBe('');
+    expect(inputBoxState(idleFixed, 'agy')).toEqual({ text: '', visibleText: '' });
+
+    // 2. auto busy (esc to cancel + модель с effort и без effort)
+    const busyEffort = build(emptyBody, bottomCtx, '\u001b[38;5;246mesc to cancel                                                               Gemini 4 Neon · high');
+    expect(inputBox(busyEffort, 'agy')).toBe('');
+    expect(inputBoxState(busyEffort, 'agy')).toEqual({ text: '', visibleText: '' });
+
+    const busyFixed = build(emptyBody, bottomPlain, '\u001b[38;5;246mesc to cancel                                                                   Gemini 4 Flash');
+    expect(inputBox(busyFixed, 'agy')).toBe('');
+    expect(inputBoxState(busyFixed, 'agy')).toEqual({ text: '', visibleText: '' });
+
+    // 3. auto с текстом в поле — подсказка слева исчезает, остаётся модель · effort (все уровни)
+    for (const effort of ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']) {
+      const draftEffort = build(draftBody, bottomCtx, `\u001b[39m                                                                            \u001b[38;5;246mGemini 4 Neon · ${effort}`);
+      expect(inputBox(draftEffort, 'agy')).toBe('1a');
+      expect(inputBoxState(draftEffort, 'agy')).toEqual({ text: '1a', visibleText: '1a' });
+    }
+
+    // 4. auto с текстом и моделью фиксированного effort: принимается с ctx N% ── и выравниванием вправо
+    const draftFixed = build(draftBody, bottomCtx, '\u001b[39m                                                                                \u001b[38;5;246mGemini 4 Flash');
+    expect(inputBox(draftFixed, 'agy')).toBe('1a');
+    expect(inputBoxState(draftFixed, 'agy')).toEqual({ text: '1a', visibleText: '1a' });
+
+    // Без ctx N% ── модель фиксированного effort без левой подсказки не принимается
+    const draftFixedNoCtx = build(draftBody, bottomPlain, '\u001b[39m                                                                                \u001b[38;5;246mGemini 4 Flash');
+    expect(inputBox(draftFixedNoCtx, 'agy')).toBeNull();
+    expect(inputBoxState(draftFixedNoCtx, 'agy')).toBeNull();
+
+    // 5. Негативные кейсы: диалог, navigate/confirm/cancel, copy mode, отсутствие подвала, левосторонний текст под ctx
+    expect(inputBox(fixture('dialog'), 'agy')).toBeNull();
+    expect(inputBoxState(fixture('dialog'), 'agy')).toBeNull();
+    for (const badFooter of [
+      '\u001b[38;5;246m↑/↓ navigate · enter confirm · esc cancel\u001b[39m',
+      '                                                            enter confirm',
+      '                                                               esc cancel',
+      '                                                                 navigate',
+      '                                                                   cancel',
+      '                                                            cancel · high',
+      'copy mode                                                   Gemini 4 Neon · high',
+      'copy & follow                                               Gemini 4 Neon · high',
+      'Ordinary left-aligned text below rule',
+      '  Обычный русский текст под рамкой',
+      '',
+    ]) {
+      const bad = build(draftBody, bottomCtx, badFooter);
+      expect(inputBox(bad, 'agy')).toBeNull();
+      expect(inputBoxState(bad, 'agy')).toBeNull();
+    }
+  });
 });
 
 describe('inputBoxState', () => {

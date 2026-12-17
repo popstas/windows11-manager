@@ -217,18 +217,39 @@ const AGY_PROMPT_RAW = /^(?:\x1b\(B|\x1b\[(?:0|39|49)m)*\x1b\[38;5;32m>(?: |$)/u
 const AGY_SCROLL_RAW = /\x1b\[38;5;246m[↑↓] \d+ more lines/u;
 const AGY_TOP_RULE = /^─{8,}$/u;
 const AGY_BOTTOM_RULE = /^─{8,}(?:\s+ctx\s+(?:100|[1-9]?\d)%\s+─+)?$/u;
+const AGY_BOTTOM_CTX = /\s+ctx\s+(?:100|[1-9]?\d)%\s+─+$/u;
 const AGY_MODE_STATUS = /(?:^|\s)(?:plan|auto|accept-edits|ask)\s+·\s+\S/u;
 const AGY_MODE_ONLY = /^(?:\? for shortcuts|esc to cancel)?\s+(?:plan|auto|accept-edits|ask)\s*$/u;
+// agy 1.6.0 в auto-режиме не печатает префикс `auto ·`: подвал — либо левая
+// подсказка + модель, либо `<модель> · <effort>`, либо (для модели с
+// фиксированным effort) выровненная вправо модель под рамкой с `ctx N% ──`.
+const AGY_HINT_STATUS = /^(?:\? for shortcuts|esc to cancel)\s{2,}\S/u;
+const AGY_MODEL_EFFORT = /^\s*[A-Za-z][A-Za-z0-9 ._()/-]*\s+·\s+(?:minimal|low|medium|high|xhigh|max)\s*$/u;
+const AGY_RIGHT_MODEL = /^\s{2,}[A-Za-z][A-Za-z0-9 ._-]*$/u;
+const AGY_DIALOG_FOOTER = /\b(?:navigate|confirm)\b|\besc cancel\b/iu;
+const AGY_FORBIDDEN_MODEL = /\b(?:navigate|confirm|cancel)\b/iu;
+
+function agyFooterOk(footer, bottomRule) {
+  if (footer.some((line) => AGY_MODE_STATUS.test(line)
+    || AGY_MODE_ONLY.test(line.trim())
+    || AGY_HINT_STATUS.test(line.trim())
+    || (AGY_MODEL_EFFORT.test(line) && !AGY_FORBIDDEN_MODEL.test(line)))) {
+    return true;
+  }
+  const last = footer.at(-1).trimEnd();
+  return AGY_BOTTOM_CTX.test(bottomRule) && AGY_RIGHT_MODEL.test(last) && !AGY_FORBIDDEN_MODEL.test(last);
+}
 
 function agyInputBox(screen) {
   const raw = String(screen ?? '').split(/\r?\n/);
   const lines = plainScreen(screen).split(/\r?\n/).map((line) => line.replace(/\r$/, ''));
   for (let end = lines.length - 1; end > 0; end--) {
-    if (!AGY_BOTTOM_RULE.test(lines[end].trim())) continue;
+    const bottomRule = lines[end].trim();
+    if (!AGY_BOTTOM_RULE.test(bottomRule)) continue;
     const footer = lines.slice(end + 1).filter((line) => line.trim());
     const hints = footer.join(' ');
-    if (!footer.length || footer.length > 10 || /copy & follow|copy mode/u.test(hints)) return null;
-    if (!footer.some((line) => AGY_MODE_STATUS.test(line) || AGY_MODE_ONLY.test(line.trim()))) return null;
+    if (!footer.length || footer.length > 10 || /copy & follow|copy mode/u.test(hints) || AGY_DIALOG_FOOTER.test(hints)) return null;
+    if (!agyFooterOk(footer, bottomRule)) continue;
     let start = end - 1;
     while (start >= 0 && !AGY_TOP_RULE.test(lines[start].trim()) && !AGY_BOTTOM_RULE.test(lines[start].trim())) start--;
     if (start < 0 || !AGY_TOP_RULE.test(lines[start].trim())) continue;
