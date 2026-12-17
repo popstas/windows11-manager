@@ -30,6 +30,11 @@ const BG = {
 // с белым текстом 5.18, у `active` — 5.13.
 const BG_CHILDREN = '#0b7a75';
 
+// Второе исключение: кеш промпта сессии скоро остынет (`cacheRed`,
+// cache-red-helpers.js). Перекрывает и цвет статуса, и цвет потомков. Не ключ
+// `BG` по той же причине. Контраст с белым текстом 5.62.
+const BG_CACHE = '#c62828';
+
 const FONT = "'Segoe UI', Roboto, sans-serif";
 
 // Ширина знака в долях кегля. Измерено по самой `segoeui.ttf` с целевой машины
@@ -375,7 +380,8 @@ function open(size) {
 
 function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS, contextTokenLevels = CONTEXT_TOKEN_LEVELS } = {}) {
   const status = BG[slot?.status] ? slot.status : 'empty';
-  const fill = status === 'idle' && slot.childrenActive === true ? BG_CHILDREN : BG[status];
+  let fill = status === 'idle' && slot.childrenActive === true ? BG_CHILDREN : BG[status];
+  if (status !== 'empty' && slot.cacheRed === true) fill = BG_CACHE;
   const bg = `<rect width="128" height="128" fill="${fill}"/>`;
 
   if (status === 'empty') {
@@ -415,6 +421,6 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS, contextToke
 // (dashboard/render.js): он красит блоки теми же цветами, что и доска.
 export {
   slotSvg, CONTEXT_LEVELS, CONTEXT_TOKEN_LEVELS, contextRing, textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO, TITLE_TOP, PAD,
-  BG, BG_CHILDREN, RING_FILL, RING_DISC, MARK_ASKS, MARK_DEPLOY, MARK_SHELL, MARK_SIZE, markFor, markStroke, contextLevel, shortTitle,
+  BG, BG_CHILDREN, BG_CACHE, RING_FILL, RING_DISC, MARK_ASKS, MARK_DEPLOY, MARK_SHELL, MARK_SIZE, markFor, markStroke, contextLevel, shortTitle,
   modelLetter, MODEL_OPACITY, titleBaselines, round2,
 };

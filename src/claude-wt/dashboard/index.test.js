@@ -81,3 +81,23 @@ describe('createDashboard', () => {
     expect(stroke(createDashboard({ winMan, log: vi.fn(), host: 'nb', now: NOW }).html())).toBe('#7d838c');
   });
 });
+
+describe('порог красной карточки на дашборде', () => {
+  it('claudeWt.cacheRedMin берётся на каждый запрос', () => {
+    const at = NOW().getTime() / 1000 + 1200 - 3595;
+    const read = () => ({
+      ok: true,
+      sessions: [{ id: 'a', title: 'cold', cwd: '/p/x', open: true, agentState: 'idle', lastActivity: at,
+        cacheAt: at, cacheOwn: { agentState: 'idle', agentUpdated: at } }],
+    });
+    let cacheRedMin = 25;
+    const dash = createDashboard({
+      winMan: { claudeWtSessions: read, getClaudeWtConfig: () => ({ cacheRedMin }) }, log: vi.fn(), host: 'nb', now: NOW,
+    });
+    expect(dash.html()).toContain('class="s cache"');
+    cacheRedMin = 15;
+    expect(dash.html()).not.toContain('class="s cache"');
+    cacheRedMin = 0;
+    expect(dash.html()).not.toContain('class="s cache"');
+  });
+});

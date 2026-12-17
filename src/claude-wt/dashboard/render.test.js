@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { dashboardHtml } from './render.js';
-import { BG, BG_CHILDREN, MARK_ASKS, MARK_DEPLOY, MARK_SHELL } from '../dock/render.js';
+import { BG, BG_CHILDREN, BG_CACHE, MARK_ASKS, MARK_DEPLOY, MARK_SHELL } from '../dock/render.js';
 
 const NOW = new Date(2026, 11, 2, 14, 32, 5);
 const sess = (over = {}) => ({
@@ -381,5 +381,39 @@ describe('затемнение (dimmed, как строка stale пикера)'
 
   it('без lastActivity и без minimized — не гаснет', () => {
     expect(openTag(page([node(sess())]), 'smi-parser')).not.toContain('dimmed');
+  });
+});
+
+describe('остывающий кеш на дашборде', () => {
+  const nowSec = NOW.getTime() / 1000;
+  // Ход кончился 50 минут назад: до остывания 10 минут без пяти секунд.
+  const at = nowSec - 3000;
+  const cached = (over = {}) => sess({
+    cacheAt: at, cacheOwn: { agentState: 'review', agentUpdated: at }, lastActivity: at, ...over,
+  });
+
+  it('перекрывает question, review, idle и цвет потомков, в том числе у ребёнка', () => {
+    const html = page([
+      node(cached({ title: 'r', agentState: 'review' })),
+      node(cached({ title: 'q', agentState: 'question' })),
+      node(cached({ title: 'i' })),
+      node(cached({ title: 'w', agentChildrenActive: true }), [node(cached({ title: 'kid' }))]),
+    ]);
+    for (const title of ['r', 'q', 'i', 'w', 'kid']) {
+      expect(blockOf(html, title), title).toContain(`background:${BG_CACHE}`);
+    }
+  });
+
+  it('active не красится; до окна и после остывания — обычный цвет', () => {
+    expect(page([node(cached({ agentState: 'active' }))])).not.toContain(BG_CACHE);
+    expect(page([node(cached({ cacheAt: nowSec - 2000 }))])).not.toContain(BG_CACHE);
+    expect(page([node(cached({ cacheAt: nowSec - 3600 }))])).not.toContain(BG_CACHE);
+  });
+
+  it('погашенная красная — смесь с фоном страницы и класс dimmed', () => {
+    const block = blockOf(page([node(cached({ minimized: true }))]), 'smi-parser');
+    expect(block).toContain('dimmed');
+    expect(block).not.toContain(`background:${BG_CACHE}`);
+    expect(block).toContain('background:#461718');
   });
 });

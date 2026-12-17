@@ -20,10 +20,13 @@ function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = (
       let roots = [];
       let error = '';
       let staleHours;
+      let cacheRedMin;
       try {
         // На каждый запрос: конфиг перечитывается по mtime. Умолчание и
         // проверка — в mergeClaudeWtConfig (daemon-helpers.js).
-        staleHours = winMan.getClaudeWtConfig?.().dashboard?.staleHours;
+        const claudeWt = winMan.getClaudeWtConfig?.();
+        staleHours = claudeWt?.dashboard?.staleHours;
+        cacheRedMin = claudeWt?.cacheRedMin;
       } catch (e) {
         log(`dashboard: конфиг claudeWt не прочитан — ${e.message}`, 'error');
       }
@@ -35,7 +38,7 @@ function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = (
         error = e.message;
         log(`dashboard: сессии не прочитаны — ${error}`, 'error');
       }
-      return dashboardHtml(roots, { now: now(), host, error, staleHours, ...thresholds });
+      return dashboardHtml(roots, { now: now(), host, error, staleHours, cacheRedMin, ...thresholds });
     },
   };
 }
