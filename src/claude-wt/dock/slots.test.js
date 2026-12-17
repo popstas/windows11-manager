@@ -1,6 +1,7 @@
 // src/claude-wt/dock/slots.test.js
 import { describe, it, expect, vi } from 'vitest';
 import { createDock } from './slots.js';
+import { BG_CACHE } from './render.js';
 import { buildSessionList } from '../view-helpers.js';
 import { normalizeProgress, settleStale } from '../progress-helpers.js';
 import { slotStatus } from '../ha/session-slots.js';
@@ -871,5 +872,40 @@ describe('буква модели на кнопке (решение Стаса 0
       expect(model, JSON.stringify(over)).toBe('');
       expect(svg).not.toContain('text-anchor="end"');
     }
+  });
+});
+
+describe('остывающий кеш на доске', () => {
+  const AT = 1_800_000_000;
+  const RED_FROM = AT + 3595 - 900;
+  const cached = (over = {}) => session({
+    agentState: 'idle', cacheAt: AT, cacheOwn: { agentState: 'idle', agentUpdated: AT }, ...over,
+  });
+
+  it('краснеет и гаснет от хода времени, без смены данных; версия кадра меняется', () => {
+    let nowSec = RED_FROM - 1;
+    const dock = createDock({ winMan: fakeWinMan([cached()]), config: CONFIG, log: () => {}, now: () => nowSec * 1000 });
+    const before = dock.frame();
+    expect(before.slots[0].svg).not.toContain(BG_CACHE);
+    nowSec = RED_FROM + 60;
+    const red = dock.frame();
+    expect(red.slots[0].svg).toContain(`fill="${BG_CACHE}"`);
+    expect(red.version).not.toBe(before.version);
+    nowSec = AT + 3600;
+    expect(dock.frame().slots[0].svg).not.toContain(BG_CACHE);
+  });
+
+  it('ряд группы красится тем же правилом', () => {
+    const sessions = [
+      cached({ id: 'h', title: 'head' }),
+      cached({ id: 'c', title: 'kid', headId: 'h', agentState: 'active' }),
+    ];
+    const dock = createDock({ winMan: fakeWinMan(sessions), config: CONFIG, log: () => {}, now: () => RED_FROM * 1000 });
+    dock.frame();
+    // Меню на ребёнке: ряд — head и дети.
+    dock.setMenuSession('c', 1);
+    const [head, kid] = dock.frame().slots;
+    expect(head.svg).toContain(`fill="${BG_CACHE}"`);
+    expect(kid.svg).not.toContain(BG_CACHE);
   });
 });

@@ -55,6 +55,12 @@ function openSessionMap(sessionIndex, state, minimized = null) {
 }
 
 /**
+ * id → `cacheAt`, после которого уже был новый ход (`ownCache`). Живёт с
+ * процессом: дамп отстаёт, а служба собирает список чаще, чем он обновляется.
+ */
+const cacheSpent = new Map();
+
+/**
  * Everything the picker needs about claude sessions, open and closed.
  *
  * State comes from disk rather than the daemon's in-memory copy: the daemon
@@ -90,7 +96,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   // замершей на том, что сказала перед уходом в фон.
   //
   // Всё из дампов — одним проходом: каждый проход — сетевой stat.
-  const { index, agents, shells, deploys, heads, leaves, owners, vendors } = loadSessionSourcesFor(cfg);
+  const { index, agents, shells, deploys, heads, leaves, owners, vendors, cacheAts } = loadSessionSourcesFor(cfg);
   const minimized = new Set();
   const openMap = openSessionMap(index, state, minimized);
   mark('sessions:openMap');
@@ -113,7 +119,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   mark('sessions:meta');
   const list = buildSessionList({
     slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells, deploys, heads, leaves, owners,
-    vendors, minimized,
+    vendors, minimized, cacheAts, cacheSpent,
   });
   mark('sessions:build');
   // `heads` — полное дерево head-сессий из того же прохода: в `list` только

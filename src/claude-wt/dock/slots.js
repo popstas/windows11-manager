@@ -20,6 +20,7 @@ import { buildSlots, sessionIdForSlot } from '../ha/session-slots.js';
 import { labelSessions, normalizeSort } from '../ha/session-groups.js';
 import { quietHidesButton } from '../taskbar-helpers.js';
 import { quietChildSession } from '../bell-children-helpers.js';
+import { cacheRed } from '../cache-red-helpers.js';
 import { childrenMutedNow } from '../child-ids.js';
 import { slotSvg, CONTEXT_LEVELS, CONTEXT_TOKEN_LEVELS, modelLetter } from './render.js';
 import { waitingSessions } from './waiting.js';
@@ -146,10 +147,10 @@ function childrenActiveFor(session, status) {
 
 /**
  * Слоты с признаками меток и работы потомков. Они добавляются здесь, а не в
- * `buildSlots`: тот общий с панелью openHASP и Home Assistant, а метки и цвет
- * потомков есть только на доске.
+ * `buildSlots`: тот общий с панелью openHASP и Home Assistant, а метки, цвет
+ * потомков и остывающего кеша есть только на доске. `nowSec` — время сборки.
  */
-function withMarks(slots, sessions) {
+function withMarks(slots, sessions, nowSec) {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return slots.map((slot) => {
     const s = byId.get(slot.id);
@@ -159,14 +160,15 @@ function withMarks(slots, sessions) {
       deploy: Array.isArray(s?.agentDeploy) && s.agentDeploy.length > 0,
       shell: s?.agentShell === true,
       childrenActive: childrenActiveFor(s, slot.status),
+      cacheRed: cacheRed(s, slot.status, nowSec),
       // Буква модели у ребёнка без детей, '' — нет (`modelLetter`).
       model: modelLetter(s),
     };
   });
 }
 
-function markedSlots(sessions, cfg) {
-  return withMarks(buildSlots(sessions, cfg.slots, cfg.sort), sessions);
+function markedSlots(sessions, cfg, nowSec) {
+  return withMarks(buildSlots(sessions, cfg.slots, cfg.sort), sessions, nowSec);
 }
 
 /**
@@ -175,11 +177,11 @@ function markedSlots(sessions, cfg) {
  * нельзя — он общий с панелью openHASP. Поэтому он строит каждый слот
  * поодиночке, а номер ставится здесь.
  */
-function orderedSlots(ordered, cfg) {
+function orderedSlots(ordered, cfg, nowSec) {
   const slots = buildSlots([], cfg.slots, cfg.sort).map((empty, i) => (ordered[i]
     ? { ...buildSlots([ordered[i]], 1, cfg.sort)[0], slot: i + 1 }
     : empty));
-  return withMarks(slots, ordered);
+  return withMarks(slots, ordered, nowSec);
 }
 
 /**
@@ -241,9 +243,12 @@ function createDock({
     if (!read) return current;
     const { sessions, kids, dim, parents, muted } = read;
     const quiet = (s) => quietOne(quietChildSession(s, kids, muted));
+    // Берётся на каждой сборке, а не вместе с чтением: карточка краснеет и
+    // гаснет от хода времени.
+    const nowSec = now() / 1000;
     if (menuFor) {
       const row = navRow({ sessions, focusId: menuFor.id, parents, limit: cfg.slots, sort: cfg.sort });
-      if (row.length) return makeFrame(orderedSlots(row.map(quiet), cfg), cfg, `nav:${menuFor.id}:${menuFor.nonce}`);
+      if (row.length) return makeFrame(orderedSlots(row.map(quiet), cfg, nowSec), cfg, `nav:${menuFor.id}:${menuFor.nonce}`);
     }
     const children = cfg.hideChildren ? kids : new Set();
     const dimmed = cfg.hideDimmed ? dim : new Set();
@@ -251,7 +256,7 @@ function createDock({
     const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly)
       && !children.has(s.id) && !dimmed.has(s.id))
       .map(quiet);
-    return makeFrame(markedSlots(forSlots, cfg), cfg);
+    return makeFrame(markedSlots(forSlots, cfg, nowSec), cfg);
   }
 
   function refresh() {

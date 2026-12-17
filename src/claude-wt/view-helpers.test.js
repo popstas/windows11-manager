@@ -416,3 +416,32 @@ describe('buildSessionList: codex', () => {
     });
   });
 });
+
+describe('buildSessionList: метка кеша', () => {
+  const slots = { parent: { titles: ['shared'], cwd: '/p', bounds: null, lastSeen: 10 } };
+  const agents = { parent: [{ id: 'child', title: 'shared', live: true }] };
+  const row = (over) => buildSessionList({ slots, openMap: new Map(), mons, agents, ...over })[0];
+
+  it('метка и состояние — самой сессии, не фонового агента', () => {
+    const r = row({
+      cacheAts: { parent: 1000, child: 5000 },
+      progress: { parent: { state: 'review', updated: 1000 }, child: { state: 'active', updated: 9000 } },
+    });
+    expect(r.agentBackground).toBe(true);
+    expect(r.cacheAt).toBe(1000);
+    expect(r.cacheOwn).toEqual({ agentState: 'review', agentUpdated: 1000 });
+  });
+
+  it('метка только у ребёнка — у строки её нет', () => {
+    const r = row({ cacheAts: { child: 5000 }, progress: { child: { state: 'review', updated: 5000 } } });
+    expect(r).not.toHaveProperty('cacheAt');
+    expect(r).not.toHaveProperty('cacheOwn');
+  });
+
+  it('увиденный новый ход держится в cacheSpent между сборками', () => {
+    const cacheSpent = new Map();
+    const at = (state) => row({ cacheAts: { parent: 1000 }, cacheSpent, progress: { parent: { state, updated: 2000 } } });
+    expect(at('active')).not.toHaveProperty('cacheAt');
+    expect(at('idle')).not.toHaveProperty('cacheAt');
+  });
+});

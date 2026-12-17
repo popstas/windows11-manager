@@ -218,6 +218,21 @@ function indexDeploys(dump) {
 }
 
 /**
+ * id → `cacheAt` дампа ccfzf (epoch-секунды): метка, от которой остывает кеш
+ * промпта. Пишется только живым сессиям Claude; здесь — тоже только живой и
+ * только положительное число. Дамп без поля (ccfzf старше) — пусто, и никто
+ * не краснеет (`cache-red-helpers.js`).
+ */
+function indexCacheAts(dump) {
+  const cacheAts = {};
+  for (const s of dumpSessions(dump)) {
+    if (!s?.id || s.live !== true || !Number.isFinite(s.cacheAt) || s.cacheAt <= 0) continue;
+    cacheAts[s.id] = s.cacheAt;
+  }
+  return cacheAts;
+}
+
+/**
  * id → projectCwd: каталог проекта-владельца у сессий, чей владелец — не их
  * собственный каталог. Поле пишет ccfzf (worktree рядом с основным репо,
  * подкаталог, подмодуль); по нему менеджер ищет иконку, значки и профиль
@@ -339,5 +354,5 @@ function mergeIndexes(local = [], remote = []) {
 
 export {
   dumpSessions, compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
-  indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, mergeIndexes,
+  indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, mergeIndexes,
 };
