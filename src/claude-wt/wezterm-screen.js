@@ -85,10 +85,7 @@ function plainScreen(raw) {
 // Поле ввода Claude Code: строка `❯ …` и её продолжения между двумя линиями
 // `────`, последняя такая пара на экране. Нет поля — null (на экране диалог).
 // Экран — сырой из `get-text --escapes` или уже простой: бледное снимается.
-function inputBox(screen, vendor = 'claude') {
-  if (vendor === 'codex') return codexInputBox(screen)?.text ?? null;
-  if (vendor === 'agy') return agyInputBox(screen)?.text ?? null;
-  if (vendor !== 'claude') return null;
+function claudeInputBox(screen) {
   const lines = plainScreen(screen).split(/\r?\n/).map((l) => l.replace(/\r$/, ''));
   for (let end = lines.length - 1; end > 0; end--) {
     if (!RULE.test(lines[end])) continue;
@@ -101,6 +98,29 @@ function inputBox(screen, vendor = 'claude') {
     return text.replace(/\s+$/, '').replace(/^\s+/, '');
   }
   return null;
+}
+
+// Состояние поля ввода: `{ text, visibleText } | null`.
+// `null` — поля на экране нет (диалог, copy mode, неизвестный вендор).
+// `text: null` — поле есть, но полный текст нельзя проверить (прокрученный `agy`
+// или свёрнутый `[Pasted Content N chars]` в `codex`); `visibleText` при этом
+// хранит видимый хвост (или `''`, если низ прокручен за `↓ N more lines`).
+function inputBoxState(screen, vendor = 'claude') {
+  if (vendor === 'codex') {
+    const res = codexInputBox(screen);
+    return res ? { text: res.text, visibleText: res.visibleText } : null;
+  }
+  if (vendor === 'agy') {
+    const res = agyInputBox(screen);
+    return res ? { text: res.text, visibleText: res.visibleText } : null;
+  }
+  if (vendor !== 'claude') return null;
+  const text = claudeInputBox(screen);
+  return text === null ? null : { text, visibleText: text };
+}
+
+function inputBox(screen, vendor = 'claude') {
+  return inputBoxState(screen, vendor)?.text ?? null;
 }
 
 // nb get-text --escapes, Codex 2026-12-13: bold ›, faint placeholder,
@@ -130,7 +150,11 @@ function codexInputBox(screen) {
   if (!body.length || !/^›(?: |$)/u.test(body[0]) || !/\x1b\[(?:0;)?1m›/u.test(raw[start + 1])) return null;
   if (body.slice(1).some((line) => line.trim() && !line.startsWith('  '))) return null;
   const text = body.map((line, i) => i === 0 ? line.replace(/^› ?/u, '') : line.slice(2)).join('\n').trim();
-  return { text: /\[Pasted Content \d+ chars\]/u.test(text) ? null : text, output: lines.slice(0, start).join('\n') };
+  return {
+    text: /\[Pasted Content \d+ chars\]/u.test(text) ? null : text,
+    visibleText: text,
+    output: lines.slice(0, start).join('\n'),
+  };
 }
 
 // Снимает серый placeholder agy (SGR 38;5;246) и faint (SGR 2) из хвоста строки после `>`.
@@ -218,16 +242,18 @@ function agyInputBox(screen) {
     if (body.slice(1).some((line) => line.trim() && !line.startsWith('  '))) continue;
     const output = lines.slice(0, start).join('\n');
     if (body.length > 1 && (AGY_SCROLL_RAW.test(firstRaw) || AGY_SCROLL_RAW.test(raw[end - 1] ?? ''))) {
-      return { text: null, output };
+      const bottomHidden = AGY_SCROLL_RAW.test(raw[end - 1] ?? '');
+      const visibleText = bottomHidden ? '' : body.slice(1).map((line) => line.slice(2)).join('\n').trim();
+      return { text: null, visibleText, output };
     }
     if (body.length === 1) {
       const m = AGY_PROMPT_RAW.exec(firstRaw);
       if (agyNonPlaceholderText(firstRaw.slice(m[0].length)) === '') {
-        return { text: '', output };
+        return { text: '', visibleText: '', output };
       }
     }
     const text = body.map((line, i) => (i === 0 ? line.replace(/^> ?/u, '') : line.slice(2))).join('\n').trim();
-    return { text, output };
+    return { text, visibleText: text, output };
   }
   return null;
 }
@@ -469,4 +495,4 @@ function scrolledDialog(screen) {
   return { scrolled: true, question, body, options, typing, multi };
 }
 
-export { plainScreen, inputBox, sameInput, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog, ASK_HEADER };
+export { plainScreen, inputBox, inputBoxState, sameInput, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog, ASK_HEADER };

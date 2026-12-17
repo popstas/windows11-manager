@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { normTitle, pickPane, plainScreen, inputBox, sameInput, hasMark, dialogOptions, scrolledDialog } from './wezterm-screen.js';
+import { normTitle, pickPane, plainScreen, inputBox, inputBoxState, sameInput, hasMark, dialogOptions, scrolledDialog } from './wezterm-screen.js';
 
 // Тесты скопированных функций перенесены из ccfzf/tests/cli/session-type.test.mjs,
 // заголовки и тексты придуманы.
@@ -100,6 +100,65 @@ describe('agy input safety', () => {
     expect(hasMark(inDraftOnly, [MARK], 'agy')).toBe(false);
     expect(sameInput('1a 2b', '1a 2b', 'agy')).toBe(true);
     expect(sameInput('1a\n2b', '1a 2b', 'agy')).toBe(false);
+  });
+});
+
+describe('inputBoxState', () => {
+  const codexFixture = (name) => fs.readFileSync(new URL(`./fixtures/codex-${name}.txt`, import.meta.url), 'utf8');
+  const codexFooter = codexFixture('empty-full').split('\n').slice(3).join('\n');
+  const agyFixture = (name) => fs.readFileSync(new URL(`./fixtures/agy-${name}.txt`, import.meta.url), 'utf8');
+
+  it('codex: empty, draft, collapsed paste (and with appended text), invalid screens; inputBox stays null for collapsed', () => {
+    expect(inputBoxState(codexFixture('empty-full'), 'codex')).toEqual({ text: '', visibleText: '' });
+    expect(inputBoxState(`${codexFixture('draft')}\n${codexFooter}`, 'codex')).toEqual({ text: '1a 2b', visibleText: '1a 2b' });
+
+    const collapsed = `${codexFixture('long')}\n${codexFooter}`;
+    expect(inputBoxState(collapsed, 'codex')).toEqual({ text: null, visibleText: '[Pasted Content 2110 chars]' });
+    expect(inputBox(collapsed, 'codex')).toBeNull();
+
+    const collapsedWithReply = collapsed.replace('[Pasted Content 2110 chars]', '[Pasted Content 2110 chars] 1a');
+    expect(inputBoxState(collapsedWithReply, 'codex')).toEqual({
+      text: null,
+      visibleText: '[Pasted Content 2110 chars] 1a',
+    });
+    expect(inputBox(collapsedWithReply, 'codex')).toBeNull();
+
+    expect(inputBoxState(codexFixture('empty-full').replace('←', 'copy & follow ←'), 'codex')).toBeNull();
+    expect(inputBoxState(codexFixture('empty-full').split('\n').slice(0, 3).join('\n'), 'codex')).toBeNull();
+    expect(inputBoxState(screen(null), 'codex')).toBeNull();
+  });
+
+  it('agy: empty, draft, top-only scrolled, bottom-scrolled (↓ N more lines), invalid screens; inputBox stays null for scrolled', () => {
+    expect(inputBoxState(agyFixture('empty'), 'agy')).toEqual({ text: '', visibleText: '' });
+    expect(inputBoxState(agyFixture('draft'), 'agy')).toEqual({ text: '1a 2b', visibleText: '1a 2b' });
+
+    const topScrolled = agyFixture('scrolled');
+    const topState = inputBoxState(topScrolled, 'agy');
+    expect(topState).not.toBeNull();
+    expect(topState.text).toBeNull();
+    expect(topState.visibleText.endsWith('в плашку или нет')).toBe(true);
+    expect(topState.visibleText).not.toContain('more lines');
+    expect(inputBox(topScrolled, 'agy')).toBeNull();
+
+    const bottomScrolled = topScrolled.replace(
+      '  в плашку или нет\n\u001b[38;5;23m─',
+      '  \u001b[38;5;246m↓ 3 more lines\u001b[39m\n\u001b[38;5;23m─',
+    );
+    expect(bottomScrolled).toContain('↓ 3 more lines');
+    expect(inputBoxState(bottomScrolled, 'agy')).toEqual({ text: null, visibleText: '' });
+    expect(inputBox(bottomScrolled, 'agy')).toBeNull();
+
+    expect(inputBoxState(agyFixture('dialog'), 'agy')).toBeNull();
+    expect(inputBoxState(agyFixture('empty').replace('? for shortcuts', 'copy mode'), 'agy')).toBeNull();
+    expect(inputBoxState(agyFixture('draft').replace('\u001b[38;5;32m> ', '\u001b(B\u001b[0;1m\u001b[38;5;32m> '), 'agy')).toBeNull();
+  });
+
+  it('claude and unknown vendor', () => {
+    expect(inputBoxState(screen(''), 'claude')).toEqual({ text: '', visibleText: '' });
+    expect(inputBoxState(screen('hi'), 'claude')).toEqual({ text: 'hi', visibleText: 'hi' });
+    expect(inputBoxState(screen('hi'))).toEqual({ text: 'hi', visibleText: 'hi' });
+    expect(inputBoxState(screen(null), 'claude')).toBeNull();
+    expect(inputBoxState(screen('hi'), 'unknown')).toBeNull();
   });
 });
 
