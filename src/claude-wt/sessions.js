@@ -7,6 +7,7 @@ import {
 } from './sessions-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
 import { fileOps, netReads, runSync } from './net-reads.js';
+import { indexBellMailCandidates, mergeBellMailCandidates } from './bell-mail-helpers.js';
 
 // Кэш — по пути: дампов теперь бывает два (удалённый на V: и местный при
 // `features.localSource`), и общий слот на двоих вытеснял бы один другим —
@@ -15,6 +16,7 @@ const caches = new Map();
 /** Пустые индексы дампа; новый индекс дописывается сюда и в `dumpRules`. */
 const emptyIndexes = () => ({
   index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, leaves: {}, vendors: {},
+  bellMailCandidates: new Map(), bellMailReadable: false,
 });
 const EMPTY = Object.freeze(emptyIndexes());
 let lastWarnedAt = 0;
@@ -64,15 +66,17 @@ const MAX_AGE_MS = 15000;
  * читаем как есть: устаревший индекс лучше пустого.
  */
 function* readDump(filePath) {
+  let cacheBypassed = true;
   try {
     yield {
       sync: () => fs.closeSync(fs.openSync(filePath, 'r+')),
       async: async () => (await fs.promises.open(filePath, 'r+')).close(),
     };
   } catch (e) {
+    cacheBypassed = false;
     warnThrottled(`session dump cache not bustable (${filePath}): ${e.message}`);
   }
-  return JSON.parse(yield fileOps.read(filePath));
+  return { dump: JSON.parse(yield fileOps.read(filePath)), cacheBypassed };
 }
 
 /** Отметка каталога состояний; при ошибке 0, как у `progressStamp`. */
@@ -175,7 +179,7 @@ function* dumpRules(cache, {
     // Местного дампа нет — пикер на этой машине не запускали: норма, а не
     // поломка, и жалоба шла бы в журнал каждые пять минут.
     if (!(quietMissing && e.code === 'ENOENT')) warnThrottled(`session dump unreachable (${filePath}): ${e.message}`);
-    return cache ?? EMPTY;
+    return cache ? { ...cache, bellMailReachable: false } : EMPTY;
   }
   // Индекс зависит не только от дампа: у спорных заголовков победителя выбирают
   // отметки хуков, а они меняются независимо. Каталог состояний меняет mtime
@@ -196,18 +200,30 @@ function* dumpRules(cache, {
     return cache;
   }
   try {
-    const dump = yield* readDump(filePath);
+    const { dump, cacheBypassed } = yield* readDump(filePath);
+    const bellMailReadable = cacheBypassed && Array.isArray(dump?.sessions);
+    const observed = indexBellMailCandidates(dumpSessions(dump));
+    // A fallback dump can only add contenders. Keep earlier contenders until
+    // a fresh, structurally valid read can prove that they are gone.
+    const bellMailCandidates = bellMailReadable ? observed : mergeBellMailCandidates([
+      { bellMailCandidates: cache?.bellMailCandidates ?? EMPTY.bellMailCandidates },
+      { bellMailCandidates: observed },
+    ], nowMs);
     const index = indexSessions(dump, progressDir ? yield probeOp(progressDir, dump) : undefined);
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump), deploys: indexDeploys(dump),
       owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), leaves: indexLeaves(dump),
       vendors: indexVendors(dump),
+      bellMailCandidates, bellMailReadable,
       usesHookStamps: dumpNeedsHookStamps(dump),
     };
   } catch (e) {
     warnThrottled(`session dump unreadable (${filePath}): ${e.message}`);
-    return { path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, ...emptyIndexes(), usesHookStamps: true };
+    return {
+      path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, ...emptyIndexes(), usesHookStamps: true,
+      bellMailCandidates: cache?.bellMailCandidates ?? EMPTY.bellMailCandidates,
+    };
   }
 }
 
@@ -282,9 +298,10 @@ function mergeField(all, field) {
  * источникам: каждый проход — `stat` дампа на сетевом диске, а службы иконок
  * и кнопок панели задач спрашивают оба сразу.
  */
-function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir()) {
+function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir(), withBellMail = false) {
   const all = loadAll(cfg, nowMs, false, home);
   return {
+    ...(withBellMail && { bellMailCandidates: mergeBellMailCandidates(all.map(source => source.dump), nowMs) }),
     index: mergeField(all, 'index'), owners: mergeField(all, 'owners'), vendors: mergeField(all, 'vendors'),
     tasks: mergeField(all, 'tasks'),
   };

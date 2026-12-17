@@ -63,6 +63,10 @@ describe('routeToCommand', () => {
     expect(routeToCommand('/nope')).toBe(null);
     expect(routeToCommand('/')).toBe(null);
   });
+
+  it('routes bell-mail through the command map', () => {
+    expect(routeToCommand('/claude-wt/bell-mail')).toBe('claude-bell-mail');
+  });
 });
 
 describe('startHttpServer', () => {
@@ -152,6 +156,25 @@ describe('startHttpServer', () => {
     await new Promise((resolve) => server.once('listening', resolve));
     return { server, port: server.address().port };
   }
+
+  it('accepts bell-mail bodies below 8 KiB and rejects oversized bodies before dispatch', async () => {
+    const dispatch = vi.fn(async () => ({ ok: true }));
+    const { server, port } = await listen({ router: { dispatch } });
+    try {
+      const target = `http://127.0.0.1:${port}/claude-wt/bell-mail`;
+      const post = size => fetch(target, { method: 'POST', body: JSON.stringify({ padding: 'x'.repeat(size) }) });
+      const accepted = await post(8000);
+      expect(accepted.status).toBe(200);
+      await accepted.json();
+      dispatch.mockClear();
+      const response = await post(8192);
+      expect(response.status).toBe(413);
+      await response.json();
+      expect(dispatch).not.toHaveBeenCalled();
+    } finally {
+      server.close();
+    }
+  });
 
   it('/claude-wt/terminal: 200 с терминалом, а у старого конфига — голый ok', async () => {
     // Контракт ccfzf-picker: name/command/args между исполняемым и хвостом;
@@ -781,6 +804,13 @@ describe('пауза входящих: /inbox/*', () => {
     expect(res.status).toBe(403);
     expect(JSON.parse(res.text)).toEqual({ error: 'Forbidden' });
     expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the existing HTTP access for taskbar-release', async () => {
+    const { base } = await listen();
+    const route = '/claude-wt/taskbar-release';
+    expect((await withHost(base, route, 'manager.example.test')).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledWith('claude-taskbar-release', { minutes: 5 });
   });
 
   it('чужому запросу отказ приходит до разбора тела', async () => {

@@ -17,6 +17,7 @@ import { noTiming } from './timing.js';
 import { listDir } from './net-reads.js';
 import { dockCommandsFor } from './project-helpers.js';
 import { loadDockSkills, learnedFor } from './dock-skills.js';
+import { resolveBellMailTitles } from './bell-mail-helpers.js';
 
 /**
  * Session id -> hwnd for every claude terminal on screen right now.
@@ -142,14 +143,19 @@ function claudeWtWindowSessions(windows) {
  * `claudeWtWindowAgents` берёт из них состояние codex, не платя за второй
  * сетевой stat.
  */
-function windowSessions(windows) {
+function windowSessions(windows, onBellMailTitles, bellWindows = windows) {
   const cfg = getClaudeWtConfig();
-  if (!cfg.enabled || !cfg.statePath || !windows?.length) return { out: [], vendors: {} };
+  if (!cfg.enabled || !cfg.statePath || !windows?.length) {
+    onBellMailTitles?.(new Map());
+    return { out: [], vendors: {} };
+  }
   const state = readState(cfg.statePath);
   // Владелец сессии (projectCwd дампа) — по id, поэтому и у окна, найденного
   // по своей истории заголовков, а не по дампу: иконка и значки worktree —
   // основного проекта. Один проход по дампам на оба: каждый — сетевой stat.
-  const { index, owners, vendors, tasks } = loadSessionIndexAndOwnersFor(cfg);
+  const { index, owners, vendors, tasks, bellMailCandidates } =
+    loadSessionIndexAndOwnersFor(cfg, undefined, undefined, Boolean(onBellMailTitles));
+  onBellMailTitles?.(resolveBellMailTitles(bellWindows, bellMailCandidates));
   const out = [];
   for (const w of windows) {
     // Заголовок без префиксов zellij/WezTerm: по нему ищется сессия и по нему
@@ -186,8 +192,8 @@ function windowSessions(windows) {
  * хода (`loudAt` хука новее `focusedAt` слота): его итог Стас не видел, и
  * тихий ход кнопку не гасит. Без `loudAt` (старый хук) — false.
  */
-function claudeWtWindowAgents(windows) {
-  const { out: resolved, vendors } = windowSessions(windows);
+function claudeWtWindowAgents(windows, onBellMailTitles, bellWindows) {
+  const { out: resolved, vendors } = windowSessions(windows, onBellMailTitles, bellWindows);
   if (!resolved.length) return [];
   const cfg = getClaudeWtConfig();
   const ids = resolved.map(r => r.sessionId);

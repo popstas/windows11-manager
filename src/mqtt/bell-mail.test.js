@@ -1,0 +1,561 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBellMailStore } from './bell-mail.js';
+import { registerServiceShutdown } from './shutdown.js';
+import { taskbarHideCommands } from '../commands/taskbar-hide-commands.js';
+
+const SID = 'a0000000-0000-4000-8000-000000000001';
+const NEXT = 'a0000000-0000-4000-8000-000000000002';
+const LETTER = 'b0000000-0000-4000-8000-000000000001';
+const LETTER2 = 'b0000000-0000-4000-8000-000000000002';
+const A = 'c0000000-0000-4000-8000-000000000001';
+const B = 'c0000000-0000-4000-8000-000000000002';
+const HASH = 'f'.repeat(64);
+const NEW_HASH = 'e'.repeat(64);
+const START = 1_800_000_000_000;
+const request = (operation, fields) => ({ operation, sessionId: SID, ...fields });
+const prepare = (attemptId = A, letterId = LETTER) => request('prepare', { letterId, attemptId, promptHash: HASH });
+const act = (attemptId = A, letterId = LETTER, turnId = 'turn-a') => ({
+  ...prepare(attemptId, letterId), operation: 'activate', turnId,
+});
+const human = (turnId = 'turn-a') => request('human', { turnId });
+const cancel = (attemptId = A) => request('cancel', { letterId: LETTER, attemptId });
+const match = (pid, titleKey) => ({ pid, titleKey });
+
+function gate() {
+  let open;
+  const promise = new Promise(resolve => { open = resolve; });
+  return { promise, open };
+}
+
+function runWorker(code, file) {
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code, file], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const exited = once(child, 'exit');
+  return {
+    line: async () => String((await Promise.race([once(child.stdout, 'data'), exited]))[0]).trim(),
+    kill: async () => { child.kill('SIGKILL'); await exited; },
+  };
+}
+
+let dir, file, now, titles, stores;
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'bell-mail-'));
+  file = path.join(dir, '.wezterm-bell-mail');
+  now = START;
+  titles = new Map([[SID, match(42, 'co-mail')], [NEXT, match(43, 'co-next')]]);
+  stores = [];
+});
+afterEach(async () => {
+  await Promise.allSettled(stores.map(store => store.stop()));
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+function create(options) {
+  const store = createBellMailStore({ file, now: () => now, resolveTitles: () => titles, log: () => {}, ...options });
+  stores.push(store);
+  return store;
+}
+
+async function start(options) {
+  const store = create(options);
+  await store.start();
+  return store;
+}
+
+const read = () => fs.readFile(file, 'utf8');
+const loud = () => expect(read()).rejects.toMatchObject({ code: 'ENOENT' });
+const row = (expires = START + 300_000) => `${expires}\t${SID}\t42\tco-mail\n`;
+
+describe('bell-mail state', () => {
+  it('prepares without muting and publishes only on a matching attempt', async () => {
+    const store = await start();
+    expect(await store.apply(prepare())).toEqual({
+      ok: true, operation: 'prepare', sessionId: SID, letterId: LETTER, attemptId: A, state: 'pending', applied: true,
+    });
+    await loud();
+    expect(await store.apply(act())).toEqual({
+      ok: true, operation: 'activate', sessionId: SID, letterId: LETTER, attemptId: A,
+      turnId: 'turn-a', state: 'active', applied: true,
+    });
+    expect(await read()).toBe(`# wezterm-bell-mail 1 ${START}\n` + row());
+  });
+
+  it.each([
+    ['wrong attempt', { attemptId: B }],
+    ['wrong letter', { letterId: LETTER2 }],
+    ['wrong hash', { promptHash: NEW_HASH }],
+  ])('treats an activate with %s as human and clears existing mute', async (_case, fields) => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(act());
+    expect(await store.apply({ ...act(), ...fields })).toMatchObject({
+      ok: true, state: 'loud', applied: false, reason: 'unconfirmed',
+    });
+    await loud();
+  });
+
+  it('keeps a human turn loud across different turns and in both arrival orders', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(act());
+    expect(await store.apply(human())).toMatchObject({ applied: true, state: 'loud' });
+    await loud();
+    await store.apply(human('later-human'));
+    await store.apply(prepare(B));
+    expect(await store.apply(act(B))).toMatchObject({ state: 'loud', applied: false });
+    await loud();
+  });
+
+  it('treats UUID casing as the same attempt and session while echoing the request spelling', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    const activation = {
+      ...act(), sessionId: SID.toUpperCase(), letterId: LETTER.toUpperCase(), attemptId: A.toUpperCase(),
+    };
+    expect(await store.apply(activation)).toMatchObject({
+      applied: true, sessionId: activation.sessionId, letterId: activation.letterId, attemptId: activation.attemptId,
+    });
+    expect(await store.apply(act())).toMatchObject({ reason: 'duplicate' });
+    expect(await store.apply({ ...human('turn-b'), sessionId: SID.toUpperCase() }))
+      .toMatchObject({ applied: true, sessionId: SID.toUpperCase() });
+    await loud();
+  });
+
+  it('retires all attempts prepared before human and allows newly prepared different turns', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(prepare(B, LETTER2));
+    await store.apply(human('human-b'));
+    expect(await store.apply(act())).toMatchObject({ applied: false });
+    expect(await store.apply(prepare())).toMatchObject({ applied: false });
+    expect(await store.apply(act(B, LETTER2, 'queued-turn'))).toMatchObject({ applied: false });
+    const attemptId = 'c0000000-0000-4000-8000-000000000003';
+    await store.apply(prepare(attemptId));
+    expect(await store.apply(act(attemptId, LETTER, 'next-turn'))).toMatchObject({ applied: true });
+  });
+
+  it('ignores an exact consumed ACT before and after human and across a different active letter', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(act());
+    await store.apply(prepare(B, LETTER2));
+    expect(await store.apply(act())).toMatchObject({ ok: true, applied: false, reason: 'duplicate' });
+    expect(await store.apply(act(B, LETTER2, 'turn-b'))).toMatchObject({ applied: true });
+    const active = await read();
+    expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'duplicate' });
+    expect(await read()).toBe(active);
+    await store.apply(human());
+    const attemptId = 'c0000000-0000-4000-8000-000000000003';
+    await store.apply(prepare(attemptId));
+    expect(await store.apply(act())).toMatchObject({ applied: false, state: 'loud', reason: 'duplicate' });
+    await loud();
+    expect(await store.apply(act(attemptId, LETTER, 'after-human'))).toMatchObject({ applied: true });
+  });
+
+  it('tombstones cancel-before-prepare and leaves a later attempt and its active mute alone', async () => {
+    const store = await start();
+    await store.apply(cancel());
+    expect(await store.apply(prepare())).toMatchObject({ applied: false });
+    await store.apply(prepare(B));
+    await store.apply(cancel());
+    expect(await store.apply(act(B))).toMatchObject({ applied: true });
+    await store.apply(cancel(B));
+    expect(await read()).toContain(row());
+  });
+
+  it('retains parallel preparations of distinct letters', async () => {
+    const store = await start();
+    await Promise.all([store.apply(prepare()), store.apply(prepare(B, LETTER2))]);
+    expect(await store.apply(act())).toMatchObject({ applied: true });
+    expect(await store.apply(act(B, LETTER2))).toMatchObject({ applied: true });
+  });
+
+  it('keeps the first prepare hash and TTL', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    now += 1_799_999;
+    expect(await store.apply(prepare())).toMatchObject({ applied: true });
+    expect(await store.apply({ ...prepare(), promptHash: NEW_HASH })).toMatchObject({ applied: false });
+    now += 1;
+    expect(await store.apply(act())).toMatchObject({ applied: false });
+    expect(await store.apply(prepare())).toMatchObject({ applied: false });
+    await loud();
+  });
+
+  it('expires individual active rows even after an exact ACT replay', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(act());
+    now += 10_000;
+    await store.apply({ ...prepare(B, LETTER2), sessionId: NEXT });
+    await store.apply({ ...act(B, LETTER2), sessionId: NEXT });
+    now = START + 299_999;
+    expect(await store.apply(act())).toMatchObject({ applied: false });
+    expect(await read()).toContain(row());
+    now++;
+    await store.refresh();
+    expect(await read()).toBe(`# wezterm-bell-mail 1 ${now}\n${START + 310_000}\t${NEXT}\t43\tco-next\n`);
+  });
+
+  it('retires a previous UUID until restart even when the window still has the old PID and title', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(act());
+    await store.apply(prepare(B, LETTER2));
+    expect(await store.apply(request('retire', { movedTo: NEXT }))).toEqual({
+      ok: true, operation: 'retire', sessionId: SID, movedTo: NEXT, applied: true, state: 'loud',
+    });
+    const duplicate = { operation: 'retire', sessionId: SID.toUpperCase(), movedTo: NEXT.toUpperCase() };
+    expect(await store.apply(duplicate)).toEqual({ ...duplicate, ok: true, applied: true, state: 'loud' });
+    expect(await store.apply(request('retire', { movedTo: 'a0000000-0000-4000-8000-000000000003' })))
+      .toMatchObject({ ok: false, applied: false, state: 'loud' });
+    expect(await store.apply(duplicate)).toMatchObject({ ok: true, applied: true });
+    await loud();
+    expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'duplicate' });
+    expect(await store.apply(act(B, LETTER2))).toMatchObject({ applied: false, reason: 'unconfirmed' });
+    expect(await store.apply(prepare(B, LETTER2))).toMatchObject({ applied: false });
+    await loud();
+    await store.apply({ ...prepare(), sessionId: NEXT });
+    expect(await store.apply({ ...act(), sessionId: NEXT })).toMatchObject({ applied: true });
+  });
+
+  it('counts every metadata kind in one budget and waits for the unlink before rejecting', async () => {
+    const entered = gate();
+    const unblock = gate();
+    let onOverflow = false;
+    const store = await start({
+      maxMetadata: 5,
+      remove: async target => {
+        if (onOverflow) {
+          entered.open();
+          await unblock.promise;
+        }
+        await fs.rm(target, { force: true });
+      },
+    });
+    await store.apply(prepare());
+    await store.apply(act());                              // consumed
+    await store.apply(prepare(B));                         // pending
+    await store.apply({ ...human(), sessionId: NEXT });    // human turn
+    const third = 'a0000000-0000-4000-8000-000000000003';
+    await store.apply({ ...cancel(), sessionId: NEXT });   // cancelled tombstone
+    await store.apply({ operation: 'retire', sessionId: NEXT, movedTo: third });
+    expect(await read()).toContain(row());
+    onOverflow = true;
+    const replied = vi.fn();
+    const wait = store.apply({ ...prepare(), sessionId: third }).then(replied);
+    try {
+      const beforeUnlink = await Promise.race([entered.promise.then(() => true), wait.then(() => false)]);
+      expect(beforeUnlink).toBe(true);
+      expect(replied).not.toHaveBeenCalled();
+    } finally {
+      unblock.open();
+    }
+    await wait;
+    expect(replied).toHaveBeenCalledWith(expect.objectContaining({ ok: false, applied: false, state: 'loud' }));
+    await loud();
+    expect(await store.apply(act())).toMatchObject({ ok: false, applied: false });
+    expect(await store.apply(prepare())).toMatchObject({ ok: false, applied: false });
+  });
+
+  it.each([
+    ['human', human('turn-b')],
+    ['cancel', cancel(B)],
+    ['retire', request('retire', { movedTo: NEXT })],
+  ])('fails loud if %s needs a metadata slot when the budget is full', async (_op, operation) => {
+    const store = await start({ maxMetadata: 1 });
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: true });
+    expect(await store.apply(operation)).toMatchObject({ ok: false, applied: false, state: 'loud' });
+    await loud();
+  });
+});
+
+describe('bell-mail writer', () => {
+  it('declines unavailable, unknown, and unsafe window mappings', async () => {
+    const store = create();
+    expect(await store.apply(prepare())).toMatchObject({ applied: false });
+    await store.start();
+    titles.clear();
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ state: 'loud', applied: false });
+    titles.set(SID, match(0, 'bad\tkey'));
+    await store.apply(prepare(B));
+    expect(await store.apply(act(B))).toMatchObject({ state: 'loud', applied: false });
+    await loud();
+  });
+
+  it('awaits the write before ack and drains in-flight work before shutdown removes it', async () => {
+    const entered = gate();
+    const unblock = gate();
+    const store = await start({ write: async (target, text) => {
+      entered.open();
+      await unblock.promise;
+      await fs.writeFile(target, text);
+    } });
+    await store.apply(prepare());
+    const ack = vi.fn();
+    const activation = store.apply(act()).then(ack);
+    await entered.promise;
+    expect(ack).not.toHaveBeenCalled();
+    const stopped = store.stop();
+    const queued = store.apply(prepare(B));
+    unblock.open();
+    await Promise.all([activation, stopped]);
+    expect(await queued).toMatchObject({ applied: false });
+    await store.refresh();
+    await loud();
+  });
+
+  it('validates the latest window mapping immediately before starting the atomic write', async () => {
+    let changedBeforeWrite = false;
+    const store = await start({
+      resolveTitles: () => {
+        queueMicrotask(() => { titles.clear(); changedBeforeWrite = true; });
+        return titles;
+      },
+      write: (target, text) => {
+        if (changedBeforeWrite) throw new Error('stale mapping');
+        return fs.writeFile(target, text);
+      },
+    });
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: true });
+  });
+
+  it('taskbar-release drains queued mail publication before replying, then disables the writer', async () => {
+    const entered = gate();
+    const unblock = gate();
+    const store = await start({ write: async (target, text) => {
+      entered.open();
+      await unblock.promise;
+      await fs.writeFile(target, text);
+    } });
+    const releaseButtons = vi.fn(() => 2);
+    const run = taskbarHideCommands({
+      service: { startedAt: START, release: releaseButtons }, bellMail: store, log: vi.fn(),
+    })['claude-taskbar-release'];
+    await store.apply(prepare());
+    const first = store.apply(act());
+    await entered.promise;
+    const queued = store.apply(prepare(B));
+    const reply = vi.fn();
+    const release = run({ startedAt: START }).then(reply);
+    expect(releaseButtons).toHaveBeenCalledOnce();
+    expect(reply).not.toHaveBeenCalled();
+    unblock.open();
+    await first;
+    expect(await queued).toMatchObject({ applied: false });
+    await release;
+    expect(reply).toHaveBeenCalledWith({ ok: true, shown: 2 });
+    await loud();
+    expect(await store.apply(prepare(B))).toMatchObject({ applied: false });
+  });
+
+  it('does not start a write after a stop requested during row validation', async () => {
+    let stopping;
+    const write = vi.fn((target, text) => fs.writeFile(target, text));
+    const store = await start({
+      write,
+      resolveTitles: () => {
+        stopping = store.stop();
+        return titles;
+      },
+    });
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: false });
+    await stopping;
+    expect(write).not.toHaveBeenCalled();
+    await loud();
+  });
+
+  it('signal shutdown exits only after an in-flight write has been cleared', async () => {
+    const entered = gate();
+    const unblock = gate();
+    const store = await start({ write: async (target, text) => {
+      entered.open();
+      await unblock.promise;
+      await fs.writeFile(target, text);
+    } });
+    const handlers = new Map();
+    const exit = vi.fn();
+    registerServiceShutdown({ stop: store.stop, log: vi.fn(), proc: { on: (signal, fn) => handlers.set(signal, fn), exit } });
+    await store.apply(prepare());
+    const activation = store.apply(act());
+    await entered.promise;
+    const stopped = handlers.get('SIGTERM')();
+    handlers.get('SIGINT')();
+    expect(exit).not.toHaveBeenCalled();
+    unblock.open();
+    await Promise.all([activation, stopped]);
+    expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+    await loud();
+  });
+
+  it('removes previous publication on write failure and does not resurrect the failed activation', async () => {
+    let fail = false;
+    const log = vi.fn();
+    const store = await start({ log, write: (target, text) => {
+      if (fail) throw Object.assign(new Error('unwritable'), { code: 'EIO' });
+      return fs.writeFile(target, text);
+    } });
+    await store.apply(prepare());
+    await store.apply(act());
+    await store.apply(prepare(B));
+    fail = true;
+    expect(await store.apply(act(B))).toMatchObject({ ok: false, applied: false });
+    await loud();
+    fail = false;
+    await store.refresh();
+    await loud();
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the original disk expiry if a human clear cannot unlink the list', async () => {
+    const log = vi.fn();
+    let denyUnlink = false;
+    const store = await start({ log, remove: target => {
+      if (denyUnlink) throw new Error('access denied');
+      return fs.rm(target, { force: true });
+    } });
+    await store.apply(prepare());
+    await store.apply(act());
+    now += 30_000;
+    denyUnlink = true;
+    expect(await store.apply(human())).toMatchObject({ ok: false, applied: false, state: 'loud' });
+    expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'duplicate' });
+    expect(await read()).toBe(`# wezterm-bell-mail 1 ${START}\n` + row(START + 300_000));
+    await store.refresh();
+    expect(log).toHaveBeenCalledTimes(1);
+    denyUnlink = false;
+    await store.refresh();
+    await loud();
+  });
+
+  it('replaces a renamed key and removes a dead window on the next refresh', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(act());
+    titles.set(SID, match(42, 'renamed'));
+    await store.refresh();
+    expect(await read()).not.toContain('co-mail');
+    expect(await read()).toContain('renamed');
+    titles.delete(SID);
+    await store.refresh();
+    await loud();
+  });
+
+  it('only the owner can clear a stale file or release ownership to a later writer', async () => {
+    await fs.writeFile(file, 'paper from an abrupt stop');
+    const first = await start();
+    await loud();
+    await first.apply(prepare());
+    await first.apply(act());
+    const current = await read();
+    const second = await start();
+    expect(await second.apply(prepare())).toMatchObject({ applied: false });
+    await second.refresh();
+    await second.stop();
+    expect(await read()).toBe(current);
+    await first.stop();
+    await loud();
+    expect(await (await start()).apply(prepare())).toMatchObject({ applied: true });
+  });
+
+  it.each(['missing', 'malformed'])('leaves a lock with a %s owner and its publication alone', async (kind) => {
+    await fs.mkdir(file + '.lock');
+    if (kind === 'malformed') await fs.writeFile(path.join(file + '.lock', 'owner.json'), '{');
+    await fs.writeFile(file, 'existing publication');
+    const store = await start();
+    expect(await store.apply(prepare())).toMatchObject({ applied: false });
+    await store.stop();
+    expect(await read()).toBe('existing publication');
+  });
+
+  it('can start after another process dies with only an unpublished staged record', async () => {
+    const worker = runWorker(`
+      import fs from 'node:fs/promises';
+      const token = 'a0000000-0000-4000-8000-000000000013';
+      const staged = process.argv[1] + '.lock.stage-' + token;
+      await fs.mkdir(staged);
+      await fs.writeFile(staged + '/owner.json', JSON.stringify({ pid: process.pid, token }));
+      console.log('staged');
+      setInterval(() => {}, 1000);
+    `, file);
+    try {
+      expect(await worker.line()).toBe('staged');
+    } finally {
+      await worker.kill();
+    }
+    await expect(fs.stat(file + '.lock')).rejects.toMatchObject({ code: 'ENOENT' });
+    const store = await start();
+    expect(await store.apply(prepare())).toMatchObject({ applied: true });
+  });
+
+  it('can reclaim a stale lock even when the previous reclaiming process also died', async () => {
+    const deadPid = spawnSync(process.execPath, ['-e', '']).pid;
+    const owner = { pid: deadPid, token: 'a0000000-0000-4000-8000-000000000011' };
+    const abandoned = { pid: deadPid, token: 'a0000000-0000-4000-8000-000000000012' };
+    const lock = file + '.lock';
+    const claim = path.join(lock, 'reclaim-' + owner.token);
+    await fs.mkdir(claim, { recursive: true });
+    await fs.writeFile(path.join(lock, 'owner.json'), JSON.stringify(owner));
+    await fs.writeFile(path.join(claim, 'owner.json'), JSON.stringify(abandoned));
+    await fs.writeFile(file, 'paper from an abrupt stop');
+    const store = await start();
+    expect(await store.apply(prepare())).toMatchObject({ applied: true });
+    await loud();
+  });
+
+  it('reports a failed stop when ownership has become unverifiable', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(act());
+    const published = await read();
+    await fs.writeFile(path.join(file + '.lock', 'owner.json'), '{');
+    await expect(store.stop()).rejects.toThrow(/владение/);
+    expect(await read()).toBe(published);
+  });
+
+  it('excludes a different live process and lets just one contender reclaim its dead owner record', async () => {
+    const module = new URL('./bell-mail.js', import.meta.url).href;
+    const code = `
+      import { createBellMailStore } from ${JSON.stringify(module)};
+      const store = createBellMailStore({
+        file: process.argv[1],
+        now: () => ${START},
+        resolveTitles: () => new Map([[${JSON.stringify(SID)}, { pid: 42, titleKey: 'co-mail' }]]),
+        log: console.error,
+      });
+      const armed = await store.start();
+      if (armed) {
+        await store.apply(${JSON.stringify(prepare())});
+        if (!(await store.apply(${JSON.stringify(act())})).applied) throw new Error('fixture could not publish');
+      }
+      console.log(armed ? 'armed' : 'rejected');
+      setInterval(() => {}, 1000);
+    `;
+    const workers = [runWorker(code, file), runWorker(code, file)];
+    try {
+      expect((await Promise.all(workers.map(worker => worker.line()))).sort()).toEqual(['armed', 'rejected']);
+      expect(await read()).toContain(row());
+      expect(await (await start()).apply(prepare())).toMatchObject({ applied: false });
+    } finally {
+      await Promise.all(workers.map(worker => worker.kill()));
+    }
+    const before = await read();
+    expect(before).toContain(row());
+    const contenders = [create(), create()];
+    const results = await Promise.all(contenders.map(store => store.start()));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    await loud();
+    const winner = contenders[results.indexOf(true)];
+    expect(await winner.apply(prepare())).toMatchObject({ applied: true });
+  });
+});
