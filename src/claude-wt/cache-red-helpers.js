@@ -6,7 +6,7 @@
  * нового хода — те же, что у мигания кнопки панели задач (`cacheWarnDue`).
  * С `cacheWarnMinutes` пикера порог не связан.
  */
-import { cacheWarnDue, newTurnSince } from './taskbar-helpers.js';
+import { cacheWarnDue, NEW_TURN_MARGIN_SEC } from './taskbar-helpers.js';
 
 /** За сколько секунд до остывания карточка краснеет. */
 const CACHE_RED_SEC = 900;
@@ -20,13 +20,19 @@ const NOT_RED = new Set(['active', 'closed', 'empty']);
  *
  * `spent` (id → cacheAt) помнит увиденный новый ход. Дамп отстаёт от хода на
  * минуты, а idle-уведомление через минуту после хода переводит запись в `idle`,
- * и по ней одной новый ход уже не виден. Память та же по смыслу, что у службы
- * панели задач, и живёт столько же, сколько процесс.
+ * и по ней одной новый ход уже не виден. Память живёт столько же, сколько
+ * процесс.
+ *
+ * Запоминается только запись не `idle` с `updated` новее метки больше запаса.
+ * Одного `active` мало (в отличие от `newTurnSince`): дамп уже может нести
+ * метку последней реплики, а запись ещё `active` — Stop-хук не успел или ход
+ * прерван и ждёт `settleStale`. Такая метка живая, карточка должна покраснеть.
  */
 function ownCache(id, cacheAt, record, spent) {
   if (!cacheAt) return {};
   const cacheOwn = { agentState: record?.state ?? null, agentUpdated: record?.updated ?? 0 };
-  if (newTurnSince(cacheAt, cacheOwn)) spent.set(id, cacheAt);
+  const later = cacheOwn.agentUpdated > cacheAt + NEW_TURN_MARGIN_SEC;
+  if (later && cacheOwn.agentState !== 'idle') spent.set(id, cacheAt);
   return spent.get(id) === cacheAt ? {} : { cacheAt, cacheOwn };
 }
 

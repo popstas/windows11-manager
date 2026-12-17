@@ -49,6 +49,22 @@ describe('ownCache', () => {
     expect(ownCache('a', undefined, rec('review'), new Map())).toEqual({});
   });
 
+  it('active в пределах запаса метку не отживает: ход кончился — карточка краснеет', () => {
+    const spent = new Map();
+    ownCache('a', AT, rec('active', AT + 1), spent);
+    const done = ownCache('a', AT, rec('review', AT + 2), spent);
+    expect(done.cacheAt).toBe(AT);
+    expect(cacheRed(done, 'review', AT + 3000)).toBe(true);
+  });
+
+  it('прерванный ход: active в пределах запаса, потом settle в idle — красная', () => {
+    const spent = new Map();
+    const working = ownCache('a', AT, rec('active', AT + 30), spent);
+    expect(cacheRed(working, 'active', AT + 3000)).toBe(false);
+    const settled = ownCache('a', AT, rec('idle', AT + 30), spent);
+    expect(cacheRed(settled, 'idle', AT + 3000)).toBe(true);
+  });
+
   it('увиденный новый ход помнится, пока дамп не принесёт другую метку', () => {
     const spent = new Map();
     expect(ownCache('a', AT, rec('active', AT + 100), spent)).toEqual({});
