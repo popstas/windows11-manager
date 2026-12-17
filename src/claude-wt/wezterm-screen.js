@@ -85,10 +85,7 @@ function plainScreen(raw) {
 // Поле ввода Claude Code: строка `❯ …` и её продолжения между двумя линиями
 // `────`, последняя такая пара на экране. Нет поля — null (на экране диалог).
 // Экран — сырой из `get-text --escapes` или уже простой: бледное снимается.
-function inputBox(screen, vendor = 'claude') {
-  if (vendor === 'codex') return codexInputBox(screen)?.text ?? null;
-  if (vendor === 'agy') return agyInputBox(screen)?.text ?? null;
-  if (vendor !== 'claude') return null;
+function claudeInputBox(screen) {
   const lines = plainScreen(screen).split(/\r?\n/).map((l) => l.replace(/\r$/, ''));
   for (let end = lines.length - 1; end > 0; end--) {
     if (!RULE.test(lines[end])) continue;
@@ -101,6 +98,29 @@ function inputBox(screen, vendor = 'claude') {
     return text.replace(/\s+$/, '').replace(/^\s+/, '');
   }
   return null;
+}
+
+// Состояние поля ввода: `{ text, visibleText } | null`.
+// `null` — поля на экране нет (диалог, copy mode, неизвестный вендор).
+// `text: null` — поле есть, но полный текст нельзя проверить (прокрученный `agy`
+// или свёрнутый `[Pasted Content N chars]` в `codex`); `visibleText` при этом
+// хранит видимый хвост (или `''`, если низ прокручен за `↓ N more lines`).
+function inputBoxState(screen, vendor = 'claude') {
+  if (vendor === 'codex') {
+    const res = codexInputBox(screen);
+    return res ? { text: res.text, visibleText: res.visibleText } : null;
+  }
+  if (vendor === 'agy') {
+    const res = agyInputBox(screen);
+    return res ? { text: res.text, visibleText: res.visibleText } : null;
+  }
+  if (vendor !== 'claude') return null;
+  const text = claudeInputBox(screen);
+  return text === null ? null : { text, visibleText: text };
+}
+
+function inputBox(screen, vendor = 'claude') {
+  return inputBoxState(screen, vendor)?.text ?? null;
 }
 
 // nb get-text --escapes, Codex 2026-12-13: bold ›, faint placeholder,
@@ -130,7 +150,11 @@ function codexInputBox(screen) {
   if (!body.length || !/^›(?: |$)/u.test(body[0]) || !/\x1b\[(?:0;)?1m›/u.test(raw[start + 1])) return null;
   if (body.slice(1).some((line) => line.trim() && !line.startsWith('  '))) return null;
   const text = body.map((line, i) => i === 0 ? line.replace(/^› ?/u, '') : line.slice(2)).join('\n').trim();
-  return { text: /\[Pasted Content \d+ chars\]/u.test(text) ? null : text, output: lines.slice(0, start).join('\n') };
+  return {
+    text: /\[Pasted Content \d+ chars\]/u.test(text) ? null : text,
+    visibleText: text,
+    output: lines.slice(0, start).join('\n'),
+  };
 }
 
 // Снимает серый placeholder agy (SGR 38;5;246) и faint (SGR 2) из хвоста строки после `>`.
@@ -193,18 +217,39 @@ const AGY_PROMPT_RAW = /^(?:\x1b\(B|\x1b\[(?:0|39|49)m)*\x1b\[38;5;32m>(?: |$)/u
 const AGY_SCROLL_RAW = /\x1b\[38;5;246m[↑↓] \d+ more lines/u;
 const AGY_TOP_RULE = /^─{8,}$/u;
 const AGY_BOTTOM_RULE = /^─{8,}(?:\s+ctx\s+(?:100|[1-9]?\d)%\s+─+)?$/u;
+const AGY_BOTTOM_CTX = /\s+ctx\s+(?:100|[1-9]?\d)%\s+─+$/u;
 const AGY_MODE_STATUS = /(?:^|\s)(?:plan|auto|accept-edits|ask)\s+·\s+\S/u;
 const AGY_MODE_ONLY = /^(?:\? for shortcuts|esc to cancel)?\s+(?:plan|auto|accept-edits|ask)\s*$/u;
+// agy 1.6.0 в auto-режиме не печатает префикс `auto ·`: подвал — либо левая
+// подсказка + модель, либо `<модель> · <effort>`, либо (для модели с
+// фиксированным effort) выровненная вправо модель под рамкой с `ctx N% ──`.
+const AGY_HINT_STATUS = /^(?:\? for shortcuts|esc to cancel)\s{2,}\S/u;
+const AGY_MODEL_EFFORT = /^\s*[A-Za-z][A-Za-z0-9 ._()/-]*\s+·\s+(?:minimal|low|medium|high|xhigh|max)\s*$/u;
+const AGY_RIGHT_MODEL = /^\s{2,}[A-Za-z][A-Za-z0-9 ._-]*$/u;
+const AGY_DIALOG_FOOTER = /\b(?:navigate|confirm)\b|\besc cancel\b/iu;
+const AGY_FORBIDDEN_MODEL = /\b(?:navigate|confirm|cancel)\b/iu;
+
+function agyFooterOk(footer, bottomRule) {
+  if (footer.some((line) => AGY_MODE_STATUS.test(line)
+    || AGY_MODE_ONLY.test(line.trim())
+    || AGY_HINT_STATUS.test(line.trim())
+    || (AGY_MODEL_EFFORT.test(line) && !AGY_FORBIDDEN_MODEL.test(line)))) {
+    return true;
+  }
+  const last = footer.at(-1).trimEnd();
+  return AGY_BOTTOM_CTX.test(bottomRule) && AGY_RIGHT_MODEL.test(last) && !AGY_FORBIDDEN_MODEL.test(last);
+}
 
 function agyInputBox(screen) {
   const raw = String(screen ?? '').split(/\r?\n/);
   const lines = plainScreen(screen).split(/\r?\n/).map((line) => line.replace(/\r$/, ''));
   for (let end = lines.length - 1; end > 0; end--) {
-    if (!AGY_BOTTOM_RULE.test(lines[end].trim())) continue;
+    const bottomRule = lines[end].trim();
+    if (!AGY_BOTTOM_RULE.test(bottomRule)) continue;
     const footer = lines.slice(end + 1).filter((line) => line.trim());
     const hints = footer.join(' ');
-    if (!footer.length || footer.length > 10 || /copy & follow|copy mode/u.test(hints)) return null;
-    if (!footer.some((line) => AGY_MODE_STATUS.test(line) || AGY_MODE_ONLY.test(line.trim()))) return null;
+    if (!footer.length || footer.length > 10 || /copy & follow|copy mode/u.test(hints) || AGY_DIALOG_FOOTER.test(hints)) return null;
+    if (!agyFooterOk(footer, bottomRule)) continue;
     let start = end - 1;
     while (start >= 0 && !AGY_TOP_RULE.test(lines[start].trim()) && !AGY_BOTTOM_RULE.test(lines[start].trim())) start--;
     if (start < 0 || !AGY_TOP_RULE.test(lines[start].trim())) continue;
@@ -218,16 +263,18 @@ function agyInputBox(screen) {
     if (body.slice(1).some((line) => line.trim() && !line.startsWith('  '))) continue;
     const output = lines.slice(0, start).join('\n');
     if (body.length > 1 && (AGY_SCROLL_RAW.test(firstRaw) || AGY_SCROLL_RAW.test(raw[end - 1] ?? ''))) {
-      return { text: null, output };
+      const bottomHidden = AGY_SCROLL_RAW.test(raw[end - 1] ?? '');
+      const visibleText = bottomHidden ? '' : body.slice(1).map((line) => line.slice(2)).join('\n').trim();
+      return { text: null, visibleText, output };
     }
     if (body.length === 1) {
       const m = AGY_PROMPT_RAW.exec(firstRaw);
       if (agyNonPlaceholderText(firstRaw.slice(m[0].length)) === '') {
-        return { text: '', output };
+        return { text: '', visibleText: '', output };
       }
     }
     const text = body.map((line, i) => (i === 0 ? line.replace(/^> ?/u, '') : line.slice(2))).join('\n').trim();
-    return { text, output };
+    return { text, visibleText: text, output };
   }
   return null;
 }
@@ -469,4 +516,4 @@ function scrolledDialog(screen) {
   return { scrolled: true, question, body, options, typing, multi };
 }
 
-export { plainScreen, inputBox, sameInput, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog, ASK_HEADER };
+export { plainScreen, inputBox, inputBoxState, sameInput, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog, ASK_HEADER };
