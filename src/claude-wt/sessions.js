@@ -66,15 +66,17 @@ const MAX_AGE_MS = 15000;
  * читаем как есть: устаревший индекс лучше пустого.
  */
 function* readDump(filePath) {
+  let cacheBypassed = true;
   try {
     yield {
       sync: () => fs.closeSync(fs.openSync(filePath, 'r+')),
       async: async () => (await fs.promises.open(filePath, 'r+')).close(),
     };
   } catch (e) {
+    cacheBypassed = false;
     warnThrottled(`session dump cache not bustable (${filePath}): ${e.message}`);
   }
-  return JSON.parse(yield fileOps.read(filePath));
+  return { dump: JSON.parse(yield fileOps.read(filePath)), cacheBypassed };
 }
 
 /** Отметка каталога состояний; при ошибке 0, как у `progressStamp`. */
@@ -198,15 +200,22 @@ function* dumpRules(cache, {
     return cache;
   }
   try {
-    const dump = yield* readDump(filePath);
-    const bellMailCandidates = indexBellMailCandidates(dumpSessions(dump));
+    const { dump, cacheBypassed } = yield* readDump(filePath);
+    const bellMailReadable = cacheBypassed && Array.isArray(dump?.sessions);
+    const observed = indexBellMailCandidates(dumpSessions(dump));
+    // A fallback dump can only add contenders. Keep earlier contenders until
+    // a fresh, structurally valid read can prove that they are gone.
+    const bellMailCandidates = bellMailReadable ? observed : mergeBellMailCandidates([
+      { bellMailCandidates: cache?.bellMailCandidates ?? EMPTY.bellMailCandidates },
+      { bellMailCandidates: observed },
+    ], nowMs);
     const index = indexSessions(dump, progressDir ? yield probeOp(progressDir, dump) : undefined);
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump), deploys: indexDeploys(dump),
       owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), leaves: indexLeaves(dump),
       vendors: indexVendors(dump),
-      bellMailCandidates, bellMailReadable: true,
+      bellMailCandidates, bellMailReadable,
       usesHookStamps: dumpNeedsHookStamps(dump),
     };
   } catch (e) {

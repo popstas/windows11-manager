@@ -82,16 +82,30 @@ describe('strict bell mail candidates', () => {
     expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(0);
   });
 
-  it('keeps a previous title claimant as a blocker while that dump cannot be parsed', () => {
+  it.each(['{', '{}', '{"sessions":42}'])('keeps a previous title claimant as a blocker for %s', (invalid) => {
     const cfg = sources([entry(first, 20)], [entry(second, 10)]);
     const readCandidates = at => loadSessionIndexAndOwnersFor(cfg, at, dir, true).bellMailCandidates;
     expect(resolveBellMailTitles([window], readCandidates(+T0)).size).toBe(0);
     const local = localDumpPath(dir);
-    fs.writeFileSync(local, '{');
+    fs.writeFileSync(local, invalid);
     fs.utimesSync(local, T1, T1);
     expect(resolveBellMailTitles([window], readCandidates(+T1)).size).toBe(0);
     writeDump(local, { sessions: [] }, new Date(+T1 + 1000));
     expect(resolveBellMailTitles([window], readCandidates(+T1 + 1000)).size).toBe(1);
+  });
+
+  it('keeps the ordinary fallback read but disallows a positive match when the cache bypass fails', () => {
+    const cfg = sources([entry(first, 20)]);
+    fs.chmodSync(cfg.sessionsFile, 0o400);
+    try {
+      const { index, bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
+      expect(index.agent.id).toBe(first);
+      expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(0);
+    } finally {
+      fs.chmodSync(cfg.sessionsFile, 0o600);
+    }
+    const { bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0 + 16_000, dir, true);
+    expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(1);
   });
 
   it('counts a second candidate that the ordinary title normalization also matches', () => {

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { indexBellMailCandidates, resolveBellMailTitles } from '../claude-wt/bell-mail-helpers.js';
 
 // Клиент подменяем целиком: настоящий connectMqtt лезет в брокер, а проверять
 // надо ровно то, что решает служба, — топики, завещание и разбор входящих.
@@ -102,19 +103,36 @@ async function post(service, route, body) {
   return res.json();
 }
 
-function mailWindows() {
+function mailWindows({ otherTerminal = false } = {}) {
+  const candidates = indexBellMailCandidates([
+    { id: MAIL.sessionId, title: 'co-mail', live: true, vendor: 'codex' },
+  ]);
   return {
     hasTaskbarControl: () => true,
-    getVisibleWindowIds: () => [17],
-    getWindowById: () => ({ path: 'C:/wezterm/wezterm-gui.exe', processId: 42, getTitle: () => 'co-mail' }),
-    claudeWtWindowAgents: (_windows, onMailTitles) => {
-      onMailTitles?.(new Map([[MAIL.sessionId, { pid: 42, titleKey: 'co-mail' }]]));
+    getVisibleWindowIds: () => otherTerminal ? [17, 18] : [17],
+    getWindowById: id => ({
+      path: id === 17 ? 'C:/wezterm/wezterm-gui.exe' : 'C:/WindowsTerminal.exe',
+      processId: id === 17 ? 42 : 43,
+      getTitle: () => 'co-mail',
+    }),
+    isTerminalWindow: window => /WindowsTerminal\.exe$/i.test(window.path),
+    claudeWtWindowAgents: (windows, onMailTitles, bellWindows = windows) => {
+      onMailTitles?.(resolveBellMailTitles(bellWindows, candidates));
       return [];
     },
     setTaskbarProgress() {},
     flashWindow() {},
   };
 }
+
+it('does not mute a WezTerm window with a title also shown in Windows Terminal', async () => {
+  const file = path.join(profile, 'mail');
+  const { service } = setup({ bellMailFile: file, winMan: mailWindows({ otherTerminal: true }) });
+  await vi.waitFor(() => expect(service.httpPort()).toBeGreaterThan(0));
+  expect(await post(service, 'bell-mail', MAIL)).toMatchObject({ applied: true });
+  expect(await post(service, 'bell-mail', ACT)).toMatchObject({ applied: false, state: 'loud' });
+  expect(fs.existsSync(file)).toBe(false);
+});
 
 it('dispatches bell-mail only through HTTP and clears it before taskbar-release replies', async () => {
   const file = path.join(profile, 'mail');

@@ -143,7 +143,7 @@ function claudeWtWindowSessions(windows) {
  * `claudeWtWindowAgents` берёт из них состояние codex, не платя за второй
  * сетевой stat.
  */
-function windowSessions(windows, onBellMailTitles) {
+function windowSessions(windows, onBellMailTitles, bellWindows = windows) {
   const cfg = getClaudeWtConfig();
   if (!cfg.enabled || !cfg.statePath || !windows?.length) {
     onBellMailTitles?.(new Map());
@@ -155,7 +155,7 @@ function windowSessions(windows, onBellMailTitles) {
   // основного проекта. Один проход по дампам на оба: каждый — сетевой stat.
   const { index, owners, vendors, tasks, bellMailCandidates } =
     loadSessionIndexAndOwnersFor(cfg, undefined, undefined, Boolean(onBellMailTitles));
-  onBellMailTitles?.(resolveBellMailTitles(windows, bellMailCandidates));
+  onBellMailTitles?.(resolveBellMailTitles(bellWindows, bellMailCandidates));
   const out = [];
   for (const w of windows) {
     // Заголовок без префиксов zellij/WezTerm: по нему ищется сессия и по нему
@@ -192,8 +192,8 @@ function windowSessions(windows, onBellMailTitles) {
  * хода (`loudAt` хука новее `focusedAt` слота): его итог Стас не видел, и
  * тихий ход кнопку не гасит. Без `loudAt` (старый хук) — false.
  */
-function claudeWtWindowAgents(windows, onBellMailTitles) {
-  const { out: resolved, vendors } = windowSessions(windows, onBellMailTitles);
+function claudeWtWindowAgents(windows, onBellMailTitles, bellWindows) {
+  const { out: resolved, vendors } = windowSessions(windows, onBellMailTitles, bellWindows);
   if (!resolved.length) return [];
   const cfg = getClaudeWtConfig();
   const ids = resolved.map(r => r.sessionId);
