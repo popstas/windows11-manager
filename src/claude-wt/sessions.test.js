@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { resolveBellMailTitles } from './bell-mail-helpers.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // Мокается модуль целиком, а не через vi.spyOn: sessions.js держит ссылку на
@@ -51,6 +52,61 @@ const withStamps = (...titles) => ({
 // "re-read only when the mtime changed" is exactly what is under test here.
 const T0 = new Date(1700000000000);
 const T1 = new Date(1700000005000);
+
+describe('strict bell mail candidates', () => {
+  const first = 'a0000000-0000-4000-8000-000000000001';
+  const second = 'a0000000-0000-4000-8000-000000000002';
+  const entry = (id, activityAt, fields = {}) => ({
+    id, title: 'agent', vendor: 'codex', live: true, activityAt, ...fields,
+  });
+  const window = { id: 17, title: '✳ agent', pid: 42 };
+
+  function sources(remote, local) {
+    const sessionsFile = freshPath();
+    writeDump(sessionsFile, { sessions: remote }, T0);
+    if (local) writeDump(localDumpPath(dir), { sessions: local }, T0);
+    return { sessionsFile, features: { localSource: Boolean(local) } };
+  }
+
+  it('keeps live namesakes with different ranks before selecting the picker winner', () => {
+    const cfg = sources([entry(first, 20), entry(second, 10)]);
+    const { index, bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
+    expect(index.agent).toMatchObject({ id: first, ambiguous: false });
+    expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(0);
+  });
+
+  it('keeps local and remote namesakes before the remote winner overwrites local', () => {
+    const cfg = sources([entry(first, 20)], [entry(second, 10)]);
+    const { index, bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
+    expect(index.agent.id).toBe(first);
+    expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(0);
+  });
+
+  it('counts a second candidate that the ordinary title normalization also matches', () => {
+    const cfg = sources([entry(first, 20), entry(second, 10, { title: '$ agent', vendor: undefined })]);
+    const { index, bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
+    expect(index.agent.id).toBe(first);
+    expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(0);
+  });
+
+  it('deduplicates a UUID across sources without hiding an unknown or ambiguous sibling window', () => {
+    const cfg = sources([entry(first, 20)], [entry(first, 10)]);
+    const { bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
+    expect(resolveBellMailTitles([window], bellMailCandidates))
+      .toEqual(new Map([[first, { pid: 42, titleKey: 'agent' }]]));
+    expect(resolveBellMailTitles([window, { ...window, id: 18, pid: 0 }], bellMailCandidates).size).toBe(0);
+    expect(resolveBellMailTitles([{ ...window, title: 'unknown' }], bellMailCandidates).size).toBe(0);
+  });
+
+  it('refuses to prove a mapping from an old dump or a vanished source', () => {
+    const cfg = sources([entry(first, 20)]);
+    const readCandidates = at => loadSessionIndexAndOwnersFor(cfg, at, dir, true).bellMailCandidates;
+    expect(resolveBellMailTitles([window], readCandidates(+T0 + 301_000)).size).toBe(0);
+    expect(resolveBellMailTitles([window], readCandidates(+T0)).size).toBe(1);
+    fs.unlinkSync(cfg.sessionsFile);
+    expect(resolveBellMailTitles([window], readCandidates(+T0 + 1)).size).toBe(0);
+  });
+});
 
 function writeDump(filePath, dump, when) {
   fs.writeFileSync(filePath, JSON.stringify(dump));

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { program } from 'commander';
 import * as winMan from './lib/index.js';
+import { registerServiceShutdown } from './mqtt/shutdown.js';
 winMan.watchAppliedLayouts();
 
 start();
@@ -95,16 +96,7 @@ async function start() {
       // переключатели живыми даже после остановки службы из трея: и `online`,
       // и состояния слотов уходят retained. Падение и reboot перекрыты
       // завещанием брокеру (см. mqtt/service.js).
-      let stopping = false;
-      const shutdown = (signal) => {
-        if (stopping) return;
-        stopping = true;
-        log(`${signal}: снимаю доступность в Home Assistant и отключаюсь`);
-        service.stop();
-        process.exit(0);
-      };
-      process.on('SIGINT', () => shutdown('SIGINT'));
-      process.on('SIGTERM', () => shutdown('SIGTERM'));
+      registerServiceShutdown({ stop: service.stop, log });
     });
 
   program.command('stats').action(() => {

@@ -12,6 +12,7 @@ import { sessionIconCommands } from './session-icon-commands.js';
 import { taskbarHideCommands } from './taskbar-hide-commands.js';
 import { inboxCommands } from './inbox-commands.js';
 import { sayCommands } from './say-commands.js';
+import { bellMailCommands } from './bell-mail-commands.js';
 
 const SLOT_COUNT_DEFAULT = 10;
 
@@ -26,7 +27,7 @@ const SLOT_COUNT_DEFAULT = 10;
  */
 function buildCommandMap({
   winMan, config, log, notify, haExport, publishDone = () => {}, dock = null, taskbar = null, sessionIcons = null, taskbarHide = null, inboxes = null,
-  answers = null, say = null,
+  answers = null, say = null, bellMail = null,
 }) {
   const windows = windowCommands({ winMan, config, log, notify });
   const claude = claudeCommands({ winMan, log, notify, slots: () => haExport.slots() });
@@ -164,11 +165,12 @@ function buildCommandMap({
       store: sessionIcons.store, icons: sessionIcons.icons, getCfg: () => winMan.getClaudeWtConfig(), log,
     }) : {}),
     // Прятание кнопок погашенных сессий (служба и хранилище — у service.js).
-    ...(taskbarHide ? taskbarHideCommands({ store: taskbarHide.store, service: taskbarHide.service, log }) : {}),
+    ...(taskbarHide ? taskbarHideCommands({ store: taskbarHide.store, service: taskbarHide.service, bellMail, log }) : {}),
     // Пауза входящих (наблюдатель — у service.js; без него команд нет).
     ...(inboxes ? inboxCommands({ inboxes }) : {}),
     // Озвучка вопросов (очередь и синтезатор — у service.js; без них команды нет).
     ...(say ? sayCommands({ queue: say.queue, getCfg: () => winMan.getClaudeWtConfig(), log }) : {}),
+    ...bellMailCommands({ store: bellMail }),
     'claude-session-open': withRefresh(claude['claude-session-open']),
     'claude-session-new': claude['claude-session-new'],
     // «Открыть в codex» из пикера: http /claude-wt/codex-new, MQTT <base>/claude-codex-new.

@@ -53,7 +53,7 @@ function startTaskbarState({
   winMan, log, intervalMs = TASKBAR_INTERVAL_MS,
   setIntervalFn = setInterval, clearIntervalFn = clearInterval,
   blinkMs = BLINK_MS, nowSec = () => Math.floor(Date.now() / 1000), bellQuiet = NO_BELL_QUIET,
-  childIds = () => new Set(),
+  childIds = () => new Set(), onBellMailTitles,
   childrenMuted = () => bellMutesChildren(name => fs.existsSync(path.join(os.homedir(), name))),
 }) {
   const off = {
@@ -103,7 +103,7 @@ function startTaskbarState({
         verdicts.set(id, w && isWeztermPath(w.path) ? w : null);
       }
       const w = verdicts.get(id);
-      if (w) windows.push({ id, title: w.getTitle() });
+      if (w) windows.push({ id, title: w.getTitle(), ...(onBellMailTitles && { pid: w.processId }) });
     }
     return { windows, present };
   }
@@ -213,6 +213,7 @@ function startTaskbarState({
     let listed = false;
     try {
       const { windows, present } = weztermWindows();
+      if (!windows.length) onBellMailTitles?.(new Map());
       if (!windows.length && !applied.size) {
         bySession = new Map();
         updateBlink();
@@ -224,7 +225,7 @@ function startTaskbarState({
       mutedBefore = muted;
       // Список детей нужен только в подавленном режиме.
       const children = muted ? childIds() : new Set();
-      const agents = windows.length ? winMan.claudeWtWindowAgents(windows) : [];
+      const agents = windows.length ? winMan.claudeWtWindowAgents(windows, onBellMailTitles) : [];
       marks = pruneMarks(marks, agents);
       const markOf = a => (markHolds(marks.get(a.sessionId), a.agentUpdated) ? marks.get(a.sessionId).kind : null);
       const quiet = a => quietHidesButton(a) || childHidesButton(a, children, muted);
@@ -244,6 +245,7 @@ function startTaskbarState({
     } catch (e) {
       // Ключ, застрявший в списке тихих, глушил бы звонок вопроса — убрать сразу.
       if (!listed) bellQuiet.drop();
+      onBellMailTitles?.(new Map());
       report(e);
     }
   }

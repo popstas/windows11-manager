@@ -6,6 +6,13 @@ import { buildCommandMap } from './build.js';
 import { createRouter } from './router.js';
 import { DROPPED } from './press-throttle.js';
 
+it('wires the bell-mail store to the command map', async () => {
+  const request = { operation: 'human', sessionId: 'a0000000-0000-4000-8000-000000000001', turnId: 'turn-a' };
+  const result = { ok: true, ...request, applied: true, state: 'loud' };
+  const map = makeMap({ bellMail: { apply: vi.fn(async () => result) } });
+  await expect(createRouter(map).dispatch('claude-bell-mail', request)).resolves.toEqual({ ok: true, result });
+});
+
 function winManStub() {
   return {
     placeWindows: vi.fn().mockResolvedValue([]),

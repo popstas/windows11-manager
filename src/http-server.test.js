@@ -63,6 +63,10 @@ describe('routeToCommand', () => {
     expect(routeToCommand('/nope')).toBe(null);
     expect(routeToCommand('/')).toBe(null);
   });
+
+  it('routes bell-mail through the command map', () => {
+    expect(routeToCommand('/claude-wt/bell-mail')).toBe('claude-bell-mail');
+  });
 });
 
 describe('startHttpServer', () => {

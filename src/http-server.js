@@ -49,6 +49,7 @@ const ROUTES = {
   '/claude-wt/window-taskbar': 'claude-window-taskbar',
   '/claude-wt/taskbar-show-all': 'claude-taskbar-show-all',
   '/claude-wt/taskbar-release': 'claude-taskbar-release',
+  '/claude-wt/bell-mail': 'claude-bell-mail',
   '/claude-wt/say': 'claude-say',
   '/inbox/pause': 'inbox-pause',
   '/inbox/resume': 'inbox-resume',

@@ -7,6 +7,7 @@ import {
 } from './sessions-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
 import { fileOps, netReads, runSync } from './net-reads.js';
+import { indexBellMailCandidates, mergeBellMailCandidates } from './bell-mail-helpers.js';
 
 // Кэш — по пути: дампов теперь бывает два (удалённый на V: и местный при
 // `features.localSource`), и общий слот на двоих вытеснял бы один другим —
@@ -15,6 +16,7 @@ const caches = new Map();
 /** Пустые индексы дампа; новый индекс дописывается сюда и в `dumpRules`. */
 const emptyIndexes = () => ({
   index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, leaves: {}, vendors: {},
+  bellMailCandidates: new Map(), bellMailReadable: false,
 });
 const EMPTY = Object.freeze(emptyIndexes());
 let lastWarnedAt = 0;
@@ -175,7 +177,7 @@ function* dumpRules(cache, {
     // Местного дампа нет — пикер на этой машине не запускали: норма, а не
     // поломка, и жалоба шла бы в журнал каждые пять минут.
     if (!(quietMissing && e.code === 'ENOENT')) warnThrottled(`session dump unreachable (${filePath}): ${e.message}`);
-    return cache ?? EMPTY;
+    return cache ? { ...cache, bellMailReachable: false } : EMPTY;
   }
   // Индекс зависит не только от дампа: у спорных заголовков победителя выбирают
   // отметки хуков, а они меняются независимо. Каталог состояний меняет mtime
@@ -193,16 +195,18 @@ function* dumpRules(cache, {
   // непривязанным. Вхолостую спрос не возникает вовсе: окна не меняются часами.
   if (!wanted && cache && cache.mtimeMs === stat.mtimeMs
       && cache.stamp === stamp && nowMs - cache.readAt < MAX_AGE_MS - aheadMs) {
-    return cache;
+    return cache.bellMailReachable === false ? { ...cache, bellMailReachable: true } : cache;
   }
   try {
     const dump = yield* readDump(filePath);
+    const bellMailCandidates = indexBellMailCandidates(dumpSessions(dump));
     const index = indexSessions(dump, progressDir ? yield probeOp(progressDir, dump) : undefined);
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump), deploys: indexDeploys(dump),
       owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), leaves: indexLeaves(dump),
       vendors: indexVendors(dump),
+      bellMailCandidates, bellMailReadable: true,
       usesHookStamps: dumpNeedsHookStamps(dump),
     };
   } catch (e) {
@@ -282,9 +286,10 @@ function mergeField(all, field) {
  * источникам: каждый проход — `stat` дампа на сетевом диске, а службы иконок
  * и кнопок панели задач спрашивают оба сразу.
  */
-function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir()) {
+function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir(), withBellMail = false) {
   const all = loadAll(cfg, nowMs, false, home);
   return {
+    ...(withBellMail && { bellMailCandidates: mergeBellMailCandidates(all.map(source => source.dump), nowMs) }),
     index: mergeField(all, 'index'), owners: mergeField(all, 'owners'), vendors: mergeField(all, 'vendors'),
     tasks: mergeField(all, 'tasks'),
   };
