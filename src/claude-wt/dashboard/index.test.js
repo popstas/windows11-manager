@@ -81,3 +81,24 @@ describe('createDashboard', () => {
     expect(stroke(createDashboard({ winMan, log: vi.fn(), host: 'nb', now: NOW }).html())).toBe('#7d838c');
   });
 });
+
+describe('сжатая сессия на странице', () => {
+  it('порог берёт из claudeWt.dashboard.compactStaleMinutes', () => {
+    const nowSec = NOW().getTime() / 1000;
+    const read = () => ({
+      ok: true,
+      sessions: [{
+        id: 'a', title: 'compacted', cwd: '/p/x', open: true, agentState: 'idle',
+        lastActivity: nowSec - 20 * 60, agentCompactAt: nowSec - 15 * 60,
+      }],
+    });
+    let minutes = 30;
+    const dash = createDashboard({
+      winMan: { claudeWtSessions: read, getClaudeWtConfig: () => ({ dashboard: { compactStaleMinutes: minutes } }) },
+      log: vi.fn(), host: 'nb', now: NOW,
+    });
+    expect(dash.html()).not.toContain(' dimmed"');
+    minutes = 10;
+    expect(dash.html()).toContain(' dimmed"');
+  });
+});

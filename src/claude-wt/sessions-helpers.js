@@ -317,6 +317,21 @@ function indexVendors(dump) {
 }
 
 /**
+ * id → `{contextPct, contextTokens, compactPct, compactAt}` из `agent` строк
+ * Claude. Всё остальное у них по-прежнему из файла хука; числа проверяет
+ * `withDumpContext`. Строки чужого вендора сюда не попадают (`indexVendors`).
+ */
+function indexContexts(dump) {
+  const out = {};
+  for (const s of dumpSessions(dump)) {
+    if (!s?.id || s.vendor || !s.agent || typeof s.agent !== 'object') continue;
+    const { contextPct, contextTokens, compactPct, compactAt } = s.agent;
+    out[s.id] = { contextPct, contextTokens, compactPct, compactAt };
+  }
+  return out;
+}
+
+/**
  * Id codex-детей head: строки дампа чужого вендора (`vendors`) с родителем в
  * `heads` (`headId` дампа). Файл ребёнка в каталоге `children` назван id
  * запуска (spawn-id), а у строки codex и её окна id — `agentId`, поэтому по
@@ -339,5 +354,5 @@ function mergeIndexes(local = [], remote = []) {
 
 export {
   dumpSessions, compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
-  indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, mergeIndexes,
+  indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, indexContexts, codexChildIds, mergeIndexes,
 };

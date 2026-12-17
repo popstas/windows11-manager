@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isStale, isDimmed, staleHoursOf, STALE_HOURS, DIM_OPACITY } from './dimmed.js';
+import { isStale, isDimmed, staleHoursOf, STALE_HOURS, DIM_OPACITY, compactStaleMinutesOf, COMPACT_STALE_MINUTES } from './dimmed.js';
 import { mergeClaudeWtConfig } from '../daemon-helpers.js';
 
 const NOW = 1_800_000_000;
@@ -77,5 +77,43 @@ describe('порог из конфига', () => {
     expect(mergeClaudeWtConfig({}).dashboard.staleHours).toBe(STALE_HOURS);
     expect(mergeClaudeWtConfig(undefined).dashboard.staleHours).toBe(STALE_HOURS);
     expect(mergeClaudeWtConfig({ dashboard: { staleHours: 'x' } }).dashboard.staleHours).toBe(STALE_HOURS);
+  });
+});
+
+describe('сжатая и не продолженная сессия (compactAt)', () => {
+  const M = 60;
+  const compacted = (age, extra = {}) => ({ lastActivity: NOW - 60 * M, agentCompactAt: NOW - age, agentState: 'idle', ...extra });
+
+  it('10 минут после сжатия — гаснет, 9 — нет', () => {
+    expect(isDimmed(compacted(9 * M), NOW, 2, 10)).toBe(false);
+    expect(isDimmed(compacted(10 * M), NOW, 2, 10)).toBe(true);
+  });
+
+  it('сжатие — активность: пока порог не вышел, давнее lastActivity не гасит', () => {
+    expect(isDimmed(compacted(9 * M, { lastActivity: NOW - 5 * H }), NOW, 2, 10)).toBe(false);
+  });
+
+  it('продолженная после сжатия (новый ход или идёт работа) — прежнее правило', () => {
+    expect(isDimmed(compacted(30 * M, { agentTurnAt: NOW - 5 * M }), NOW, 2, 10)).toBe(false);
+    expect(isDimmed(compacted(30 * M, { agentState: 'active' }), NOW, 2, 10)).toBe(false);
+    expect(isDimmed(compacted(30 * M, { agentTurnAt: NOW - 40 * M }), NOW, 2, 10)).toBe(true);
+  });
+
+  it('без compactAt — прежнее правило', () => {
+    expect(isDimmed({ lastActivity: NOW - 60 * M, agentCompactAt: 0 }, NOW, 2, 10)).toBe(false);
+    expect(isDimmed({ lastActivity: NOW - 2 * H }, NOW, 2, 10)).toBe(true);
+  });
+
+  it('порог по умолчанию — 10 минут, мусор в конфиге — умолчание', () => {
+    expect(COMPACT_STALE_MINUTES).toBe(10);
+    expect(isDimmed(compacted(10 * M), NOW, 2)).toBe(true);
+    expect(compactStaleMinutesOf(3)).toBe(3);
+    expect(compactStaleMinutesOf('5')).toBe(5);
+    for (const v of [0, -1, 'x', null, undefined, Infinity]) expect(compactStaleMinutesOf(v)).toBe(10);
+  });
+
+  it('claudeWt.dashboard.compactStaleMinutes проходит через конфиг', () => {
+    expect(mergeClaudeWtConfig({}).dashboard.compactStaleMinutes).toBe(10);
+    expect(mergeClaudeWtConfig({ dashboard: { compactStaleMinutes: 3 } }).dashboard.compactStaleMinutes).toBe(3);
   });
 });

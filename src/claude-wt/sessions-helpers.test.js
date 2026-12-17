@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, compareSessions, hasHookStamp } from './sessions-helpers.js';
+import { indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, compareSessions, hasHookStamp, indexContexts } from './sessions-helpers.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 
@@ -468,5 +468,23 @@ describe('indexTasks', () => {
   it('дамп без sessions — пусто', () => {
     expect(indexTasks(null)).toEqual({});
     expect(indexTasks({})).toEqual({});
+  });
+});
+
+describe('indexContexts — контекст строк Claude из дампа', () => {
+  const dump = { sessions: [
+    { id: 'c1', agent: { state: 'idle', contextPct: 8, contextTokens: 84520.7, compactPct: 21, compactAt: 200 } },
+    { id: 'c2', agent: { state: 'idle', contextPct: 12, contextTokens: null, compactPct: 140 } },
+    { id: 'c3', agent: { state: 'idle', contextPct: 0, compactAt: 'вчера' } },
+    { id: 'c4' },
+    { id: 'x1', vendor: 'codex', agent: { contextPct: 40, compactAt: 200 } },
+  ] };
+
+  it('берёт четыре поля контекста и только у Claude', () => {
+    expect(indexContexts(dump)).toEqual({
+      c1: { contextPct: 8, contextTokens: 84520.7, compactPct: 21, compactAt: 200 },
+      c2: { contextPct: 12, contextTokens: null, compactPct: 140 },
+      c3: { contextPct: 0, compactAt: 'вчера' },
+    });
   });
 });

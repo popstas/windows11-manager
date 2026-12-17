@@ -19,7 +19,7 @@ import {
   BG, BG_CHILDREN, RING_DISC, MARK_SIZE, markFor, markStroke, contextRing,
   shortTitle, esc, FONT, modelLetter, MODEL_OPACITY, round2,
 } from '../dock/render.js';
-import { DIM_OPACITY, STALE_HOURS, isDimmed } from './dimmed.js';
+import { DIM_OPACITY, STALE_HOURS, COMPACT_STALE_MINUTES, isDimmed } from './dimmed.js';
 import { dimmedLast } from './tree.js';
 
 const REFRESH_SEC = 10;
@@ -200,15 +200,17 @@ const clock = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.get
  * `roots` — дерево из `buildTree`. `error` — сессии не прочитаны: страница всё
  * равно отдаётся и перечитывается, причина видна вместо дерева.
  * `contextLevels`, `contextTokenLevels` — пороги цвета колец (умолчания доски).
- * `staleHours` — порог затемнения (`claudeWt.dashboard.staleHours`); погашенные
- * узлы уходят в конец своего уровня (`dimmedLast`).
+ * `staleHours` и `compactStaleMinutes` — пороги затемнения
+ * (`claudeWt.dashboard.*`); погашенные узлы уходят в конец своего уровня
+ * (`dimmedLast`).
  */
 function dashboardHtml(roots, {
-  now = new Date(), host = '', error = '', staleHours = STALE_HOURS, contextLevels, contextTokenLevels,
+  now = new Date(), host = '', error = '', staleHours = STALE_HOURS, compactStaleMinutes = COMPACT_STALE_MINUTES,
+  contextLevels, contextTokenLevels,
 } = {}) {
   const levels = { contextLevels, contextTokenLevels };
   const nowSec = now.getTime() / 1000;
-  const dim = (session) => isDimmed(session, nowSec, staleHours);
+  const dim = (session) => isDimmed(session, nowSec, staleHours, compactStaleMinutes);
   let body;
   if (error) body = `<div class="empty error">сессии не прочитаны: ${esc(error)}</div>`;
   else if (!roots?.length) body = '<div class="empty">нет живых сессий</div>';

@@ -34,7 +34,7 @@ beforeAll(() => {
       session('build', 'building', { shell: true, headId: 'mid' }),
       // Ни слота, ни окна: для дерева хватает записи в дампе.
       session('mid', 'middle', { headId: 'ask' }),
-      session('fork', 'forked'),
+      session('fork', 'forked', { agent: { contextPct: 8, contextTokens: 84520, compactPct: 21, compactAt: updated } }),
       session('bg', 'forked', { kind: 'background', parent: 'fork' }),
     ],
   }));
@@ -43,7 +43,7 @@ beforeAll(() => {
   );
   record('ask', { choices: CHOICES });
   record('build', { state: 'active', event: 'tool-done' });
-  record('fork', { updated: updated - 10 });
+  record('fork', { updated: updated - 10, contextPct: 25, contextTokens: 245270, compactPct: 61 });
   record('bg', { choices: CHOICES });
 });
 
@@ -99,5 +99,22 @@ describe('claudeWtSessions — признаки для меток доски', (
       .toEqual(['ask.state.json', 'bg.state.json', 'build.state.json', 'fork.state.json']);
     expect(read).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('claudeWtSessions — контекст и метка сжатия из дампа', () => {
+  it('значения дампа перекрывают state.json, compactAt доходит до строки', () => {
+    // У `fork` работает фоновый `bg`, свои поля строка берёт у него: снимаем
+    // его запись на время проверки.
+    const file = path.join(dir, 'bg.state.json');
+    const saved = fs.readFileSync(file);
+    fs.rmSync(file);
+    try {
+      const row = claudeWtSessions({ openOnly: true, oneOff: true }).sessions.find((s) => s.id === 'fork');
+      expect(row).toMatchObject({ agentContextPct: 8, agentContextTokens: 84520, agentCompactPct: 21 });
+      expect(row.agentCompactAt).toBeGreaterThan(0);
+    } finally {
+      fs.writeFileSync(file, saved);
+    }
   });
 });
