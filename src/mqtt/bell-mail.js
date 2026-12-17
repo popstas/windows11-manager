@@ -5,6 +5,7 @@ import { createBellMailOwner } from './bell-mail-owner.js';
 const BELL_MAIL_FILE = '.wezterm-bell-mail';
 const PENDING_MS = 1_800_000;
 const ACTIVE_MS = 300_000;
+const MAX_METADATA = 50_000;
 
 function response(request, state, applied, reason, ok = true) {
   const { operation, sessionId, letterId, attemptId, turnId, movedTo } = request;
@@ -23,7 +24,7 @@ function validMapping(mapping) {
 /** One serialized state machine and one writer, armed only after HTTP listens. */
 function createBellMailStore({
   file, now = Date.now, write = writeFileAtomic, remove = target => fs.rm(target, { force: true }),
-  resolveTitles, log,
+  resolveTitles, log, maxMetadata = MAX_METADATA,
 }) {
   const ownership = createBellMailOwner(file);
   const sessions = new Map();
@@ -36,6 +37,8 @@ function createBellMailStore({
   let shutdown;
   let publishedRows = '';
   let lastError = '';
+  let metadataCount = 0;
+  let capped = false;
 
   function enqueue(op) {
     const result = tail.then(op);
@@ -72,7 +75,7 @@ function createBellMailStore({
 
   function session(sessionId) {
     if (!sessions.has(sessionId)) {
-      sessions.set(sessionId, { pending: new Map(), used: new Map(), humanTurns: new Set(), retired: false });
+      sessions.set(sessionId, { pending: new Map(), used: new Map(), humanTurns: new Set(), movedTo: null });
     }
     return sessions.get(sessionId);
   }
@@ -94,6 +97,11 @@ function createBellMailStore({
 
   async function publish(at, forceWrite = false) {
     try {
+      if (!active.size && publishedRows === '') return true;
+      if (!await ownership.owns()) throw new Error('потеряно владение списком');
+      if (stopping) return false;
+      // Проверка владельца ждёт диск. К тому времени тик мог заменить
+      // снимок окон, поэтому привязку берём только после проверки.
       const titles = active.size ? resolveTitles([...active.keys()]) : new Map();
       const rows = [];
       for (const [id, current] of active) {
@@ -106,7 +114,7 @@ function createBellMailStore({
       }
       const body = rows.join('');
       if (body !== publishedRows || (forceWrite && body)) {
-        if (!await ownership.owns()) throw new Error('потеряно владение списком');
+        if (stopping) return false;
         if (body) await write(file, `# wezterm-bell-mail 1 ${at}\n` + body);
         else await remove(file);
         publishedRows = body;
@@ -133,9 +141,28 @@ function createBellMailStore({
     return active.get(sessionId)?.expires > at ? 'active' : 'loud';
   }
 
+  function reserveMetadata() {
+    if (metadataCount >= maxMetadata) return false;
+    metadataCount++;
+    return true;
+  }
+
+  async function disableAtCapacity(request, at) {
+    capped = true;
+    sessions.clear();
+    active.clear();
+    log(`bell-mail: лимит метаданных (${maxMetadata}), приглушение отключено до перезапуска`, 'warn');
+    await publish(at);
+    return response(request, 'loud', false, 'metadata capacity', false);
+  }
+
   function apply(request) {
     return enqueue(async () => {
-      const { operation, sessionId, letterId, attemptId, promptHash, turnId } = request;
+      const { operation, promptHash, turnId } = request;
+      const sessionId = request.sessionId.toLowerCase();
+      const letterId = request.letterId?.toLowerCase();
+      const attemptId = request.attemptId?.toLowerCase();
+      if (capped) return response(request, 'loud', false, 'metadata capacity', false);
       const available = !stopping && armed && await ownership.owns();
       if (!available || stopping) {
         return response(request, 'loud', false, 'bell-mail unavailable', false);
@@ -146,25 +173,34 @@ function createBellMailStore({
       const fingerprint = record.used.get(attemptId);
 
       if (operation === 'retire') {
-        record.retired = true;
+        const movedTo = request.movedTo.toLowerCase();
+        if (record.movedTo && record.movedTo !== movedTo) {
+          return response(request, 'loud', false, 'retire conflict', false);
+        }
+        if (!record.movedTo && !reserveMetadata()) return disableAtCapacity(request, at);
+        record.movedTo = movedTo;
         retirePending(record);
         active.delete(sessionId);
         const ok = await publish(at);
         return response(request, 'loud', ok, ok ? undefined : 'publication failed', ok);
       }
-      if (record.retired && operation !== 'activate') return response(request, 'loud', false, 'retired session');
+      if (record.movedTo && operation !== 'activate') return response(request, 'loud', false, 'retired session');
 
       if (operation === 'prepare') {
         if (record.used.has(attemptId) || (pending && (pending.letterId !== letterId || pending.promptHash !== promptHash))) {
           return response(request, stateOf(sessionId, at), false, 'attempt unavailable');
         }
-        if (!pending) record.pending.set(attemptId, { letterId, promptHash, expires: at + PENDING_MS });
+        if (!pending) {
+          if (!reserveMetadata()) return disableAtCapacity(request, at);
+          record.pending.set(attemptId, { letterId, promptHash, expires: at + PENDING_MS });
+        }
         return response(request, 'pending', true);
       }
 
       if (operation === 'cancel') {
         const cancelled = !record.used.has(attemptId) && (!pending || pending.letterId === letterId);
         if (cancelled) {
+          if (!pending && !reserveMetadata()) return disableAtCapacity(request, at);
           record.pending.delete(attemptId);
           record.used.set(attemptId, null);
         }
@@ -178,7 +214,7 @@ function createBellMailStore({
         return response(request, stateOf(sessionId, at), false, 'duplicate');
       }
 
-      if (operation === 'activate' && !record.retired && pending && pending.letterId === letterId
+      if (operation === 'activate' && !record.movedTo && pending && pending.letterId === letterId
           && pending.promptHash === promptHash && !record.humanTurns.has(turnId)) {
         record.pending.delete(attemptId);
         record.used.set(attemptId, { letterId, turnId, promptHash });
@@ -191,6 +227,7 @@ function createBellMailStore({
       }
 
       // Unconfirmed activation and explicit human both clear all prior mail.
+      if (!record.humanTurns.has(turnId) && !reserveMetadata()) return disableAtCapacity(request, at);
       record.humanTurns.add(turnId);
       retirePending(record);
       active.delete(sessionId);
@@ -217,12 +254,12 @@ function createBellMailStore({
     shutdown ??= enqueue(async () => {
       active.clear();
       sessions.clear();
-      if (acquired && await ownership.owns()) {
-        try {
-          await remove(file);
-        } finally {
-          await ownership.release();
-        }
+      if (!acquired) return;
+      if (!await ownership.owns()) throw new Error('потеряно владение списком при остановке');
+      try {
+        await remove(file);
+      } finally {
+        await ownership.release();
       }
     });
     return shutdown;

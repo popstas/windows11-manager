@@ -82,6 +82,18 @@ describe('strict bell mail candidates', () => {
     expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(0);
   });
 
+  it('keeps a previous title claimant as a blocker while that dump cannot be parsed', () => {
+    const cfg = sources([entry(first, 20)], [entry(second, 10)]);
+    const readCandidates = at => loadSessionIndexAndOwnersFor(cfg, at, dir, true).bellMailCandidates;
+    expect(resolveBellMailTitles([window], readCandidates(+T0)).size).toBe(0);
+    const local = localDumpPath(dir);
+    fs.writeFileSync(local, '{');
+    fs.utimesSync(local, T1, T1);
+    expect(resolveBellMailTitles([window], readCandidates(+T1)).size).toBe(0);
+    writeDump(local, { sessions: [] }, new Date(+T1 + 1000));
+    expect(resolveBellMailTitles([window], readCandidates(+T1 + 1000)).size).toBe(1);
+  });
+
   it('counts a second candidate that the ordinary title normalization also matches', () => {
     const cfg = sources([entry(first, 20), entry(second, 10, { title: '$ agent', vendor: undefined })]);
     const { index, bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
@@ -90,7 +102,7 @@ describe('strict bell mail candidates', () => {
   });
 
   it('deduplicates a UUID across sources without hiding an unknown or ambiguous sibling window', () => {
-    const cfg = sources([entry(first, 20)], [entry(first, 10)]);
+    const cfg = sources([entry(first, 20)], [entry(first.toUpperCase(), 10)]);
     const { bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
     expect(resolveBellMailTitles([window], bellMailCandidates))
       .toEqual(new Map([[first, { pid: 42, titleKey: 'agent' }]]));

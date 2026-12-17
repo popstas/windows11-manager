@@ -11,7 +11,7 @@ vi.mock('./client.js', async (importOriginal) => {
   return { ...actual, connectMqtt };
 });
 
-const { startService, HTTP_ONLY_COMMANDS } = await import('./service.js');
+const { startService: startRealService, HTTP_ONLY_COMMANDS } = await import('./service.js');
 const { netReads } = await import('../claude-wt/net-reads.js');
 
 const ENV = { W11M_MQTT_HOST: 'mqtt.lan', W11M_MQTT_BASE: 'home/room/pc/windows' };
@@ -29,6 +29,15 @@ function fakeWinMan() {
 // (любой свободный), а закрывает его общий afterEach ниже.
 let startedServices = [];
 let profile;
+
+function startService(options) {
+  const service = startRealService({
+    ...options,
+    bellMailFile: options.bellMailFile ?? path.join(profile, `bell-mail-${startedServices.length}`),
+  });
+  startedServices.push(service);
+  return service;
+}
 
 function setup({ env = ENV, config = {}, writeLink = () => {}, ...overrides } = {}) {
   const published = [];
@@ -60,9 +69,8 @@ function setup({ env = ENV, config = {}, writeLink = () => {}, ...overrides } = 
     log: (message, level = 'info') => logged.push(`${level}: ${message}`),
     env,
     writeLink,
-    bellMailFile: overrides.bellMailFile ?? path.join(profile, `bell-mail-${startedServices.length}`),
+    bellMailFile: overrides.bellMailFile,
   });
-  startedServices.push(service);
   return { service, published, logged, handlers, client, winMan, args: () => args };
 }
 
@@ -394,7 +402,6 @@ describe('startService', () => {
         winMan: { claudeWtSessions: () => ({ ok: true, sessions: [] }), getActiveWindowId: () => 0 },
         config: { httpPort: 0, ...config }, log: () => {}, env: {},
       });
-      startedServices.push(service);
       return `http://127.0.0.1:${service.httpPort()}/claude-wt/answers`;
     };
 
@@ -415,7 +422,6 @@ describe('startService', () => {
       winMan: { claudeWtSessions: () => ({ ok: true, sessions: [] }), getActiveWindowId: () => 0 },
       config: { httpPort: 0 }, log: () => {}, env: {},
     });
-    startedServices.push(service);
     const res = await fetch(`http://127.0.0.1:${service.httpPort()}/claude-wt/session-answers`);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ id: null, kind: 'none', reason: 'никто не ждёт', waiting: [] });
@@ -463,7 +469,6 @@ describe('startService', () => {
       winMan: { claudeWtSessions: () => ({ ok: true, sessions, heads: { kid: 'head' } }), getActiveWindowId: () => 0 },
       config: { httpPort: 0, streamdock: { enabled: true } }, log: () => {}, env: {},
     });
-    startedServices.push(service);
     const base = `http://127.0.0.1:${service.httpPort()}/claude-wt`;
     const first = await fetch(`${base}/slots`);
     expect(first.headers.get('x-slots-wait')).toBe('10000');

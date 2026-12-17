@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBellMailStore } from './bell-mail.js';
@@ -30,6 +30,17 @@ function gate() {
   let open;
   const promise = new Promise(resolve => { open = resolve; });
   return { promise, open };
+}
+
+function runWorker(code, file) {
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code, file], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const exited = once(child, 'exit');
+  return {
+    line: async () => String((await Promise.race([once(child.stdout, 'data'), exited]))[0]).trim(),
+    kill: async () => { child.kill('SIGKILL'); await exited; },
+  };
 }
 
 let dir, file, now, titles, stores;
@@ -101,6 +112,21 @@ describe('bell-mail state', () => {
     await loud();
   });
 
+  it('treats UUID casing as the same attempt and session while echoing the request spelling', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    const activation = {
+      ...act(), sessionId: SID.toUpperCase(), letterId: LETTER.toUpperCase(), attemptId: A.toUpperCase(),
+    };
+    expect(await store.apply(activation)).toMatchObject({
+      applied: true, sessionId: activation.sessionId, letterId: activation.letterId, attemptId: activation.attemptId,
+    });
+    expect(await store.apply(act())).toMatchObject({ reason: 'duplicate' });
+    expect(await store.apply({ ...human('turn-b'), sessionId: SID.toUpperCase() }))
+      .toMatchObject({ applied: true, sessionId: SID.toUpperCase() });
+    await loud();
+  });
+
   it('retires all attempts prepared before human and allows newly prepared different turns', async () => {
     const store = await start();
     await store.apply(prepare());
@@ -119,7 +145,7 @@ describe('bell-mail state', () => {
     await store.apply(prepare());
     await store.apply(act());
     await store.apply(prepare(B, LETTER2));
-    expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'duplicate' });
+    expect(await store.apply(act())).toMatchObject({ ok: true, applied: false, reason: 'duplicate' });
     expect(await store.apply(act(B, LETTER2, 'turn-b'))).toMatchObject({ applied: true });
     const active = await read();
     expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'duplicate' });
@@ -185,6 +211,11 @@ describe('bell-mail state', () => {
     expect(await store.apply(request('retire', { movedTo: NEXT }))).toEqual({
       ok: true, operation: 'retire', sessionId: SID, movedTo: NEXT, applied: true, state: 'loud',
     });
+    const duplicate = { operation: 'retire', sessionId: SID.toUpperCase(), movedTo: NEXT.toUpperCase() };
+    expect(await store.apply(duplicate)).toEqual({ ...duplicate, ok: true, applied: true, state: 'loud' });
+    expect(await store.apply(request('retire', { movedTo: 'a0000000-0000-4000-8000-000000000003' })))
+      .toMatchObject({ ok: false, applied: false, state: 'loud' });
+    expect(await store.apply(duplicate)).toMatchObject({ ok: true, applied: true });
     await loud();
     expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'duplicate' });
     expect(await store.apply(act(B, LETTER2))).toMatchObject({ applied: false, reason: 'unconfirmed' });
@@ -192,6 +223,57 @@ describe('bell-mail state', () => {
     await loud();
     await store.apply({ ...prepare(), sessionId: NEXT });
     expect(await store.apply({ ...act(), sessionId: NEXT })).toMatchObject({ applied: true });
+  });
+
+  it('counts every metadata kind in one budget and waits for the unlink before rejecting', async () => {
+    const entered = gate();
+    const unblock = gate();
+    let onOverflow = false;
+    const store = await start({
+      maxMetadata: 5,
+      remove: async target => {
+        if (onOverflow) {
+          entered.open();
+          await unblock.promise;
+        }
+        await fs.rm(target, { force: true });
+      },
+    });
+    await store.apply(prepare());
+    await store.apply(act());                              // consumed
+    await store.apply(prepare(B));                         // pending
+    await store.apply({ ...human(), sessionId: NEXT });    // human turn
+    const third = 'a0000000-0000-4000-8000-000000000003';
+    await store.apply({ ...cancel(), sessionId: NEXT });   // cancelled tombstone
+    await store.apply({ operation: 'retire', sessionId: NEXT, movedTo: third });
+    expect(await read()).toContain(row());
+    onOverflow = true;
+    const replied = vi.fn();
+    const wait = store.apply({ ...prepare(), sessionId: third }).then(replied);
+    try {
+      const beforeUnlink = await Promise.race([entered.promise.then(() => true), wait.then(() => false)]);
+      expect(beforeUnlink).toBe(true);
+      expect(replied).not.toHaveBeenCalled();
+    } finally {
+      unblock.open();
+    }
+    await wait;
+    expect(replied).toHaveBeenCalledWith(expect.objectContaining({ ok: false, applied: false, state: 'loud' }));
+    await loud();
+    expect(await store.apply(act())).toMatchObject({ ok: false, applied: false });
+    expect(await store.apply(prepare())).toMatchObject({ ok: false, applied: false });
+  });
+
+  it.each([
+    ['human', human('turn-b')],
+    ['cancel', cancel(B)],
+    ['retire', request('retire', { movedTo: NEXT })],
+  ])('fails loud if %s needs a metadata slot when the budget is full', async (_op, operation) => {
+    const store = await start({ maxMetadata: 1 });
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: true });
+    expect(await store.apply(operation)).toMatchObject({ ok: false, applied: false, state: 'loud' });
+    await loud();
   });
 });
 
@@ -231,6 +313,22 @@ describe('bell-mail writer', () => {
     await loud();
   });
 
+  it('validates the latest window mapping immediately before starting the atomic write', async () => {
+    let changedBeforeWrite = false;
+    const store = await start({
+      resolveTitles: () => {
+        queueMicrotask(() => { titles.clear(); changedBeforeWrite = true; });
+        return titles;
+      },
+      write: (target, text) => {
+        if (changedBeforeWrite) throw new Error('stale mapping');
+        return fs.writeFile(target, text);
+      },
+    });
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: true });
+  });
+
   it('taskbar-release drains queued mail publication before replying, then disables the writer', async () => {
     const entered = gate();
     const unblock = gate();
@@ -258,6 +356,23 @@ describe('bell-mail writer', () => {
     expect(reply).toHaveBeenCalledWith({ ok: true, shown: 2 });
     await loud();
     expect(await store.apply(prepare(B))).toMatchObject({ applied: false });
+  });
+
+  it('does not start a write after a stop requested during row validation', async () => {
+    let stopping;
+    const write = vi.fn((target, text) => fs.writeFile(target, text));
+    const store = await start({
+      write,
+      resolveTitles: () => {
+        stopping = store.stop();
+        return titles;
+      },
+    });
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: false });
+    await stopping;
+    expect(write).not.toHaveBeenCalled();
+    await loud();
   });
 
   it('signal shutdown exits only after an in-flight write has been cleared', async () => {
@@ -353,14 +468,59 @@ describe('bell-mail writer', () => {
     expect(await (await start()).apply(prepare())).toMatchObject({ applied: true });
   });
 
-  it('leaves invalid owner records and their publication alone', async () => {
+  it.each(['missing', 'malformed'])('leaves a lock with a %s owner and its publication alone', async (kind) => {
     await fs.mkdir(file + '.lock');
-    await fs.writeFile(path.join(file + '.lock', 'owner.json'), '{');
+    if (kind === 'malformed') await fs.writeFile(path.join(file + '.lock', 'owner.json'), '{');
     await fs.writeFile(file, 'existing publication');
     const store = await start();
     expect(await store.apply(prepare())).toMatchObject({ applied: false });
     await store.stop();
     expect(await read()).toBe('existing publication');
+  });
+
+  it('can start after another process dies with only an unpublished staged record', async () => {
+    const worker = runWorker(`
+      import fs from 'node:fs/promises';
+      const token = 'a0000000-0000-4000-8000-000000000013';
+      const staged = process.argv[1] + '.lock.stage-' + token;
+      await fs.mkdir(staged);
+      await fs.writeFile(staged + '/owner.json', JSON.stringify({ pid: process.pid, token }));
+      console.log('staged');
+      setInterval(() => {}, 1000);
+    `, file);
+    try {
+      expect(await worker.line()).toBe('staged');
+    } finally {
+      await worker.kill();
+    }
+    await expect(fs.stat(file + '.lock')).rejects.toMatchObject({ code: 'ENOENT' });
+    const store = await start();
+    expect(await store.apply(prepare())).toMatchObject({ applied: true });
+  });
+
+  it('can reclaim a stale lock even when the previous reclaiming process also died', async () => {
+    const deadPid = spawnSync(process.execPath, ['-e', '']).pid;
+    const owner = { pid: deadPid, token: 'a0000000-0000-4000-8000-000000000011' };
+    const abandoned = { pid: deadPid, token: 'a0000000-0000-4000-8000-000000000012' };
+    const lock = file + '.lock';
+    const claim = path.join(lock, 'reclaim-' + owner.token);
+    await fs.mkdir(claim, { recursive: true });
+    await fs.writeFile(path.join(lock, 'owner.json'), JSON.stringify(owner));
+    await fs.writeFile(path.join(claim, 'owner.json'), JSON.stringify(abandoned));
+    await fs.writeFile(file, 'paper from an abrupt stop');
+    const store = await start();
+    expect(await store.apply(prepare())).toMatchObject({ applied: true });
+    await loud();
+  });
+
+  it('reports a failed stop when ownership has become unverifiable', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(act());
+    const published = await read();
+    await fs.writeFile(path.join(file + '.lock', 'owner.json'), '{');
+    await expect(store.stop()).rejects.toThrow(/владение/);
+    expect(await read()).toBe(published);
   });
 
   it('excludes a different live process and lets just one contender reclaim its dead owner record', async () => {
@@ -373,24 +533,21 @@ describe('bell-mail writer', () => {
         resolveTitles: () => new Map([[${JSON.stringify(SID)}, { pid: 42, titleKey: 'co-mail' }]]),
         log: console.error,
       });
-      if (!await store.start()) throw new Error('fixture did not acquire the lock');
-      await store.apply(${JSON.stringify(prepare())});
-      if (!(await store.apply(${JSON.stringify(act())})).applied) throw new Error('fixture could not publish');
-      console.log('armed');
+      const armed = await store.start();
+      if (armed) {
+        await store.apply(${JSON.stringify(prepare())});
+        if (!(await store.apply(${JSON.stringify(act())})).applied) throw new Error('fixture could not publish');
+      }
+      console.log(armed ? 'armed' : 'rejected');
       setInterval(() => {}, 1000);
     `;
-    const child = spawn(process.execPath, ['--input-type=module', '-e', code, file], {
-      stdio: ['ignore', 'pipe', 'inherit'],
-    });
-    const exited = once(child, 'exit');
+    const workers = [runWorker(code, file), runWorker(code, file)];
     try {
-      const output = await Promise.race([once(child.stdout, 'data'), exited]);
-      expect(String(output[0]).trim()).toBe('armed');
+      expect((await Promise.all(workers.map(worker => worker.line()))).sort()).toEqual(['armed', 'rejected']);
       expect(await read()).toContain(row());
       expect(await (await start()).apply(prepare())).toMatchObject({ applied: false });
     } finally {
-      child.kill('SIGKILL');
-      await exited;
+      await Promise.all(workers.map(worker => worker.kill()));
     }
     const before = await read();
     expect(before).toContain(row());

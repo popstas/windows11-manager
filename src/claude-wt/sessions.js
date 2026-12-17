@@ -195,7 +195,7 @@ function* dumpRules(cache, {
   // непривязанным. Вхолостую спрос не возникает вовсе: окна не меняются часами.
   if (!wanted && cache && cache.mtimeMs === stat.mtimeMs
       && cache.stamp === stamp && nowMs - cache.readAt < MAX_AGE_MS - aheadMs) {
-    return cache.bellMailReachable === false ? { ...cache, bellMailReachable: true } : cache;
+    return cache;
   }
   try {
     const dump = yield* readDump(filePath);
@@ -211,7 +211,10 @@ function* dumpRules(cache, {
     };
   } catch (e) {
     warnThrottled(`session dump unreadable (${filePath}): ${e.message}`);
-    return { path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, ...emptyIndexes(), usesHookStamps: true };
+    return {
+      path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, ...emptyIndexes(), usesHookStamps: true,
+      bellMailCandidates: cache?.bellMailCandidates ?? EMPTY.bellMailCandidates,
+    };
   }
 }
 

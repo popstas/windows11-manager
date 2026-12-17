@@ -119,5 +119,6 @@ HTTP operations and the tick share one writer queue. The writer acquires
 exclusive ownership of `.wezterm-bell-mail` after the HTTP listener starts
 and publishes the list atomically before acknowledging activation. The tick
 updates the file when its rows change and keeps their original expiry.
-`taskbar-release`, SIGINT and SIGTERM disable the writer and wait for cleanup.
+`taskbar-release` from the local tray, SIGINT and SIGTERM disable the writer
+and wait for cleanup.
 An abrupt stop leaves the row expiry as the time limit.

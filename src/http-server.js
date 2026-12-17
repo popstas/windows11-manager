@@ -64,11 +64,10 @@ const LOCAL_ONLY_COMMANDS = new Set(['inbox-pause', 'inbox-resume', 'inbox-statu
 
 /**
  * Предел тела по команде. Озвучка везёт аудио в base64 (до 5 МБ после
- * декодирования) — её предел с запасом на base64 и JSON; больше него тело не
- * копится в памяти, ответ 413 приходит сразу. Остальные команды предела не
- * имеют, как и раньше.
+ * декодирования), почта передаёт несколько UUID и хеш. При превышении
+ * предела остаток тела не копится в памяти и сразу приходит ответ 413.
  */
-const BODY_LIMITS = { 'claude-say': MAX_SAY_BODY_BYTES };
+const BODY_LIMITS = { 'claude-say': MAX_SAY_BODY_BYTES, 'claude-bell-mail': 8 * 1024 };
 
 function routeToCommand(url) {
   const clean = String(url ?? '').replace(/\/+$/, '') || '/';
