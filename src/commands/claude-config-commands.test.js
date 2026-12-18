@@ -40,6 +40,29 @@ describe('writeClaudeConfig — claudeWt.childPlacement', () => {
   });
 });
 
+describe('writeClaudeConfig — поле пишется снова после очистки', () => {
+  let dir;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-config-'));
+    file = path.join(dir, 'windows11-manager.config.yaml');
+    fs.writeFileSync(file, YAML);
+    config = parse(YAML);
+  });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); config = {}; });
+
+  it.each([
+    ['claudeWt.say.ruVoices', 'say', 'ruVoices'],
+    ['claudeWt.windowIcons.head', 'windowIcons', 'head'],
+  ])('%s: был единственным ключом блока', (name, block, key) => {
+    for (const value of ['first', '', 'second']) {
+      writeClaudeConfig({ [name]: value });
+      config = parse(fs.readFileSync(file, 'utf8'));
+    }
+    expect(config.claudeWt[block]).toEqual({ [key]: 'second' });
+    expect(readClaudeConfig()[name]).toBe('second');
+  });
+});
+
 // Входящие (telegram, почта) — элементы `claudeWt.inboxes`, правятся в YAML
 // (Open config): на вкладке Claude полей `telegramInbox` нет.
 describe('вкладка Claude не знает telegramInbox', () => {
