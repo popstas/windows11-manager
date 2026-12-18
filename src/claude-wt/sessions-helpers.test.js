@@ -506,3 +506,25 @@ describe('indexCacheAts', () => {
     expect(indexCacheAts(null)).toEqual({});
   });
 });
+
+describe('строка Claude файла дампа (`ccfzf --dump`) с частичным agent', () => {
+  // Форма файла, не `--state`: у `agent` нет state и updated, нулевые ключи опущены.
+  const bare = {
+    id: 'c1', kind: 'interactive', title: 'compacted', cwd: '/p/x', live: true, mtime: 100.5, activityAt: 101,
+    headId: 'h', leaf: true, cacheAt: 90,
+  };
+  const file = (row) => ({ generated: 200, sessions: [row], shown: 1, total: 1 });
+  const dump = file({ ...bare, agent: { contextPct: 8, compactAt: 95 } });
+
+  it('не делает строку вендором и не меняет прочие индексы', () => {
+    expect(indexVendors(dump)).toEqual({});
+    expect(codexChildIds(indexVendors(dump), indexHeads(dump))).toEqual(new Set());
+    for (const index of [indexSessions, indexHeads, indexLeaves, indexCacheAts, hasHookStamp]) {
+      expect(index(dump)).toEqual(index(file(bare)));
+    }
+  });
+
+  it('даёт только контекст, отсутствующие ключи остаются пустыми', () => {
+    expect(indexContexts(dump)).toEqual({ c1: { contextPct: 8, compactAt: 95 } });
+  });
+});

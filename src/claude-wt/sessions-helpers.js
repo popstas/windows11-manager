@@ -310,12 +310,13 @@ const VENDORS = new Set(['codex', 'agy']);
  * У codex нет хуков и файла `<id>.state.json`: его состояние ccfzf считает из
  * хвоста rollout и кладёт в дамп компактным `agent: {state, summary, turnAt,
  * contextPct}`. Сырой `agent` здесь не нормализуется — это дело
- * `progressFromDumpAgent`, у которого есть `normalizeProgress`. `updated` —
+ * `withVendorAgents` с его `normalizeProgress`. `updated` —
  * отметка активности строки (`activityAt`, иначе mtime rollout): на ней
  * держится «просмотрено», как у записи хука.
  *
  * Строки Claude сюда не попадают никогда, даже с `agent`: для них источник
- * состояния — файл хука, и дамп его не перебивает.
+ * состояния — файл хука, и дамп его не перебивает (из их `agent` берётся
+ * только контекст, `indexContexts`).
  */
 function indexVendors(dump) {
   const sessions = dumpSessions(dump);
@@ -333,8 +334,10 @@ function indexVendors(dump) {
 
 /**
  * id → `{contextPct, contextTokens, compactPct, compactAt}` из `agent` строк
- * Claude. Всё остальное у них по-прежнему из файла хука; числа проверяет
- * `withDumpContext`. Строки чужого вендора сюда не попадают (`indexVendors`).
+ * Claude. В файле дампа (`ccfzf --dump`, не `--state`) он есть у живых и
+ * частичный: ни `state`, ни `updated`, нулевые ключи опущены. Всё остальное у
+ * них по-прежнему из файла хука; числа проверяет `withDumpContext`. Строки
+ * чужого вендора сюда не попадают (`indexVendors`).
  */
 function indexContexts(dump) {
   const out = {};

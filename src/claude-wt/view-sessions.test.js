@@ -30,7 +30,7 @@ beforeAll(() => {
   const session = (id, title, over = {}) => ({ id, title, cwd: `/x/${id}`, live: true, mtime: 1, activityAt: updated, ...over });
   fs.writeFileSync(dumpPath, JSON.stringify({
     sessions: [
-      session('ask', 'asking', { deploy: [{ target: 'nb:windows11-manager', branch: 'feat/x', pr: 104, since: 's' }] }),
+      session('ask', 'asking', { agent: { contextTokens: 90000 }, deploy: [{ target: 'nb:windows11-manager', branch: 'feat/x', pr: 104, since: 's' }] }),
       session('build', 'building', { shell: true, headId: 'mid' }),
       // Ни слота, ни окна: для дерева хватает записи в дампе.
       session('mid', 'middle', { headId: 'ask' }),
@@ -116,5 +116,16 @@ describe('claudeWtSessions — контекст и метка сжатия из 
     } finally {
       fs.writeFileSync(file, saved);
     }
+  });
+});
+
+describe('claudeWtSessions — частичный agent строки файла дампа', () => {
+  it('перекрывает только свои ключи; состояние и остальное — из state.json', () => {
+    const row = claudeWtSessions({ openOnly: true, oneOff: true }).sessions.find((s) => s.id === 'ask');
+    expect(row).toMatchObject({
+      agentState: 'review', agentEvent: 'stop', agentContextTokens: 90000,
+      agentContextPct: 0, agentCompactPct: 0, agentCompactAt: 0,
+    });
+    expect(row).not.toHaveProperty('vendor');
   });
 });
