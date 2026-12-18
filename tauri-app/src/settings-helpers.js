@@ -22,6 +22,65 @@ export function sameJson(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** Что искать у поля: подпись, подсказки, ключ конфига и id его элементов. */
+function fieldParts(field) {
+  const parts = [];
+  for (const node of field.querySelectorAll('label, small')) parts.push(node.textContent);
+  for (const control of field.querySelectorAll('input, select, textarea')) {
+    parts.push(control.dataset?.cfg ?? '', control.id ?? '');
+  }
+  return parts;
+}
+
+/**
+ * Поиск по полям всех вкладок разом. Прячет только своим классом
+ * `search-miss` и атрибут `hidden` не трогает: его ставит `placement-help.js`,
+ * и после очистки поиска подсказки должны остаться такими, какими были.
+ *
+ * Непустой запрос: у `root` класс `searching` (CSS показывает все секции
+ * сразу), поле без совпадения прячется, группа (`.group`) и заметки
+ * (`.tab-note`) — если до следующей группы нет совпавшего поля, секция — если
+ * в ней нет ни одного, кнопка её вкладки получает `no-hits`. Пустой запрос
+ * снимает всё это, и видимость снова решает класс `active`. Вкладка Log в
+ * поиске не участвует.
+ */
+export function applySearch(root, query) {
+  const searching = Boolean(String(query ?? '').trim());
+  root.classList.toggle('searching', searching);
+  const hits = {};
+  for (const section of root.querySelectorAll('section[data-tab]')) {
+    const tab = section.dataset.tab;
+    if (tab === 'log') continue;
+    let count = 0;
+    let segment = { hit: false, heads: [] };
+    const segments = [segment];
+    for (const child of section.children) {
+      if (child.classList.contains('group')) {
+        segment = { hit: false, heads: [child] };
+        segments.push(segment);
+      } else if (child.classList.contains('tab-note')) {
+        segment.heads.push(child);
+      } else if (child.classList.contains('field')) {
+        const hit = !searching || matchesQuery(fieldParts(child), query);
+        child.classList.toggle('search-miss', !hit);
+        if (hit) {
+          count += 1;
+          segment.hit = true;
+        }
+      }
+    }
+    for (const s of segments) {
+      for (const head of s.heads) head.classList.toggle('search-miss', searching && !s.hit);
+    }
+    section.classList.toggle('search-miss', searching && count === 0);
+    hits[tab] = count;
+  }
+  for (const button of root.querySelectorAll('.tab[data-tab]')) {
+    button.classList.toggle('no-hits', searching && hits[button.dataset.tab] === 0);
+  }
+  return { hits };
+}
+
 /**
  * Автосохранялка: `schedule()` перезапускает таймер на `delayMs`, по таймеру
  * зовётся `save`. Сохранения идут строго по одному: правка во время идущего

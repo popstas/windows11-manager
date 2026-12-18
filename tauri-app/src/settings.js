@@ -1,4 +1,5 @@
 import { syncPlacementHelp } from './placement-help.js';
+import { applySearch } from './settings-helpers.js';
 
 const { invoke } = window.__TAURI__.core;
 
@@ -526,9 +527,45 @@ async function refreshLog() {
   if (atBottom) view.scrollTop = view.scrollHeight;
 }
 
+// Поиск по всем вкладкам разом (applySearch). Поле стоит вне формы, поэтому
+// его правки в автосохранение не идут. Пустой запрос возвращает окно к
+// выбранной вкладке: её класс active поиск не трогает.
+const searchBox = document.getElementById('settings-search');
+
+function runSearch(query) {
+  applySearch(document.body, query);
+}
+
+function clearSearch() {
+  if (!searchBox.value) return;
+  searchBox.value = '';
+  runSearch('');
+}
+
+searchBox.addEventListener('input', () => runSearch(searchBox.value));
+searchBox.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    clearSearch();
+  }
+});
+
+// Ctrl+F — в поиск. preventDefault обязателен: иначе WebView2 откроет свою
+// панель поиска по странице, которая про спрятанные вкладки не знает.
+window.addEventListener('keydown', (event) => {
+  if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+    event.preventDefault();
+    searchBox.focus();
+    searchBox.select();
+  }
+});
+
 document.getElementById('tabs').addEventListener('click', (event) => {
   const tab = event.target.closest('.tab');
-  if (tab) showTab(tab.dataset.tab);
+  if (!tab) return;
+  // Клик по вкладке во время поиска — выход из поиска на эту вкладку.
+  clearSearch();
+  showTab(tab.dataset.tab);
 });
 
 loadSettings();

@@ -493,3 +493,41 @@ section[data-tab].active {
   color: #6c7086;
   font-size: 12px;
 }
+
+/* Поиск по настройкам (applySearch в settings-helpers.js). Прячет только
+   класс search-miss: атрибут hidden у подсказок placement-help ставит не
+   поиск, и после его очистки всё должно остаться как было. */
+.search-miss {
+  display: none !important;
+}
+
+/* Во время поиска видны все вкладки разом, каждая под своим названием. */
+.searching section[data-tab] {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.searching section[data-tab="log"] {
+  display: none;
+}
+
+.searching section[data-tab]::before {
+  content: attr(data-title);
+  display: block;
+  margin-bottom: 12px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #45475a;
+  color: #cba6f7;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* Активная вкладка во время поиска ничего не значит — не подсвечивается. */
+.searching .tab.active {
+  background: none;
+  color: #a6adc8;
+}
+
+.tab.no-hits {
+  opacity: 0.4;
+}

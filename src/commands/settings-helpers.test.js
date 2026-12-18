@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { matchesQuery, createAutosaver, normalizeLines, sameJson } from '../../tauri-app/src/settings-helpers.js';
+import { matchesQuery, createAutosaver, normalizeLines, sameJson, applySearch } from '../../tauri-app/src/settings-helpers.js';
 
 // Чистая логика окна настроек трея (tauri-app/src/settings.js): поиск по
 // полям и автосохранение. DOM здесь нет — только то, что от него не зависит.
@@ -128,4 +128,115 @@ it('normalizeLines', () => expect(normalizeLines(' 1,6 \n\n1,7\n')).toBe('1,6\n1
 it('sameJson', () => {
   expect(sameJson({ a: [1] }, { a: [1] })).toBe(true);
   expect(sameJson({ a: [1] }, { a: [2] })).toBe(false);
+});
+
+// --- поддельный DOM для applySearch ------------------------------------------
+// Ровно столько, сколько нужно: classList, dataset, hidden, textContent, дети и
+// querySelectorAll по простым селекторам `tag.class[data-x]` через запятую.
+
+function fakeClassList(initial = []) {
+  const set = new Set(initial);
+  return {
+    add: (c) => set.add(c),
+    remove: (c) => set.delete(c),
+    contains: (c) => set.has(c),
+    toggle: (c, force) => {
+      const on = force === undefined ? !set.has(c) : force;
+      if (on) set.add(c); else set.delete(c);
+      return on;
+    },
+  };
+}
+
+function el(tag, { cls = [], data = {}, id = '', text = '', hidden = false } = {}, children = []) {
+  const node = { tagName: tag.toUpperCase(), classList: fakeClassList(cls), dataset: { ...data }, id, hidden, children };
+  Object.defineProperty(node, 'textContent', { get: () => text + children.map((c) => c.textContent).join(' ') });
+  node.querySelectorAll = (selector) => descendants(node).filter((n) => matchesSelector(n, selector));
+  node.querySelector = (selector) => node.querySelectorAll(selector)[0] ?? null;
+  return node;
+}
+
+function descendants(node) {
+  return node.children.flatMap((c) => [c, ...descendants(c)]);
+}
+
+function matchesSelector(node, selector) {
+  return selector.split(',').some((one) => {
+    const m = one.trim().match(/^([a-z]+)?((?:\.[\w-]+)*)(?:\[data-([\w-]+)\])?$/);
+    if (!m) throw new Error(`fake DOM: unsupported selector ${one}`);
+    const [, tag, classes, data] = m;
+    if (tag && node.tagName !== tag.toUpperCase()) return false;
+    for (const c of classes.split('.').filter(Boolean)) if (!node.classList.contains(c)) return false;
+    if (data && !(data in node.dataset)) return false;
+    return true;
+  });
+}
+
+function field(label, control, small = '') {
+  return el('div', { cls: ['field'] }, [el('label', { text: label }), control, ...(small ? [el('small', { text: small })] : [])]);
+}
+
+function fakeWindow() {
+  const placementHelp = el('div', { cls: ['placement-help'], data: { placementHelp: 'free' }, hidden: true });
+  const cache = field('Red cards (min)', el('input', { id: 'cfg_claude_wt_cache_red_min', data: { cfg: 'claudeWt.cacheRedMin' } }));
+  const compactGroup = el('h3', { cls: ['group'], text: 'Compaction' });
+  const compactNote = el('p', { cls: ['tab-note'], text: 'Dims sessions' });
+  const compact = field('Dim after', el('input', { id: 'cfg_compact', data: { cfg: 'claudeWt.dashboard.compactStaleMinutes' } }), 'minutes');
+  const dash = el('section', { data: { tab: 'cw-dashboard', title: 'Dashboard' } }, [
+    el('p', { cls: ['tab-note'], text: 'YAML fields' }), cache, compactGroup, compactNote, compact, placementHelp,
+  ]);
+  const host = field('MQTT Host', el('input', { id: 'mqtt_host' }), 'Bare host');
+  const mqtt = el('section', { data: { tab: 'mqtt', title: 'MQTT' } }, [host]);
+  const log = el('section', { data: { tab: 'log' } }, [el('pre', { id: 'log-view', text: 'cache cache' })]);
+  const tabs = ['cw-dashboard', 'mqtt', 'log'].map((tab) => el('button', { cls: ['tab'], data: { tab } }));
+  const body = el('body', {}, [el('nav', { id: 'tabs' }, tabs), el('form', {}, [dash, mqtt, log])]);
+  return { body, dash, mqtt, log, cache, compact, compactGroup, compactNote, host, tabs, placementHelp };
+}
+
+const miss = (n) => n.classList.contains('search-miss');
+
+describe('applySearch', () => {
+  it('запрос cache: видно секцию с cacheRedMin, вторая спрятана, её вкладка приглушена', () => {
+    const w = fakeWindow();
+    const { hits } = applySearch(w.body, 'cache');
+    expect(hits).toEqual({ 'cw-dashboard': 1, mqtt: 0 });
+    expect(w.body.classList.contains('searching')).toBe(true);
+    expect(miss(w.dash)).toBe(false);
+    expect(miss(w.cache)).toBe(false);
+    expect(miss(w.compact)).toBe(true);
+    expect(miss(w.mqtt)).toBe(true);
+    expect(w.tabs[0].classList.contains('no-hits')).toBe(false);
+    expect(w.tabs[1].classList.contains('no-hits')).toBe(true);
+    expect(miss(w.log)).toBe(false);
+  });
+
+  it('группа и заметка без совпавших полей прячутся, с совпавшим — видны', () => {
+    const w = fakeWindow();
+    applySearch(w.body, 'cache');
+    expect(miss(w.compactGroup)).toBe(true);
+    expect(miss(w.compactNote)).toBe(true);
+    applySearch(w.body, 'minutes');
+    expect(miss(w.compactGroup)).toBe(false);
+    expect(miss(w.compactNote)).toBe(false);
+    expect(miss(w.cache)).toBe(true);
+  });
+
+  it('совпадает по подписи, подсказке и id', () => {
+    const w = fakeWindow();
+    expect(applySearch(w.body, 'red cards').hits['cw-dashboard']).toBe(1);
+    expect(applySearch(w.body, 'bare HOST').hits.mqtt).toBe(1);
+    expect(applySearch(w.body, 'mqtt_host').hits.mqtt).toBe(1);
+  });
+
+  it('пустой запрос возвращает всё как было, атрибут hidden не трогается', () => {
+    const w = fakeWindow();
+    applySearch(w.body, 'cache');
+    applySearch(w.body, '');
+    const all = [w.body, ...descendants(w.body)];
+    expect(all.filter(miss)).toEqual([]);
+    expect(w.tabs.some((t) => t.classList.contains('no-hits'))).toBe(false);
+    expect(w.body.classList.contains('searching')).toBe(false);
+    expect(w.placementHelp.hidden).toBe(true);
+    expect(all.filter((n) => n !== w.placementHelp).some((n) => n.hidden)).toBe(false);
+  });
 });
