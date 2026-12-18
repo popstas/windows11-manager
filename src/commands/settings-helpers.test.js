@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { matchesQuery, createAutosaver, normalizeLines, sameJson, applySearch } from '../../tauri-app/src/settings-helpers.js';
+import { matchesQuery, createAutosaver, normalizeLines, sameJson, applySearch, buildSaveJobs } from '../../tauri-app/src/settings-helpers.js';
 
 // Чистая логика окна настроек трея (tauri-app/src/settings.js): поиск по
 // полям и автосохранение. DOM здесь нет — только то, что от него не зависит.
@@ -239,4 +239,49 @@ describe('applySearch', () => {
     expect(w.placementHelp.hidden).toBe(true);
     expect(all.filter((n) => n !== w.placementHelp).some((n) => n.hidden)).toBe(false);
   });
+});
+
+describe('buildSaveJobs', () => {
+  const base = () => ({
+    settings: { mqtt_host: 'a', mqtt_port: 1883 },
+    settingsSaved: { mqtt_host: 'a', mqtt_port: 1883 },
+    settingsLoadFailed: false,
+    tileZones: '1,6\n1,7',
+    tileZonesSaved: '1,6\n1,7',
+    tileZonesLoadFailed: false,
+    headZones: '1: 3,4',
+    headZonesSaved: '1: 3,4',
+    headZonesLoadFailed: false,
+    claudePatch: {},
+    claudeConfigLoadFailed: false,
+  });
+
+  it('ничего не изменилось — ни одного вызова', () =>
+    expect(buildSaveJobs(base())).toEqual({ jobs: [], blocked: [] }));
+
+  it('изменён только mqtt_host — пишется только tray store', () =>
+    expect(buildSaveJobs({ ...base(), settings: { mqtt_host: 'b', mqtt_port: 1883 } })).toEqual({ jobs: ['settings'], blocked: [] }));
+
+  it('зоны, отличающиеся только пробелами и пустыми строками, не пишутся', () =>
+    expect(buildSaveJobs({ ...base(), tileZones: ' 1,6 \n\n1,7\n', headZones: '1: 3,4\n' })).toEqual({ jobs: [], blocked: [] }));
+
+  it('изменённые зоны пишутся в порядке хранилищ', () =>
+    expect(buildSaveJobs({ ...base(), tileZones: '1,6', headZones: '2: 5,6', settings: { mqtt_host: 'b', mqtt_port: 1883 }, claudePatch: { 'claudeWt.interval': 2000 } }))
+      .toEqual({ jobs: ['settings', 'tileZones', 'headZones', 'claudeConfig'], blocked: [] }));
+
+  it('YAML не загрузился — правка не пишется, а помечается', () =>
+    expect(buildSaveJobs({ ...base(), claudePatch: { 'claudeWt.cacheRedMin': 25 }, claudeConfigLoadFailed: true }))
+      .toEqual({ jobs: [], blocked: ['claudeConfig'] }));
+
+  it('tray store не загрузился — пустая форма не стирает MQTT', () =>
+    expect(buildSaveJobs({ ...base(), settings: { mqtt_host: 'b', mqtt_port: 1883 }, settingsLoadFailed: true }))
+      .toEqual({ jobs: [], blocked: ['settings'] }));
+
+  it('зоны не загрузились — их правка не пишется, соседняя пишется', () =>
+    expect(buildSaveJobs({ ...base(), tileZones: '', tileZonesLoadFailed: true, headZones: '9: 1,2', headZonesLoadFailed: true, settings: { mqtt_host: 'b', mqtt_port: 1883 } }))
+      .toEqual({ jobs: ['settings'], blocked: ['tileZones', 'headZones'] }));
+
+  it('не загрузилось, но не тронуто — не помечается', () =>
+    expect(buildSaveJobs({ ...base(), settingsLoadFailed: true, tileZonesLoadFailed: true, headZonesLoadFailed: true, claudeConfigLoadFailed: true }))
+      .toEqual({ jobs: [], blocked: [] }));
 });
