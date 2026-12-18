@@ -315,6 +315,14 @@ c2, c3 — в свободные зоны
         <small>Ctrl+Win+F10 раскладывает группу по этому же режиму. H — head, c1, c2, c3 — его дети. Сами зоны — <code>claudeWt.headZones</code> в YAML-конфиге; без них дети открываются как раньше.</small>
       </div>
 
+      <h3 class="group">Board &amp; dashboard</h3>
+
+      <div class="field">
+        <label for="cfg_claude_wt_cache_red_min">claudeWt.cacheRedMin (мин) — красные карточки</label>
+        <input type="number" id="cfg_claude_wt_cache_red_min" data-cfg="claudeWt.cacheRedMin" data-cfg-default="15" data-cfg-type="number" min="0" max="59" placeholder="15">
+        <small>За сколько минут до остывания кеша промпта (он живёт час) краснеют карточки на доске StreamDock и на дашборде. От 0 до 59, 0 — не красить. Мигание на панели задач настраивается отдельно, в пикере.</small>
+      </div>
+
       <h3 class="group">Voice questions</h3>
       <p class="tab-note">Session questions read aloud on this machine, one message at a time: <code>claude-wt say</code> sends <code>POST /claude-wt/say</code> with ready audio (mp3/wav from pc-virt), played as is. Without audio the built-in Windows TTS (System.Speech) reads the text, Russian and English parts with their own voices. A voice list is comma-separated names; the first installed one (substring match) wins, otherwise any voice of the language.</p>
 

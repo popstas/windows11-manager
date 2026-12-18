@@ -161,3 +161,20 @@ describe('разметка вкладки Claude', () => {
     expect(html.split('Ctrl+Win+F10 раскладывает группу по этому же режиму').length - 1).toBe(1);
   });
 });
+
+describe('claudeWt.cacheRedMin', () => {
+  it('число минут 0…59, умолчание 15', () => {
+    expect(CLAUDE_CONFIG_FIELDS.find((f) => f.name === 'claudeWt.cacheRedMin'))
+      .toMatchObject({ type: 'number', default: 15, min: 0, max: 59 });
+    for (const [raw, value] of [['25', 25], ['0', 0], [59, 59], ['', undefined], [null, undefined]]) {
+      expect(coerceFieldValue('claudeWt.cacheRedMin', raw)).toBe(value);
+    }
+  });
+
+  it('вне пределов — отказ с именем поля', () => {
+    for (const raw of ['-1', '60', '2.5']) {
+      expect(() => coerceFieldValue('claudeWt.cacheRedMin', raw), raw).toThrow(/claudeWt\.cacheRedMin/);
+    }
+    expect(() => coerceFieldValue('claudeWt.cacheRedMin', '60')).toThrow(/от 0 до 59/);
+  });
+});

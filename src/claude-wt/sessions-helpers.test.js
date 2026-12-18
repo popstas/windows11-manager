@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, compareSessions, hasHookStamp, indexContexts } from './sessions-helpers.js';
+import { indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, compareSessions, hasHookStamp, indexContexts } from './sessions-helpers.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 
@@ -486,5 +486,23 @@ describe('indexContexts — контекст строк Claude из дампа',
       c2: { contextPct: 12, contextTokens: null, compactPct: 140 },
       c3: { contextPct: 0, compactAt: 'вчера' },
     });
+  });
+});
+
+describe('indexCacheAts', () => {
+  it('id → cacheAt только у живых с положительным числом', () => {
+    expect(indexCacheAts({ sessions: [
+      { id: 'a', live: true, cacheAt: 1800000000 },
+      { id: 'b', live: false, cacheAt: 1800000000 },
+      { id: 'c', live: true },
+      { id: 'd', live: true, cacheAt: 0 },
+      { id: 'e', live: true, cacheAt: '1800000000' },
+      { live: true, cacheAt: 1800000000 },
+    ] })).toEqual({ a: 1800000000 });
+  });
+
+  it('дамп без поля (ccfzf старше) или пустой — пусто', () => {
+    expect(indexCacheAts({ sessions: [{ id: 'a', live: true }] })).toEqual({});
+    expect(indexCacheAts(null)).toEqual({});
   });
 });

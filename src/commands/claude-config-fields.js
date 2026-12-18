@@ -23,6 +23,7 @@
 
 import { CHILD_PLACEMENTS } from '../claude-wt/head-zones-helpers.js';
 import { HEAD_MODES } from '../claude-wt/window-icons-helpers.js';
+import { CACHE_RED_MIN, MAX_CACHE_RED_MIN } from '../claude-wt/cache-red-helpers.js';
 
 /** Порядок сортировки слотов панели — тот же список, что у `normalizeSort`. */
 const SESSIONS_SORT_MODES = ['cost', 'oldest', 'newest', 'recent', 'name'];
@@ -53,6 +54,17 @@ const CLAUDE_CONFIG_FIELDS = [
     type: 'string',
     default: 'stack',
     choices: CHILD_PLACEMENTS,
+  },
+
+  // Красные карточки доски и дашборда: минуты до остывания кеша промпта.
+  {
+    name: 'claudeWt.cacheRedMin',
+    section: 'claudeWt',
+    key: 'cacheRedMin',
+    type: 'number',
+    default: CACHE_RED_MIN,
+    min: 0,
+    max: MAX_CACHE_RED_MIN,
   },
 
   // Иконки окон claude (src/mqtt/window-icons.js). Блок из одного ключа
@@ -124,7 +136,11 @@ function coerceFieldValue(name, raw) {
     if (!/^-?\d+$/.test(text)) {
       throw new Error(`${name}: ожидается целое число, пришло "${text}"`);
     }
-    return Number(text);
+    const n = Number(text);
+    if (n < (field.min ?? -Infinity) || n > (field.max ?? Infinity)) {
+      throw new Error(`${name}: ожидается от ${field.min} до ${field.max}, пришло ${text}`);
+    }
+    return n;
   }
 
   const text = String(raw);
