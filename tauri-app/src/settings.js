@@ -34,7 +34,7 @@ let tileZonesSaved = '';
 let headZonesLoadFailed = true;
 let headZonesSaved = '';
 
-// Поля вкладки Claude, что живут в том же YAML-конфиге (claudeWt.* и слоты
+// Поля вкладок claude-wt, что живут в том же YAML-конфиге (claudeWt.* и слоты
 // панели из homeassistant.*): читаются get_claude_config, пишутся
 // save_claude_config. Флаг — та же страховка, что у зон рядом, и по той же
 // причине: не прочитанное при открытии окна поле не должно уехать в конфиг

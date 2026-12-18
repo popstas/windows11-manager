@@ -35,7 +35,7 @@ mp3 и wav и двигает `Position` ровно до длительности
 
 Очередь (`src/claude-wt/say-queue.js`) без наложений, по порядку прихода, до 20
 сообщений (дальше `queue full`). Выключатель `claudeWt.say.enabled` (умолчание
-`true`, вкладка Claude окна настроек, группа Voice questions) читается на каждую
+`true`, вкладка Voice окна настроек, блок claude-wt) читается на каждую
 просьбу; выключено — `say disabled`. В журнал `text` идёт длиной и началом,
 `audio.data` — длиной (`log-redact.js`). Строки журнала — `say: в очереди #N …`,
 `say: прочитано … (voices ru=… en=…)` / `(played N ms)`, `say: не прочитано …`.
