@@ -2063,7 +2063,7 @@ fn open_settings_window(app: &tauri::AppHandle) {
         tauri::WebviewUrl::App("index.html".into()),
     )
     .title("windows11-manager Settings")
-    .inner_size(480.0, 780.0)
+    .inner_size(760.0, 780.0)
     .resizable(false)
     .center()
     .build()
