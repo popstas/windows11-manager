@@ -290,7 +290,6 @@ async function loadSettings() {
   ]);
 
   if (settingsResult.status === 'fulfilled') {
-    settingsLoadFailed = false;
     const settings = settingsResult.value;
     document.getElementById('project_path').value = settings.project_path;
     document.getElementById('autoplacer_interval').value = settings.autoplacer_interval;
@@ -316,8 +315,15 @@ async function loadSettings() {
     // Снимок — то, что соберёт форма, а не ответ get_settings: сравнение идёт
     // по JSON, и порядок ключей или null вместо '' сочли бы правкой всё сразу.
     settingsSaved = collectSettings();
+    // Только после снимка: бросившее на полпути заполнение оставит флаг
+    // поднятым, и полузаполненная форма не уйдёт в tray store.
+    settingsLoadFailed = false;
   } else {
     settingsLoadFailed = true;
+    // Снимок пустой формы: правкой (и ошибкой «not saved») считается только
+    // то, что человек тронул в General, Hotkeys или MQTT, а не любая правка
+    // соседних вкладок.
+    settingsSaved = collectSettings();
     console.error('Failed to load settings:', settingsResult.reason);
     showLoadWarning(`Settings failed to load (${settingsResult.reason}) — General, Hotkeys and MQTT will not be saved until you reopen this window`);
   }
@@ -626,7 +632,8 @@ searchBox.addEventListener('keydown', (event) => {
 // Ctrl+F — в поиск. preventDefault обязателен: иначе WebView2 откроет свою
 // панель поиска по странице, которая про спрятанные вкладки не знает.
 window.addEventListener('keydown', (event) => {
-  if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+  // По code, а не key: на русской раскладке key — «а».
+  if (event.ctrlKey && !event.altKey && !event.shiftKey && event.code === 'KeyF') {
     event.preventDefault();
     searchBox.focus();
     searchBox.select();
@@ -641,7 +648,9 @@ document.getElementById('tabs').addEventListener('click', (event) => {
   showTab(tab.dataset.tab);
 });
 
-loadSettings().finally(() => { loaded = true; });
+loadSettings()
+  .catch((e) => console.error('Failed to load the settings window:', e))
+  .finally(() => { loaded = true; });
 
 // Пауза входящих живёт в памяти службы, а не в конфиге: галочка применяется
 // сразу по клику, без «Save», и намеренно без data-cfg — ни save_settings, ни
