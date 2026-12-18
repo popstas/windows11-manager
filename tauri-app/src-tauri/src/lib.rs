@@ -278,6 +278,43 @@ fn version_item_label(version: &str, built: Option<NaiveDateTime>, today: NaiveD
 mod tests {
     use super::*;
 
+    /// Окно закрылось — Exit идёт дальше, не выбирая весь свой предел.
+    #[test]
+    fn exit_wait_ends_as_soon_as_the_window_is_gone() {
+        let polls = std::cell::Cell::new(0);
+        let still_open = || {
+            polls.set(polls.get() + 1);
+            polls.get() < 4
+        };
+        let step = std::time::Duration::from_millis(1);
+        assert!(wait_until_closed(still_open, std::time::Duration::from_secs(5), step));
+        assert_eq!(polls.get(), 4);
+    }
+
+    /// Повисшее окно выход не отнимает: предел кончился — идём дальше.
+    #[test]
+    fn exit_wait_gives_up_on_a_window_that_never_closes() {
+        let limit = std::time::Duration::from_millis(20);
+        let started = std::time::Instant::now();
+        assert!(!wait_until_closed(|| true, limit, std::time::Duration::from_millis(1)));
+        assert!(started.elapsed() >= limit);
+    }
+
+    /// Окно само ждёт сохранения до CLOSE_SAVE_LIMIT_MS. Предел трея короче
+    /// оборвал бы это ожидание, и правка пропала бы — ровно то, ради чего ждём.
+    #[test]
+    fn exit_wait_outlasts_the_window_save_limit() {
+        let js = include_str!("../../src/settings.js");
+        let declared = js
+            .split("const CLOSE_SAVE_LIMIT_MS = ")
+            .nth(1)
+            .and_then(|rest| rest.split(';').next())
+            .and_then(|value| value.trim().parse().ok())
+            .map(std::time::Duration::from_millis)
+            .expect("CLOSE_SAVE_LIMIT_MS in settings.js");
+        assert!(SETTINGS_CLOSE_WAIT > declared);
+    }
+
     #[test]
     fn base64_matches_known_vectors() {
         assert_eq!(base64_encode(b""), "");
@@ -2073,6 +2110,138 @@ fn open_settings_window(app: &tauri::AppHandle) {
     }
 }
 
+/// Сколько Exit ждёт окно настроек. Чуть дольше CLOSE_SAVE_LIMIT_MS из
+/// settings.js: по тому пределу окно отпускает себя само, и до этого доживает
+/// только повисшее или упавшее.
+const SETTINGS_CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
+
+/// Ждёт, пока `still_open` не станет false, не дольше `limit`. false — не дождались.
+fn wait_until_closed(
+    still_open: impl Fn() -> bool,
+    limit: std::time::Duration,
+    step: std::time::Duration,
+) -> bool {
+    let started = std::time::Instant::now();
+    while still_open() {
+        if started.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(step);
+    }
+    true
+}
+
+/// Пункт Exit. Открытое окно настроек сначала закрывается штатным путём: его
+/// onCloseRequested дописывает отложенное автосохранение и лишь потом даёт окну
+/// уйти. Повторный Exit во время ожидания ничего не делает.
+fn request_exit(app: &tauri::AppHandle) {
+    static EXITING: AtomicBool = AtomicBool::new(false);
+    if EXITING.swap(true, Ordering::SeqCst) {
+        info!("Exit already in progress");
+        return;
+    }
+    info!("=== Exit requested ===");
+    let closing = app
+        .get_webview_window("settings")
+        .is_some_and(|window| match window.close() {
+            Ok(()) => true,
+            Err(e) => {
+                warn!("Failed to close settings window: {}", e);
+                false
+            }
+        });
+    if !closing {
+        arm_exit_watchdog();
+        finish_exit(app);
+        return;
+    }
+    // Ждать прямо здесь нельзя: обработчик меню держит главный поток, а через
+    // него идут и закрытие окна, и вызовы сохранения из него.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let closed = wait_until_closed(
+            || app.get_webview_window("settings").is_some(),
+            SETTINGS_CLOSE_WAIT,
+            std::time::Duration::from_millis(50),
+        );
+        if !closed {
+            warn!("Settings window did not close in time, exiting anyway");
+        }
+        arm_exit_watchdog();
+        let handle = app.clone();
+        if let Err(e) = app.run_on_main_thread(move || finish_exit(&handle)) {
+            error!("Exit: failed to reach the main thread: {}", e);
+            std::process::exit(1);
+        }
+    });
+}
+
+/// Force-exit watchdog: if graceful shutdown hangs, force terminate after 5s.
+/// Взводится после ожидания окна настроек, иначе оборвал бы его сохранение.
+fn arm_exit_watchdog() {
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        error!("Force exit: graceful shutdown timed out after 5s");
+        std::process::exit(1);
+    });
+}
+
+/// Сам выход: погасить детей, при желании сделать store и выйти. Настройки
+/// читаются здесь, то есть уже после того, как окно их дописало.
+fn finish_exit(app: &tauri::AppHandle) {
+    let settings = load_settings_from_store(app);
+    let release = taskbar_release_call(app);
+    let app_handle = app.clone();
+    // Kill all child processes
+    let state = app.state::<Mutex<AppState>>();
+    let mut s = state.lock().unwrap();
+    s.autoplacer_generation += 1;
+    if let Some(child) = s.autoplacer_child.take() {
+        let _ = child.kill();
+    }
+    // Именно stop_claude_wt_locked, а не kill: иначе надзор
+    // счёл бы это падением и поднял бы демона заново прямо
+    // посреди выхода из приложения.
+    stop_claude_wt_locked(&mut s);
+    stop_mqtt_state(app, &mut s, release.as_ref());
+    drop(s);
+
+    if settings.store_before_exit {
+        let project_path = get_project_path(app);
+        if !project_path.is_empty() {
+            tauri::async_runtime::spawn(async move {
+                info!("--- Store Windows (exit) ---");
+                let shell = app_handle.shell();
+                let result = tokio::time::timeout(
+                    std::time::Duration::from_secs(15),
+                    shell
+                        .command("node")
+                        .args(["src/index.js", "store"])
+                        .current_dir(&project_path)
+                        .output(),
+                )
+                .await;
+                match result {
+                    Ok(Ok(out)) => {
+                        let exit_code = out.status.code().unwrap_or(-1);
+                        info!("--- Store done (exit: {}) ---", exit_code);
+                    }
+                    Ok(Err(e)) => error!("Store before exit failed: {}", e),
+                    Err(_) => error!("Store before exit timed out after 15s"),
+                }
+                info!("Exiting after store...");
+                app_handle.exit(0);
+            });
+        } else {
+            info!("Exiting (no project path)...");
+            app_handle.exit(0);
+        }
+    } else {
+        info!("Exiting (store disabled)...");
+        app_handle.exit(0);
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -2552,66 +2721,7 @@ pub fn run() {
                             });
                         }
                     }
-                    "exit" => {
-                        info!("=== Exit requested ===");
-                        // Force-exit watchdog: if graceful shutdown hangs, force terminate after 5s
-                        std::thread::spawn(|| {
-                            std::thread::sleep(std::time::Duration::from_secs(5));
-                            error!("Force exit: graceful shutdown timed out after 5s");
-                            std::process::exit(1);
-                        });
-                        let settings = load_settings_from_store(app);
-                        let release = taskbar_release_call(app);
-                        let app_handle = app.clone();
-                        // Kill all child processes
-                        let state = app.state::<Mutex<AppState>>();
-                        let mut s = state.lock().unwrap();
-                        s.autoplacer_generation += 1;
-                        if let Some(child) = s.autoplacer_child.take() {
-                            let _ = child.kill();
-                        }
-                        // Именно stop_claude_wt_locked, а не kill: иначе надзор
-                        // счёл бы это падением и поднял бы демона заново прямо
-                        // посреди выхода из приложения.
-                        stop_claude_wt_locked(&mut s);
-                        stop_mqtt_state(app, &mut s, release.as_ref());
-                        drop(s);
-
-                        if settings.store_before_exit {
-                            let project_path = get_project_path(app);
-                            if !project_path.is_empty() {
-                                tauri::async_runtime::spawn(async move {
-                                    info!("--- Store Windows (exit) ---");
-                                    let shell = app_handle.shell();
-                                    let result = tokio::time::timeout(
-                                        std::time::Duration::from_secs(15),
-                                        shell
-                                            .command("node")
-                                            .args(["src/index.js", "store"])
-                                            .current_dir(&project_path)
-                                            .output(),
-                                    )
-                                    .await;
-                                    match result {
-                                        Ok(Ok(out)) => {
-                                            let exit_code = out.status.code().unwrap_or(-1);
-                                            info!("--- Store done (exit: {}) ---", exit_code);
-                                        }
-                                        Ok(Err(e)) => error!("Store before exit failed: {}", e),
-                                        Err(_) => error!("Store before exit timed out after 15s"),
-                                    }
-                                    info!("Exiting after store...");
-                                    app_handle.exit(0);
-                                });
-                            } else {
-                                info!("Exiting (no project path)...");
-                                app_handle.exit(0);
-                            }
-                        } else {
-                            info!("Exiting (store disabled)...");
-                            app_handle.exit(0);
-                        }
-                    }
+                    "exit" => request_exit(app),
                     _ => {}
                 })
                 .build(app)?;
