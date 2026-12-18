@@ -24,6 +24,7 @@
 import { CHILD_PLACEMENTS } from '../claude-wt/head-zones-helpers.js';
 import { HEAD_MODES } from '../claude-wt/window-icons-helpers.js';
 import { CACHE_RED_MIN, MAX_CACHE_RED_MIN } from '../claude-wt/cache-red-helpers.js';
+import { COMPACT_STALE_MINUTES } from '../claude-wt/dashboard/dimmed.js';
 
 /** Порядок сортировки слотов панели — тот же список, что у `normalizeSort`. */
 const SESSIONS_SORT_MODES = ['cost', 'oldest', 'newest', 'recent', 'name'];
@@ -65,6 +66,18 @@ const CLAUDE_CONFIG_FIELDS = [
     default: CACHE_RED_MIN,
     min: 0,
     max: MAX_CACHE_RED_MIN,
+  },
+
+  // Дашборд агентов гасит сжатую и не продолженную сессию раньше обычного.
+  // `staleHours` того же блока на форме нет — он правится в YAML.
+  {
+    name: 'claudeWt.dashboard.compactStaleMinutes',
+    section: 'claudeWt.dashboard',
+    key: 'compactStaleMinutes',
+    type: 'number',
+    default: COMPACT_STALE_MINUTES,
+    min: 1,
+    createSection: true,
   },
 
   // Иконки окон claude (src/mqtt/window-icons.js). Блок из одного ключа
@@ -138,7 +151,8 @@ function coerceFieldValue(name, raw) {
     }
     const n = Number(text);
     if (n < (field.min ?? -Infinity) || n > (field.max ?? Infinity)) {
-      throw new Error(`${name}: ожидается от ${field.min} до ${field.max}, пришло ${text}`);
+      const range = field.max === undefined ? `не меньше ${field.min}` : `от ${field.min} до ${field.max}`;
+      throw new Error(`${name}: ожидается ${range}, пришло ${text}`);
     }
     return n;
   }
