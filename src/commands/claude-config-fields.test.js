@@ -178,3 +178,23 @@ describe('claudeWt.cacheRedMin', () => {
     expect(() => coerceFieldValue('claudeWt.cacheRedMin', '60')).toThrow(/от 0 до 59/);
   });
 });
+
+describe('claudeWt.dashboard.compactStaleMinutes', () => {
+  const NAME = 'claudeWt.dashboard.compactStaleMinutes';
+
+  it('минуты от 1, умолчание то же, что у демона', () => {
+    const field = CLAUDE_CONFIG_FIELDS.find((f) => f.name === NAME);
+    expect(field).toMatchObject({ type: 'number', default: 10, min: 1, createSection: true });
+    expect(field.default).toBe(CLAUDE_WT_DEFAULTS.dashboard.compactStaleMinutes);
+    for (const [raw, value] of [['25', 25], ['1', 1], [180, 180], ['', undefined], [null, undefined]]) {
+      expect(coerceFieldValue(NAME, raw)).toBe(value);
+    }
+  });
+
+  it('меньше минуты и дробное — отказ с именем поля', () => {
+    for (const raw of ['0', '-1', '2.5']) {
+      expect(() => coerceFieldValue(NAME, raw), raw).toThrow(/claudeWt\.dashboard\.compactStaleMinutes/);
+    }
+    expect(() => coerceFieldValue(NAME, '0')).toThrow(/ожидается не меньше 1, пришло 0/);
+  });
+});

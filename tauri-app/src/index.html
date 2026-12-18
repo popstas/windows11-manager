@@ -323,6 +323,12 @@ c2, c3 — в свободные зоны
         <small>За сколько минут до остывания кеша промпта (он живёт час) краснеют карточки на доске StreamDock и на дашборде. От 0 до 59, 0 — не красить. Мигание на панели задач настраивается отдельно, в пикере.</small>
       </div>
 
+      <div class="field">
+        <label for="cfg_claude_wt_compact_stale_min">claudeWt.dashboard.compactStaleMinutes (мин) — гашение после сжатия</label>
+        <input type="number" id="cfg_claude_wt_compact_stale_min" data-cfg="claudeWt.dashboard.compactStaleMinutes" data-cfg-default="10" data-cfg-type="number" min="1" placeholder="10">
+        <small>Через сколько минут после сжатия контекста гаснет на дашборде агентов сессия, которую не продолжили. От 1, пусто — 10. Остальные сессии гаснут по <code>claudeWt.dashboard.staleHours</code> из YAML-конфига.</small>
+      </div>
+
       <h3 class="group">Voice questions</h3>
       <p class="tab-note">Session questions read aloud on this machine, one message at a time: <code>claude-wt say</code> sends <code>POST /claude-wt/say</code> with ready audio (mp3/wav from pc-virt), played as is. Without audio the built-in Windows TTS (System.Speech) reads the text, Russian and English parts with their own voices. A voice list is comma-separated names; the first installed one (substring match) wins, otherwise any voice of the language.</p>
 

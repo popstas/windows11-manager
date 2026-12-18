@@ -329,3 +329,38 @@ describe('claudeWt.cacheRedMin — get и set', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe(YAML);
   });
 });
+
+describe('claudeWt.dashboard.compactStaleMinutes — get и set', () => {
+  const NAME = 'claudeWt.dashboard.compactStaleMinutes';
+  let dir;
+  const save = (value) => {
+    writeClaudeConfig({ [NAME]: value });
+    config = parse(fs.readFileSync(file, 'utf8'));
+  };
+  const start = (yaml) => {
+    fs.writeFileSync(file, yaml);
+    config = parse(yaml);
+  };
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-config-'));
+    file = path.join(dir, 'windows11-manager.config.yaml');
+  });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); config = {}; });
+
+  it('без блока dashboard: set создаёт его, get отдаёт значение', () => {
+    start(YAML);
+    expect(readClaudeConfig()[NAME]).toBeNull();
+    save('25');
+    expect(config.claudeWt.dashboard).toEqual({ compactStaleMinutes: 25 });
+    expect(readClaudeConfig()[NAME]).toBe(25);
+  });
+
+  it('в готовом блоке соседний staleHours не трогается', () => {
+    const yaml = `${YAML}  dashboard:\n    staleHours: 3\n`;
+    start(yaml);
+    save('25');
+    expect(config.claudeWt.dashboard).toEqual({ staleHours: 3, compactStaleMinutes: 25 });
+    save('');
+    expect(fs.readFileSync(file, 'utf8')).toBe(yaml);
+  });
+});
