@@ -139,6 +139,9 @@ function buildSessionList({
       // них (старый ccfzf) — по agentContextPct. Ноль — «не знаем».
       agentContextTokens: agent?.contextTokens ?? 0,
       agentCompactPct: agent?.compactPct ?? 0,
+      // Когда сессию сжали и с тех пор не продолжили (`compactAt` дампа), 0 —
+      // метки нет. По нему дашборд гасит карточку (dashboard/dimmed.js).
+      agentCompactAt: agent?.compactAt ?? 0,
       // Ветка и PR. Имя `pr_url` держится одинаковым во всей цепочке — от
       // файла хука до пункта меню, — чтобы поле искалось по одному слову.
       branch: agent?.branch ?? '',

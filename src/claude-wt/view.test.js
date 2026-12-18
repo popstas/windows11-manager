@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const fixture = vi.hoisted(() => ({ dir: '', vendors: {} }));
+const fixture = vi.hoisted(() => ({ dir: '', vendors: {}, contexts: {} }));
 
 // Тяжёлые соседи view.js (аддон окон, мониторы) здесь не нужны — только
 // сопоставление заголовка с сессией.
@@ -24,6 +24,7 @@ vi.mock('./sessions.js', () => ({
     },
     owners: { w1: '/p/exp', w2: '/p/exp' },
     vendors: fixture.vendors,
+    contexts: fixture.contexts,
   }),
   loadShellSessionsFor: () => [],
 }));
@@ -99,5 +100,22 @@ describe('claudeWtWindowSessions — владелец сессии', () => {
   it('и сессия, найденная по слоту, — тоже по id', () => {
     expect(claudeWtWindowSessions([{ id: 9, title: 'wt-slot' }])[0])
       .toMatchObject({ sessionId: 'w1', cwd: '/p/exp.feat', projectCwd: '/p/exp' });
+  });
+});
+
+describe('контекст Claude у клавиш доски — из дампа', () => {
+  beforeEach(() => {
+    fixture.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'view-context-'));
+    fixture.contexts = { w2: { contextPct: 8, compactAt: 200 } };
+    fs.writeFileSync(path.join(fixture.dir, 'w2.state.json'), JSON.stringify({ state: 'idle', updated: 100, contextPct: 25 }));
+  });
+  afterEach(() => {
+    fs.rmSync(fixture.dir, { recursive: true, force: true });
+    fixture.dir = '';
+    fixture.contexts = {};
+  });
+
+  it('значение после сжатия перекрывает state.json', () => {
+    expect(claudeWtWindowChoices({ id: 8, title: 'wt-child' }, { fresh: true })).toMatchObject({ contextPct: 8, state: 'idle' });
   });
 });

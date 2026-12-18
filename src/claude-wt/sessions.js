@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, hasHookStamp,
+  indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, indexContexts, hasHookStamp,
   mergeIndexes, codexChildIds, dumpSessions,
 } from './sessions-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
@@ -14,7 +14,7 @@ import { fileOps, netReads, runSync } from './net-reads.js';
 const caches = new Map();
 /** Пустые индексы дампа; новый индекс дописывается сюда и в `dumpRules`. */
 const emptyIndexes = () => ({
-  index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, leaves: {}, vendors: {}, cacheAts: {},
+  index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, leaves: {}, vendors: {}, contexts: {}, cacheAts: {},
 });
 const EMPTY = Object.freeze(emptyIndexes());
 let lastWarnedAt = 0;
@@ -202,7 +202,7 @@ function* dumpRules(cache, {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump), deploys: indexDeploys(dump),
       owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), leaves: indexLeaves(dump),
-      vendors: indexVendors(dump), cacheAts: indexCacheAts(dump),
+      vendors: indexVendors(dump), contexts: indexContexts(dump), cacheAts: indexCacheAts(dump),
       usesHookStamps: dumpNeedsHookStamps(dump),
     };
   } catch (e) {
@@ -286,7 +286,7 @@ function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir
   const all = loadAll(cfg, nowMs, false, home);
   return {
     index: mergeField(all, 'index'), owners: mergeField(all, 'owners'), vendors: mergeField(all, 'vendors'),
-    tasks: mergeField(all, 'tasks'),
+    tasks: mergeField(all, 'tasks'), contexts: mergeField(all, 'contexts'),
   };
 }
 
@@ -319,7 +319,7 @@ function loadSessionSourcesFor(cfg, nowMs = Date.now(), home = os.homedir()) {
     index: mergeField(all, 'index'), agents: mergeField(all, 'agents'), shells: mergeShells(all),
     deploys: mergeField(all, 'deploys'),
     heads: mergeField(all, 'heads'), leaves: mergeField(all, 'leaves'), owners: mergeField(all, 'owners'),
-    vendors: mergeField(all, 'vendors'), cacheAts: mergeField(all, 'cacheAts'),
+    vendors: mergeField(all, 'vendors'), contexts: mergeField(all, 'contexts'), cacheAts: mergeField(all, 'cacheAts'),
   };
 }
 

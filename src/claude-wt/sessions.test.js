@@ -472,6 +472,7 @@ describe('loadSessionSourcesFor', () => {
       leaves: { r1: true, l1: false },
       owners: loadProjectOwnersFor(cfg, 1, dir),
       vendors: loadVendorsFor(cfg, 1, dir),
+      contexts: {},
     });
     expect(got.owners).toEqual({ r1: '/p/r1', l1: '/p/l1' });
     // Строки Claude вендора не несут.

@@ -115,6 +115,19 @@ function validVendorTurn(progress) {
   return true;
 }
 
+// Поля контекста из чужих рук (state.json хука или `agent` дампа). Ноль — «не
+// знаем»; мусор, а у токенов и доли и отрицательное, читаются как ноль.
+function contextFields(raw) {
+  return {
+    contextPct: Number.isFinite(raw?.contextPct) ? raw.contextPct : 0,
+    // Токены в контексте и доля до автокомпакта (ccfzf, Task 1): цвет и дугу
+    // считают потребители по этим числам. Оба необязательны: старый ccfzf их не
+    // пишет, и тогда всё остаётся на `contextPct`. Доля вне 0–100 — тоже ноль.
+    contextTokens: Number.isFinite(raw?.contextTokens) && raw.contextTokens > 0 ? Math.trunc(raw.contextTokens) : 0,
+    compactPct: Number.isFinite(raw?.compactPct) && raw.compactPct > 0 && raw.compactPct <= 100 ? Math.round(raw.compactPct) : 0,
+  };
+}
+
 /**
  * Привести запись хука к тому, на что можно смотреть.
  *
@@ -164,13 +177,7 @@ function normalizeProgress(raw) {
     // Ноль здесь — «данных нет»: у сессии без перехватчика полей не будет
     // вовсе, а показывать «$0 0%» значило бы утверждать, что она бесплатна.
     costUsd: Number.isFinite(raw.costUsd) ? raw.costUsd : 0,
-    contextPct: Number.isFinite(raw.contextPct) ? raw.contextPct : 0,
-    // Токены в контексте и доля до автокомпакта (ccfzf, Task 1): цвет и дугу
-    // считают потребители по этим числам. Оба необязательны: старый ccfzf их не
-    // пишет, и тогда всё остаётся на `contextPct`. Ноль — «не знаем»; мусор,
-    // отрицательное и доля вне 0–100 читаются как ноль.
-    contextTokens: Number.isFinite(raw.contextTokens) && raw.contextTokens > 0 ? Math.trunc(raw.contextTokens) : 0,
-    compactPct: Number.isFinite(raw.compactPct) && raw.compactPct > 0 && raw.compactPct <= 100 ? Math.round(raw.compactPct) : 0,
+    ...contextFields(raw),
     // Начало текущего хода: момент последнего промпта. Ставит хук на своём
     // событии start. Ни `updated`, ни `started` из meta.json на вопрос «сколько
     // уже работает эта команда» не отвечают — первый сдвигается каждым вызовом
@@ -280,6 +287,30 @@ function withVendorAgents(progress, ids, vendors, nowSec = Date.now() / 1000) {
 }
 
 /**
+ * Контекст Claude-сессий из дампа (`indexContexts`) поверх записи хука.
+ *
+ * После сжатия в state.json остаются токены до сжатия: хук не находит
+ * границу в транскрипте, а у простаивающей сессии следующих событий нет. ccfzf
+ * кладёт поверх state.json ещё и status.json, и в `agent` живой Claude-строки
+ * файла дампа числа верные; старый ccfzf его не пишет — тогда всё из файла. Берётся
+ * только положительное, по каждому полю отдельно; всё остальное (состояние,
+ * `updated`, `loudAt`) — из файла хука. `compactAt` — сессия сжата и не
+ * продолжена (ключа нет, когда метки нет). Записей без файла хука не заводит.
+ * Возвращает новый объект, `progress` не трогает.
+ */
+function withDumpContext(progress, ids, contexts) {
+  const out = { ...(progress ?? {}) };
+  for (const id of ids ?? []) {
+    const raw = contexts?.[id];
+    if (!out[id] || !raw) continue;
+    const compactAt = Number.isFinite(raw.compactAt) ? raw.compactAt : 0;
+    const fresh = Object.entries({ ...contextFields(raw), compactAt }).filter(([, value]) => value > 0);
+    out[id] = { ...out[id], ...Object.fromEntries(fresh) };
+  }
+  return out;
+}
+
+/**
  * Что сессия говорит о себе одной строкой.
  *
  * Свежая сводка, а у работающей её нет: `summary` отвечает за текущий ход, а он
@@ -359,6 +390,6 @@ function quietFlags(slot, progress) {
 
 export {
   AGENT_STATES, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
-  quietFlags, settleStale, canAnswer, validCodexTurn, validVendorTurn, isStrictVendor, withVendorAgents,
+  quietFlags, settleStale, canAnswer, validCodexTurn, validVendorTurn, isStrictVendor, withVendorAgents, withDumpContext,
   normalizeCodeBlocks, PR_URL_RE,
 };

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate, settleStale,
-  canAnswer, validVendorTurn, withVendorAgents, normalizeCodeBlocks,
+  canAnswer, validVendorTurn, withVendorAgents, normalizeCodeBlocks, withDumpContext,
 } from './progress-helpers.js';
 
 describe('normalizeProgress', () => {
@@ -549,5 +549,41 @@ describe('normalizeCodeBlocks', () => {
   it('normalizeProgress проводит поле', () => {
     expect(normalizeProgress({ state: 'review', updated: 1, codeBlocks: [{ lang: 'md', text: 'x' }] }).codeBlocks)
       .toEqual([{ lang: 'md', text: 'x', truncated: false }]);
+  });
+});
+
+describe('withDumpContext — контекст Claude из дампа поверх state.json', () => {
+  const hook = () => normalizeProgress({
+    state: 'idle', updated: 100, loudAt: 90, summary: 'Готово', contextPct: 25, contextTokens: 245270, compactPct: 61,
+  });
+
+  it('число больше нуля перекрывает файл хука, остальное — из файла', () => {
+    const out = withDumpContext({ s: hook() }, ['s'], {
+      s: { contextPct: 8, contextTokens: 84520, compactPct: 21, compactAt: 200 },
+    });
+    expect(out.s).toEqual({ ...hook(), contextPct: 8, contextTokens: 84520, compactPct: 21, compactAt: 200 });
+  });
+
+  it('ноль или нет поля — не перекрывает, по каждому полю отдельно', () => {
+    const out = withDumpContext({ s: hook(), t: hook() }, ['s', 't'], {
+      s: { contextPct: 0, contextTokens: 0, compactPct: 0, compactAt: 0 },
+      t: { contextPct: 12 },
+    });
+    expect(out.s).toEqual(hook());
+    expect(out.t).toEqual({ ...hook(), contextPct: 12 });
+  });
+
+  it('мусор из дампа не перекрывает, дробные токены обрезаются', () => {
+    const out = withDumpContext({ s: hook() }, ['s'], {
+      s: { contextPct: 'нет', contextTokens: 84520.7, compactPct: 140, compactAt: 'вчера' },
+    });
+    expect(out.s).toEqual({ ...hook(), contextTokens: 84520 });
+  });
+
+  it('без записи хука запись не заводится, исходные объекты не меняются', () => {
+    const progress = { s: hook() };
+    const out = withDumpContext(progress, ['s', 'x'], { s: { contextPct: 8 }, x: { contextPct: 9 } });
+    expect(out).not.toHaveProperty('x');
+    expect(progress.s.contextPct).toBe(25);
   });
 });

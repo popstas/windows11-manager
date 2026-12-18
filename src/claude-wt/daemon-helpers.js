@@ -6,7 +6,7 @@ import { normalizeTerminals } from './terminal-helpers.js';
 import { normalizeHeadZones, normalizeChildPlacement } from './head-zones-helpers.js';
 import { normalizeChildCwdRoot } from './session-new-helpers.js';
 import { normalizeDockMenu } from './dock/menu.js';
-import { STALE_HOURS, staleHoursOf } from './dashboard/dimmed.js';
+import { STALE_HOURS, COMPACT_STALE_MINUTES, staleHoursOf, compactStaleMinutesOf } from './dashboard/dimmed.js';
 import { CACHE_RED_MIN, cacheRedMinOf } from './cache-red-helpers.js';
 
 const CLAUDE_WT_DEFAULTS = {
@@ -128,7 +128,7 @@ const CLAUDE_WT_DEFAULTS = {
   // HTTP-дашборд агентов (src/claude-wt/dashboard/): блок сессии, молчащей
   // `staleHours` часов и дольше, гаснет — как строка пикера со `stale`.
   // Свёрнутое окно гаснет всегда. Не число или не больше нуля — умолчание.
-  dashboard: { staleHours: STALE_HOURS },
+  dashboard: { staleHours: STALE_HOURS, compactStaleMinutes: COMPACT_STALE_MINUTES },
   // За сколько минут до остывания кеша промпта (час) карточка доски и
   // дашборда краснеет (cache-red-helpers.js). 0 — не красить, 0…59.
   cacheRedMin: CACHE_RED_MIN,
@@ -178,7 +178,10 @@ function mergeClaudeWtConfig(raw) {
     dockCommands: normalizeCommands(cfg.dockCommands),
     dockMenu: normalizeDockMenu(cfg.dockMenu),
     dockDictation: typeof cfg.dockDictation === 'string' ? cfg.dockDictation.trim() : CLAUDE_WT_DEFAULTS.dockDictation,
-    dashboard: { staleHours: staleHoursOf(cfg.dashboard?.staleHours) },
+    dashboard: {
+      staleHours: staleHoursOf(cfg.dashboard?.staleHours),
+      compactStaleMinutes: compactStaleMinutesOf(cfg.dashboard?.compactStaleMinutes),
+    },
     cacheRedMin: cacheRedMinOf(cfg.cacheRedMin),
     windowIcons: {
       ...CLAUDE_WT_DEFAULTS.windowIcons,
