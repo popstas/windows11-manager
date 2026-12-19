@@ -516,4 +516,7 @@ function scrolledDialog(screen) {
   return { scrolled: true, question, body, options, typing, multi };
 }
 
-export { plainScreen, inputBox, inputBoxState, sameInput, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog, ASK_HEADER };
+export {
+  plainScreen, inputBox, inputBoxState, sameInput, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog, ASK_HEADER,
+  claudeInputBox, codexInputBox, agyInputBox,
+};
