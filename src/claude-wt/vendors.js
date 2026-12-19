@@ -11,8 +11,9 @@
  * `vendors.test.js`. Чужой `vendor` (ccfzf новее менеджера) получает запись
  * `UNKNOWN`: он не Claude и не Codex.
  *
- * Зеркальные таблицы есть в ccfzf-picker (`frontend-src/agents.js`) и в ccfzf:
- * провод (`id`, маршрут, команда, флаг ccfzf) меняется вместе с ними.
+ * Зеркальные таблицы есть в ccfzf-picker (`frontend-src/vendors.js`) и в ccfzf
+ * (`cli/lib/agents.mjs` и `AGENTS` в скрипте `ccfzf`): провод (`id`, маршрут,
+ * команда, флаг ccfzf) меняется вместе с ними.
  *
  * Поля записи:
  * - `name` — имя для людей;
