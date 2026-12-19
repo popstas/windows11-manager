@@ -50,12 +50,12 @@ function launch(spawnProcess, command, args) {
   });
 }
 
-/** Открывашки пунктов: `{terminal, zed, explorer, codex, pr}`, каждая — `(item, cfg) => Promise`. */
+/** Открывашки пунктов: `{terminal, zed, explorer, open-agent, pr}`, каждая — `(item, cfg) => Promise`. */
 function createMenuOpeners({ winMan, spawnProcess = spawn }) {
   const opened = async (exe, args, action) => ({ ...await launch(spawnProcess, exe, args), action });
   return {
     terminal: (item) => winMan.openShellInDir({ cwd: item.target }),
-    codex: (item) => winMan.openAgentInDir('codex', { cwd: item.target }),
+    'open-agent': (item) => winMan.openAgentInDir(item.vendor, { cwd: item.target }),
     zed: async (item, cfg) => {
       const exe = cfg?.zedExe || findZed(cfg);
       if (!exe) return { ok: false, reason: 'Zed.exe не найден' };

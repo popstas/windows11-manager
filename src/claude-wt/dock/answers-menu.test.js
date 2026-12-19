@@ -48,7 +48,7 @@ function setup({ sessions, active = 10, timeoutMs = 10_000 } = {}) {
     opened.push([name, item.target]);
     return world.open[name] ?? { ok: true, action: name };
   });
-  const openers = Object.fromEntries(['terminal', 'zed', 'explorer', 'codex', 'pr'].map((n) => [n, opener(n)]));
+  const openers = Object.fromEntries(['terminal', 'zed', 'explorer', 'open-agent', 'pr'].map((n) => [n, opener(n)]));
   const wezterm = { list: vi.fn(), getText: vi.fn(), send: vi.fn() };
   const setTimer = vi.fn((fn, ms) => {
     const t = { fn, at: world.time + ms, cleared: false, unref: vi.fn() };
@@ -93,7 +93,7 @@ describe('меню «ещё…»: открыть и закрыть', () => {
     expect(status).toBe(200);
     expect(body.mode).toBe('menu');
     expect(body.version).not.toBe(before);
-    expect(labels(body)).toEqual(['terminal', 'zed', 'explorer', 'codex', 'pr #94']);
+    expect(labels(body)).toEqual(['terminal', 'zed', 'explorer', 'agent', 'pr #94']);
     expect(answers.frame()).toEqual(body);
   });
 
@@ -196,8 +196,8 @@ describe('меню «ещё…»: долгое нажатие на слоте', 
     expect(status).toBe(200);
     expect(dock.resolveAt).toHaveBeenCalledWith(2, 's1');
     expect(body.mode).toBe('menu');
-    // sess-other: codex-сессия без PR — codex и pr пустые.
-    expect(labels(body)).toEqual(['terminal', 'zed', 'explorer', '', '']);
+    // sess-other: codex-сессия без PR — pr пустой.
+    expect(labels(body)).toEqual(['terminal', 'zed', 'explorer', 'agent', '']);
     expect(winMan.getActiveWindowId).not.toHaveBeenCalled();
   });
 
@@ -259,7 +259,6 @@ describe('меню «ещё…»: пункты', () => {
     [1, 'terminal', '/home/u/projects/demo'],
     [2, 'zed', 'V:\\projects\\demo'],
     [3, 'explorer', 'V:\\projects\\demo'],
-    [4, 'codex', '/home/u/projects/demo'],
     [5, 'pr', PR],
   ])('клавиша %i — %s с целью %s, меню закрывается, результат sent', async (key, name, target) => {
     const h = setup();
@@ -273,7 +272,12 @@ describe('меню «ещё…»: пункты', () => {
 
   it('пункт ничего не печатает в терминал', async () => {
     const h = setup();
-    for (const key of [1, 2, 3, 4, 5]) await pressItem(h, key);
+    for (const key of [1, 2, 3, 5]) await pressItem(h, key);
+    h.answers.more();
+    h.world.time += 1000;
+    const sub = (await h.answers.press(4, h.answers.frame().version)).body;
+    h.world.time += 1000;
+    await h.answers.press(1, sub.version);
     expect(h.wezterm.send).not.toHaveBeenCalled();
     expect(h.wezterm.list).not.toHaveBeenCalled();
     expect(h.wezterm.getText).not.toHaveBeenCalled();
@@ -331,6 +335,65 @@ describe('меню «ещё…»: пункты', () => {
     const again = await h.answers.press(2, menu.version);
     expect(again.status).toBe(409);
     expect(h.opened).toHaveLength(1);
+  });
+});
+
+describe('меню «ещё…»: второй уровень «агент»', () => {
+  /** Открыть меню и нажать «agent» (клавиша 4). */
+  const openAgents = async (h, target) => {
+    const menu = h.answers.more(target).body;
+    h.world.time += 1000;
+    const res = await h.answers.press(4, menu.version);
+    return { menu, res };
+  };
+
+  it('«agent» открывает второй уровень: codex и agy, новая версия, ничего не открыто', async () => {
+    const h = setup();
+    const { menu, res } = await openAgents(h);
+    expect(res.status).toBe(200);
+    expect(res.body.mode).toBe('menu');
+    expect(res.body.version).not.toBe(menu.version);
+    // Без `queued`: плагин рисует клавиши и результата не спрашивает.
+    expect(res.body.queued).toBeUndefined();
+    expect(labels(res.body)).toEqual(['codex', 'agy', '', '', '']);
+    expect(h.opened).toEqual([]);
+  });
+
+  it('пункт второго уровня открывает агента и закрывает меню', async () => {
+    const h = setup();
+    const { res: { body: sub } } = await openAgents(h);
+    h.world.time += 1000;
+    const res = await h.answers.press(2, sub.version);
+    expect(res.status).toBe(200);
+    expect(res.body.mode).toBeUndefined();
+    expect(h.openers['open-agent']).toHaveBeenCalledWith(
+      expect.objectContaining({ vendor: 'agy', target: '/home/u/projects/demo' }), expect.anything());
+    expect((await h.answers.result(sub.version)).body).toEqual({ result: 'sent' });
+  });
+
+  it('у codex-сессии во втором уровне только agy', async () => {
+    const h = setup();
+    const { res } = await openAgents(h, { slot: 2, version: 's1' });
+    expect(labels(res.body)).toEqual(['agy', '', '', '', '']);
+  });
+
+  it('второй уровень закрывается по timeoutMs, как меню «ещё», отсчёт заново', async () => {
+    const h = setup();
+    h.answers.more();
+    h.tick(6_000);
+    await h.answers.press(4, h.answers.frame().version);
+    h.tick(9_999);
+    expect(h.answers.frame().mode).toBe('menu');
+    h.tick(1);
+    expect(h.answers.frame().mode).toBeUndefined();
+    expect(h.opened).toEqual([]);
+  });
+
+  it('нажатие сразу после перехода, в паузе, — 409', async () => {
+    const h = setup();
+    const { res: { body: sub } } = await openAgents(h);
+    expect((await h.answers.press(1, sub.version)).status).toBe(409);
+    expect(h.opened).toEqual([]);
   });
 });
 

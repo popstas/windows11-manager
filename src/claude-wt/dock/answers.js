@@ -120,7 +120,7 @@ import {
 import { createPressQueue } from './press-queue.js';
 import { createReplyGuard } from './reply-guard.js';
 import { answerSvg } from './render-answers.js';
-import { menuItems, normalizeDockMenu } from './menu.js';
+import { menuItems, agentMenuItems, normalizeDockMenu } from './menu.js';
 import { createMenuOpeners, findZed } from './menu-open.js';
 import { oldestWaiting } from './waiting.js';
 import { parseCombo } from './win-input.js';
@@ -705,13 +705,22 @@ function createAnswers({
     onChange();
   }
 
-  /** Нажатие пункта по версии меню: меню закрывается, окно открывается в фоне. */
+  /**
+   * Нажатие пункта по версии меню: меню закрывается, окно открывается в фоне.
+   * `agent` не открывает ничего — на клавиши встаёт второй уровень с агентами
+   * (всегда, даже с одним пунктом) и своим сроком возврата.
+   */
   function pressMenu(key, version) {
     const action = KEYS.includes(key) ? current.view.actions[key - 1] : null;
     if (!action || version !== current.version || now() < pausedUntil) {
       return stale(version);
     }
     const { session, cfg } = menu;
+    if (action.item.id === 'agent') {
+      setMenu({ kind: 'items', session, items: agentMenuItems(session), cfg }, cfg.timeoutMs);
+      log(`streamdock: меню «ещё», второй уровень «агент», сессия ${session?.id ?? 'нет'}`);
+      return { status: 200, body: frame() };
+    }
     closeMenu(`нажат пункт ${action.item.id}`);
     keepResult(version, runMenuItem(action.item, session, cfg));
     return { status: 200, body: { ...frame(), queued: true } };
