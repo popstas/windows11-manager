@@ -74,6 +74,18 @@ describe('nextStep', () => {
     expect(nextStep({ code: 1, attempt: 'retry', elapsedMs: RETRY_QUICK_MS, hasRetry: true })).toEqual({ kind: 'exit', code: 1 });
     expect(nextStep({ code: 2, attempt: 'original', elapsedMs: 1, hasRetry: true })).toEqual({ kind: 'exit', code: 2 });
   });
+  it('закрытие сигналом (129, 130, 143) — выход с 0 у обеих попыток, панель закроется', () => {
+    for (const code of [129, 130, 143]) {
+      for (const attempt of ['original', 'retry']) {
+        expect(nextStep({ code, attempt, elapsedMs: 60000, hasRetry: true })).toEqual({ kind: 'exit', code: 0 });
+      }
+    }
+  });
+  it('быстро закрытый сигналом повтор — тоже выход с 0, а не «возобновить не удалось»', () => {
+    for (const code of [129, 130, 143]) {
+      expect(nextStep({ code, attempt: 'retry', elapsedMs: RETRY_QUICK_MS - 1, hasRetry: true })).toEqual({ kind: 'exit', code: 0 });
+    }
+  });
   it('убит сигналом (null) — выход с 1', () => {
     expect(nextStep({ code: null, attempt: 'original', elapsedMs: 1, hasRetry: true })).toEqual({ kind: 'exit', code: 1 });
     expect(exitCodeFor(null)).toBe(1);
