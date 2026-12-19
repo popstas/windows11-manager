@@ -10,7 +10,8 @@ turnAt, contextPct}`, `indexVendors` собирает его в `vendors` кэш
 `withVendorAgents` ставит запись туда, где `<id>.state.json` нет (список
 сессий, HA и плата, кнопки панели задач, отметка «непросмотрено»). Файл хука,
 если он есть, главнее. Строка списка codex несёт `vendor: 'codex'`, у Claude
-ключа нет. В HA атрибут `vendor` — `claude` или `codex`, у пустого слота пусто.
+ключа нет. В HA атрибут `vendor` — `claude`, `codex`, `agy` или id неизвестного
+агента, у пустого слота пусто.
 На плате перед заголовком codex стоит метка `cx:` (`haPrefix` в таблице
 агентов `vendors.js`): `> cx:bus-smoke-codex`.
 
