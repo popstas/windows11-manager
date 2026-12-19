@@ -111,7 +111,8 @@ import { randomUUID, createHash } from 'node:crypto';
 import { startLoopWatch } from '../../loop-watch.js';
 import { canAnswer, validVendorTurn, isStrictVendor } from '../progress-helpers.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
-import { pickPane, inputBox, inputBoxState, sameInput, hasMark, dialogOptions } from '../wezterm-screen.js';
+import { pickPane, dialogOptions } from '../wezterm-screen.js';
+import { inputBox, inputBoxState, sameInput, hasMark } from '../vendor-screen.js';
 import {
   refusalOf, refuseIf, squash, settle, awaitsDialog, sameDialog, endsWithText,
 } from './answer-checks.js';
