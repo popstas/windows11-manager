@@ -317,8 +317,17 @@ describe('agy Answer delivery', () => {
     const { answers: a2, world: w2, sent: s2 } = agySetup();
     Object.assign(w2.found.alpha, { choices: null, state: 'question', questionText: 'Разрешить?', question: true });
     Object.assign(w2.rows[0], { agentAsks: false, agentQuestionOpen: true, agentState: 'question' });
-    expect(await a2.frame('s1')).toMatchObject({ kind: 'none', reason: 'диалог agy не поддерживается' });
+    expect(await a2.frame('s1')).toMatchObject({ kind: 'none', reason: 'диалог Antigravity не поддерживается' });
     expect(s2).toEqual([]);
+  });
+
+  it('неизвестный агент: отказ «агент zzz не поддерживается», в окно ничего не печатается', async () => {
+    const { answers, world, sent } = agySetup();
+    Object.assign(world.found.alpha, { vendor: 'zzz', source: undefined });
+    const frame = await answers.frame('s1');
+    expect(frame).toMatchObject({ kind: 'none', reason: 'агент zzz не поддерживается' });
+    expect((await answers.press({ id: 's1', version: frame.version, picks })).body.result).not.toBe('sent');
+    expect(sent).toEqual([]);
   });
 
   it('неподтверждённый уход после Enter (неизвестный экран) — unclear, а смена адресата — refused', async () => {

@@ -63,7 +63,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { canAnswer, validVendorTurn } from '../progress-helpers.js';
-import { isStrictVendor, isTurnSource } from '../vendors.js';
+import { vendorOf, isStrictVendor, isTurnSource, guardTurnIdOf } from '../vendors.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
 import { stripTitleDecoration } from '../title-helpers.js';
 import { pickPane, dialogOptions, scrolledDialog, ASK_HEADER } from '../wezterm-screen.js';
@@ -265,18 +265,17 @@ const dialogAction = (d, option) => ({
  * хода), а не `lastActivity`: тот сдвигается, когда `review` через минуту
  * становится `idle` по `attention`, и набранный ответ получил бы 409 (ADR 0004).
  */
-const guardTurnId = (ask) => (ask?.vendor === 'agy' ? (ask.turnId || `idle:${ask.turnAt || 0}`) : ask?.turnId);
-
 function askOf(found, { ready = false } = {}) {
-  if (!validVendorTurn(found)) return { reason: `данные хода ${found?.vendor === 'agy' ? 'agy' : 'Codex'} не согласованы` };
+  const agent = vendorOf(found?.vendor);
+  if (!agent.inputBox) return { reason: `агент ${agent.name} не поддерживается` };
+  if (!validVendorTurn(found)) return { reason: `данные хода ${agent.name} не согласованы` };
   const turn = {
-    vendor: found.vendor ?? 'claude',
+    vendor: agent.id,
     ...(isTurnSource(found.source) ? { source: found.source, turnId: found.turnId } : {}),
   };
   if (canAnswer(found)) return { kind: 'choices', identity: `choices:${found.choices.id}`, choices: found.choices, ...turn };
   if (awaitsDialog(found)) {
-    if (found.vendor === 'codex') return { reason: 'диалог Codex не поддерживается' };
-    if (found.vendor === 'agy') return { reason: 'диалог agy не поддерживается' };
+    if (!agent.dialog) return { reason: `диалог ${agent.name} не поддерживается` };
     const question = dialogQuestionText(found);
     if (!question) return { reason: 'диалог разрешения не поддерживается' };
     return { kind: 'dialog', identity: `dialog:${question}`, question };
@@ -400,7 +399,7 @@ function createSessionAnswers({
 
     const ask = askOf(found, { ready: press || readyWaits(r, sets?.children ?? childIds(), sets?.dimmed ?? dimmedIds(), { seenOk: true }) });
     if (!ask.kind) return none(ask.reason);
-    const shared = isStrictVendor(ask.vendor) ? replyGuard.state(id, guardTurnId(ask)) : null;
+    const shared = isStrictVendor(ask.vendor) ? replyGuard.state(id, guardTurnIdOf(ask)) : null;
     if (shared === 'unclear') return none('отправка не подтверждена: проверьте поле сессии', { ask });
     if (shared === 'sent') return none('ответ отправлен', { ask });
     if (uncertainIds.get(id) === ask.identity) return none('отправка не подтверждена: проверьте поле сессии', { ask });
@@ -424,7 +423,7 @@ function createSessionAnswers({
     if (picked.error) return none('в окне не та панель или их несколько', { ask, detail: picked.error });
     const shown = await wezterm.getText(pid, picked.pane);
     if (!shown.ok) return none('экран не прочитан', { ask, detail: shown.reason });
-    const ctx = { pid, pane: picked.pane, hwnd: r.windowId, winTitle: win.getTitle(), raw: shown.out, vendor: found.vendor ?? 'claude', title: found.title };
+    const ctx = { pid, pane: picked.pane, hwnd: r.windowId, winTitle: win.getTitle(), raw: shown.out, vendor: vendorOf(found.vendor).id, title: found.title };
 
     if (ask.kind === 'choices' || ask.kind === 'review') {
       if (ask.kind === 'choices' && !hasMark(ctx.raw, found.choices.marks, ctx.vendor)) return none('на экране не видно этого ответа', { ask, ctx });
@@ -588,7 +587,7 @@ function createSessionAnswers({
       note(`${seen.base.name} (${id}): ответ ${picked.label} — отказ, идёт другая отправка`, 'warn');
       return refused(id, 'идёт другая отправка', includeSeen);
     }
-    const ticket = isStrictVendor(seen.ask.vendor) ? replyGuard.start(id, guardTurnId(seen.ask)) : null;
+    const ticket = isStrictVendor(seen.ask.vendor) ? replyGuard.start(id, guardTurnIdOf(seen.ask)) : null;
     if (isStrictVendor(seen.ask.vendor) && !ticket) return refused(id, 'ответ уже отправляется или отправлен', includeSeen);
     // Синхронно, до первого `await`: версия сгорает, второе нажатие по ней — 409.
     versions.delete(id);
@@ -625,7 +624,7 @@ function createSessionAnswers({
     if (seen.kind === 'review' && now1.hwnd !== seen.hwnd) return { result: 'refused', reason: 'окно сессии сменилось' };
     if (isStrictVendor(seen.ask.vendor) && seen.ctx
       && ['hwnd', 'pid', 'pane', 'vendor'].some((key) => now1.ctx?.[key] !== seen.ctx[key])) {
-      return { result: 'refused', reason: `адресат кадра ${seen.ask.vendor === 'agy' ? 'agy' : 'Codex'} сменился` };
+      return { result: 'refused', reason: `адресат кадра ${vendorOf(seen.ask.vendor).name} сменился` };
     }
     const { pid, pane } = now1.ctx;
     if (seen.kind === 'dialog') {
@@ -693,7 +692,7 @@ function createSessionAnswers({
     if (isStrictVendor(ctx.vendor) && win.processId !== ctx.pid) return { result: 'refused', reason: 'процесс окна сменился' };
     const found = winMan.claudeWtWindowChoices({ id: ctx.hwnd, title: win.getTitle() }, { fresh: true });
     if (found?.sessionId !== id) return { result: 'refused', reason: 'в окне другая сессия' };
-    if ((found.vendor ?? 'claude') !== ctx.vendor) return { result: 'refused', reason: 'агент в окне сменился' };
+    if (vendorOf(found.vendor).id !== ctx.vendor) return { result: 'refused', reason: 'агент в окне сменился' };
     if (askOf(found, { ready: true }).identity !== seen.ask.identity) return { result: 'stale' };
     // Сводку саму по себе не сверяем: на `attention` хук пересчитывает её, и
     // недописанный на stop ответ сменил бы её при том же тексте файла.
@@ -724,7 +723,7 @@ function createSessionAnswers({
       if (box === null) return {
         ok: false,
         reason: isStrictVendor(ctx.vendor)
-          ? `поле ${ctx.vendor === 'agy' ? 'agy' : 'Codex'} не проверяется или вставка свёрнута` : 'на экране нет поля ввода',
+          ? `поле ${vendorOf(ctx.vendor).name} не проверяется или вставка свёрнута` : 'на экране нет поля ввода',
       };
       if (isStrictVendor(ctx.vendor) && marks && !hasMark(shown.out, marks, ctx.vendor)) return { ok: false, reason: 'на экране не видно этого ответа' };
       if (landedAs(box, text, ctx.vendor)) return { ok: true };
