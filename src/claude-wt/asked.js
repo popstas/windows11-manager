@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readBypassingCache } from './net-reads.js';
+import { isTurnSource } from './vendors.js';
 
 const askedFile = (dir, id) => path.join(dir, `${id}.asked.json`);
 const dialogFile = (dir, id) => path.join(dir, `${id}.dialog.json`);
@@ -47,7 +48,7 @@ function readAsked(progressDir, sessionId, choicesId, progress = null) {
   if (!progressDir || !sessionId || !choicesId) return null;
   const raw = readJson(askedFile(progressDir, sessionId));
   if (!raw || raw.id !== choicesId || !Array.isArray(raw.questions)) return null;
-  if (!sameTurn(raw, progress) || (TURN_SOURCES.includes(progress?.source) && choicesId !== progress.turnId)) return null;
+  if (!sameTurn(raw, progress) || (isTurnSource(progress?.source) && choicesId !== progress.turnId)) return null;
   return withMessage(raw);
 }
 
@@ -86,8 +87,7 @@ function readAnswer(progressDir, sessionId, turnAt, progress = null) {
 
 // Codex and agy publish data before state. A timestamp alone can accept the next
 // turn's file while state still names the old turn (or a stale SMB copy).
-const TURN_SOURCES = ['codex-choices', 'agy'];
-const sameTurn = (raw, progress) => !TURN_SOURCES.includes(progress?.source)
+const sameTurn = (raw, progress) => !isTurnSource(progress?.source)
   || (typeof progress.turnId === 'string' && Boolean(progress.turnId) && raw.turnId === progress.turnId);
 
 function readJson(file) {

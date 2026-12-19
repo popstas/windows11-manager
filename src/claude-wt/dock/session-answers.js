@@ -62,7 +62,8 @@
  * Показ кадра просмотром не считается и `session-seen` не шлёт.
  */
 import { randomUUID } from 'node:crypto';
-import { canAnswer, validVendorTurn, isStrictVendor } from '../progress-helpers.js';
+import { canAnswer, validVendorTurn } from '../progress-helpers.js';
+import { isStrictVendor, isTurnSource } from '../vendors.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
 import { stripTitleDecoration } from '../title-helpers.js';
 import { pickPane, dialogOptions, scrolledDialog, ASK_HEADER } from '../wezterm-screen.js';
@@ -270,7 +271,7 @@ function askOf(found, { ready = false } = {}) {
   if (!validVendorTurn(found)) return { reason: `данные хода ${found?.vendor === 'agy' ? 'agy' : 'Codex'} не согласованы` };
   const turn = {
     vendor: found.vendor ?? 'claude',
-    ...(found.source === 'codex-choices' || found.source === 'agy' ? { source: found.source, turnId: found.turnId } : {}),
+    ...(isTurnSource(found.source) ? { source: found.source, turnId: found.turnId } : {}),
   };
   if (canAnswer(found)) return { kind: 'choices', identity: `choices:${found.choices.id}`, choices: found.choices, ...turn };
   if (awaitsDialog(found)) {

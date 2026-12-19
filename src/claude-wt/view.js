@@ -11,6 +11,7 @@ import { getClaudeWtConfig, isTerminalWindow } from './index.js';
 import { buildSessionList, agentIds } from './view-helpers.js';
 import { loadProgress, createProgressReader } from './progress.js';
 import { quietFlags, seenSinceUpdate, withVendorAgents, withDumpContext, validVendorTurn } from './progress-helpers.js';
+import { isTurnSource } from './vendors.js';
 import { loadMeta } from './meta.js';
 import { listSnapshots } from './snapshotter.js';
 import { noTiming } from './timing.js';
@@ -274,7 +275,7 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
   return {
     sessionId: found.sessionId, title: found.title, state: progress.state, choices: progress.choices,
     ...(found.vendor ? { vendor: found.vendor } : {}),
-    ...(progress.source === 'codex-choices' || progress.source === 'agy'
+    ...(isTurnSource(progress.source)
       ? { source: progress.source, turnId: progress.turnId } : {}),
     question: Boolean(progress.question),
     questionText: typeof progress.question === 'string' ? progress.question : '',
