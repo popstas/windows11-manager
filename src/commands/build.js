@@ -4,6 +4,7 @@
  * Живёт в commands/, а не в mqtt/: её импортирует и http-сервер, и через
  * mqtt/ он тянул бы за собой клиент брокера, который ему не нужен.
  */
+import { openNewVendors, newCommandName } from '../claude-wt/vendors.js';
 import { windowCommands } from './window-commands.js';
 import { claudeCommands, parseIdPayload, slotFromPayload } from './claude-commands.js';
 import { throttlePress } from './press-throttle.js';
@@ -171,10 +172,9 @@ function buildCommandMap({
     ...(say ? sayCommands({ queue: say.queue, getCfg: () => winMan.getClaudeWtConfig(), log }) : {}),
     'claude-session-open': withRefresh(claude['claude-session-open']),
     'claude-session-new': claude['claude-session-new'],
-    // «Открыть в codex» из пикера: http /claude-wt/codex-new, MQTT <base>/claude-codex-new.
-    'claude-codex-new': claude['claude-codex-new'],
-    // «Open in Antigravity» из пикера: http /claude-wt/agy-new, MQTT <base>/claude-agy-new.
-    'claude-agy-new': claude['claude-agy-new'],
+    // Открыть нового агента в каталоге из пикера: http /claude-wt/<id>-new,
+    // MQTT <base>/claude-<id>-new.
+    ...Object.fromEntries(openNewVendors().map((r) => [newCommandName(r), claude[newCommandName(r)]])),
     'claude-terminal': claude['claude-terminal'],
     'claude-project-type': claude['claude-project-type'],
     'claude-snapshot-restore': throttlePress(claude['claude-snapshot-restore'], {

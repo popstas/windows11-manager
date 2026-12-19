@@ -12,6 +12,7 @@ import { sessionIdForSlot } from '../claude-wt/ha/session-slots.js';
 import {
   basenameOfCwd, parseCursorPoint, promptFromRequest, modelFromRequest, codexCwdProblem,
 } from '../claude-wt/project-helpers.js';
+import { openNewVendors, newCommandName } from '../claude-wt/vendors.js';
 import { parseRestorePayload } from './restore-payload.js';
 import { parseArrangePayload } from '../claude-layout-helpers.js';
 import { startTiming, noTiming } from '../claude-wt/timing.js';
@@ -301,6 +302,50 @@ function claudeCommands({
       return { ok: false, reason: found.error };
     }
     return focusOrRestore(id, found.session, undefined, mark, null, { raiseOnly: raiseOnly === true });
+  }
+
+  /**
+   * «Открыть в codex», «Open in Antigravity» пикера (`claude-<id>-new`):
+   * `{cwd, cursor?, noAutoplace?}` — новый агент `id` в каталоге проекта или
+   * сессии (план «Codex в связке claude-wt», Task 6). Отдельная команда на
+   * агента, а не действие `claude-session-open`: тело и поведение команд Claude
+   * не меняются, а менеджер прежней версии незнакомый маршрут отвергнет вслух
+   * (404), а не откроет вместо этого агента сессию Claude.
+   *
+   * Размещение — ключами верхнего уровня, как у `claude-session-open`
+   * (`parseCursorPoint`). Окно открывает `openAgentInDir` шаблоном
+   * `ccfzf --<id>-new '{cwd}' --kiosk`. Повтор той же просьбы в
+   * `OPEN_GUARD_MS` второе окно не открывает (`guardOpen`, ключ по каталогу).
+   *
+   * Ответ — как у session-open: `{action}` или `{httpStatus, error}`; отказ
+   * ещё и в журнал и человеку — у публикации в MQTT ответа нет.
+   */
+  function openNewCommand(id) {
+    return async (payload) => {
+      const { cwd, cursor, noAutoplace } = parseIdPayload(payload);
+      const refuse = (reason, status = 400) => {
+        log(`claude-wt ${id}-new: ${reason}`, 'warn');
+        notify(`claude-wt: ${id}-new — ${reason}`);
+        return { httpStatus: status, error: reason };
+      };
+      const problem = codexCwdProblem(cwd);
+      if (problem) return refuse(problem);
+      const dir = cwd.trim();
+      const at = parseCursorPoint(cursor, { noAutoplace: noAutoplace === true });
+      const res = await guardOpen(`${id}-new:${dir}`, async () => {
+        const opts = { cwd: dir };
+        if (at) opts.cursor = at;
+        try {
+          return await winMan.openAgentInDir(id, opts);
+        } catch (e) {
+          log(`claude-wt ${id}-new ${dir}: ${e.message}`, 'error');
+          return { ok: false, reason: e.message };
+        }
+      });
+      if (!res?.ok) return refuse(res?.reason ?? `не удалось открыть ${id}`, 500);
+      log(`claude-wt ${id}-new ${dir}: ${res.action}`);
+      return { action: res.action };
+    };
   }
 
   return {
@@ -625,78 +670,8 @@ function claudeCommands({
       return refuse('session-open: нужен id сессии или cwd проекта');
     },
 
-    /**
-     * «Открыть в codex» из пикера: `{cwd, cursor?, noAutoplace?}` — новый
-     * codex в каталоге проекта или сессии (план «Codex в связке claude-wt»,
-     * Task 6). Отдельная команда, а не действие `claude-session-open`: тело
-     * и поведение команд Claude не меняются, а менеджер прежней версии
-     * незнакомый маршрут отвергнет вслух (404), а не откроет вместо codex
-     * сессию Claude.
-     *
-     * Размещение — ключами верхнего уровня, как у `claude-session-open`
-     * (`parseCursorPoint`). Окно открывает `openAgentInDir` шаблоном
-     * `ccfzf --codex-new '{cwd}' --kiosk`. Повтор той же просьбы в
-     * `OPEN_GUARD_MS` второе окно не открывает (`guardOpen`, ключ по каталогу).
-     *
-     * Ответ — как у session-open: `{action}` или `{httpStatus, error}`; отказ
-     * ещё и в журнал и человеку — у публикации в MQTT ответа нет.
-     */
-    async 'claude-codex-new'(payload) {
-      const { cwd, cursor, noAutoplace } = parseIdPayload(payload);
-      const refuse = (reason, status = 400) => {
-        log(`claude-wt codex-new: ${reason}`, 'warn');
-        notify(`claude-wt: codex-new — ${reason}`);
-        return { httpStatus: status, error: reason };
-      };
-      const problem = codexCwdProblem(cwd);
-      if (problem) return refuse(problem);
-      const dir = cwd.trim();
-      const at = parseCursorPoint(cursor, { noAutoplace: noAutoplace === true });
-      const res = await guardOpen(`codex-new:${dir}`, async () => {
-        const opts = { cwd: dir };
-        if (at) opts.cursor = at;
-        try {
-          return await winMan.openAgentInDir('codex', opts);
-        } catch (e) {
-          log(`claude-wt codex-new ${dir}: ${e.message}`, 'error');
-          return { ok: false, reason: e.message };
-        }
-      });
-      if (!res?.ok) return refuse(res?.reason ?? 'не удалось открыть codex', 500);
-      log(`claude-wt codex-new ${dir}: ${res.action}`);
-      return { action: res.action };
-    },
-
-    /**
-     * «Open in Antigravity» пикера: новый `agy` в каталоге проекта или сессии.
-     * Зеркало `claude-codex-new`: свой маршрут `/claude-wt/agy-new` и топик
-     * `<base>/claude-agy-new`, тело `{cwd, cursor?, noAutoplace?}`.
-     */
-    async 'claude-agy-new'(payload) {
-      const { cwd, cursor, noAutoplace } = parseIdPayload(payload);
-      const refuse = (reason, status = 400) => {
-        log(`claude-wt agy-new: ${reason}`, 'warn');
-        notify(`claude-wt: agy-new — ${reason}`);
-        return { httpStatus: status, error: reason };
-      };
-      const problem = codexCwdProblem(cwd);
-      if (problem) return refuse(problem);
-      const dir = cwd.trim();
-      const at = parseCursorPoint(cursor, { noAutoplace: noAutoplace === true });
-      const res = await guardOpen(`agy-new:${dir}`, async () => {
-        const opts = { cwd: dir };
-        if (at) opts.cursor = at;
-        try {
-          return await winMan.openAgentInDir('agy', opts);
-        } catch (e) {
-          log(`claude-wt agy-new ${dir}: ${e.message}`, 'error');
-          return { ok: false, reason: e.message };
-        }
-      });
-      if (!res?.ok) return refuse(res?.reason ?? 'не удалось открыть agy', 500);
-      log(`claude-wt agy-new ${dir}: ${res.action}`);
-      return { action: res.action };
-    },
+    // `claude-codex-new`, `claude-agy-new` — по команде на агента с `openNew`.
+    ...Object.fromEntries(openNewVendors().map((r) => [newCommandName(r), openNewCommand(r.id)])),
 
     /**
      * Новая сессия по просьбе head-session — в отличие от session-open, с

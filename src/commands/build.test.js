@@ -1,9 +1,10 @@
 import { createDock } from '../claude-wt/dock/slots.js';
-import { startHttpServer, ROUTES } from '../http-server.js';
+import { startHttpServer, routeToCommand, ROUTES } from '../http-server.js';
 import { claudeCommands } from './claude-commands.js';
 import { describe, it, expect, vi } from 'vitest';
 import { buildCommandMap } from './build.js';
 import { createRouter } from './router.js';
+import { openNewVendors, newCommandName, newRoute } from '../claude-wt/vendors.js';
 import { DROPPED } from './press-throttle.js';
 
 function winManStub() {
@@ -171,6 +172,16 @@ describe('buildCommandMap', () => {
     const m = full();
     const missing = Object.values(ROUTES).filter(c => typeof m[c] !== 'function');
     expect(missing).toEqual([]);
+  });
+
+  // Сторож на нового агента: запись с `openNew` сама получает маршрут и команду.
+  it('у каждого агента с openNew есть команда и маршрут', () => {
+    const m = full();
+    expect(openNewVendors().length).toBeGreaterThan(0);
+    for (const r of openNewVendors()) {
+      expect(routeToCommand(newRoute(r))).toBe(newCommandName(r));
+      expect(typeof m[newCommandName(r)], newCommandName(r)).toBe('function');
+    }
   });
 
   it('каждая команда, которую пикер шлёт в MQTT, есть в карте', () => {
