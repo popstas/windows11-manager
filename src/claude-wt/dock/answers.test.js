@@ -371,6 +371,12 @@ describe('Codex StreamDock delivery', () => {
     expect(sends().map(([, , , text]) => text)).toEqual(['1a ', '2b ', '\r']);
   });
 
+  it('неизвестный агент на доске: нажатие ответа — refused «агент zzz не поддерживается»', async () => {
+    const { pressNow, sends } = codexSetup({ vendor: 'zzz', source: undefined, turnId: undefined });
+    expect((await pressNow(1)).outcome).toEqual({ result: 'refused', reason: 'агент zzz не поддерживается' });
+    expect(sends()).toEqual([]);
+  });
+
   it('refuses the legacy Claude screen for an indexed Codex session', async () => {
     const { world, pressNow, sends } = codexSetup();
     world.screen = screen;

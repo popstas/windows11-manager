@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   basenameOfCwd,
-  codexLaunch, shellLaunch,
+  agentLaunch, shellLaunch,
   codexCwdProblem,
   sessionNameFor,
   pickOpenProjectSession,
@@ -491,10 +491,10 @@ describe('centerOnMonitor', () => {
   });
 });
 
-describe('codexLaunch', () => {
+describe('agentLaunch', () => {
   it('выводит шаблон из launch: --session {id} → --codex-new \'{cwd}\', остальное как было', () => {
     const cfg = { launch: { args: ['ssh', '-A', 'popstas@pc-virt.popstas.pro', '-t', 'ccfzf --session {id} --kiosk'] } };
-    expect(codexLaunch(cfg)).toEqual({
+    expect(agentLaunch(cfg, 'codex')).toEqual({
       args: ['ssh', '-A', 'popstas@pc-virt.popstas.pro', '-t', "ccfzf --codex-new '{cwd}' --kiosk"],
     });
     // Исходный launch не тронут.
@@ -503,14 +503,27 @@ describe('codexLaunch', () => {
 
   it('свой launchCodex главнее, пустой — не считается', () => {
     const own = { args: ['x', '{cwd}'] };
-    expect(codexLaunch({ launchCodex: own, launch: { args: ['ccfzf --session {id}'] } })).toBe(own);
-    expect(codexLaunch({ launchCodex: { args: [] }, launch: { args: ['ccfzf --session {id}'] } }).args)
+    expect(agentLaunch({ launchCodex: own, launch: { args: ['ccfzf --session {id}'] } }, 'codex')).toBe(own);
+    expect(agentLaunch({ launchCodex: { args: [] }, launch: { args: ['ccfzf --session {id}'] } }, 'codex').args)
       .toEqual(["ccfzf --codex-new '{cwd}'"]);
   });
 
   it('вывести не из чего — null', () => {
-    expect(codexLaunch({ launch: { args: ['ssh', 'claude --resume {id}'] } })).toBe(null);
-    expect(codexLaunch({})).toBe(null);
+    expect(agentLaunch({ launch: { args: ['ssh', 'claude --resume {id}'] } }, 'codex')).toBe(null);
+    expect(agentLaunch({}, 'codex')).toBe(null);
+  });
+
+  it('agy — тот же вывод со своим флагом и своим блоком', () => {
+    const cfg = { launch: { args: ['ccfzf --session {id} --kiosk'] } };
+    expect(agentLaunch(cfg, 'agy').args).toEqual(["ccfzf --agy-new '{cwd}' --kiosk"]);
+    const own = { args: ['x', '{cwd}'] };
+    expect(agentLaunch({ ...cfg, launchAgy: own }, 'agy')).toBe(own);
+  });
+
+  it('агент без openNew — null', () => {
+    const cfg = { launch: { args: ['ccfzf --session {id}'] } };
+    expect(agentLaunch(cfg, 'claude')).toBe(null);
+    expect(agentLaunch(cfg, 'zzz')).toBe(null);
   });
 });
 

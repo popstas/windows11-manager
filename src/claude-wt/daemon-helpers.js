@@ -52,11 +52,11 @@ const CLAUDE_WT_DEFAULTS = {
   launchPrompt: { args: [] },
   // Новый codex в каталоге («Открыть в codex» пикера, просьба
   // `claude-codex-new`). Пусто — шаблон выводится из `launch`
-  // (`codexLaunch` в project-helpers.js). Placeholder: {cwd}.
+  // (`agentLaunch` в project-helpers.js). Placeholder: {cwd}.
   launchCodex: { args: [] },
   // Новый Antigravity CLI (agy) в каталоге («Open in Antigravity» пикера,
   // просьба `claude-agy-new`). Пусто — шаблон выводится из `launch`
-  // (`agyLaunch` в project-helpers.js). Placeholder: {cwd}.
+  // (`agentLaunch` в project-helpers.js). Placeholder: {cwd}.
   launchAgy: { args: [] },
   launchShell: { args: [] },
   // Сессия на входящий файл из inbox'а (`inboxes`, у telegram — `name: telegram`). Свой шаблон рядом с

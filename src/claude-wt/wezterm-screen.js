@@ -1,10 +1,12 @@
 /**
  * Разбор экрана и панели WezTerm. Чистые функции, без I/O.
  *
- * `normTitle`, `titleMatches`, `pickPane`, `plainScreen`, `inputBox` — копии из
- * `ccfzf/cli/lib/type.mjs` (их тесты — из `tests/cli/session-type.test.mjs`
- * там же). Если изменится экран Claude Code, править надо обе копии.
+ * `normTitle`, `titleMatches`, `pickPane`, `plainScreen`, `claudeInputBox` (там
+ * он `inputBox`) — копии из `ccfzf/cli/lib/type.mjs` (их тесты — из
+ * `tests/cli/session-type.test.mjs` там же). Если изменится экран Claude Code,
+ * править надо обе копии.
  * Codex выбирается только по vendor индекса; его разбор — по снимкам nb.
+ * Какой разборщик поля ввода брать по vendor, решает `vendor-screen.js`.
  */
 
 // Заголовок панели — `<глиф> <имя>` (`✳ demo`), внутри zellij —
@@ -98,29 +100,6 @@ function claudeInputBox(screen) {
     return text.replace(/\s+$/, '').replace(/^\s+/, '');
   }
   return null;
-}
-
-// Состояние поля ввода: `{ text, visibleText } | null`.
-// `null` — поля на экране нет (диалог, copy mode, неизвестный вендор).
-// `text: null` — поле есть, но полный текст нельзя проверить (прокрученный `agy`
-// или свёрнутый `[Pasted Content N chars]` в `codex`); `visibleText` при этом
-// хранит видимый хвост (или `''`, если низ прокручен за `↓ N more lines`).
-function inputBoxState(screen, vendor = 'claude') {
-  if (vendor === 'codex') {
-    const res = codexInputBox(screen);
-    return res ? { text: res.text, visibleText: res.visibleText } : null;
-  }
-  if (vendor === 'agy') {
-    const res = agyInputBox(screen);
-    return res ? { text: res.text, visibleText: res.visibleText } : null;
-  }
-  if (vendor !== 'claude') return null;
-  const text = claudeInputBox(screen);
-  return text === null ? null : { text, visibleText: text };
-}
-
-function inputBox(screen, vendor = 'claude') {
-  return inputBoxState(screen, vendor)?.text ?? null;
 }
 
 // nb get-text --escapes, Codex 2026-12-13: bold ›, faint placeholder,
@@ -279,30 +258,6 @@ function agyInputBox(screen) {
   return null;
 }
 
-// A soft wrap and a typed newline cannot be distinguished from get-text.
-// Accept only the exact layout; ambiguous wrapping leaves the draft unsent.
-const sameInput = (box, text, vendor = 'claude') => typeof box === 'string'
-  && (vendor === 'codex' || vendor === 'agy'
-    ? box === String(text).trim()
-    : box.replace(/\s/gu, '') === String(text).replace(/\s/gu, ''));
-
-/**
- * Видна ли на экране хоть одна метка ответа (`choices.marks`).
- *
- * Метка — первые буквы и цифры строки ответа, без пробелов и знаков. С экрана
- * оставляется то же самое, через все строки сразу: так находится и строка,
- * которую терминал перенёс. Бледное не считается — это подсказка, а не ответ.
- */
-function hasMark(rawScreen, marks, vendor = 'claude') {
-  const visible = vendor === 'codex'
-    ? codexInputBox(rawScreen)?.output ?? ''
-    : vendor === 'agy'
-      ? agyInputBox(rawScreen)?.output ?? ''
-      : plainScreen(rawScreen);
-  const text = visible.replace(/[^\p{L}\p{N}]+/gu, '');
-  return (marks ?? []).some((mark) => Boolean(mark) && text.includes(mark));
-}
-
 // Пункт диалога Claude Code: `❯ 1. Yes` (курсор) или `  2. No`. Номер — одна
 // цифра: пунктов на доске не больше пяти, а у диалогов их до шести.
 const OPTION = /^(\s*)(❯\s+)?(\d)\.\s+(\S.*)$/u;
@@ -364,7 +319,7 @@ function optionParsers(column) {
  * `{ question, body, options: [{ n, text }], typing, multi }` или `null`. Замер 03.12
  * на 2.1.336 — в спеке `2026-12-03-dock-context-design.md`.
  *
- * Диалог — когда всё сразу: поля ввода на экране нет (`inputBox`); есть строка
+ * Диалог — когда всё сразу: поля ввода на экране нет (`claudeInputBox`); есть строка
  * пункта с курсором `❯ N.`; пункты идут подряд с 1 в одной колонке номеров;
  * ниже них — не больше `MAX_FOOTER` строк подвала, потом может быть одна
  * линия и под ней не больше `MAX_BELOW_RULE` строк. Строки пункта с отступом глубже
@@ -381,7 +336,7 @@ function optionParsers(column) {
  * multiSelect): цифра ставит галочку, а не отвечает.
  */
 function dialogOptions(screen) {
-  if (inputBox(screen) !== null) return null;
+  if (claudeInputBox(screen) !== null) return null;
   const lines = screenLines(screen);
   let cursor = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -468,7 +423,7 @@ const SCROLL_OPTION = /^(\s*(?:([❯↑↓])\s+)?)(\d)\.\s+(\S.*)$/u;
  * только разбор.
  */
 function scrolledDialog(screen) {
-  if (inputBox(screen) !== null) return null;
+  if (claudeInputBox(screen) !== null) return null;
   const lines = screenLines(screen);
   const parse = (line) => {
     const m = SCROLL_OPTION.exec(line);
@@ -516,4 +471,7 @@ function scrolledDialog(screen) {
   return { scrolled: true, question, body, options, typing, multi };
 }
 
-export { plainScreen, inputBox, inputBoxState, sameInput, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog, ASK_HEADER };
+export {
+  plainScreen, normTitle, pickPane, dialogOptions, scrolledDialog, ASK_HEADER,
+  claudeInputBox, codexInputBox, agyInputBox,
+};

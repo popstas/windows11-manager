@@ -4,16 +4,18 @@
  * открыто. Чистые функции, без I/O; состояние меню и нажатия — в answers.js,
  * открытие окон — в menu-open.js.
  *
- * Пункты — `terminal zed explorer codex pr`, тот же результат, что у
- * одноимённых пунктов меню ccfzf-picker (`session-actions.js`): шелл в
- * каталоге сессии на pc-virt, папка в Zed, папка в Проводнике, новый codex в
- * каталоге, PR в браузере. Пункт, которому нечем работать, — пустая клавиша
- * (`null`): нет сессии, нет каталога, нет `pr_url`, нет карты путей.
+ * Пункты — `terminal zed explorer agent pr`, тот же результат, что у
+ * пунктов меню ccfzf-picker (`session-actions.js`): шелл в каталоге сессии на
+ * pc-virt, папка в Zed, папка в Проводнике, новый агент в каталоге, PR в
+ * браузере. `agent` открывает второй уровень — по клавише на агента с
+ * `openNew` (`agentMenuItems`). Пункт, которому нечем работать, — пустая
+ * клавиша (`null`): нет сессии, нет каталога, нет `pr_url`, нет карты путей.
  */
 import { PR_URL_RE } from '../progress-helpers.js';
 import { codexCwdProblem } from '../project-helpers.js';
+import { vendorOf, openNewVendors } from '../vendors.js';
 
-const MENU_IDS = ['terminal', 'zed', 'explorer', 'codex', 'pr'];
+const MENU_IDS = ['terminal', 'zed', 'explorer', 'agent', 'pr'];
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 const text = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -72,14 +74,28 @@ const remoteCwd = (cwd) => (cwd && !codexCwdProblem(cwd) ? cwd.trim() : null);
 const prNumber = (url) => /\/pull\/(\d+)$/.exec(url)?.[1] ?? '';
 
 /**
+ * Второй уровень меню («agent»): по клавише на каждого агента с `openNew`,
+ * кроме агента самой сессии (у пикера «Open in Codex» у codex-сессии тоже нет);
+ * остаток клавиш — `null`. Нет каталога pc-virt или сессии — все `null`.
+ */
+function agentMenuItems(session) {
+  const target = session ? remoteCwd(text(session.cwd)) : null;
+  const own = vendorOf(session?.vendor).id;
+  const items = target
+    ? openNewVendors().filter((r) => r.id !== own).map((r) => ({ id: 'open-agent', vendor: r.id, label: r.id, target }))
+    : [];
+  return MENU_IDS.map((_, i) => items[i] ?? null);
+}
+
+/**
  * Пять клавиш меню для сессии: `{id, label, target}` или `null` — пустая.
  *
  * `session` — `{id, cwd, pr_url, vendor}` или `null`. `cfg` — `dockMenu` и
  * `zedExe` (найденный Zed.exe; нет — клавиша `zed` пустая, если не по ssh
  * без него тоже нельзя).
- * - `terminal`, `codex` — только каталог pc-virt: у местного каталога Windows
- *   шелла по ssh нет (как `winLocal` у пикера). `codex` у codex-сессии пустой:
- *   у пикера «Open in Codex» у неё тоже нет.
+ * - `terminal`, `agent` — только каталог pc-virt: у местного каталога Windows
+ *   шелла по ssh нет (как `winLocal` у пикера). `agent` пустой и тогда, когда
+ *   открывать некого (`agentMenuItems`).
  * - `zed` — по ssh, если задан `zedSshHost`, иначе папка на диске по карте.
  * - `explorer` — папка на диске по карте.
  * - `pr` — `pr_url` той формы, что пропускает хук (`PR_URL_RE`).
@@ -100,9 +116,9 @@ function menuItems(session, cfg = {}) {
     item('terminal', remote),
     item('zed', zedTarget()),
     item('explorer', local),
-    item('codex', session.vendor === 'codex' ? null : remote),
+    item('agent', agentMenuItems(session).some(Boolean) ? remote : null),
     item('pr', PR_URL_RE.test(prUrl) ? prUrl : null, `pr #${prNumber(prUrl)}`),
   ];
 }
 
-export { normalizeDockMenu, mapPath, localPathOf, menuItems };
+export { normalizeDockMenu, mapPath, localPathOf, menuItems, agentMenuItems };

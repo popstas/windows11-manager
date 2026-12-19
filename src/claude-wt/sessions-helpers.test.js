@@ -420,13 +420,21 @@ describe('codex в дампе', () => {
     expect(indexVendors({ sessions: [codex({ agent: undefined })] })).toEqual({ x1: { vendor: 'codex', agent: null } });
   });
 
-  it('indexVendors: строка Claude с agent или чужим vendor не попадает', () => {
+  it('indexVendors: строка Claude с agent не попадает', () => {
     expect(indexVendors({ sessions: [
       session({ agent: { state: 'active' } }),
       session({ id: 'z', vendor: 'claude', agent: { state: 'active' } }),
-      session({ id: 'q', vendor: 'gemini' }),
     ] })).toEqual({});
     expect(indexVendors(null)).toEqual({});
+  });
+
+  it('строка неизвестного агента попадает в vendors, не в contexts', () => {
+    const d = { sessions: [
+      { id: 'z1', vendor: 'zzz', agent: { state: 'idle' }, mtime: 5 },
+      { id: 'c1', vendor: '', agent: { contextPct: 40 } },
+    ] };
+    expect(indexVendors(d)).toEqual({ z1: { vendor: 'zzz', agent: { state: 'idle', updated: 5 } } });
+    expect(Object.keys(indexContexts(d))).toEqual(['c1']);
   });
 
   it('индекс заголовков с codex для строк Claude не меняется', () => {

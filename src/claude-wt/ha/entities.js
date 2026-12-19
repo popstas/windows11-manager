@@ -3,6 +3,7 @@
 import { buildSlots } from './session-slots.js';
 import { formatAge } from './format-age.js';
 import { formatTokens } from './format-tokens.js';
+import { vendorOf } from '../vendors.js';
 
 // switch, а не binary_sensor: через MQTT Discovery у переключателя есть
 // command_topic, и нажатие в интерфейсе Home Assistant переводит фокус на эту
@@ -35,15 +36,6 @@ const STATUS_GLYPH = {
   empty: '',
 };
 
-// Метка вендора перед заголовком: строка codex на плате отличается от строки
-// Claude. ASCII по той же причине, что и STATUS_GLYPH. Двоеточие отделяет
-// метку от имени: без него `cx bus-smoke` читается как часть заголовка. У
-// Claude метки нет — его строка остаётся прежней.
-const VENDOR_LABEL = {
-  codex: 'cx:',
-  agy: 'ag:',
-};
-
 /**
  * Текст, который увидит панель.
  *
@@ -56,7 +48,11 @@ function slotText(slot) {
   const glyph = STATUS_GLYPH[slot.status] ?? '';
   const title = typeof slot.title === 'string' ? slot.title.trim() : '';
   if (!title) return '-';
-  const label = VENDOR_LABEL[slot.vendor] ?? '';
+  // Метка агента перед заголовком (`haPrefix` таблицы): строка codex на плате
+  // отличается от строки Claude. ASCII по той же причине, что и STATUS_GLYPH.
+  // Двоеточие отделяет метку от имени: без него `cx bus-smoke` читается как
+  // часть заголовка. У Claude метки нет — его строка остаётся прежней.
+  const label = vendorOf(slot.vendor).haPrefix ?? '';
   return `${glyph} ${label}${title}`.trim();
 }
 
@@ -218,6 +214,6 @@ function buildSummaryEntity(sessions) {
 }
 
 export {
-  SLOT_PREFIX, STATUS_GLYPH, VENDOR_LABEL, slotText, slotUsage, slotTime, slotDescription,
+  SLOT_PREFIX, STATUS_GLYPH, slotText, slotUsage, slotTime, slotDescription,
   sessionEntity, buildSessionEntities, buildSummaryEntity,
 };

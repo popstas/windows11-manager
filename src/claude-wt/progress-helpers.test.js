@@ -521,6 +521,10 @@ describe('agy turn consistency', () => {
     expect(validVendorTurn({ vendor: 'codex', source: 'agy', turnId: 't1' })).toBe(false);
     expect(validVendorTurn({ vendor: 'codex', source: 'codex-choices', turnId: 'c1', choices: null })).toBe(true);
     expect(validVendorTurn({ vendor: undefined, source: undefined, choices: null })).toBe(true);
+    expect(validVendorTurn({ vendor: 'zzz', source: undefined })).toBe(true);
+    expect(validVendorTurn({ vendor: 'zzz', source: 'agy', turnId: 't1' })).toBe(false);
+    expect(validVendorTurn({ vendor: undefined, source: 'codex-choices', turnId: 'c1' })).toBe(false);
+    expect(validVendorTurn({ vendor: '', source: undefined })).toBe(true);
   });
 });
 

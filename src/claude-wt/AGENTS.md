@@ -10,6 +10,7 @@
 |---|---|
 | кнопок ответов на доске, `/claude-wt/session-answers` | `docs/rules/dock-answers.md` |
 | Codex-сессий в шине | `docs/rules/codex-sessions.md` |
+| агентов claude/codex/agy, нового агента | `src/claude-wt/vendors.js` (шапка) |
 | входящих (Telegram, почта), `claudeWt.inboxes` | `docs/rules/inbox.md` |
 | озвучки, `POST /claude-wt/say` | `docs/rules/say.md` |
 | местных сессий, `claudeWt.features.localSource` | `docs/rules/local-sessions.md` |

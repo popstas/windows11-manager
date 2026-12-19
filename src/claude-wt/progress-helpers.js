@@ -1,4 +1,5 @@
 /** Pure helper functions for agent progress state. No external I/O. */
+import { vendorOf, recordForSource, isTurnSource } from './vendors.js';
 
 // Состояния, которые пишет хук wt-progress.sh на стороне агента. Всё
 // остальное (включая его собственный `unknown`) для картинки — не состояние:
@@ -85,9 +86,6 @@ function normalizeCodeBlocks(raw) {
 // В остальных состояниях агент работает, спрашивает сам или о нём ничего не
 // известно: печатать некуда.
 const ANSWER_STATES = ['review', 'idle'];
-const TURN_SOURCES = ['codex-choices', 'agy'];
-const isStrictVendor = (vendor) => vendor === 'codex' || vendor === 'agy';
-
 /**
  * Можно ли ответить на вопросы кнопками доски. Условие одно для самих кнопок
  * (dock/answers.js) и для метки `?` на кнопке сессии: метка обещает, что
@@ -95,24 +93,18 @@ const isStrictVendor = (vendor) => vendor === 'codex' || vendor === 'agy';
  */
 function canAnswer(progress) {
   return ANSWER_STATES.includes(progress?.state) && Boolean(progress.choices)
-    && (!TURN_SOURCES.includes(progress.source) || (Boolean(progress.turnId) && progress.turnId === progress.choices.id));
+    && (!isTurnSource(progress.source) || (Boolean(progress.turnId) && progress.turnId === progress.choices.id));
 }
 
-// Input must never fall back to Claude when a Codex/agy hook and index disagree.
-function validCodexTurn(progress) {
-  if (progress?.vendor !== 'codex' && progress?.source !== 'codex-choices') return true;
-  return progress.vendor === 'codex' && progress.source === 'codex-choices'
-    && typeof progress.turnId === 'string' && Boolean(progress.turnId)
-    && (!progress.choices || progress.choices.id === progress.turnId);
-}
-
+// Ввод не должен откатываться на Claude, когда хук и индекс называют разных
+// агентов: чужой `source`, строгий агент без своего — ход несогласован.
 function validVendorTurn(progress) {
-  if (progress?.vendor === 'codex' || progress?.source === 'codex-choices') return validCodexTurn(progress);
-  if (progress?.vendor === 'agy' || progress?.source === 'agy') {
-    return progress.vendor === 'agy' && progress.source === 'agy'
-      && (!progress.choices || (typeof progress.turnId === 'string' && Boolean(progress.turnId) && progress.choices.id === progress.turnId));
-  }
-  return true;
+  const rec = vendorOf(progress?.vendor);
+  const src = recordForSource(progress?.source);
+  // По `id`: для чужого агента `vendorOf` каждый раз отдаёт новый объект.
+  if (src && src.id !== rec.id) return false;
+  if (rec.turnSource !== null && progress?.source !== rec.turnSource) return false;
+  return rec.validTurn(progress ?? {});
 }
 
 // Поля контекста из чужих рук (state.json хука или `agent` дампа). Ноль — «не
@@ -144,7 +136,7 @@ function normalizeProgress(raw) {
   return {
     state,
     updated,
-    ...(TURN_SOURCES.includes(raw.source) ? {
+    ...(isTurnSource(raw.source) ? {
       source: raw.source, turnId: typeof raw.turnId === 'string' ? raw.turnId : '',
     } : {}),
     event: typeof raw.event === 'string' ? raw.event : '',
@@ -249,6 +241,12 @@ function settleStale(progress, nowSec) {
   return nowSec - progress.updated > STALE_ACTIVE_S ? { ...progress, state: 'idle', choices: null } : progress;
 }
 
+/** Хук этого агента сливается с rollout дампа, а не заслоняет его. */
+function rolloutHook(hook, vendor) {
+  const rec = vendorOf(vendor);
+  return rec.dumpMerge === 'rollout' && hook.source === rec.turnSource;
+}
+
 /**
  * Запасной путь состояния для строк чужого вендора (codex): у них нет файла
  * хука, а ccfzf кладёт в дамп компактное `agent` (`indexVendors`). Добавляет
@@ -270,7 +268,7 @@ function withVendorAgents(progress, ids, vendors, nowSec = Date.now() / 1000) {
     if (!value) continue;
     const hook = out[id];
     if (!hook) out[id] = settleStale(value, nowSec);
-    else if (hook.source === 'codex-choices' && vendors[id].vendor === 'codex') {
+    else if (rolloutHook(hook, vendors[id].vendor)) {
       // Rollout telemetry keeps context usage; the choices hook does not
       // receive it. A newer working turn must hide old answers immediately.
       // Dump updated is integer mtime; turnAt retains subsecond precision.
@@ -390,6 +388,6 @@ function quietFlags(slot, progress) {
 
 export {
   AGENT_STATES, normalizeProgress, normalizeChoices, sessionDescription, lastActivityAt, seenSinceUpdate,
-  quietFlags, settleStale, canAnswer, validCodexTurn, validVendorTurn, isStrictVendor, withVendorAgents, withDumpContext,
+  quietFlags, settleStale, canAnswer, validVendorTurn, withVendorAgents, withDumpContext,
   normalizeCodeBlocks, PR_URL_RE,
 };

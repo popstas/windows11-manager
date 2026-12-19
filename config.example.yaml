@@ -296,14 +296,15 @@ claudeWt:
   #   - { label: head, text: /head-session auto coord, when: start }
   #   - { label: compact, text: /compact, when: done }
   # Меню «ещё…» доски (клавиша «Claude more» плагина и долгое нажатие на
-  # слоте): пять клавиш ответов становятся пунктами terminal zed explorer codex
+  # слоте): пять клавиш ответов становятся пунктами terminal zed explorer agent
   # pr для сессии активного окна или слота. Пункт открывает окно и ничего не
   # печатает в терминал; пункт, которому нечем работать, — пустая клавиша.
   #   terminal — шелл в каталоге на pc-virt (launchShell ниже);
   #   zed      — папка в Zed: по ssh, если задан zedSshHost, иначе на диске
   #              по pathMap; zed пусто — Zed.exe там, где его ставит установщик;
   #   explorer — папка в Проводнике по pathMap;
-  #   codex    — новый codex в каталоге (как launchCodex), у codex-сессии нет;
+  #   agent    — второй уровень: новый codex или Antigravity в каталоге (как
+  #              launchCodex / launchAgy), агента самой сессии в нём нет;
   #   pr       — pr_url сессии в браузере.
   # Без pathMap клавиши explorer и zed (без ssh) пустые. Главный экран
   # возвращают пункт, вторая «ещё» или timeoutMs без нажатий.

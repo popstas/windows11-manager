@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { normTitle, pickPane, plainScreen, inputBox, inputBoxState, sameInput, hasMark, dialogOptions, scrolledDialog } from './wezterm-screen.js';
+import { normTitle, pickPane, plainScreen, dialogOptions, scrolledDialog } from './wezterm-screen.js';
+import { inputBox, inputBoxState, sameInput, hasMark } from './vendor-screen.js';
 
 // Тесты скопированных функций перенесены из ccfzf/tests/cli/session-type.test.mjs,
 // заголовки и тексты придуманы.
@@ -535,5 +536,15 @@ describe('scrolledDialog (снимки nb: одиночный выбор 2.1.340
     expect(scrolledDialog(low.replace(' · Esc to cancel', '\n  Esc to cancel'))).toMatchObject({ scrolled: true });
     expect(scrolledDialog(low.replace('❯', ' '))).toBe(null);
     expect(scrolledDialog(['  ↓ 1. Yes', '  2. No', '──────────', '❯ text', '──────────', ''].join('\n'))).toBe(null);
+  });
+});
+
+describe('неизвестный агент', () => {
+  it('поля нет, меток не видно, сравнение строгое', () => {
+    const shown = screen('1a');
+    expect(inputBoxState(shown, 'zzz')).toBeNull();
+    expect(hasMark(shown, ['Done'], 'zzz')).toBe(false);
+    expect(hasMark(shown, ['Done'])).toBe(true);
+    expect(sameInput('a b', 'a  b', 'zzz')).toBe(false);
   });
 });
