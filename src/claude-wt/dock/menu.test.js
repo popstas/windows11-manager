@@ -117,11 +117,11 @@ describe('createMenuOpeners', () => {
   });
 
   it('terminal и codex — окна менеджера в каталоге', async () => {
-    const winMan = { openShellInDir: vi.fn(async () => ({ ok: true, action: 'shell' })), openCodexInDir: vi.fn(async () => ({ ok: true, action: 'codex-new' })) };
+    const winMan = { openShellInDir: vi.fn(async () => ({ ok: true, action: 'shell' })), openAgentInDir: vi.fn(async () => ({ ok: true, action: 'codex-new' })) };
     const o = createMenuOpeners({ winMan });
     await o.terminal({ target: '/home/u/p' });
     await o.codex({ target: '/home/u/p' });
     expect(winMan.openShellInDir).toHaveBeenCalledWith({ cwd: '/home/u/p' });
-    expect(winMan.openCodexInDir).toHaveBeenCalledWith({ cwd: '/home/u/p' });
+    expect(winMan.openAgentInDir).toHaveBeenCalledWith('codex', { cwd: '/home/u/p' });
   });
 });

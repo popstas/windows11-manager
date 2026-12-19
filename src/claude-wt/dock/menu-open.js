@@ -4,13 +4,13 @@
  * ничего не печатает в терминал.
  *
  * - `terminal`, `codex` — новое окно терминала по шаблону менеджера
- *   (`openShellInDir`, `openCodexInDir`), как у просьб пикера.
+ *   (`openShellInDir`, `openAgentInDir`), как у просьб пикера.
  * - `zed`, `explorer`, `pr` — свои процессы, без шелла: ни `cmd /c start`, ни
  *   склейки строки, поэтому `&`, `%` и кавычки в пути ничего не значат.
  *   Браузер — `rundll32 url.dll,FileProtocolHandler`, открывашка ссылок
  *   Windows по умолчанию.
  *
- * Ответ — `{ok, action?, reason?}`, как у `openCodexInDir`.
+ * Ответ — `{ok, action?, reason?}`, как у `openAgentInDir`.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -55,7 +55,7 @@ function createMenuOpeners({ winMan, spawnProcess = spawn }) {
   const opened = async (exe, args, action) => ({ ...await launch(spawnProcess, exe, args), action });
   return {
     terminal: (item) => winMan.openShellInDir({ cwd: item.target }),
-    codex: (item) => winMan.openCodexInDir({ cwd: item.target }),
+    codex: (item) => winMan.openAgentInDir('codex', { cwd: item.target }),
     zed: async (item, cfg) => {
       const exe = cfg?.zedExe || findZed(cfg);
       if (!exe) return { ok: false, reason: 'Zed.exe не найден' };

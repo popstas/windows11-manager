@@ -3,6 +3,7 @@
 import { fileURLToPath } from 'url';
 import { applyWtProfile } from './wt-profile-helpers.js';
 import { encodeArgv } from './reconnect-helpers.js';
+import { vendorOf } from './vendors.js';
 
 /**
  * Обёртка переподключения (`ssh-reconnect.js`) и чем её запускать: тем же
@@ -505,39 +506,28 @@ function deriveLaunch(cfg, ownKey, baseKey, re, replace) {
 }
 
 // Удалённая команда возобновления в `claudeWt.launch`: `ccfzf --session {id}`.
-// Её же меняет `codexLaunch` на открытие нового codex в каталоге.
+// Её же меняет `agentLaunch` на открытие нового агента в каталоге.
 const SESSION_RESUME = /\bccfzf\s+--session\s+\{id\}/;
 
 /**
- * Шаблон окна нового codex в каталоге («Открыть в codex» пикера, просьба
- * `claude-codex-new`).
+ * Шаблон окна нового агента `id` в каталоге («Открыть в codex», «Open in
+ * Antigravity» пикера, просьба `claude-<id>-new`); агент без `openNew` — `null`.
  *
- * Свой `claudeWt.launchCodex` главнее. Нет его — шаблон выводится из уже
- * настроенного `launch` (`ccfzf --session {id} --kiosk`): `--session {id}`
- * меняется на `--codex-new '{cwd}'`, остальное (ssh, хост, `--kiosk`)
- * остаётся. Так живой конфиг править не нужно, как у `promptLaunch`. В
- * `launch` нет `ccfzf --session {id}` — `null`: догадываться, куда вставить
- * каталог, нельзя.
+ * Свой блок (`claudeWt.launchCodex`, `claudeWt.launchAgy`) главнее. Нет его —
+ * шаблон выводится из уже настроенного `launch` (`ccfzf --session {id}
+ * --kiosk`): `--session {id}` меняется на `--codex-new '{cwd}'` (флаг из
+ * таблицы агентов), остальное (ssh, хост, `--kiosk`) остаётся. Так живой конфиг
+ * править не нужно, как у `promptLaunch`. В `launch` нет `ccfzf --session {id}`
+ * — `null`: догадываться, куда вставить каталог, нельзя.
  *
  * `{cwd}` в одинарных кавычках: `planWtLaunch` экранирует его под них.
  *
  * @returns {{ args: string[], command?: string } | null}
  */
-function codexLaunch(cfg) {
-  return deriveLaunch(cfg, 'launchCodex', 'launch', SESSION_RESUME, "ccfzf --codex-new '{cwd}'");
-}
-
-/**
- * Шаблон окна нового Antigravity CLI в каталоге («Open in Antigravity» пикера,
- * просьба `claude-agy-new`).
- *
- * Свой `claudeWt.launchAgy` главнее. Нет его — шаблон выводится из `launch`,
- * как у `codexLaunch`: `--session {id}` меняется на `--agy-new '{cwd}'`.
- *
- * @returns {{ args: string[], command?: string } | null}
- */
-function agyLaunch(cfg) {
-  return deriveLaunch(cfg, 'launchAgy', 'launch', SESSION_RESUME, "ccfzf --agy-new '{cwd}'");
+function agentLaunch(cfg, id) {
+  const { openNew } = vendorOf(id);
+  if (!openNew) return null;
+  return deriveLaunch(cfg, openNew.launchKey, 'launch', SESSION_RESUME, `ccfzf ${openNew.ccfzfFlag} '{cwd}'`);
 }
 
 // `ccfzf --session {id}` вместе с `--kiosk`: у шелла его нет, это флаг ccfzf.
@@ -550,7 +540,7 @@ const SHELL_IN_DIR = `exec $SHELL -ic 'cd -- "$1" && exec $SHELL -i' claude-wt '
 /**
  * Шаблон окна с шеллом в каталоге сессии (пункт `terminal` меню «ещё…»
  * доски). Свой `claudeWt.launchShell` главнее. Нет его — выводится из
- * `launch`, как у `codexLaunch`: `ccfzf --session {id} [--kiosk]` меняется на
+ * `launch`, как у `agentLaunch`: `ccfzf --session {id} [--kiosk]` меняется на
  * `SHELL_IN_DIR`, ssh, хост и профиль остаются. Нечего заменить — `null`.
  *
  * @returns {{ args: string[], command?: string } | null}
@@ -630,7 +620,7 @@ export {
   promptFromRequest,
   promptLaunch,
   modelFromRequest, modelLaunch,
-  codexLaunch, agyLaunch, shellLaunch,
+  agentLaunch, shellLaunch,
   codexCwdProblem,
   basenameOfCwd,
   parseCursorPoint,

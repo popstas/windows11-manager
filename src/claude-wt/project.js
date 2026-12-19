@@ -12,8 +12,9 @@ import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import {
   pickOpenProjectSession, planLaunchNew, planWtLaunch, profileForTerminal, promptLaunch, modelLaunch, sessionNameFor,
-  codexLaunch, agyLaunch, codexCwdProblem, shellLaunch,
+  agentLaunch, codexCwdProblem, shellLaunch,
 } from './project-helpers.js';
+import { vendorOf } from './vendors.js';
 import { chooseTerminal } from './terminal-helpers.js';
 import { waitForNewWindow } from './restore.js';
 import { cursorRule, placeByCursor } from './cursor-place.js';
@@ -369,35 +370,24 @@ function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, ma
 }
 
 /**
- * Новый codex в каталоге — «Открыть в codex» пикера (просьба
- * `claude-codex-new`, план «Codex в связке claude-wt», Task 6).
+ * Новый агент `id` в каталоге pc-virt — «Открыть в codex» / «Open in
+ * Antigravity» пикера (просьба `claude-<id>-new`) и клавиша `agent` доски.
  *
- * Окно открывается шаблоном `codexLaunch` (`ccfzf --codex-new '{cwd}'
- * --kiosk` на ssh-стороне): имя `<dir>-codex` и сам запуск
- * `claude-wt agent codex` решает ccfzf, заголовок окна — имя в шине, по нему
- * демон и привяжет окно. Дальше — как у `resumeClaudeSession`: профиль по
- * каталогу, новое окно ловится как «терминал, чьего hwnd не было до запуска»,
- * геометрии нет.
+ * Окно открывается шаблоном `agentLaunch` (`ccfzf --codex-new '{cwd}' --kiosk`
+ * на ssh-стороне): имя `<dir>-codex` и сам запуск `claude-wt agent codex` решает
+ * ccfzf, заголовок окна — имя в шине, по нему демон и привяжет окно. Дальше —
+ * как у `resumeClaudeSession`: профиль по каталогу, новое окно ловится как
+ * «терминал, чьего hwnd не было до запуска», геометрии нет.
  *
- * Обёртки переподключения нет: шаблон не передаёт `{id}`, а id нового codex
+ * Обёртки переподключения нет: шаблон не передаёт `{id}`, а id нового агента
  * менеджер не знает (`planWtLaunch`, `passesId`).
  */
-async function openCodexInDir({ cwd, terminal, cursor = null } = {}, deps = {}) {
+async function openAgentInDir(id, { cwd, terminal, cursor = null } = {}, deps = {}) {
+  const { openNew } = vendorOf(id);
+  if (!openNew) return { ok: false, reason: `агент ${id} не открывается в каталоге` };
   return openInDir({
-    cwd, terminal, cursor, action: 'codex-new', ownBlock: 'launchCodex', planOf: codexLaunch,
-    missing: 'claudeWt.launch has no `ccfzf --session {id}` to derive codex-new from; set claudeWt.launchCodex',
-  }, deps);
-}
-
-/**
- * Новый Antigravity CLI (`agy`) в каталоге pc-virt — пункт «Open in Antigravity»
- * пикера (`claude-agy-new`). Шаблон — `agyLaunch` (`claudeWt.launchAgy` или
- * выведенный из `launch`), дальше всё как у `openCodexInDir`.
- */
-async function openAgyInDir({ cwd, terminal, cursor = null } = {}, deps = {}) {
-  return openInDir({
-    cwd, terminal, cursor, action: 'agy-new', ownBlock: 'launchAgy', planOf: agyLaunch,
-    missing: 'claudeWt.launch has no `ccfzf --session {id}` to derive agy-new from; set claudeWt.launchAgy',
+    cwd, terminal, cursor, action: `${id}-new`, ownBlock: openNew.launchKey, planOf: (cfg) => agentLaunch(cfg, id),
+    missing: `claudeWt.launch has no \`ccfzf --session {id}\` to derive ${id}-new from; set claudeWt.${openNew.launchKey}`,
   }, deps);
 }
 
@@ -405,7 +395,7 @@ async function openAgyInDir({ cwd, terminal, cursor = null } = {}, deps = {}) {
  * Шелл в каталоге pc-virt — пункт `terminal` меню «ещё…» доски, тот же
  * результат, что «Open terminal» пикера. Шаблон — `shellLaunch`
  * (`claudeWt.launchShell` или выведенный из `launch`), дальше всё как у
- * `openCodexInDir`: каталог проверяется той же `codexCwdProblem`, окно
+ * `openAgentInDir`: каталог проверяется той же `codexCwdProblem`, окно
  * ловится как новое окно терминала.
  */
 async function openShellInDir({ cwd, terminal, cursor = null } = {}, deps = {}) {
@@ -601,4 +591,4 @@ async function openClaudeProject({ cwd, name, profile, reuseOpen = true, termina
 // `placeSpawnedWindow` — в экспорте ради сторожа, по той же причине, что и
 // постановка по курсору: назначенный слотом рабочий стол виден только глазами
 // и только на машине, где столов больше одного.
-export { findOpenTerminalByTitle, openClaudeProject, resumeClaudeSession, openCodexInDir, openAgyInDir, openShellInDir, focusSpawnedWindow, focusNewTerminalWindow, focusTerminalWindow, placeSpawnedWindow };
+export { findOpenTerminalByTitle, openClaudeProject, resumeClaudeSession, openAgentInDir, openShellInDir, focusSpawnedWindow, focusNewTerminalWindow, focusTerminalWindow, placeSpawnedWindow };

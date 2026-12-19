@@ -634,7 +634,7 @@ function claudeCommands({
      * сессию Claude.
      *
      * Размещение — ключами верхнего уровня, как у `claude-session-open`
-     * (`parseCursorPoint`). Окно открывает `openCodexInDir` шаблоном
+     * (`parseCursorPoint`). Окно открывает `openAgentInDir` шаблоном
      * `ccfzf --codex-new '{cwd}' --kiosk`. Повтор той же просьбы в
      * `OPEN_GUARD_MS` второе окно не открывает (`guardOpen`, ключ по каталогу).
      *
@@ -656,7 +656,7 @@ function claudeCommands({
         const opts = { cwd: dir };
         if (at) opts.cursor = at;
         try {
-          return await winMan.openCodexInDir(opts);
+          return await winMan.openAgentInDir('codex', opts);
         } catch (e) {
           log(`claude-wt codex-new ${dir}: ${e.message}`, 'error');
           return { ok: false, reason: e.message };
@@ -687,7 +687,7 @@ function claudeCommands({
         const opts = { cwd: dir };
         if (at) opts.cursor = at;
         try {
-          return await winMan.openAgyInDir(opts);
+          return await winMan.openAgentInDir('agy', opts);
         } catch (e) {
           log(`claude-wt agy-new ${dir}: ${e.message}`, 'error');
           return { ok: false, reason: e.message };
