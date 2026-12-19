@@ -241,6 +241,12 @@ function settleStale(progress, nowSec) {
   return nowSec - progress.updated > STALE_ACTIVE_S ? { ...progress, state: 'idle', choices: null } : progress;
 }
 
+/** Хук этого агента сливается с rollout дампа, а не заслоняет его. */
+function rolloutHook(hook, vendor) {
+  const rec = vendorOf(vendor);
+  return rec.dumpMerge === 'rollout' && hook.source === rec.turnSource;
+}
+
 /**
  * Запасной путь состояния для строк чужого вендора (codex): у них нет файла
  * хука, а ccfzf кладёт в дамп компактное `agent` (`indexVendors`). Добавляет
@@ -262,7 +268,7 @@ function withVendorAgents(progress, ids, vendors, nowSec = Date.now() / 1000) {
     if (!value) continue;
     const hook = out[id];
     if (!hook) out[id] = settleStale(value, nowSec);
-    else if (hook.source === 'codex-choices' && vendors[id].vendor === 'codex') {
+    else if (rolloutHook(hook, vendors[id].vendor)) {
       // Rollout telemetry keeps context usage; the choices hook does not
       // receive it. A newer working turn must hide old answers immediately.
       // Dump updated is integer mtime; turnAt retains subsecond precision.

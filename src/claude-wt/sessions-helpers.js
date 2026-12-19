@@ -1,5 +1,6 @@
 /** Pure helper functions for the ccfzf session dump. No external I/O. */
 import { stripTitleDecoration } from './title-helpers.js';
+import { vendorOf } from './vendors.js';
 
 /**
  * У записи есть собственная отметка активности, добытая ccfzf, а не той, что
@@ -300,12 +301,9 @@ function indexLeaves(dump) {
   return leaves;
 }
 
-// Вендоры, которых менеджер знает кроме Claude. У строк Claude поля `vendor`
-// в дампе нет вовсе (план «Codex в связке claude-wt», Global Constraints).
-const VENDORS = new Set(['codex', 'agy']);
-
 /**
- * id → `{vendor, agent}` у строк дампа чужого вендора (codex).
+ * id → `{vendor, agent}` у строк дампа агентов, чьё состояние берётся из дампа
+ * (`dumpMerge` не `'context'`: codex, agy и неизвестный агент).
  *
  * У codex нет хуков и файла `<id>.state.json`: его состояние ccfzf считает из
  * хвоста rollout и кладёт в дамп компактным `agent: {state, summary, turnAt,
@@ -316,13 +314,14 @@ const VENDORS = new Set(['codex', 'agy']);
  *
  * Строки Claude сюда не попадают никогда, даже с `agent`: для них источник
  * состояния — файл хука, и дамп его не перебивает (из их `agent` берётся
- * только контекст, `indexContexts`).
+ * только контекст, `indexContexts`). У строк Claude поля `vendor` в дампе нет
+ * вовсе или оно пустое.
  */
 function indexVendors(dump) {
   const sessions = dumpSessions(dump);
   const out = {};
   for (const s of sessions) {
-    if (!s?.id || !VENDORS.has(s.vendor)) continue;
+    if (!s?.id || vendorOf(s.vendor).dumpMerge === 'context') continue;
     const agent = s.agent && typeof s.agent === 'object' ? s.agent : null;
     const updated = Number.isFinite(s.activityAt) && s.activityAt > 0
       ? s.activityAt
@@ -342,7 +341,7 @@ function indexVendors(dump) {
 function indexContexts(dump) {
   const out = {};
   for (const s of dumpSessions(dump)) {
-    if (!s?.id || s.vendor || !s.agent || typeof s.agent !== 'object') continue;
+    if (!s?.id || vendorOf(s.vendor).dumpMerge !== 'context' || !s.agent || typeof s.agent !== 'object') continue;
     const { contextPct, contextTokens, compactPct, compactAt } = s.agent;
     out[s.id] = { contextPct, contextTokens, compactPct, compactAt };
   }
