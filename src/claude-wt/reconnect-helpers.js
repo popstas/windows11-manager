@@ -22,6 +22,13 @@
  */
 const LOST_CODES = new Set([255, -1, 4294967295]);
 
+/**
+ * Выход по сигналу в виде кода 128+N: SIGHUP, SIGINT, SIGTERM. Так кончается
+ * сессия, которую закрыли намеренно (`claude-wt session close` шлёт SIGTERM), —
+ * это не ошибка. Тот же набор гасит в 0 и `claude-wt-new` (репо ccfzf).
+ */
+const CLOSED_CODES = new Set([129, 130, 143]);
+
 /** Повтор, упавший быстрее этого, считается «возобновить не удалось». */
 const RETRY_QUICK_MS = 15000;
 
@@ -64,6 +71,9 @@ function parseWrapperArgs(argv) {
  * Что делать после выхода очередной попытки.
  *
  * - 0 — сессия закончилась по-хорошему: выйти с 0, панель закроется.
+ * - 129 / 130 / 143 — сессию закрыли сигналом: тоже выйти с 0. Проверяется до
+ *   быстрого повтора, иначе закрытая сразу после возобновления сессия выглядела
+ *   бы как «возобновить не удалось».
  * - потеря связи — спросить и, по Enter, переподключиться командой повтора
  *   (её нет — исходной).
  * - повтор упал быстро не потерей связи — например, обрыв случился до первого
@@ -75,7 +85,7 @@ function parseWrapperArgs(argv) {
  * @returns {{ kind: 'exit', code: number } | { kind: 'ask', message: string, next: 'retry'|'original' }}
  */
 function nextStep({ code, attempt, elapsedMs, hasRetry }) {
-  if (code === 0) return { kind: 'exit', code: 0 };
+  if (code === 0 || CLOSED_CODES.has(code)) return { kind: 'exit', code: 0 };
   if (isConnectionLost(code)) {
     return { kind: 'ask', message: 'Соединение потеряно. Enter — переподключиться, другая клавиша — закрыть.', next: hasRetry ? 'retry' : 'original' };
   }
