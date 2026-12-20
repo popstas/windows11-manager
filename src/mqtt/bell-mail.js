@@ -38,8 +38,8 @@ async function writeMailFile(file, text, beforeRename) {
   }
 }
 
-async function listWeztermPanes(pid, timeoutMs) {
-  const result = await createWezterm({ timeoutMs }).list(pid);
+async function listWeztermPanes(pid, timeoutMs, remaining) {
+  const result = await createWezterm({ timeoutMs }).list(pid, remaining);
   return result.ok ? JSON.parse(result.out) : [];
 }
 
@@ -194,7 +194,7 @@ function createBellMailStore({
     try {
       const budget = remaining();
       if (budget <= 0 || budget > 1000) return null;
-      const panes = await listPanes(pid, budget);
+      const panes = await listPanes(pid, budget, () => live() ? remaining() : 0);
       if (!live() || !Array.isArray(panes) || panes.length !== 1) return null;
       const paneId = panes[0]?.pane_id;
       if (!Number.isSafeInteger(paneId) || paneId < 0 || bellTitleKey(panes[0].title) !== titleKey) return null;
@@ -228,6 +228,13 @@ function createBellMailStore({
       if (operation === 'prepare' || (operation === 'retire' && generation !== undefined)) {
         if (!validGeneration || (operation === 'prepare' && protocol !== 2) || generation < record.generation) {
           return response(request, stateOf(sessionId, at), false, 'invalid protocol or generation');
+        }
+        // A legacy retirement can arrive before any versioned registration.
+        // Only the matching retire can establish which generation it retired.
+        if (record.movedTo && !record.generation) {
+          if (operation === 'prepare') return response(request, 'loud', false, 'retired session');
+          if (record.movedTo !== request.movedTo.toLowerCase()) return response(request, 'loud', false, 'retire conflict', false);
+          record.generation = generation;
         }
         if (generation > record.generation) {
           if (record.movedTo) metadataCount--;
@@ -289,6 +296,7 @@ function createBellMailStore({
         return response(request, stateOf(sessionId, at), false, fingerprint.published ? 'duplicate' : 'unconfirmed');
       }
 
+      let publicationFailed = false;
       if (operation === 'activateV2' && protocol === 2 && !record.movedTo && generation === record.generation
           && pending && pending.letterId === letterId && pending.promptHash === promptHash && !record.humanTurns.has(turnId)) {
         // Consume once, but only a committed, on-time publication can be acknowledged on replay.
@@ -299,13 +307,11 @@ function createBellMailStore({
         if (binding && live() && pending.expires > now()) {
           active.set(sessionId, { pid: binding.pid, paneId: binding.paneId, expires: at + ACTIVE_MS });
           const ok = await publish(at, { id: sessionId, ...binding, live });
-          if (live()) {
-            if (!ok) active.delete(sessionId);
-            const applied = ok && stateOf(sessionId, now()) === 'active';
-            attempt.published = applied;
-            return response(request, applied ? 'active' : 'loud', applied,
-              applied ? undefined : (ok ? 'window unavailable' : 'publication failed'), ok);
+          if (ok && live() && stateOf(sessionId, now()) === 'active') {
+            attempt.published = true;
+            return response(request, 'active', true);
           }
+          publicationFailed = !ok;
           // A rename already in progress cannot be recalled. Clear before returning.
         }
       }
@@ -316,6 +322,7 @@ function createBellMailStore({
       retirePending(record);
       active.delete(sessionId);
       const ok = await publish(at);
+      if (publicationFailed) return response(request, 'loud', false, 'publication failed', false);
       if (operation !== 'human') return response(request, 'loud', false, 'unconfirmed', ok);
       return response(request, 'loud', ok, ok ? undefined : 'publication failed', ok);
     });
@@ -340,11 +347,13 @@ function createBellMailStore({
       sessions.clear();
       if (!acquired) return;
       if (!await ownership.owns()) throw new Error('потеряно владение списком при остановке');
-      try {
-        await remove(file);
-      } finally {
-        await ownership.release();
-      }
+      await remove(file);
+      await ownership.release();
+      acquired = false;
+    }).catch(error => {
+      // A later release retries under the same owner, with the writer still disabled.
+      shutdown = undefined;
+      throw error;
     });
     return shutdown;
   }

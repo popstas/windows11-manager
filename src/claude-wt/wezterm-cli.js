@@ -32,6 +32,16 @@ function listedInDir(file) {
   }
 }
 
+async function listedInDirAsync(file) {
+  const { dir, base } = path.parse(file);
+  try {
+    const names = await fs.promises.readdir(dir);
+    return names.some(name => name.toLowerCase() === base.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 const isPid = (pid) => Number.isInteger(pid) && pid > 0;
 // 0 — обычный номер единственной панели окна.
 const isPane = (pane) => Number.isInteger(pane) && pane >= 0;
@@ -45,40 +55,65 @@ function failureText(command, err, stderr, timeoutMs) {
 }
 
 function createWezterm({
-  execFile = nodeExecFile, env = process.env, exists = listedInDir, timeoutMs = TIMEOUT_MS,
+  execFile = nodeExecFile, env = process.env, exists = listedInDir, existsAsync = listedInDirAsync, timeoutMs = TIMEOUT_MS,
 } = {}) {
+  const socketFor = pid => path.win32.join(env.USERPROFILE ?? '', '.local', 'share', 'wezterm', `gui-sock-${pid}`);
+  const installed = path.win32.join(env.ProgramFiles ?? '', 'WezTerm', 'wezterm.exe');
+
+  // Only mail list needs asynchronous discovery. A stalled directory read
+  // must not hold up the writer queue or start a process after timeout.
+  async function discover(pid, remaining) {
+    const budget = remaining();
+    if (!(budget > 0)) return null;
+    let timer;
+    try {
+      const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), budget); });
+      const probe = async () => {
+        if (!await existsAsync(socketFor(pid)) || !(remaining() > 0)) return null;
+        return await existsAsync(installed) ? installed : 'wezterm.exe';
+      };
+      return await Promise.race([probe(), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /**
    * Один вызов. До `execFile` здесь нет ни одного `await`: `send` зовут сразу
    * после проверки активного окна, и зазора между ними быть не должно.
    */
-  function run(pid, args, input) {
+  function run(pid, args, input, discovered, remaining) {
     const command = args[0];
     return new Promise((resolve) => {
       let started = false;
       try {
         // Сокет есть только у окна этого процесса. --no-auto-start: без него
         // cli, не найдя сокета, поднял бы wezterm-mux-server.
-        const socket = path.win32.join(env.USERPROFILE ?? '', '.local', 'share', 'wezterm', `gui-sock-${pid}`);
-        if (!exists(socket)) {
+        const socket = socketFor(pid);
+        if (!discovered && !exists(socket)) {
           resolve({ ok: false, unknown: false, reason: `нет сокета WezTerm для процесса ${pid}` });
           return;
         }
-        const installed = path.win32.join(env.ProgramFiles ?? '', 'WezTerm', 'wezterm.exe');
-        const exe = exists(installed) ? installed : 'wezterm.exe';
+        const exe = discovered ?? (exists(installed) ? installed : 'wezterm.exe');
 
         let stdinError = null;
+        const timeout = remaining ? remaining() : timeoutMs;
+        if (remaining && !(timeout > 0)) {
+          resolve({ ok: false, unknown: false, reason: 'activation expired' });
+          return;
+        }
         started = true;
         const child = execFile(exe, ['cli', '--no-auto-start', ...args], {
           env: { ...env, WEZTERM_UNIX_SOCKET: socket },
           encoding: 'utf8',
-          timeout: timeoutMs,
+          timeout,
           maxBuffer: MAX_OUTPUT,
           // Иначе мелькнёт окно консоли и заберёт фокус у терминала.
           windowsHide: true,
         }, (err, stdout, stderr) => {
           if (err) {
             resolve({
-              ok: false, unknown: err.code !== 'ENOENT', reason: failureText(command, err, stderr, timeoutMs),
+              ok: false, unknown: err.code !== 'ENOENT', reason: failureText(command, err, stderr, timeout),
             });
           } else if (stdinError && input !== undefined) {
             resolve({ ok: false, unknown: true, reason: `wezterm cli ${command}: ${stdinError.message}` });
@@ -95,8 +130,13 @@ function createWezterm({
     });
   }
 
-  async function read(pid, args) {
-    const { ok, out, reason } = await run(pid, args);
+  async function read(pid, args, remaining) {
+    let discovered;
+    if (remaining) {
+      discovered = await discover(pid, remaining);
+      if (!discovered) return { ok: false, reason: 'WezTerm discovery unavailable' };
+    }
+    const { ok, out, reason } = await run(pid, args, undefined, discovered, remaining);
     return ok ? { ok, out } : { ok, reason };
   }
 
@@ -104,9 +144,9 @@ function createWezterm({
   const badPane = (pane) => `неверный номер панели: ${pane}`;
 
   return {
-    async list(pid) {
+    async list(pid, remaining) {
       if (!isPid(pid)) return { ok: false, reason: badPid(pid) };
-      return read(pid, ['list', '--format', 'json']);
+      return read(pid, ['list', '--format', 'json'], remaining);
     },
     async getText(pid, pane) {
       if (!isPid(pid)) return { ok: false, reason: badPid(pid) };

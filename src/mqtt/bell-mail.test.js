@@ -689,6 +689,95 @@ describe('bell-mail v2', () => {
     titles.set(SID, match(45, 'co-mail'));
     await store.refresh();
     await loud();
-    expect(listPanes).toHaveBeenCalledExactlyOnceWith(42, 750);
+    expect(listPanes).toHaveBeenCalledExactlyOnceWith(42, 750, expect.any(Function));
+  });
+});
+
+describe('bell-mail publication safeguards', () => {
+  it.each(['write error', 'lost mapping'])('treats %s as human without a sender clear', async failure => {
+    let fail = true;
+    const store = await start({
+      listPanes: async () => {
+        if (fail && failure === 'lost mapping') titles.delete(SID);
+        return [{ pane_id: 7, title: 'co-mail' }];
+      },
+      write: async (target, text) => {
+        if (fail && failure === 'write error') throw new Error('cannot publish');
+        await fs.writeFile(target, text);
+      },
+    });
+    await store.apply(prepare());
+    await store.apply(prepare(B));
+    expect(await store.apply(act())).toMatchObject({ applied: false });
+    fail = false;
+    titles.set(SID, match(42, 'co-mail'));
+    expect(await store.apply(act(B, LETTER, 'other'))).toMatchObject({ applied: false });
+    await loud();
+    expect(await store.apply(prepare(NEXT))).toMatchObject({ applied: true });
+    expect(await store.apply(act(NEXT))).toMatchObject({ applied: false });
+    await loud();
+  });
+
+  it('keeps an unversioned retirement until the old registration is identified', async () => {
+    const store = await start();
+    const retire = request('retire', { movedTo: NEXT });
+    expect(await store.apply(retire)).toMatchObject({ applied: true });
+    for (const generation of [17, 18]) {
+      expect(await store.apply({ ...prepare(), generation })).toMatchObject({ applied: false });
+    }
+    expect(await store.apply({ ...retire, movedTo: LETTER, generation: 16 })).toMatchObject({ applied: false });
+    expect(await store.apply({ ...prepare(), generation: 18 })).toMatchObject({ applied: false });
+    expect(await store.apply({ ...retire, generation: 18 })).toMatchObject({ applied: true });
+    expect(await store.apply({ ...prepare(), generation: 18 })).toMatchObject({ applied: false });
+    expect(await store.apply({ ...prepare(), generation: 19 })).toMatchObject({ applied: true });
+    expect(await store.apply({ ...act(), generation: 19 })).toMatchObject({ applied: true });
+  });
+
+  it.each(['retry', 'changed owner'])('retains ownership on unlink error and rechecks it on %s', async mode => {
+    let deny = false;
+    const remove = vi.fn(async target => {
+      if (deny) throw new Error('busy fixture');
+      await fs.rm(target, { force: true });
+    });
+    const store = await start({ remove });
+    await store.apply(prepare());
+    await store.apply(act());
+    const owner = path.join(file + '.lock', 'owner.json');
+    const original = await fs.readFile(owner, 'utf8');
+    deny = true;
+    const failed = store.stop();
+    expect(store.stop()).toBe(failed);
+    await expect(failed).rejects.toThrow('busy fixture');
+    expect(await fs.readFile(owner, 'utf8')).toBe(original);
+    expect(await read()).toContain(row());
+    expect(await (await start()).apply(prepare())).toMatchObject({ applied: false });
+    deny = false;
+    if (mode === 'changed owner') {
+      await fs.writeFile(owner, JSON.stringify({ ...JSON.parse(original), token: NEXT }));
+      await expect(store.stop()).rejects.toThrow(/владение/);
+      expect(await read()).toContain(row());
+      await fs.writeFile(owner, original);
+    }
+    const retry = store.stop();
+    expect(store.stop()).toBe(retry);
+    await retry;
+    expect(remove).toHaveBeenCalledTimes(3); // startup, failed stop, successful retry
+    await loud();
+    await expect(fs.stat(file + '.lock')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('passes a live spawn budget through discovery, including disconnect', async () => {
+    let gone = false;
+    const budgets = [];
+    const store = await start({ listPanes: async (_pid, _budget, remaining) => {
+      now += 200;
+      budgets.push(remaining());
+      gone = true;
+      budgets.push(remaining());
+      return [];
+    } });
+    await store.apply(prepare());
+    await store.apply(act(), { disconnected: () => gone });
+    expect(budgets).toEqual([550, 0]);
   });
 });
