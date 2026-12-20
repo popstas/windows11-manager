@@ -125,3 +125,10 @@ updates the file when its rows change and keeps their original expiry.
 `taskbar-release` from the local tray, SIGINT and SIGTERM disable the writer
 and wait for cleanup.
 An abrupt stop leaves the row expiry as the time limit.
+
+Only a matching activateV2 request can run one PID-scoped WezTerm CLI list,
+with its timeout bounded by the remaining hook budget. The tick never starts
+a process to refresh a binding. It keeps the pane ID and drops a changed PID.
+Mail writes and rename retries are asynchronous so the service can process
+disconnects and signals. SIGINT/SIGTERM allow three seconds for cleanup.
+A second signal forces exit immediately. Both rely on a responsive event loop.

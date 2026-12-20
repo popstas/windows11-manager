@@ -1,3 +1,4 @@
+import { vendorOf } from './vendors.js';
 import { bellTitleKey } from './bell-children-helpers.js';
 import { isSessionUuid } from './session-name-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
@@ -14,7 +15,7 @@ function indexBellMailCandidates(sessions) {
     const uuid = isSessionUuid(session.id);
     const id = uuid ? session.id.toLowerCase() : session.id;
     const titles = ids.get(id) ?? new Set();
-    const eligible = session.vendor === 'codex' && session.live === true && uuid;
+    const eligible = vendorOf(session.vendor).bellMail && session.live === true && uuid;
     if (eligible) titles.add(titleKey);
     ids.set(id, titles);
     candidates.set(key, ids);

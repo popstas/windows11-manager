@@ -18,9 +18,9 @@ const HASH = 'f'.repeat(64);
 const NEW_HASH = 'e'.repeat(64);
 const START = 1_800_000_000_000;
 const request = (operation, fields) => ({ operation, sessionId: SID, ...fields });
-const prepare = (attemptId = A, letterId = LETTER) => request('prepare', { letterId, attemptId, promptHash: HASH });
+const prepare = (attemptId = A, letterId = LETTER) => request('prepare', { protocol: 2, generation: 1, letterId, attemptId, promptHash: HASH });
 const act = (attemptId = A, letterId = LETTER, turnId = 'turn-a') => ({
-  ...prepare(attemptId, letterId), operation: 'activate', turnId,
+  ...prepare(attemptId, letterId), operation: 'activateV2', deadlineAt: now + 750, turnId,
 });
 const human = (turnId = 'turn-a') => request('human', { turnId });
 const cancel = (attemptId = A) => request('cancel', { letterId: LETTER, attemptId });
@@ -57,7 +57,7 @@ afterEach(async () => {
 });
 
 function create(options) {
-  const store = createBellMailStore({ file, now: () => now, resolveTitles: () => titles, log: () => {}, ...options });
+  const store = createBellMailStore({ file, now: () => now, listPanes: async pid => [{ pane_id: 7, title: pid === 42 ? 'co-mail' : 'co-next' }], resolveTitles: () => titles, log: () => {}, ...options });
   stores.push(store);
   return store;
 }
@@ -70,20 +70,20 @@ async function start(options) {
 
 const read = () => fs.readFile(file, 'utf8');
 const loud = () => expect(read()).rejects.toMatchObject({ code: 'ENOENT' });
-const row = (expires = START + 300_000) => `${expires}\t${SID}\t42\tco-mail\n`;
+const row = (expires = START + 300_000) => `${expires}\t${SID}\t42\t7\tco-mail\n`;
 
 describe('bell-mail state', () => {
   it('prepares without muting and publishes only on a matching attempt', async () => {
     const store = await start();
     expect(await store.apply(prepare())).toEqual({
-      ok: true, operation: 'prepare', sessionId: SID, letterId: LETTER, attemptId: A, state: 'pending', applied: true,
+      ok: true, operation: 'prepare', protocol: 2, generation: 1, sessionId: SID, letterId: LETTER, attemptId: A, state: 'pending', applied: true,
     });
     await loud();
     expect(await store.apply(act())).toEqual({
-      ok: true, operation: 'activate', sessionId: SID, letterId: LETTER, attemptId: A,
+      ok: true, protocol: 2, generation: 1, operation: 'activateV2', deadlineAt: now + 750, sessionId: SID, letterId: LETTER, attemptId: A,
       turnId: 'turn-a', state: 'active', applied: true,
     });
-    expect(await read()).toBe(`# wezterm-bell-mail 1 ${START}\n` + row());
+    expect(await read()).toBe(`# wezterm-bell-mail 2 ${START}\n` + row());
   });
 
   it.each([
@@ -200,7 +200,7 @@ describe('bell-mail state', () => {
     expect(await read()).toContain(row());
     now++;
     await store.refresh();
-    expect(await read()).toBe(`# wezterm-bell-mail 1 ${now}\n${START + 310_000}\t${NEXT}\t43\tco-next\n`);
+    expect(await read()).toBe(`# wezterm-bell-mail 2 ${now}\n${START + 310_000}\t${NEXT}\t43\t7\tco-next\n`);
   });
 
   it('retires a previous UUID until restart even when the window still has the old PID and title', async () => {
@@ -314,10 +314,10 @@ describe('bell-mail writer', () => {
   });
 
   it('validates the latest window mapping immediately before starting the atomic write', async () => {
-    let changedBeforeWrite = false;
+    let changedBeforeWrite = false, reads = 0;
     const store = await start({
       resolveTitles: () => {
-        queueMicrotask(() => { titles.clear(); changedBeforeWrite = true; });
+        if (++reads === 2) queueMicrotask(() => { titles.clear(); changedBeforeWrite = true; });
         return titles;
       },
       write: (target, text) => {
@@ -390,7 +390,6 @@ describe('bell-mail writer', () => {
     const activation = store.apply(act());
     await entered.promise;
     const stopped = handlers.get('SIGTERM')();
-    handlers.get('SIGINT')();
     expect(exit).not.toHaveBeenCalled();
     unblock.open();
     await Promise.all([activation, stopped]);
@@ -430,7 +429,7 @@ describe('bell-mail writer', () => {
     denyUnlink = true;
     expect(await store.apply(human())).toMatchObject({ ok: false, applied: false, state: 'loud' });
     expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'duplicate' });
-    expect(await read()).toBe(`# wezterm-bell-mail 1 ${START}\n` + row(START + 300_000));
+    expect(await read()).toBe(`# wezterm-bell-mail 2 ${START}\n` + row(START + 300_000));
     await store.refresh();
     expect(log).toHaveBeenCalledTimes(1);
     denyUnlink = false;
@@ -528,7 +527,7 @@ describe('bell-mail writer', () => {
     const code = `
       import { createBellMailStore } from ${JSON.stringify(module)};
       const store = createBellMailStore({
-        file: process.argv[1],
+        file: process.argv[1], listPanes: async () => [{ pane_id: 7, title: 'co-mail' }],
         now: () => ${START},
         resolveTitles: () => new Map([[${JSON.stringify(SID)}, { pid: 42, titleKey: 'co-mail' }]]),
         log: console.error,
@@ -557,5 +556,107 @@ describe('bell-mail writer', () => {
     await loud();
     const winner = contenders[results.indexOf(true)];
     expect(await winner.apply(prepare())).toMatchObject({ applied: true });
+  });
+});
+
+describe('bell-mail v2', () => {
+  it('clears on generation change and ignores stale retire and prepare', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(act());
+    await store.apply(prepare(B));
+    const next = { ...prepare(NEXT), generation: 2 };
+    expect(await store.apply(next)).toMatchObject({ applied: true, generation: 2 });
+    await loud();
+    expect(await store.apply({ ...prepare(B), generation: 2 })).toMatchObject({ applied: false });
+    expect(await store.apply({ ...act(NEXT), generation: 2 })).toMatchObject({ applied: true });
+    const retire = request('retire', { generation: 1, movedTo: NEXT });
+    expect(await store.apply(retire)).toMatchObject({ applied: false, generation: 1 });
+    expect(await store.apply(prepare(LETTER2))).toMatchObject({ applied: false });
+    expect(await store.apply({ ...act(), deadlineAt: 1 })).toMatchObject({ reason: 'duplicate', deadlineAt: 1 });
+    expect(await read()).toContain(row());
+    expect(await store.apply({ ...retire, generation: 2 })).toMatchObject({ applied: true });
+    await loud();
+    expect(await store.apply({ ...prepare(LETTER2), generation: 2 })).toMatchObject({ applied: false });
+    expect(await store.apply({ ...prepare(LETTER2), generation: 3 })).toMatchObject({ applied: true });
+  });
+
+  it.each([{ deadlineAt: undefined }, { deadlineAt: START }, { deadlineAt: START + 1001 },
+    { generation: 2 }, { protocol: 1 }, { operation: 'activate' }])('clears on invalid ACT %j', async fields => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(act());
+    await store.apply(prepare(B));
+    expect(await store.apply({ ...act(B), ...fields })).toMatchObject({ applied: false });
+    await loud();
+    expect(await store.apply(act(B))).toMatchObject({ applied: false });
+  });
+
+  it.each(['timeout', 'disconnect'])('guards queued and in-flight ACT on %s', async mode => {
+    const entered = gate(), release = gate();
+    let disconnected = false;
+    const listPanes = vi.fn(async () => {
+      entered.open();
+      await release.promise;
+      return [{ pane_id: 0, title: 'co-mail' }];
+    });
+    const store = await start({ listPanes });
+    await store.apply(prepare());
+    await store.apply({ ...prepare(B), sessionId: NEXT });
+    const context = { disconnected: () => disconnected };
+    const first = store.apply(act(), context);
+    await entered.promise;
+    const second = store.apply({ ...act(B), sessionId: NEXT }, context);
+    if (mode === 'timeout') now += 750;
+    else disconnected = true;
+    release.open();
+    expect((await Promise.all([first, second])).map(r => r.applied)).toEqual([false, false]);
+    expect(listPanes).toHaveBeenCalledTimes(1);
+    await loud();
+  });
+
+  it('removes a publication when time runs out during rename', async () => {
+    const store = await start({ write: async (name, text) => {
+      await fs.writeFile(name, text);
+      now += 750;
+    } });
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: false });
+    await loud();
+  });
+
+  it.each([
+    { panes: [] },
+    { panes: [{ pane_id: 7, title: 'other' }] },
+    { panes: [{ pane_id: -1, title: 'co-mail' }] },
+    { panes: [{ pane_id: 7, title: 'co-mail' }, { pane_id: 8, title: 'other' }] },
+  ])('rejects ambiguous or unmatched panes %j', async ({ panes }) => {
+    const store = await start({ listPanes: async () => panes });
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: false });
+    await loud();
+  });
+
+  it('preserves human turns and clears even when the client disconnects', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    await store.apply(act());
+    expect(await store.apply(human(), { disconnected: () => true })).toMatchObject({ applied: true });
+    await loud();
+    await store.apply({ ...prepare(B), generation: 2 });
+    expect(await store.apply({ ...act(B), generation: 2 })).toMatchObject({ applied: false });
+    await loud();
+  });
+
+  it('pins pane zero and never rebinds to a different PID on tick', async () => {
+    const listPanes = vi.fn(async () => [{ pane_id: 0, title: 'co-mail' }]);
+    const store = await start({ listPanes });
+    await store.apply(prepare());
+    await store.apply(act());
+    expect(await read()).toContain('\t42\t0\tco-mail');
+    titles.set(SID, match(45, 'co-mail'));
+    await store.refresh();
+    await loud();
+    expect(listPanes).toHaveBeenCalledExactlyOnceWith(42, 750);
   });
 });

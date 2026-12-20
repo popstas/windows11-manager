@@ -157,6 +157,27 @@ describe('startHttpServer', () => {
     return { server, port: server.address().port };
   }
 
+  it('passes a live disconnect check to a queued bell-mail command', async () => {
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    const dispatch = vi.fn(async () => { await wait; return { ok: true }; });
+    const { server, port } = await listen({ router: { dispatch } });
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/claude-wt/bell-mail' });
+    req.on('error', () => {}); // Intentional client abort.
+    try {
+      req.end(JSON.stringify({ operation: 'activateV2' }));
+      await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1));
+      const [, , context] = dispatch.mock.calls[0];
+      expect(context.disconnected()).toBe(false);
+      req.destroy();
+      await vi.waitFor(() => expect(context.disconnected()).toBe(true));
+    } finally {
+      release();
+      req.destroy();
+      server.close();
+    }
+  });
+
   it('accepts bell-mail bodies below 8 KiB and rejects oversized bodies before dispatch', async () => {
     const dispatch = vi.fn(async () => ({ ok: true }));
     const { server, port } = await listen({ router: { dispatch } });

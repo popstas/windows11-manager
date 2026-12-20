@@ -515,7 +515,9 @@ function startHttpServer({
       return;
     }
     log(`POST ${req.url}: ${JSON.stringify(redactBody(body))}`);
-    const result = await router.dispatch(command, body);
+    const result = command === 'claude-bell-mail'
+      ? await router.dispatch(command, body, { disconnected: () => res.destroyed || req.socket.destroyed })
+      : await router.dispatch(command, body);
     replyResult(res, log, req.url, result);
   });
 

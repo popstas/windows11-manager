@@ -13,11 +13,11 @@
 function createRouter(handlers = {}) {
   const map = new Map(Object.entries(handlers));
 
-  async function dispatch(command, payload) {
+  async function dispatch(command, payload, ...context) {
     const handler = map.get(command);
     if (!handler) return { ok: false, error: `unknown command: ${command}` };
     try {
-      return { ok: true, result: await handler(payload) };
+      return { ok: true, result: await handler(payload, ...context) };
     } catch (err) {
       return { ok: false, error: err?.message ?? String(err) };
     }

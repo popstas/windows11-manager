@@ -74,6 +74,7 @@ function startService({
   // Служебная строка для трея — в stdout без префикса `[mqtt]`: трей узнаёт
   // её по началу строки (`mqtt_link::parse_line`).
   writeLink = (line) => process.stdout.write(`${line}\n`),
+  listPanes,
   bellMailFile = path.join(os.homedir(), BELL_MAIL_FILE),
 }) {
   // Первым делом: часть служб ниже делает первый тик прямо при создании.
@@ -168,7 +169,7 @@ function startService({
   // (%USERPROFILE%\.wezterm-bell-quiet): состояние агентов окон у него уже есть.
   let bellMailSnapshot = { at: 0, titles: new Map() };
   const bellMail = createBellMailStore({
-    file: bellMailFile, log,
+    file: bellMailFile, log, listPanes,
     resolveTitles: () => Date.now() - bellMailSnapshot.at <= 2 * TASKBAR_INTERVAL_MS
       ? bellMailSnapshot.titles : new Map(),
   });

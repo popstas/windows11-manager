@@ -188,7 +188,7 @@ local function in_mail_list(pane)
     f:close()
     if not text or text:sub(-1) ~= '\n' then return false end
     local head, rows = text:match('^([^\n]*)\n(.*)$')
-    local generated = tonumber(head:match('^# wezterm%-bell%-mail 1 (%d+)$'))
+    local generated = tonumber(head:match('^# wezterm%-bell%-mail 2 (%d+)$'))
     -- os.time is whole seconds. Use their upper edge so an expiry
     -- within the current second cannot prolong a mute.
     local now = os.time() * 1000 + 999
@@ -198,13 +198,13 @@ local function in_mail_list(pane)
     if type(pid) ~= 'number' or pid <= 0 or key == '' then return false end
     local expires_at
     for line in rows:gmatch('([^\n]*)\n') do
-      local expires, sid, row_pid, title = line:match('^(%d+)\t([%x-]+)\t(%d+)\t(.+)$')
+      local expires, sid, row_pid, pane_id, title = line:match('^(%d+)\t([%x-]+)\t(%d+)\t(%d+)\t(.+)$')
       expires, row_pid = tonumber(expires), tonumber(row_pid)
       if not expires or expires > generated + BELL_MAIL_TTL_MS or not sid:match(BELL_MAIL_UUID)
           or not row_pid or row_pid <= 0 or not mail_title_valid(title) then
         return false
       end
-      if row_pid == pid and title == key then
+      if row_pid == pid and tonumber(pane_id) == pane:pane_id() and title == key then
         if expires_at then return false end
         expires_at = expires
       end

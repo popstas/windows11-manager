@@ -70,6 +70,7 @@ function setup({ env = ENV, config = {}, writeLink = () => {}, ...overrides } = 
     log: (message, level = 'info') => logged.push(`${level}: ${message}`),
     env,
     writeLink,
+    listPanes: async () => [{ pane_id: 7, title: 'co-mail' }],
     bellMailFile: overrides.bellMailFile,
   });
   return { service, published, logged, handlers, client, winMan, args: () => args };
@@ -87,13 +88,13 @@ afterEach(async () => {
 });
 
 const MAIL = {
-  operation: 'prepare',
+  operation: 'prepare', protocol: 2, generation: 1,
   sessionId: 'a0000000-0000-4000-8000-000000000001',
   letterId: 'b0000000-0000-4000-8000-000000000001',
   attemptId: 'c0000000-0000-4000-8000-000000000001',
   promptHash: 'f'.repeat(64),
 };
-const ACT = { ...MAIL, operation: 'activate', turnId: 'turn-a' };
+const ACT = { ...MAIL, operation: 'activateV2', get deadlineAt() { return Date.now() + 750; }, turnId: 'turn-a' };
 
 async function post(service, route, body) {
   const res = await fetch(`http://127.0.0.1:${service.httpPort()}/claude-wt/${route}`, {
@@ -144,7 +145,7 @@ it('dispatches bell-mail only through HTTP and clears it before taskbar-release 
   const attemptId = 'c0000000-0000-4000-8000-000000000002';
   expect(await post(service, 'bell-mail', { ...MAIL, attemptId })).toMatchObject({ applied: true });
   expect(await post(service, 'bell-mail', { ...ACT, attemptId, turnId: 'turn-b' })).toMatchObject({ applied: true });
-  expect(fs.readFileSync(file, 'utf8')).toContain('\t42\tco-mail');
+  expect(fs.readFileSync(file, 'utf8')).toContain('\t42\t7\tco-mail');
   expect(await post(service, 'taskbar-release', { startedAt: 9e15 })).toMatchObject({ ok: true });
   expect(fs.existsSync(file)).toBe(false);
   expect(await post(service, 'bell-mail', MAIL)).toMatchObject({ applied: false });

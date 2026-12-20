@@ -144,8 +144,8 @@ describe.skipIf(!LUA)('wezterm.lua: звонок по режимам', () => {
 
   describe('active Codex mail', () => {
     const sessionId = 'a0000000-0000-4000-8000-000000000001';
-    const row = (expires, pid = 42, title = 'co-mail') => `${expires}\t${sessionId}\t${pid}\t${title}\n`;
-    const header = (generated, version = 1) => `# wezterm-bell-mail ${version} ${generated}\n`;
+    const row = (expires, pid = 42, title = 'co-mail') => `${expires}\t${sessionId}\t${pid}\t7\t${title}\n`;
+    const header = (generated, version = 2) => `# wezterm-bell-mail ${version} ${generated}\n`;
     const input = ['keep', '', '[Z] ✳ co-mail'];
     const mailFile = () => path.join(home, '.wezterm-bell-mail');
     const mail = text => fs.writeFileSync(mailFile(), text);
@@ -177,7 +177,8 @@ describe.skipIf(!LUA)('wezterm.lua: звонок по режимам', () => {
       for (const text of [
         header(now - 301_000) + row(now + 299_000),
         header(now + 60_000) + row(now + 299_000),
-        header(now, 2) + row(now + 299_000),
+        fixture(now).replace('\t7\t', '\t8\t'),
+        header(now, 1) + row(now + 299_000),
         fixture(now) + 'corrupt row\n',
         header(now) + row(now + 299_000, 0),
         header(now) + row(now + 299_000, 42, 'co-mail\tmore'),
@@ -205,19 +206,20 @@ describe.skipIf(!LUA)('wezterm.lua: звонок по режимам', () => {
 
     it('reads the actual manager publication and observes human clear', async () => {
       const store = createBellMailStore({
+        listPanes: async () => [{ pane_id: 7, title: 'co-mail' }],
         file: mailFile(), resolveTitles: () => new Map([[sessionId, { pid: 42, titleKey: 'co-mail' }]]), log: () => {},
       });
       try {
         await store.start();
         const prepared = {
-          operation: 'prepare', sessionId,
+          operation: 'prepare', protocol: 2, generation: 1, sessionId,
           letterId: 'b0000000-0000-4000-8000-000000000001',
           attemptId: 'c0000000-0000-4000-8000-000000000001',
           promptHash: 'f'.repeat(64),
         };
         await store.apply(prepared);
         expect(bell([input])).toEqual(['play']);
-        expect(await store.apply({ ...prepared, operation: 'activate', turnId: 'turn-a' }))
+        expect(await store.apply({ ...prepared, operation: 'activateV2', deadlineAt: Date.now() + 750, turnId: 'turn-a' }))
           .toMatchObject({ applied: true });
         expect(bell([input])).toEqual(['mute']);
         await store.apply({ operation: 'human', sessionId, turnId: 'turn-b' });
