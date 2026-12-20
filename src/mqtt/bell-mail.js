@@ -225,6 +225,11 @@ function createBellMailStore({
       }
       const at = now();
       const record = session(sessionId);
+      // Only resume cleanup carries a generation. An ordinary human always clears.
+      if (operation === 'human' && validGeneration && Number.isSafeInteger(record.generation)
+          && record.generation > generation) {
+        return response(request, stateOf(sessionId, at), true, 'superseded');
+      }
       if (operation === 'prepare' || (operation === 'retire' && generation !== undefined)) {
         if (!validGeneration || (operation === 'prepare' && protocol !== 2) || generation < record.generation) {
           return response(request, stateOf(sessionId, at), false, 'invalid protocol or generation');

@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBellMailStore } from './bell-mail.js';
 import { registerServiceShutdown } from './shutdown.js';
+import { bellMailCommands } from '../commands/bell-mail-commands.js';
 import { taskbarHideCommands } from '../commands/taskbar-hide-commands.js';
 
 const SID = 'a0000000-0000-4000-8000-000000000001';
@@ -779,5 +780,56 @@ describe('bell-mail publication safeguards', () => {
     await store.apply(prepare());
     await store.apply(act(), { disconnected: () => gone });
     expect(budgets).toEqual([550, 0]);
+  });
+});
+
+describe('resume cleanup generation', () => {
+  const current = request => ({ ...request, generation: 12 });
+  const late = { ...human(), generation: 11 };
+
+  it('preserves a newer pending attempt and does not mark its turn human', async () => {
+    const store = await start();
+    await store.apply(current(prepare()));
+    expect(await store.apply(late)).toMatchObject({
+      ...late, ok: true, applied: true, reason: 'superseded', state: 'loud',
+    });
+    expect(await store.apply(current(act()))).toMatchObject({ applied: true });
+    expect(await read()).toContain(row());
+  });
+
+  it('echoes a repeated resume clear through the command without removing newer active mail', async () => {
+    const run = bellMailCommands({ store: await start() })['claude-bell-mail'];
+    expect(await run(late)).toMatchObject({ ...late, ok: true, applied: true, state: 'loud' });
+    await run(current(prepare()));
+    expect(await run(current(act(A, LETTER, 'new-turn')))).toMatchObject({ applied: true });
+    const published = await read();
+    expect(await run(late)).toMatchObject({
+      ...late, ok: true, applied: true, reason: 'superseded', state: 'active',
+    });
+    expect(await read()).toBe(published);
+    const ordinary = await run(human());
+    expect(ordinary).toMatchObject({ ok: true, applied: true, state: 'loud' });
+    expect(ordinary).not.toHaveProperty('generation');
+    await loud();
+  });
+
+  it.each([12, 13, 0, -1, 1.5, '11', null, Number.MAX_SAFE_INTEGER + 1])(
+    'clears active and pending and echoes non-superseded generation %j', async generation => {
+      const run = bellMailCommands({ store: await start() })['claude-bell-mail'];
+      await run(current(prepare()));
+      expect(await run(current(act()))).toMatchObject({ applied: true });
+      await run(current(prepare(B)));
+      const clear = { ...human(), generation };
+      expect(await run(clear)).toMatchObject({ ...clear, ok: true, applied: true, state: 'loud' });
+      await loud();
+      expect(await run(current(act(B, LETTER, 'other')))).toMatchObject({ applied: false });
+    });
+
+  it('treats a generation from an unknown registration as human, without advancing the registration', async () => {
+    const store = await start();
+    expect(await store.apply(late)).toMatchObject({ ...late, applied: true, state: 'loud' });
+    expect(await store.apply(prepare())).toMatchObject({ applied: true });
+    expect(await store.apply(act())).toMatchObject({ applied: false });
+    await loud();
   });
 });

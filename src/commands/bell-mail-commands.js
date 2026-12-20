@@ -15,7 +15,7 @@ function bellMailCommands({ store }) {
       const activation = operation === 'activateV2' || operation === 'activate';
       if (operation === 'prepare' || operation === 'activateV2') Object.assign(echo, { protocol, generation });
       if (operation === 'activateV2') echo.deadlineAt = deadlineAt;
-      if (operation === 'retire' && generation !== undefined) echo.generation = generation;
+      if ((operation === 'retire' || operation === 'human') && generation !== undefined) echo.generation = generation;
       if (!isSessionUuid(sessionId)) return reject('need sessionId UUID');
       if (!store) return reject('bell-mail unavailable');
       switch (operation) {

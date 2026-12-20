@@ -135,6 +135,25 @@ it('does not mute a WezTerm window with a title also shown in Windows Terminal',
   expect(fs.existsSync(file)).toBe(false);
 });
 
+it('preserves newer mail across delayed resume cleanup generation retries over HTTP', async () => {
+  const file = path.join(profile, 'mail');
+  const { service } = setup({ bellMailFile: file, winMan: mailWindows() });
+  await vi.waitFor(() => expect(service.httpPort()).toBeGreaterThan(0));
+  const send = body => post(service, 'bell-mail', body);
+  const human = { operation: 'human', sessionId: MAIL.sessionId, turnId: 'resume-old' };
+  const late = { ...human, generation: 1 };
+  expect(await send({ ...MAIL, generation: 2 })).toMatchObject({ applied: true, generation: 2 });
+  expect(await send(late)).toMatchObject({ ...late, ok: true, applied: true, reason: 'superseded', state: 'loud' });
+  expect(await send({ ...ACT, generation: 2 })).toMatchObject({ applied: true, state: 'active' });
+  const published = fs.readFileSync(file, 'utf8');
+  expect(await send(late)).toMatchObject({ ...late, ok: true, applied: true, reason: 'superseded', state: 'active' });
+  expect(fs.readFileSync(file, 'utf8')).toBe(published);
+  const result = await send(human);
+  expect(result).toMatchObject({ ...human, ok: true, applied: true, state: 'loud' });
+  expect(result).not.toHaveProperty('generation');
+  expect(fs.existsSync(file)).toBe(false);
+});
+
 it('dispatches bell-mail only through HTTP and clears it before taskbar-release replies', async () => {
   const file = path.join(profile, 'mail');
   const { service, args } = setup({ bellMailFile: file, winMan: mailWindows() });
