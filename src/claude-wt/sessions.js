@@ -178,8 +178,9 @@ function* dumpRules(cache, {
   } catch (e) {
     // Местного дампа нет — пикер на этой машине не запускали: норма, а не
     // поломка, и жалоба шла бы в журнал каждые пять минут.
+    if (quietMissing && e.code === 'ENOENT' && !cache?.path) return { ...EMPTY, optionalAbsent: true };
     if (!(quietMissing && e.code === 'ENOENT')) warnThrottled(`session dump unreachable (${filePath}): ${e.message}`);
-    return cache ? { ...cache, bellMailReachable: false } : EMPTY;
+    return cache ? { ...cache, optionalAbsent: false, bellMailReachable: false } : EMPTY;
   }
   // Индекс зависит не только от дампа: у спорных заголовков победителя выбирают
   // отметки хуков, а они меняются независимо. Каталог состояний меняет mtime
@@ -195,20 +196,14 @@ function* dumpRules(cache, {
   // годности тогда незачем: сессию за этим окном завели секунды назад, и
   // пятнадцать секунд здесь — это пятнадцать секунд, которые окно простоит
   // непривязанным. Вхолостую спрос не возникает вовсе: окна не меняются часами.
-  if (!wanted && cache && cache.mtimeMs === stat.mtimeMs
+  if (!wanted && cache && cache.bellMailReachable !== false && cache.mtimeMs === stat.mtimeMs
       && cache.stamp === stamp && nowMs - cache.readAt < MAX_AGE_MS - aheadMs) {
     return cache;
   }
   try {
     const { dump, cacheBypassed } = yield* readDump(filePath);
     const bellMailReadable = cacheBypassed && Array.isArray(dump?.sessions);
-    const observed = indexBellMailCandidates(dumpSessions(dump));
-    // A fallback dump can only add contenders. Keep earlier contenders until
-    // a fresh, structurally valid read can prove that they are gone.
-    const bellMailCandidates = bellMailReadable ? observed : mergeBellMailCandidates([
-      { bellMailCandidates: cache?.bellMailCandidates ?? EMPTY.bellMailCandidates },
-      { bellMailCandidates: observed },
-    ], nowMs);
+    const bellMailCandidates = bellMailReadable ? indexBellMailCandidates(dumpSessions(dump)) : new Map();
     const index = indexSessions(dump, progressDir ? yield probeOp(progressDir, dump) : undefined);
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
@@ -301,7 +296,9 @@ function mergeField(all, field) {
 function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir(), withBellMail = false) {
   const all = loadAll(cfg, nowMs, false, home);
   return {
-    ...(withBellMail && { bellMailCandidates: mergeBellMailCandidates(all.map(source => source.dump), nowMs) }),
+    ...(withBellMail && { bellMailCandidates: mergeBellMailCandidates(
+      all.filter(source => !(source.local && source.dump.optionalAbsent)).map(source => source.dump), nowMs,
+    ) }),
     index: mergeField(all, 'index'), owners: mergeField(all, 'owners'), vendors: mergeField(all, 'vendors'),
     tasks: mergeField(all, 'tasks'), contexts: mergeField(all, 'contexts'),
   };

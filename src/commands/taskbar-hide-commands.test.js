@@ -101,7 +101,7 @@ describe('taskbarHideCommands', () => {
     failCleanup(new Error('cannot unlink'));
     await done;
     expect(service.release).toHaveBeenCalledOnce();
-    expect(replied).toHaveBeenCalledWith({ ok: true, shown: 5 });
+    expect(replied).toHaveBeenCalledWith(expect.objectContaining({ ok: false, httpStatus: 500, error: expect.stringContaining('cannot unlink') }));
     expect(logs).toContainEqual(expect.stringMatching(/^error: .*cannot unlink/));
   });
 });

@@ -68,6 +68,34 @@ describe('strict bell mail candidates', () => {
     return { sessionsFile, features: { localSource: Boolean(local) } };
   }
 
+  it.each(['missing', 'broken', 'stale', 'future'])('blocks local mute with %s required remote until verified', kind => {
+    const cfg = sources([], [entry(second, 10)]);
+    const read = at => loadSessionIndexAndOwnersFor(cfg, at, dir, true);
+    if (kind === 'missing') fs.unlinkSync(cfg.sessionsFile);
+    if (kind === 'broken') fs.writeFileSync(cfg.sessionsFile, '{');
+    if (kind === 'stale') writeDump(cfg.sessionsFile, { sessions: [] }, new Date(+T0 - 301_000));
+    if (kind === 'future') writeDump(cfg.sessionsFile, { sessions: [] }, T1);
+    const initial = read(+T0);
+    expect(initial.index.agent.id).toBe(second);
+    expect(resolveBellMailTitles([window], initial.bellMailCandidates).size).toBe(0);
+    writeDump(cfg.sessionsFile, { sessions: [entry(first, 20)] }, new Date(+T1 + 1));
+    expect(resolveBellMailTitles([window], read(+T1 + 1).bellMailCandidates).size).toBe(0);
+    writeDump(cfg.sessionsFile, { sessions: [] }, new Date(+T1 + 2));
+    expect(resolveBellMailTitles([window], read(+T1 + 2).bellMailCandidates).size).toBe(1);
+  });
+
+  it('allows absent optional local but requires a verified read once present', () => {
+    const cfg = sources([entry(first, 20)]);
+    cfg.features.localSource = true;
+    const count = at => resolveBellMailTitles([window],
+      loadSessionIndexAndOwnersFor(cfg, at, dir, true).bellMailCandidates).size;
+    expect(count(+T0)).toBe(1);
+    fs.writeFileSync(localDumpPath(dir), '{}');
+    expect(count(+T0 + 1)).toBe(0);
+    writeDump(localDumpPath(dir), { sessions: [] }, T1);
+    expect(count(+T1)).toBe(1);
+  });
+
   it('keeps live namesakes with different ranks before selecting the picker winner', () => {
     const cfg = sources([entry(first, 20), entry(second, 10)]);
     const { index, bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);

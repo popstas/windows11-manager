@@ -286,20 +286,23 @@ function createBellMailStore({
       if (operation === 'activateV2' && protocol === 2 && fingerprint && fingerprint.generation === generation
           && fingerprint.letterId === letterId
           && fingerprint.turnId === turnId && fingerprint.promptHash === promptHash) {
-        return response(request, stateOf(sessionId, at), false, 'duplicate');
+        return response(request, stateOf(sessionId, at), false, fingerprint.published ? 'duplicate' : 'unconfirmed');
       }
 
-      if (onTime && !record.movedTo && generation === record.generation && pending && pending.letterId === letterId
-          && pending.promptHash === promptHash && !record.humanTurns.has(turnId) && live()) {
-        const binding = await bindPane(sessionId, remaining, live);
+      if (operation === 'activateV2' && protocol === 2 && !record.movedTo && generation === record.generation
+          && pending && pending.letterId === letterId && pending.promptHash === promptHash && !record.humanTurns.has(turnId)) {
+        // Consume once, but only a committed, on-time publication can be acknowledged on replay.
+        const attempt = { letterId, turnId, promptHash, generation, published: false };
+        record.pending.delete(attemptId);
+        record.used.set(attemptId, attempt);
+        const binding = onTime && live() && await bindPane(sessionId, remaining, live);
         if (binding && live() && pending.expires > now()) {
-          record.pending.delete(attemptId);
-          record.used.set(attemptId, { letterId, turnId, promptHash, generation });
           active.set(sessionId, { pid: binding.pid, paneId: binding.paneId, expires: at + ACTIVE_MS });
           const ok = await publish(at, { id: sessionId, ...binding, live });
           if (live()) {
             if (!ok) active.delete(sessionId);
             const applied = ok && stateOf(sessionId, now()) === 'active';
+            attempt.published = applied;
             return response(request, applied ? 'active' : 'loud', applied,
               applied ? undefined : (ok ? 'window unavailable' : 'publication failed'), ok);
           }

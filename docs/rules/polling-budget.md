@@ -113,9 +113,10 @@ title, and the same cached session dumps. The strict title index keeps all
 claimants before the picker ranks and merges them. Other supported terminal
 windows can make the match ambiguous. A positive match requires a live Codex
 entry in a valid dump updated within 300 seconds, a successful cache-bypass
-read, and a window snapshot from the last two ticks. Unreadable sources keep
-their previous claimants as blockers. The Lua bell handler checks the local
-list and its own GUI topology. It makes no network or process calls for the
+read, and a window snapshot from the last two ticks. Every configured source must
+pass these freshness and read checks, even if it had no previous claimants.
+Only a missing optional local dump that has never been observed is exempt.
+The Lua bell handler checks the local list and its own GUI topology. It makes no network or process calls for the
 mail check.
 
 HTTP operations and the tick share one writer queue. The writer acquires

@@ -18,6 +18,16 @@ import { isSessionUuid } from '../claude-wt/session-name-helpers.js';
 function taskbarHideCommands({ store, service, bellMail, log }) {
   let lastCount = null;
 
+  async function stopMail() {
+    try {
+      await bellMail?.stop();
+    } catch (error) {
+      const message = `bell-mail: taskbar-release: ${error.message}`;
+      log(message, 'error');
+      return { ok: false, httpStatus: 500, error: message };
+    }
+  }
+
   return {
     // В журнал — только при смене числа: пикер повторяет набор каждые пять минут.
     async 'claude-taskbar-hide'(payload) {
@@ -57,14 +67,9 @@ function taskbarHideCommands({ store, service, bellMail, log }) {
       if (service.startedAt > startedAt) return { ok: false, reason: 'stale release: service started after the request' };
       // Сразу выключить writer. Кнопки возвращаются, пока очередь дописывает
       // текущую операцию, а HTTP ответ ждёт окончания очистки.
-      const cleanup = bellMail?.stop().catch(error => {
-        log(`bell-mail: taskbar-release: ${error.message}`, 'error');
-      });
-      try {
-        return { ok: true, shown: service.release() };
-      } finally {
-        await cleanup;
-      }
+      const cleanup = stopMail();
+      const shown = service.release();
+      return (await cleanup) ?? { ok: true, shown };
     },
   };
 }

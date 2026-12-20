@@ -26,13 +26,14 @@ function indexBellMailCandidates(sessions) {
 function mergeBellMailCandidates(dumps, now) {
   const merged = new Map();
   for (const dump of dumps) {
-    const fresh = dump.bellMailReadable && dump.bellMailReachable !== false
-      && dump.mtimeMs <= now && now - dump.mtimeMs < 300_000;
+    // An unverified source may contain a namesake even with an empty cache.
+    if (!dump.bellMailReadable || dump.bellMailReachable === false
+        || !Number.isFinite(dump.mtimeMs) || dump.mtimeMs > now || now - dump.mtimeMs >= 300_000) return new Map();
     for (const [key, candidates] of dump.bellMailCandidates) {
       const ids = merged.get(key) ?? new Map();
       for (const [id, titles] of candidates) {
         const eligible = ids.get(id) ?? new Set();
-        if (fresh) for (const title of titles) eligible.add(title);
+        for (const title of titles) eligible.add(title);
         ids.set(id, eligible);
       }
       merged.set(key, ids);

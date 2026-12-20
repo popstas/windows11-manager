@@ -329,6 +329,17 @@ describe('bell-mail writer', () => {
     expect(await store.apply(act())).toMatchObject({ applied: true });
   });
 
+  it('removes the real publication and owner directory on graceful stop', async () => {
+    const store = await start();
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: true });
+    expect(await read()).toContain(row());
+    expect((await fs.stat(file + '.lock')).isDirectory()).toBe(true);
+    await store.stop();
+    await loud();
+    await expect(fs.stat(file + '.lock')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('taskbar-release drains queued mail publication before replying, then disables the writer', async () => {
     const entered = gate();
     const unblock = gate();
@@ -355,6 +366,7 @@ describe('bell-mail writer', () => {
     await release;
     expect(reply).toHaveBeenCalledWith({ ok: true, shown: 2 });
     await loud();
+    await expect(fs.stat(file + '.lock')).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await store.apply(prepare(B))).toMatchObject({ applied: false });
   });
 
@@ -613,6 +625,26 @@ describe('bell-mail v2', () => {
     expect((await Promise.all([first, second])).map(r => r.applied)).toEqual([false, false]);
     expect(listPanes).toHaveBeenCalledTimes(1);
     await loud();
+  });
+
+  it.each(['failed', 'expired'])('replays a previously %s publication without confirming it or changing a later mute', async kind => {
+    let writes = 0;
+    const store = await start({ write: async (target, text) => {
+      writes++;
+      if (writes === 1 && kind === 'failed') throw new Error('cannot publish');
+      await fs.writeFile(target, text);
+      if (writes === 1) now += 750;
+    } });
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: false });
+    await loud();
+    await store.apply(prepare(B));
+    expect(await store.apply(act(B, LETTER, 'other'))).toMatchObject({ applied: true });
+    const published = await read();
+    expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'unconfirmed', deadlineAt: now + 750 });
+    expect(await store.apply(act(B, LETTER, 'other'))).toMatchObject({ ok: true, applied: false, reason: 'duplicate' });
+    expect(writes).toBe(2);
+    expect(await read()).toBe(published);
   });
 
   it('removes a publication when time runs out during rename', async () => {
