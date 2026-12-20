@@ -651,6 +651,25 @@ describe('cacheWarn — мигание перед остыванием кеша'
     expect(calls).not.toContainEqual(['progress', 1, 8, 100]);
   });
 
+  // Дамп уже несёт метку последней реплики, а запись ещё `active`: Stop-хук
+  // не успел либо ход прерван. Метка живая — снимать её насовсем нельзя.
+  it.each([
+    ['ход кончился', 'review', 2],
+    ['прерванный ход осел в idle', 'idle', 1],
+  ])('active в пределах запаса метку не снимает: %s — мигает', (_, state, lag) => {
+    const { svc, calls, world } = waiting();
+    world.agents[1] = 'active';
+    world.updated[1] = AT + 1;
+    svc.tick();
+    calls.length = 0;
+    svc.cacheWarn(body());
+    expect(calls, 'пока работает — не мигает').not.toContainEqual(['progress', 1, 8, 100]);
+    world.agents[1] = state;
+    world.updated[1] = AT + lag;
+    svc.tick();
+    expect(calls).toContainEqual(['progress', 1, 8, 100]);
+  });
+
   it('Mark seen до порога не отменяет будущее мигание', () => {
     const { svc, calls, world } = waiting();
     world.now = END - 3000;

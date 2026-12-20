@@ -1,9 +1,21 @@
 import { syncPlacementHelp } from './placement-help.js';
+import { applySearch, buildSaveJobs, createAutosaver } from './settings-helpers.js';
 
 const { invoke } = window.__TAURI__.core;
 
 const form = document.getElementById('settings-form');
 const status = document.getElementById('status');
+
+// Пока окно не загрузилось, каждое хранилище считается не загруженным: Save,
+// Enter или закрытие окна в эти доли секунды иначе записали бы пустую форму
+// (снимков для сравнения ещё нет). loadSettings снимает флаги по результатам.
+let loaded = false;
+
+// tray store (get_settings/save_settings). Не прочитался при открытии — не
+// пишется: пустая форма стёрла бы MQTT и путь проекта. settingsSaved — то,
+// что записано сейчас, в виде collectSettings(); с ним сравнивается форма.
+let settingsLoadFailed = true;
+let settingsSaved = null;
 
 // tileZones живёт не в tauri-plugin-store, а в YAML-конфиге node-части, и
 // читается/пишется отдельными вызовами (get_tile_zones/save_tile_zones), не
@@ -11,23 +23,25 @@ const status = document.getElementById('status');
 // удалось, поле остаётся пустым — и безусловный сабмит в этот момент отправил
 // бы в конфиг пустой tileZones: [], стерев то, что там реально есть. Флаг
 // запрещает такое сохранение, пока окно не откроют заново.
-let tileZonesLoadFailed = false;
+let tileZonesLoadFailed = true;
+let tileZonesSaved = '';
 
 // headZones — та же история, что у tileZones (YAML node-части, свои вызовы
-// get_head_zones/save_head_zones, тот же флаг неудачного чтения). Отличие одно:
-// сохраняется только изменённое поле. Иначе любой сабмит переписывал бы
-// headZones, записанный в конфиге руками блоком с комментариями, в одну строку.
-let headZonesLoadFailed = false;
-let headZonesLoaded = '';
+// get_head_zones/save_head_zones, тот же флаг неудачного чтения). Как и все
+// хранилища, сохраняется только изменённым: иначе любое сохранение
+// переписывало бы headZones, записанный в конфиге руками блоком с
+// комментариями, в одну строку.
+let headZonesLoadFailed = true;
+let headZonesSaved = '';
 
-// Поля вкладки Claude, что живут в том же YAML-конфиге (claudeWt.* и слоты
+// Поля вкладок claude-wt, что живут в том же YAML-конфиге (claudeWt.* и слоты
 // панели из homeassistant.*): читаются get_claude_config, пишутся
 // save_claude_config. Флаг — та же страховка, что у зон рядом, и по той же
 // причине: не прочитанное при открытии окна поле не должно уехать в конфиг
 // пустым. Загруженные значения запоминаются целиком, потому что сохраняются
 // только изменённые — нетронутая форма не дописывает в конфиг ключей, которых
 // там не было (см. collectClaudeConfigPatch).
-let claudeConfigLoadFailed = false;
+let claudeConfigLoadFailed = true;
 let claudeConfigLoaded = {};
 
 /** Узлы полей конфига: имя ключа и тип стоят на самом узле (data-cfg*). */
@@ -124,6 +138,8 @@ async function pickIcon(input) {
   if (typeof picked === 'string' && picked) {
     input.value = picked;
     updatePreview(input);
+    // Значение, поставленное кодом, события change не даёт — сохранение зовётся само.
+    if (loaded) autosaver.schedule();
   }
 }
 
@@ -296,12 +312,25 @@ async function loadSettings() {
     document.getElementById('mqtt_password').value = settings.mqtt_password;
     document.getElementById('mqtt_topic').value = settings.mqtt_topic;
     document.getElementById('mqtt_ca').value = settings.mqtt_ca ?? '';
+    // Снимок — то, что соберёт форма, а не ответ get_settings: сравнение идёт
+    // по JSON, и порядок ключей или null вместо '' сочли бы правкой всё сразу.
+    settingsSaved = collectSettings();
+    // Только после снимка: бросившее на полпути заполнение оставит флаг
+    // поднятым, и полузаполненная форма не уйдёт в tray store.
+    settingsLoadFailed = false;
   } else {
+    settingsLoadFailed = true;
+    // Снимок пустой формы: правкой (и ошибкой «not saved») считается только
+    // то, что человек тронул в General, Hotkeys или MQTT, а не любая правка
+    // соседних вкладок.
+    settingsSaved = collectSettings();
     console.error('Failed to load settings:', settingsResult.reason);
+    showLoadWarning(`Settings failed to load (${settingsResult.reason}) — General, Hotkeys and MQTT will not be saved until you reopen this window`);
   }
 
   if (tileZonesResult.status === 'fulfilled') {
     tileZonesLoadFailed = false;
+    tileZonesSaved = tileZonesResult.value;
     document.getElementById('tile_zones').value = tileZonesResult.value;
   } else {
     tileZonesLoadFailed = true;
@@ -313,7 +342,7 @@ async function loadSettings() {
 
   if (headZonesResult.status === 'fulfilled') {
     headZonesLoadFailed = false;
-    headZonesLoaded = headZonesResult.value;
+    headZonesSaved = headZonesResult.value;
     document.getElementById('head_zones').value = headZonesResult.value;
   } else {
     headZonesLoadFailed = true;
@@ -349,10 +378,9 @@ async function loadSettings() {
   }
 }
 
-form.addEventListener('submit', async (e) => {
-  e.preventDefault();
-
-  const settings = {
+/** Поля tray store из формы — в том виде, в каком их пишет save_settings. */
+function collectSettings() {
+  return {
     project_path: document.getElementById('project_path').value,
     autoplacer_interval: parseInt(document.getElementById('autoplacer_interval').value, 10) || 0,
     no_move_desktop: document.getElementById('no_move_desktop').checked,
@@ -375,95 +403,144 @@ form.addEventListener('submit', async (e) => {
     mqtt_topic: document.getElementById('mqtt_topic').value,
     mqtt_ca: document.getElementById('mqtt_ca').value.trim(),
   };
+}
 
-  const tileZonesText = document.getElementById('tile_zones').value;
-  const headZonesText = document.getElementById('head_zones').value;
+// Строка статуса одна, а сохранений теперь много: таймер очистки тоже один,
+// иначе гашение от прошлого сохранения стёрло бы свежую ошибку.
+let statusTimer = null;
 
+function showStatus(text, color, ms) {
+  clearTimeout(statusTimer);
+  status.style.color = color;
+  status.textContent = text;
+  statusTimer = ms ? setTimeout(() => { status.textContent = ''; }, ms) : null;
+}
+
+const STORE_LABELS = {
+  settings: 'Settings',
+  tileZones: 'Tile zones',
+  headZones: 'Head zones',
+  claudeConfig: 'Claude config',
+};
+
+// Save нажат явно: «Saved!» показывается и тогда, когда писать было нечего.
+let saveRequested = false;
+
+/**
+ * Один проход сохранения: пишет только изменившиеся хранилища и только те,
+ * что загрузились при открытии окна (buildSaveJobs). После успеха снимком
+ * становится ОТПРАВЛЕННОЕ значение, а не то, что сейчас в поле: его могли
+ * поправить, пока шёл вызов, и эта правка уйдёт следующим проходом.
+ * Хранилища независимы: ошибка одного не останавливает остальные, и в статусе
+ * видно каждое, что случилось.
+ */
+async function saveChanged() {
+  const announce = saveRequested;
+  saveRequested = false;
+
+  const settings = collectSettings();
+  const tileZones = document.getElementById('tile_zones').value;
+  const headZones = document.getElementById('head_zones').value;
+  const claudePatch = collectClaudeConfigPatch();
+  const projectIcons = collectProjectIconsPatch();
+  if (Object.keys(projectIcons).length) claudePatch.projectIcons = projectIcons;
+
+  const { jobs, blocked } = buildSaveJobs({
+    settings, settingsSaved, settingsLoadFailed,
+    tileZones, tileZonesSaved, tileZonesLoadFailed,
+    headZones, headZonesSaved, headZonesLoadFailed,
+    claudePatch, claudeConfigLoadFailed,
+  });
+
+  const errors = [];
+  let warning = '';
+  for (const job of jobs) {
+    try {
+      if (job === 'settings') {
+        // Совпавшие хоткеи не блокируют сохранение (см. save_settings) —
+        // пустая строка значит «без предупреждений».
+        warning = await invoke('save_settings', { settings });
+        settingsSaved = settings;
+      } else if (job === 'tileZones') {
+        // Неразборчивую строку node не отбрасывает молча, а отказывает с её
+        // номером и содержимым — это и есть текст ошибки в статусе.
+        await invoke('save_tile_zones', { text: tileZones });
+        tileZonesSaved = tileZones;
+      } else if (job === 'headZones') {
+        await invoke('save_head_zones', { text: headZones });
+        headZonesSaved = headZones;
+      } else if (job === 'claudeConfig') {
+        await invoke('save_claude_config', { json: JSON.stringify(claudePatch) });
+        // Записанное становится новым исходным: иначе следующий проход
+        // отправил бы те же правки ещё раз, а возврат поля к прежнему
+        // значению не считался бы изменением вовсе.
+        for (const [cwd, value] of Object.entries(projectIcons)) projectIconsLoaded[cwd] = value ?? '';
+        const { projectIcons: _icons, ...fields } = claudePatch;
+        for (const [name, value] of Object.entries(fields)) claudeConfigLoaded[name] = value;
+      }
+    } catch (e) {
+      errors.push(`${STORE_LABELS[job]}: ${e}`);
+    }
+  }
+  for (const job of blocked) {
+    errors.push(`${STORE_LABELS[job]}: not saved — it did not load when the window opened, reopen settings`);
+  }
+
+  if (errors.length || warning) {
+    showStatus([...errors, ...(warning ? [warning] : [])].join(' · '), errors.length ? '#f38ba8' : '#f9e2af', 8000);
+  } else if (jobs.length || announce) {
+    showStatus('Saved!', '#a6e3a1', 2000);
+  }
+}
+
+// Автосохранение: правка уходит через 400 мс после события change. Только
+// change, не input: текст, числа и хоткеи дают его при уходе с поля или по
+// Enter — недописанный хоткей не регистрируется, а claudeWt.interval не
+// уходит в живой конфиг как 1 по пути к 1000. Сохранения идут по одному.
+const AUTOSAVE_DELAY_MS = 400;
+const autosaver = createAutosaver({
+  delayMs: AUTOSAVE_DELAY_MS,
+  save: saveChanged,
+  onError: (e) => showStatus('Error: ' + e, '#f38ba8', 8000),
+});
+
+form.addEventListener('change', (event) => {
+  // До конца загрузки правки нет: поля заполняет сам loadSettings.
+  if (!loaded) return;
+  // Пауза входящих применяется сразу своим вызовом (см. ниже), не сохранением.
+  if (event.target?.id === 'inbox_pause') return;
+  autosaver.schedule();
+});
+
+/** Сохранить сейчас: поле в фокусе ещё не дало change, поэтому проход идёт всегда. */
+async function saveNow() {
+  autosaver.schedule();
+  await autosaver.flush();
+}
+
+// Save и Enter в поле — тот же путь, что автосохранение, без ожидания таймера.
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  saveRequested = true;
+  await saveNow();
+});
+
+// Закрытие окна: правка последних 400 мс и поле в фокусе записываются до
+// того, как окно уйдёт. Слушатель отменяет штатное закрытие, и окно
+// уничтожает сам Tauri после возврата обработчика, — поэтому обработчик не
+// бросает и ждёт сохранения не дольше CLOSE_SAVE_LIMIT_MS: повисший вызов node
+// иначе сделал бы окно незакрываемым. Потолок 10 с, а не меньше: проходы идут
+// по очереди, каждый — запуск node, и холодный старт короткий потолок отрезал бы.
+const CLOSE_SAVE_LIMIT_MS = 10000;
+const currentWindow = window.__TAURI__.window?.getCurrentWindow?.();
+currentWindow?.onCloseRequested(async () => {
   try {
-    // Совпавшие хоткеи не блокируют сохранение (см. save_settings) — пустая
-    // строка значит «без предупреждений».
-    const warning = await invoke('save_settings', { settings });
-
-    // tileZones — отдельное хранилище (YAML node-части), отдельный вызов.
-    // Пропущено, если чтение при открытии окна не удалось: иначе это поле
-    // ушло бы в конфиг пустым и стёрло бы то, что там реально есть (см.
-    // tileZonesLoadFailed выше). Неразборчивую строку node не отбрасывает
-    // молча, а отказывает с её номером и содержимым — это и есть текст
-    // ошибки ниже, показанный в статусе окна, а не только в логе.
-    let tileZonesError = '';
-    if (tileZonesLoadFailed) {
-      tileZonesError = 'not saved — the field did not load when the window opened, reopen settings';
-    } else {
-      try {
-        await invoke('save_tile_zones', { text: tileZonesText });
-      } catch (e) {
-        tileZonesError = String(e);
-      }
-    }
-
-    // headZones — только если поле изменили (см. headZonesLoaded). Сравнение
-    // по строкам без пробелов по краям: лишний перевод строки в конце правкой
-    // не считается.
-    let headZonesError = '';
-    const headZonesNorm = (t) => t.split('\n').map((l) => l.trim()).filter(Boolean).join('\n');
-    if (headZonesNorm(headZonesText) !== headZonesNorm(headZonesLoaded)) {
-      if (headZonesLoadFailed) {
-        headZonesError = 'not saved — the field did not load when the window opened, reopen settings';
-      } else {
-        try {
-          await invoke('save_head_zones', { text: headZonesText });
-          headZonesLoaded = headZonesText;
-        } catch (e) {
-          headZonesError = String(e);
-        }
-      }
-    }
-
-    // Поля YAML-конфига вкладки Claude — третье независимое хранилище в этой
-    // форме, со своим вызовом и своей неудачей. Отправляются только изменённые
-    // (см. collectClaudeConfigPatch): пустой объект не тревожит конфиг вовсе.
-    let claudeConfigError = '';
-    if (claudeConfigLoadFailed) {
-      claudeConfigError = 'not saved — the fields did not load when the window opened, reopen settings';
-    } else {
-      const patch = collectClaudeConfigPatch();
-      const projectIcons = collectProjectIconsPatch();
-      if (Object.keys(projectIcons).length) patch.projectIcons = projectIcons;
-      if (Object.keys(patch).length) {
-        try {
-          await invoke('save_claude_config', { json: JSON.stringify(patch) });
-          // Записанное становится новым исходным: иначе второй сабмит подряд
-          // отправил бы те же правки ещё раз, а возврат поля к прежнему
-          // значению не считался бы изменением вовсе.
-          for (const [cwd, value] of Object.entries(projectIcons)) projectIconsLoaded[cwd] = value ?? '';
-          delete patch.projectIcons;
-          for (const [name, value] of Object.entries(patch)) claudeConfigLoaded[name] = value;
-        } catch (e) {
-          claudeConfigError = String(e);
-        }
-      }
-    }
-
-    // Предупреждение о хоткеях не должно потеряться за ошибкой зон (и
-    // наоборот) — все независимы, и показывается каждое, что случилось.
-    const messages = [];
-    if (tileZonesError) messages.push('Tile zones: ' + tileZonesError);
-    if (headZonesError) messages.push('Head zones: ' + headZonesError);
-    if (claudeConfigError) messages.push('Claude config: ' + claudeConfigError);
-    if (warning) messages.push(warning);
-
-    if (messages.length) {
-      status.style.color = (tileZonesError || headZonesError || claudeConfigError) ? '#f38ba8' : '#f9e2af';
-      status.textContent = messages.join(' · ');
-      setTimeout(() => { status.textContent = ''; }, 8000);
-    } else {
-      status.style.color = '#a6e3a1';
-      status.textContent = 'Saved!';
-      setTimeout(() => { status.textContent = ''; }, 2000);
-    }
+    await Promise.race([
+      saveNow(),
+      new Promise((resolve) => setTimeout(resolve, CLOSE_SAVE_LIMIT_MS)),
+    ]);
   } catch (e) {
-    status.textContent = 'Error: ' + e;
-    status.style.color = '#f38ba8';
+    console.error('Save on close failed:', e);
   }
 });
 
@@ -495,6 +572,9 @@ function showTab(id) {
   for (const node of document.querySelectorAll('[data-tab]')) {
     node.classList.toggle('active', node.dataset.tab === id);
   }
+  // Прокрутка общая на все страницы: новая вкладка открывается сверху.
+  const pages = document.querySelector('.pages');
+  if (pages) pages.scrollTop = 0;
   // Лог перечитывается, только пока его вкладка открыта: файл читается с
   // диска, а сидят в настройках обычно не на нём.
   clearInterval(logTimer);
@@ -526,12 +606,51 @@ async function refreshLog() {
   if (atBottom) view.scrollTop = view.scrollHeight;
 }
 
-document.getElementById('tabs').addEventListener('click', (event) => {
-  const tab = event.target.closest('.tab');
-  if (tab) showTab(tab.dataset.tab);
+// Поиск по всем вкладкам разом (applySearch). Поле стоит вне формы, поэтому
+// его правки в автосохранение не идут. Пустой запрос возвращает окно к
+// выбранной вкладке: её класс active поиск не трогает.
+const searchBox = document.getElementById('settings-search');
+
+function runSearch(query) {
+  applySearch(document.body, query);
+}
+
+function clearSearch() {
+  if (!searchBox.value) return;
+  searchBox.value = '';
+  runSearch('');
+}
+
+searchBox.addEventListener('input', () => runSearch(searchBox.value));
+searchBox.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    clearSearch();
+  }
 });
 
-loadSettings();
+// Ctrl+F — в поиск. preventDefault обязателен: иначе WebView2 откроет свою
+// панель поиска по странице, которая про спрятанные вкладки не знает.
+window.addEventListener('keydown', (event) => {
+  // По code, а не key: на русской раскладке key — «а».
+  if (event.ctrlKey && !event.altKey && !event.shiftKey && event.code === 'KeyF') {
+    event.preventDefault();
+    searchBox.focus();
+    searchBox.select();
+  }
+});
+
+document.getElementById('tabs').addEventListener('click', (event) => {
+  const tab = event.target.closest('.tab');
+  if (!tab) return;
+  // Клик по вкладке во время поиска — выход из поиска на эту вкладку.
+  clearSearch();
+  showTab(tab.dataset.tab);
+});
+
+loadSettings()
+  .catch((e) => console.error('Failed to load the settings window:', e))
+  .finally(() => { loaded = true; });
 
 // Пауза входящих живёт в памяти службы, а не в конфиге: галочка применяется
 // сразу по клику, без «Save», и намеренно без data-cfg — ни save_settings, ни

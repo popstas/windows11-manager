@@ -10,7 +10,8 @@ import { stripTitleDecoration } from './title-helpers.js';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
 import { buildSessionList, agentIds } from './view-helpers.js';
 import { loadProgress, createProgressReader } from './progress.js';
-import { quietFlags, seenSinceUpdate, withVendorAgents, validVendorTurn } from './progress-helpers.js';
+import { quietFlags, seenSinceUpdate, withVendorAgents, withDumpContext, validVendorTurn } from './progress-helpers.js';
+import { isTurnSource } from './vendors.js';
 import { loadMeta } from './meta.js';
 import { listSnapshots } from './snapshotter.js';
 import { noTiming } from './timing.js';
@@ -56,6 +57,12 @@ function openSessionMap(sessionIndex, state, minimized = null) {
 }
 
 /**
+ * id → `cacheAt`, после которого уже был новый ход (`ownCache`). Живёт с
+ * процессом: дамп отстаёт, а служба собирает список чаще, чем он обновляется.
+ */
+const cacheSpent = new Map();
+
+/**
  * Everything the picker needs about claude sessions, open and closed.
  *
  * State comes from disk rather than the daemon's in-memory copy: the daemon
@@ -91,7 +98,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   // замершей на том, что сказала перед уходом в фон.
   //
   // Всё из дампов — одним проходом: каждый проход — сетевой stat.
-  const { index, agents, shells, deploys, heads, leaves, owners, vendors } = loadSessionSourcesFor(cfg);
+  const { index, agents, shells, deploys, heads, leaves, owners, vendors, contexts, cacheAts } = loadSessionSourcesFor(cfg);
   const minimized = new Set();
   const openMap = openSessionMap(index, state, minimized);
   mark('sessions:openMap');
@@ -106,15 +113,18 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   const ids = agentIds({ slotIds, agents, openIds });
   mark('sessions:agents');
   // У codex файла хука нет: его состояние приезжает в дампе (`vendors`) и
-  // встаёт только туда, где записи хука нет.
-  const progress = brief ? {} : withVendorAgents(loadProgress(cfg.progressDir, ids, Date.now(), { oneOff }), ids, vendors);
+  // встаёт только туда, где записи хука нет. Контекст Claude — тоже из дампа
+  // (`withDumpContext`).
+  const progress = brief ? {} : withDumpContext(
+    withVendorAgents(loadProgress(cfg.progressDir, ids, Date.now(), { oneOff }), ids, vendors), ids, contexts,
+  );
   mark('sessions:progress');
   const metaIds = openIds ? slotIds.filter(id => openIds.has(id)) : slotIds;
   const meta = brief ? {} : loadMeta(cfg.progressDir, metaIds, Date.now(), { oneOff });
   mark('sessions:meta');
   const list = buildSessionList({
     slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells, deploys, heads, leaves, owners,
-    vendors, minimized,
+    vendors, minimized, cacheAts, cacheSpent,
   });
   mark('sessions:build');
   // `heads` — полное дерево head-сессий из того же прохода: в `list` только
@@ -153,7 +163,7 @@ function windowSessions(windows, onBellMailTitles, bellWindows = windows) {
   // Владелец сессии (projectCwd дампа) — по id, поэтому и у окна, найденного
   // по своей истории заголовков, а не по дампу: иконка и значки worktree —
   // основного проекта. Один проход по дампам на оба: каждый — сетевой stat.
-  const { index, owners, vendors, tasks, bellMailCandidates } =
+  const { index, owners, vendors, tasks, contexts, bellMailCandidates } =
     loadSessionIndexAndOwnersFor(cfg, undefined, undefined, Boolean(onBellMailTitles));
   onBellMailTitles?.(resolveBellMailTitles(bellWindows, bellMailCandidates));
   const out = [];
@@ -174,7 +184,7 @@ function windowSessions(windows, onBellMailTitles, bellWindows = windows) {
       ...(vendors?.[hit.id]?.vendor ? { vendor: vendors[hit.id].vendor } : {}),
     });
   }
-  return { out, vendors: vendors ?? {} };
+  return { out, vendors: vendors ?? {}, contexts: contexts ?? {} };
 }
 
 /**
@@ -248,7 +258,7 @@ let choicesReader = null;
  */
 function claudeWtWindowChoices(win, { fresh = false } = {}) {
   if (!win) return null;
-  const { out: [found], vendors } = windowSessions([win]);
+  const { out: [found], vendors, contexts } = windowSessions([win]);
   if (!found) return null;
   choicesReader ??= createProgressReader();
   const cfg = getClaudeWtConfig();
@@ -256,7 +266,8 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
   // Fresh file failure must still refuse typing, even with rollout telemetry.
   if (!hook) return null;
   if (!validVendorTurn({ ...hook, vendor: found.vendor })) return null;
-  const progress = withVendorAgents({ [found.sessionId]: hook }, [found.sessionId], vendors)[found.sessionId];
+  const ids = [found.sessionId];
+  const progress = withDumpContext(withVendorAgents({ [found.sessionId]: hook }, ids, vendors), ids, contexts)[found.sessionId];
   const { cwd, projectCwd, task } = found;
   const owner = projectCwd || cwd;
   const isFresh = progress.fresh === true;
@@ -270,7 +281,7 @@ function claudeWtWindowChoices(win, { fresh = false } = {}) {
   return {
     sessionId: found.sessionId, title: found.title, state: progress.state, choices: progress.choices,
     ...(found.vendor ? { vendor: found.vendor } : {}),
-    ...(progress.source === 'codex-choices' || progress.source === 'agy'
+    ...(isTurnSource(progress.source)
       ? { source: progress.source, turnId: progress.turnId } : {}),
     question: Boolean(progress.question),
     questionText: typeof progress.question === 'string' ? progress.question : '',

@@ -8,8 +8,13 @@
 контекста с `?`/`>`; `meta refresh` 10 с; JS только для Wake Lock (на смотрящем
 Chrome нужен флаг `#unsafely-treat-insecure-origin-as-secure`). Подключается всегда,
 от блока `streamdock` не зависит (но пороги цвета колец, `contextTokenLevels` и `contextLevels`, берёт из него, секции нет — умолчания); цвета, метки и правило `childrenActiveFor` — с доски.
+Остывающий кеш красит блок любой глубины в `#c62828` поверх цвета статуса и
+потомков, класс статуса тогда — `cache` (правило — `dock/AGENTS.md`); погашенный
+блок смешивает этот же цвет с фоном страницы.
 Погашенные сессии (решение head 06.12, как строка `stale` пикера): молчит
-`claudeWt.dashboard.staleHours` часов и дольше (умолчание 2, `lastActivity`) или
+`claudeWt.dashboard.staleHours` часов и дольше (умолчание 2, `lastActivity`),
+сжата и не продолжена `claudeWt.dashboard.compactStaleMinutes` минут (умолчание 10,
+`agentCompactAt` из дампа; решение Стаса 18.12) или
 окно свёрнуто — класс `dimmed`, вся карточка на 0.3 (решение Стаса 06.12,
 `dashboard/dimmed.js`). Выключателя, как `stale.enabled` у пикера, нет.
 Свёрнутость — поле `minimized` списка сессий, по живым bounds окна в

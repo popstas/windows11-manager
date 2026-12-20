@@ -109,16 +109,18 @@
  */
 import { randomUUID, createHash } from 'node:crypto';
 import { startLoopWatch } from '../../loop-watch.js';
-import { canAnswer, validVendorTurn, isStrictVendor } from '../progress-helpers.js';
+import { canAnswer, validVendorTurn } from '../progress-helpers.js';
+import { vendorOf, isStrictVendor, guardTurnIdOf } from '../vendors.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
-import { pickPane, inputBox, sameInput, hasMark, dialogOptions } from '../wezterm-screen.js';
+import { pickPane, dialogOptions } from '../wezterm-screen.js';
+import { inputBox, inputBoxState, sameInput, hasMark } from '../vendor-screen.js';
 import {
   refusalOf, refuseIf, squash, settle, awaitsDialog, sameDialog, endsWithText,
 } from './answer-checks.js';
 import { createPressQueue } from './press-queue.js';
 import { createReplyGuard } from './reply-guard.js';
 import { answerSvg } from './render-answers.js';
-import { menuItems, normalizeDockMenu } from './menu.js';
+import { menuItems, agentMenuItems, normalizeDockMenu } from './menu.js';
 import { createMenuOpeners, findZed } from './menu-open.js';
 import { oldestWaiting } from './waiting.js';
 import { parseCombo } from './win-input.js';
@@ -331,7 +333,6 @@ const dialogActions = (dialog) => (dialog.typing ? [] : dialog.options.slice(0, 
 const vendorIdentity = (found) => (isStrictVendor(found.vendor)
   ? { vendor: found.vendor, turnId: found.turnId ?? '', turnAt: found.turnAt ?? 0 } : {});
 const vendorTurn = (found) => JSON.stringify([found.turnId ?? '', found.choices?.id ?? found.choicesId ?? '', found.turnAt ?? 0]);
-const guardTurnId = (found) => (found.vendor === 'agy' ? (found.turnId || `idle:${found.turnAt || 0}`) : found.turnId);
 const sameAnswer = (a, b) => a.hwnd === b.hwnd && a.sessionId === b.sessionId && a.choicesId === b.choicesId
   && a.vendor === b.vendor && a.turnId === b.turnId && a.turnAt === b.turnAt;
 
@@ -374,8 +375,6 @@ function createAnswers({
   // sessionId → { choicesId, step, key }; дольше всех не активная — первая.
   // `key` — клавиша последнего напечатанного нажатия, на первом шаге её нет.
   const memory = new Map();
-  // Codex и agy продолжают только свою полностью подтверждённую серию.
-  const vendorDrafts = new Map();
   const unclearTurns = new Map();
   const answeredTurns = new Map();
   const queue = createPressQueue({ run, onFail: rollback, defer });
@@ -522,7 +521,7 @@ function createAnswers({
     const last = queue.last();
     const { step, key } = last && sameAnswer(last, answer) ? shownAfter(last) : confirmed;
     const base = { ...answer, state, step };
-    const shared = isStrictVendor(found.vendor) ? replyGuard.state(sessionId, guardTurnId(found)) : null;
+    const shared = isStrictVendor(found.vendor) ? replyGuard.state(sessionId, guardTurnIdOf(found)) : null;
     if (shared === 'sent' || shared === 'unclear') return { ...base, actions: [] };
     if (isStrictVendor(found.vendor) && unclearTurns.get(sessionId) === vendorTurn(found)) return { ...base, actions: [] };
     if (isStrictVendor(found.vendor) && answeredTurns.get(sessionId) === vendorTurn(found)) return { ...base, actions: [] };
@@ -706,13 +705,22 @@ function createAnswers({
     onChange();
   }
 
-  /** Нажатие пункта по версии меню: меню закрывается, окно открывается в фоне. */
+  /**
+   * Нажатие пункта по версии меню: меню закрывается, окно открывается в фоне.
+   * `agent` не открывает ничего — на клавиши встаёт второй уровень с агентами
+   * (всегда, даже с одним пунктом) и своим сроком возврата.
+   */
   function pressMenu(key, version) {
     const action = KEYS.includes(key) ? current.view.actions[key - 1] : null;
     if (!action || version !== current.version || now() < pausedUntil) {
       return stale(version);
     }
     const { session, cfg } = menu;
+    if (action.item.id === 'agent') {
+      setMenu({ kind: 'items', session, items: agentMenuItems(session), cfg }, cfg.timeoutMs);
+      log(`streamdock: меню «ещё», второй уровень «агент», сессия ${session?.id ?? 'нет'}`);
+      return { status: 200, body: frame() };
+    }
     closeMenu(`нажат пункт ${action.item.id}`);
     keepResult(version, runMenuItem(action.item, session, cfg));
     return { status: 200, body: { ...frame(), queued: true } };
@@ -812,24 +820,25 @@ function createAnswers({
     refuseIf(!win, 'окно закрыто или это не WezTerm');
     const { pid, found } = win;
     refuseIf(!found, 'состояние сессии не прочитано');
-    refuseIf(!validVendorTurn(found), `данные хода ${found?.vendor === 'agy' ? 'agy' : 'Codex'} не согласованы`);
+    const agent = vendorOf(found.vendor);
+    refuseIf(!agent.inputBox, `агент ${agent.name} не поддерживается`);
+    refuseIf(!validVendorTurn(found), `данные хода ${agent.name} не согласованы`);
     refuseIf(found.sessionId !== sessionId, 'в окне другая сессия');
-    refuseIf((found.vendor ?? 'claude') !== (target.vendor ?? 'claude'), 'агент в окне сменился');
+    refuseIf(agent.id !== vendorOf(target.vendor).id, 'агент в окне сменился');
     if (isStrictVendor(target.vendor)) {
       refuseIf(vendorTurn(found) !== vendorTurn(target), 'пришёл новый ответ');
       refuseIf(unclearTurns.get(sessionId) === vendorTurn(target), 'предыдущая отправка неясна: проверьте поле');
       refuseIf(answeredTurns.get(sessionId) === vendorTurn(target), 'ответ уже отправлен');
-      const shared = replyGuard.state(sessionId, guardTurnId(target));
+      const shared = replyGuard.state(sessionId, guardTurnIdOf(target));
       refuseIf(shared === 'sent' || shared === 'unclear', 'ответ уже отправлен или не подтверждён');
     }
-    const ok = (extra) => ({ pid, title: found.title, vendor: found.vendor ?? 'claude', marks: null, ...extra });
+    const ok = (extra) => ({ pid, title: found.title, vendor: agent.id, marks: null, ...extra });
     const refuseIfSkillChanged = () => refuseIf(
       !isSame(commandActions(found.commands)[key - 1], action), 'список скиллов изменился');
     if (action.kind === 'dialog') {
       // Пункт сверяется с экраном (`checkScreen`), здесь — что сессия всё ещё ждёт.
       refuseIf(!awaitsDialog(found), 'агент не ждёт выбора в диалоге');
-      refuseIf(found.vendor === 'codex', 'диалог Codex не поддерживается');
-      refuseIf(found.vendor === 'agy', 'диалог agy не поддерживается');
+      refuseIf(!agent.dialog, `диалог ${agent.name} не поддерживается`);
       return ok();
     }
     if (action.busy) {
@@ -871,30 +880,28 @@ function createAnswers({
    * Проверить экран. Возвращает `false`, если в поле ещё нет всех ответов
    * (`awaited`) и их надо подождать. Тогда и пустое поле — не отказ.
    */
-  function checkScreen(raw, marks, action, awaited, vendor = 'claude', ownDraft = '') {
+  function checkScreen(raw, marks, action, awaited, vendor = 'claude') {
     if (action.kind === 'dialog') {
       refuseIf(!sameDialog(dialogOptions(raw), action), 'на экране не тот диалог');
       return true;
     }
-    const box = inputBox(raw, vendor);
-    refuseIf(box === null, 'на экране нет поля ввода');
-    if (isStrictVendor(vendor) && (action.kind === 'option' || action.kind === 'enter' || action.amid)) {
-      refuseIf(!hasMark(raw, marks, vendor), 'на экране не видно этого ответа');
-      refuseIf(!sameInput(box, ownDraft, vendor), 'поле ввода изменено вручную');
-      refuseIf(action.kind === 'enter' && !box, 'поле ввода пустое');
+    const state = inputBoxState(raw, vendor);
+    refuseIf(state === null, 'на экране нет поля ввода');
+    // Ответ с Enter отправит всё поле, поэтому только в пустое.
+    if (sendsEnter(action)) {
+      if (action.amid && marks) refuseIf(!hasMark(raw, marks, vendor), 'на экране не видно этого ответа');
+      refuseIf(state.text !== '', 'поле ввода не пустое');
       return true;
     }
     // Команда вставляется в любое поле, лишь бы оно было: диалог разрешения
     // поля не показывает.
-    if (action.kind === 'command' && !action.submit) return true;
-    // Ответ с Enter отправит всё поле, поэтому только в пустое.
-    if (sendsEnter(action)) {
-      refuseIf(box !== '', 'поле ввода не пустое');
+    if (action.kind === 'command') {
+      if (action.amid && marks) refuseIf(!hasMark(raw, marks, vendor), 'на экране не видно этого ответа');
       return true;
     }
-    refuseIf(action.kind === 'enter' && awaited === null && box === '', 'поле ввода пустое');
-    refuseIf(!hasMark(raw, marks), 'на экране не видно этого ответа');
-    return awaited === null || endsWithText(box, awaited);
+    refuseIf(action.kind === 'enter' && awaited === null && state.text === '', 'поле ввода пустое');
+    refuseIf(!hasMark(raw, marks, vendor), 'на экране не видно этого ответа');
+    return awaited === null || endsWithText(state.visibleText, awaited);
   }
 
   const inSeries = ({ sessionId, choicesId }) => (
@@ -949,15 +956,15 @@ function createAnswers({
   function repeatsPaste({ sessionId, action, vendor = 'claude' }, screen) {
     if (action.kind !== 'command' || action.submit) return false;
     if (lastPaste?.sessionId !== sessionId || lastPaste.text !== action.text) return false;
-    const box = screen.ok ? inputBox(screen.out, vendor) : null;
-    return box !== null && (isStrictVendor(vendor) ? sameInput(box, action.text, vendor) : endsWithText(box, action.text));
+    const state = screen.ok ? inputBoxState(screen.out, vendor) : null;
+    return state !== null && endsWithText(state.visibleText, action.text);
   }
 
   /** Full strict-vendor (Codex/agy) input plus the same single pane. Unknown or
    * collapsed/scrolled input never proves either a paste or its departure after Enter. */
   async function verifyVendorInput(target, pid, pane, checked, expected, marks = false, departure = false) {
     const vendor = checked.vendor ?? target.vendor;
-    const label = vendor === 'agy' ? 'agy' : 'Codex';
+    const label = vendorOf(vendor).name;
     const until = Math.min(now() + WAIT_MS, target.acceptedAt + MAX_AGE_MS);
     for (;;) {
       refuseIf(now() > until, 'срок проверки поля вышел');
@@ -1028,7 +1035,6 @@ function createAnswers({
     let sending;
     let prompt = null;
     let checked;
-    let ownDraft = '';
     // Повтор скилла, пока поле кончается его вставкой: Enter вместо второй вставки.
     let repeatEnter = false;
     try {
@@ -1042,20 +1048,14 @@ function createAnswers({
       pane = picked.pane;
       const readScreen = () => wezterm.getText(pid, pane);
       const awaited = awaitedText(target);
-      if (isStrictVendor(checked.vendor) && (action.kind === 'option' || action.kind === 'enter' || action.amid)) {
-        const known = vendorDrafts.get(target.sessionId);
-        const owned = known?.choicesId === target.choicesId;
-        refuseIf(target.step > 0 && !owned, 'своя серия ответов не подтверждена');
-        refuseIf(owned && (known.hwnd !== target.hwnd || known.pid !== pid || known.pane !== pane), 'адресат своей серии сменился');
-        ownDraft = owned ? known.text : '';
-      }
       const isReady = (screen) => {
         refuseIf(!screen.ok, 'экран не прочитан', screen.reason);
-        return checkScreen(screen.out, checked.marks, action, awaited, checked.vendor, ownDraft);
+        return checkScreen(screen.out, checked.marks, action, awaited, checked.vendor);
       };
       const screen = await timed('get-text', readScreen);
       const readAt = now();
       repeatEnter = repeatsPaste(target, screen);
+      let rechecked = false;
       if (!isReady(screen)) {
         try {
           do {
@@ -1066,10 +1066,11 @@ function createAnswers({
           took('wait', readAt);
         }
         // За время ожидания мог прийти новый ответ, а агент — начать работу.
-        check();
+        const live = check();
+        refuseIf(live.pid !== pid, 'процесс окна сменился');
+        rechecked = true;
       }
-      if (isStrictVendor(checked.vendor)) {
-        await verifyVendorInput(target, pid, pane, checked, inputBox(screen.out, checked.vendor), Boolean(checked.marks));
+      if (isStrictVendor(checked.vendor) && !rechecked) {
         const live = check();
         refuseIf(live.pid !== pid, 'процесс окна сменился');
       }
@@ -1099,10 +1100,6 @@ function createAnswers({
     if (repeatEnter) {
       lastPaste = null;
       if (sent.ok) {
-        if (isStrictVendor(target.vendor)) {
-          try { await verifyVendorInput(target, pid, pane, checked, '', false, true); }
-          catch { return { result: 'unclear', reason: 'Enter нажат, уход текста не подтверждён' }; }
-        }
         note('отправлено с Enter');
         return { result: 'sent' };
       }
@@ -1118,20 +1115,6 @@ function createAnswers({
       return sendEnter(target, pid, pane, { note, timed, check, prompt });
     }
     if (sent.ok) {
-      if (isStrictVendor(target.vendor) && (action.kind === 'option' || action.kind === 'enter' || action.amid)) {
-        const expected = action.kind === 'enter' ? '' : ownDraft + action.text;
-        try {
-          await verifyVendorInput(target, pid, pane, checked, expected, action.kind !== 'enter', action.kind === 'enter');
-          if (action.kind !== 'enter') check();
-        } catch (e) {
-          const { reason } = refusalOf(e);
-          note(`неясно, подтверждена ли отправка — ${reason}`, 'error');
-          return { result: 'unclear', reason: 'отправка не подтверждена: посмотрите на поле ввода' };
-        }
-        vendorDrafts.delete(target.sessionId);
-        vendorDrafts.set(target.sessionId, { choicesId: target.choicesId, text: expected, hwnd: target.hwnd, pid, pane });
-        trimOldest(vendorDrafts, MAX_SESSIONS);
-      }
       advance(target);
       rememberPaste(target);
       note('отправлено');
@@ -1147,7 +1130,7 @@ function createAnswers({
     let box = null;
     try {
       const screen = await timed('get-text', () => wezterm.getText(pid, pane));
-      if (screen.ok) box = inputBox(screen.out, target.vendor ?? 'claude');
+      if (screen.ok) box = inputBox(screen.out, vendorOf(target.vendor).id);
     } catch (e) {
       note(`поле не прочитано — ${e.message}`, 'warn');
     }
@@ -1180,7 +1163,7 @@ function createAnswers({
       } else for (;;) {
         const shown = await keepPause(() => wezterm.getText(pid, pane));
         refuseIf(!shown.ok, 'экран не прочитан', shown.reason);
-        const box = inputBox(shown.out, target.vendor ?? 'claude');
+        const box = inputBox(shown.out, vendorOf(target.vendor).id);
         refuseIf(box === null, 'на экране нет поля ввода');
         if (squash(box) === squash(action.text)) break;
         refuseIf(now() - startedAt >= WAIT_MS, 'в поле ввода не тот текст');
@@ -1218,11 +1201,11 @@ function createAnswers({
    * Перечитывать поле ввода, пока `done(box)` не скажет «да», не дольше
    * `WAIT_MS`. Экран не прочитан — поля нет (`box` — `null`).
    */
-  async function waitBox(pid, pane, done, timeoutReason, vendor = 'claude') {
+  async function waitBox(pid, pane, done, timeoutReason, vendor = 'claude', read = inputBox) {
     const startedAt = now();
     for (;;) {
       const shown = await keepPause(() => wezterm.getText(pid, pane));
-      if (done(shown.ok ? inputBox(shown.out, vendor) : null)) return;
+      if (done(shown.ok ? read(shown.out, vendor) : null)) return;
       refuseIf(now() - startedAt >= WAIT_MS, timeoutReason);
       await sleep(WAIT_STEP_MS);
     }
@@ -1285,7 +1268,14 @@ function createAnswers({
       return;
     }
     try {
-      await waitBox(pid, pane, (box) => box !== null && endsWithText(box, action.text), 'ответа не видно в поле', target.vendor);
+      await waitBox(
+        pid,
+        pane,
+        (state) => state !== null && endsWithText(state.visibleText, action.text),
+        'ответа не видно в поле',
+        target.vendor,
+        inputBoxState,
+      );
       refuseIfInactive(hwnd);
       refuseIf(readWindow(hwnd)?.found?.sessionId !== sessionId, 'в окне другая сессия');
       refuseIf(!input?.sendKeys, 'нажатие клавиш недоступно');
@@ -1304,12 +1294,14 @@ function createAnswers({
     let ticket;
     let outcome;
     try {
-      if (isStrictVendor(target.vendor)) {
-        ticket = replyGuard.start(target.sessionId, guardTurnId(target));
+      // У агента без поля ввода ключа сторожа нет: отказ с причиной даст
+      // `checkSession`, а не «уже отправляется».
+      if (isStrictVendor(target.vendor) && vendorOf(target.vendor).inputBox) {
+        ticket = replyGuard.start(target.sessionId, guardTurnIdOf(target));
         if (!ticket) return { result: 'refused', reason: 'ответ уже отправляется или отправлен' };
       }
       outcome = await type(target, loop);
-      if (isStrictVendor(target.vendor) && outcome.result === 'sent' && (sendsEnter(target.action) || target.action.kind === 'enter')) {
+      if (isStrictVendor(target.vendor) && outcome.result === 'sent' && target.submitted === true) {
         answeredTurns.set(target.sessionId, vendorTurn(target));
         trimOldest(answeredTurns, MAX_SESSIONS);
       }

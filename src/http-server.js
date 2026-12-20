@@ -17,6 +17,7 @@ import { MAX_WAIT_MS, WAIT_HEADER } from './claude-wt/dock/answers-wait.js';
 import { SLOTS_WAIT_HEADER } from './claude-wt/dock/slots.js';
 import { badPressBody } from './claude-wt/dock/session-answers.js';
 import { MAX_SAY_BODY_BYTES } from './claude-wt/say-helpers.js';
+import { openNewVendors, newCommandName, newRoute } from './claude-wt/vendors.js';
 
 const ROUTES = {
   '/place': 'place',
@@ -33,8 +34,8 @@ const ROUTES = {
   '/claude-wt/focus': 'claude-focus',
   '/claude-wt/session-open': 'claude-session-open',
   '/claude-wt/session-new': 'claude-session-new',
-  '/claude-wt/codex-new': 'claude-codex-new',
-  '/claude-wt/agy-new': 'claude-agy-new',
+  // `/claude-wt/<id>-new` → `claude-<id>-new` по агентам таблицы с `openNew`.
+  ...Object.fromEntries(openNewVendors().map((r) => [newRoute(r), newCommandName(r)])),
   '/claude-wt/session-unread': 'claude-session-unread',
   '/claude-wt/session-seen': 'claude-session-seen',
   '/claude-wt/cache-warn': 'claude-cache-warn',

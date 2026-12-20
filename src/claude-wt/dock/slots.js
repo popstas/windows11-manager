@@ -20,6 +20,7 @@ import { buildSlots, sessionIdForSlot } from '../ha/session-slots.js';
 import { labelSessions, normalizeSort } from '../ha/session-groups.js';
 import { quietHidesButton } from '../taskbar-helpers.js';
 import { quietChildSession } from '../bell-children-helpers.js';
+import { cacheRed } from '../cache-red-helpers.js';
 import { childrenMutedNow } from '../child-ids.js';
 import { slotSvg, CONTEXT_LEVELS, CONTEXT_TOKEN_LEVELS, modelLetter } from './render.js';
 import { waitingSessions } from './waiting.js';
@@ -146,10 +147,11 @@ function childrenActiveFor(session, status) {
 
 /**
  * Слоты с признаками меток и работы потомков. Они добавляются здесь, а не в
- * `buildSlots`: тот общий с панелью openHASP и Home Assistant, а метки и цвет
- * потомков есть только на доске.
+ * `buildSlots`: тот общий с панелью openHASP и Home Assistant, а метки, цвет
+ * потомков и остывающего кеша есть только на доске. `cache` — `{nowSec,
+ * redMin}` этой сборки.
  */
-function withMarks(slots, sessions) {
+function withMarks(slots, sessions, cache) {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   return slots.map((slot) => {
     const s = byId.get(slot.id);
@@ -159,14 +161,15 @@ function withMarks(slots, sessions) {
       deploy: Array.isArray(s?.agentDeploy) && s.agentDeploy.length > 0,
       shell: s?.agentShell === true,
       childrenActive: childrenActiveFor(s, slot.status),
+      cacheRed: cacheRed(s, slot.status, cache.nowSec, cache.redMin),
       // Буква модели у ребёнка без детей, '' — нет (`modelLetter`).
       model: modelLetter(s),
     };
   });
 }
 
-function markedSlots(sessions, cfg) {
-  return withMarks(buildSlots(sessions, cfg.slots, cfg.sort), sessions);
+function markedSlots(sessions, cfg, cache) {
+  return withMarks(buildSlots(sessions, cfg.slots, cfg.sort), sessions, cache);
 }
 
 /**
@@ -175,11 +178,11 @@ function markedSlots(sessions, cfg) {
  * нельзя — он общий с панелью openHASP. Поэтому он строит каждый слот
  * поодиночке, а номер ставится здесь.
  */
-function orderedSlots(ordered, cfg) {
+function orderedSlots(ordered, cfg, cache) {
   const slots = buildSlots([], cfg.slots, cfg.sort).map((empty, i) => (ordered[i]
     ? { ...buildSlots([ordered[i]], 1, cfg.sort)[0], slot: i + 1 }
     : empty));
-  return withMarks(slots, ordered);
+  return withMarks(slots, ordered, cache);
 }
 
 /**
@@ -233,6 +236,19 @@ function createDock({
   const quietOne = (s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s);
 
   /**
+   * `claudeWt.cacheRedMin` на эту сборку. Конфиг не прочитался — `undefined`,
+   * то есть умолчание (`cacheRed`): кнопки из-за него пропадать не должны.
+   */
+  function cacheRedMin() {
+    try {
+      return winMan.getClaudeWtConfig?.().cacheRedMin;
+    } catch (e) {
+      log(`streamdock: конфиг claudeWt не прочитан — ${e.message}`, 'error');
+      return undefined;
+    }
+  }
+
+  /**
    * Кадр из последнего чтения. Меню открыто и у его сессии есть группа —
    * ряд группы (`navRow`); иначе обычный ряд. `hideChildren` и `hideDimmed` к
    * ряду группы не относятся: в нём только дети и head.
@@ -241,9 +257,12 @@ function createDock({
     if (!read) return current;
     const { sessions, kids, dim, parents, muted } = read;
     const quiet = (s) => quietOne(quietChildSession(s, kids, muted));
+    // Берётся на каждой сборке, а не вместе с чтением: карточка краснеет и
+    // гаснет от хода времени, а порог меняют без перезапуска службы.
+    const cache = { nowSec: now() / 1000, redMin: cacheRedMin() };
     if (menuFor) {
       const row = navRow({ sessions, focusId: menuFor.id, parents, limit: cfg.slots, sort: cfg.sort });
-      if (row.length) return makeFrame(orderedSlots(row.map(quiet), cfg), cfg, `nav:${menuFor.id}:${menuFor.nonce}`);
+      if (row.length) return makeFrame(orderedSlots(row.map(quiet), cfg, cache), cfg, `nav:${menuFor.id}:${menuFor.nonce}`);
     }
     const children = cfg.hideChildren ? kids : new Set();
     const dimmed = cfg.hideDimmed ? dim : new Set();
@@ -251,7 +270,7 @@ function createDock({
     const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly)
       && !children.has(s.id) && !dimmed.has(s.id))
       .map(quiet);
-    return makeFrame(markedSlots(forSlots, cfg), cfg);
+    return makeFrame(markedSlots(forSlots, cfg, cache), cfg);
   }
 
   function refresh() {

@@ -5,7 +5,8 @@
  * уровня. Отсутствующую секцию верхнего уровня патчер дописывает сам, а
  * вложенную — нет: блоку вроде inbox'а без `dir`/`cwd`/`script` толку
  * нет, и собирать его по одному полю формы значило бы молча плодить
- * неработающий конфиг.
+ * неработающий конфиг. Вложенный блок без единого ключа (`dashboard:`) — не
+ * отсутствующий, а пустой: ключ пишется в него.
  *
  * Тот же приём и по той же причине, что у соседнего `tile-zones-patch.js`:
  * конфиг человек ведёт руками, он весь в поясняющих комментариях, и прогон его
@@ -89,6 +90,17 @@ function findTarget(raw, section, key, { createSection = false } = {}) {
       `${section} в конфиге нет — вложенный блок патчер не создаёт; допишите блок ${section} вручную ` +
       'и повторите сохранение. Файл не тронут.',
     );
+  }
+  // Блок без единого ключа (`dashboard:`) — YAML-ный null, по смыслу пустая
+  // карта: таким он остаётся после очистки единственного поля формы, и так же
+  // выглядит блок, где все ключи закомментированы. Во флоу-карте строку ключа
+  // продолжить нечем — там остаётся отказ ниже.
+  if (isScalar(node) && node.value === null) {
+    const parent = path.length === 1 ? doc.contents : doc.getIn(path.slice(0, -1), true);
+    if (isMap(parent) && !parent.flow) {
+      const pair = parent.items.find((p) => isScalar(p.key) && p.key.value === path[path.length - 1]);
+      if (pair) return { kind: 'fill-empty-block', pair };
+    }
   }
   if (!isMap(node)) {
     throw new Error(
@@ -197,6 +209,22 @@ function patchConfigScalar(raw, section, key, value, { render = renderScalar, cr
     const needsLeadingEol = anchor > 0 && raw[anchor - 1] !== '\n';
     const block = toEol(`${pad}${key}: ${render(value)}\n`);
     result = raw.slice(0, anchor) + (needsLeadingEol ? eol : '') + block + raw.slice(anchor);
+  } else if (target.kind === 'fill-empty-block') {
+    const { pair } = target;
+    let text = raw;
+    // `~` и `null`, записанные словом, уходят: рядом с вложенными ключами им
+    // не место. Комментарий на строке ключа остаётся.
+    const [from, to] = pair.value?.range ?? [0, 0];
+    if (to > from) {
+      let start = from;
+      while (raw[start - 1] === ' ' || raw[start - 1] === '\t') start--;
+      text = raw.slice(0, start) + raw.slice(to);
+    }
+    const pad = ' '.repeat(indentAt(text, pair.key.range[0]) + 2);
+    const anchor = Math.min(lineEndAt(text, pair.key.range[1]) + 1, text.length);
+    const needsLeadingEol = text[anchor - 1] !== '\n';
+    const block = toEol(`${pad}${key}: ${render(value)}\n`);
+    result = text.slice(0, anchor) + (needsLeadingEol ? eol : '') + block + text.slice(anchor);
   } else if (target.kind === 'replace-empty-map') {
     const { topPair } = target;
     if (!topPair?.value?.range) {

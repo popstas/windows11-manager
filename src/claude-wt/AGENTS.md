@@ -10,6 +10,7 @@
 |---|---|
 | кнопок ответов на доске, `/claude-wt/session-answers` | `docs/rules/dock-answers.md` |
 | Codex-сессий в шине | `docs/rules/codex-sessions.md` |
+| агентов claude/codex/agy, нового агента | `src/claude-wt/vendors.js` (шапка) |
 | входящих (Telegram, почта), `claudeWt.inboxes` | `docs/rules/inbox.md` |
 | озвучки, `POST /claude-wt/say` | `docs/rules/say.md` |
 | местных сессий, `claudeWt.features.localSource` | `docs/rules/local-sessions.md` |
@@ -148,8 +149,10 @@ head 22.11; до него seen состояние демона не трогал
 `src/claude-wt/ssh-reconnect.js` (тем же `process.execPath`). ssh вышел с
 255 / -1 (снаружи 4294967295) — окно пишет «Соединение потеряно. Enter —
 переподключиться»; Enter — команда повтора, любая другая клавиша — выход с 0,
-и панель закрывается. Код 0 закрывает как раньше, прочие коды выходят
-насквозь — WezTerm держит панель с ошибкой. Повтор — всегда шаблон `launch`
+и панель закрывается. Код 0 закрывает как раньше; 129 / 130 / 143 (сессию
+закрыли сигналом, `claude-wt session close` шлёт SIGTERM) обёртка превращает в 0,
+как и `claude-wt-new`; прочие коды выходят насквозь — WezTerm держит панель с
+ошибкой. Повтор — всегда шаблон `launch`
 (`ccfzf --session {id} --kiosk`) с id этой сессии: исходная команда
 `claude -n` завела бы пустую тёзку, а `launchSession` снова отдал бы первый
 промпт. Отсюда условие: обёртка ставится, только когда id известен и шаблон

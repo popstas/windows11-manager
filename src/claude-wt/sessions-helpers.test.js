@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, compareSessions, hasHookStamp } from './sessions-helpers.js';
+import { indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, compareSessions, hasHookStamp, indexContexts } from './sessions-helpers.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 
@@ -420,13 +420,21 @@ describe('codex в дампе', () => {
     expect(indexVendors({ sessions: [codex({ agent: undefined })] })).toEqual({ x1: { vendor: 'codex', agent: null } });
   });
 
-  it('indexVendors: строка Claude с agent или чужим vendor не попадает', () => {
+  it('indexVendors: строка Claude с agent не попадает', () => {
     expect(indexVendors({ sessions: [
       session({ agent: { state: 'active' } }),
       session({ id: 'z', vendor: 'claude', agent: { state: 'active' } }),
-      session({ id: 'q', vendor: 'gemini' }),
     ] })).toEqual({});
     expect(indexVendors(null)).toEqual({});
+  });
+
+  it('строка неизвестного агента попадает в vendors, не в contexts', () => {
+    const d = { sessions: [
+      { id: 'z1', vendor: 'zzz', agent: { state: 'idle' }, mtime: 5 },
+      { id: 'c1', vendor: '', agent: { contextPct: 40 } },
+    ] };
+    expect(indexVendors(d)).toEqual({ z1: { vendor: 'zzz', agent: { state: 'idle', updated: 5 } } });
+    expect(Object.keys(indexContexts(d))).toEqual(['c1']);
   });
 
   it('индекс заголовков с codex для строк Claude не меняется', () => {
@@ -468,5 +476,63 @@ describe('indexTasks', () => {
   it('дамп без sessions — пусто', () => {
     expect(indexTasks(null)).toEqual({});
     expect(indexTasks({})).toEqual({});
+  });
+});
+
+describe('indexContexts — контекст строк Claude из дампа', () => {
+  const dump = { sessions: [
+    { id: 'c1', agent: { state: 'idle', contextPct: 8, contextTokens: 84520.7, compactPct: 21, compactAt: 200 } },
+    { id: 'c2', agent: { state: 'idle', contextPct: 12, contextTokens: null, compactPct: 140 } },
+    { id: 'c3', agent: { state: 'idle', contextPct: 0, compactAt: 'вчера' } },
+    { id: 'c4' },
+    { id: 'x1', vendor: 'codex', agent: { contextPct: 40, compactAt: 200 } },
+  ] };
+
+  it('берёт четыре поля контекста и только у Claude', () => {
+    expect(indexContexts(dump)).toEqual({
+      c1: { contextPct: 8, contextTokens: 84520.7, compactPct: 21, compactAt: 200 },
+      c2: { contextPct: 12, contextTokens: null, compactPct: 140 },
+      c3: { contextPct: 0, compactAt: 'вчера' },
+    });
+  });
+});
+
+describe('indexCacheAts', () => {
+  it('id → cacheAt только у живых с положительным числом', () => {
+    expect(indexCacheAts({ sessions: [
+      { id: 'a', live: true, cacheAt: 1800000000 },
+      { id: 'b', live: false, cacheAt: 1800000000 },
+      { id: 'c', live: true },
+      { id: 'd', live: true, cacheAt: 0 },
+      { id: 'e', live: true, cacheAt: '1800000000' },
+      { live: true, cacheAt: 1800000000 },
+    ] })).toEqual({ a: 1800000000 });
+  });
+
+  it('дамп без поля (ccfzf старше) или пустой — пусто', () => {
+    expect(indexCacheAts({ sessions: [{ id: 'a', live: true }] })).toEqual({});
+    expect(indexCacheAts(null)).toEqual({});
+  });
+});
+
+describe('строка Claude файла дампа (`ccfzf --dump`) с частичным agent', () => {
+  // Форма файла, не `--state`: у `agent` нет state и updated, нулевые ключи опущены.
+  const bare = {
+    id: 'c1', kind: 'interactive', title: 'compacted', cwd: '/p/x', live: true, mtime: 100.5, activityAt: 101,
+    headId: 'h', leaf: true, cacheAt: 90,
+  };
+  const file = (row) => ({ generated: 200, sessions: [row], shown: 1, total: 1 });
+  const dump = file({ ...bare, agent: { contextPct: 8, compactAt: 95 } });
+
+  it('не делает строку вендором и не меняет прочие индексы', () => {
+    expect(indexVendors(dump)).toEqual({});
+    expect(codexChildIds(indexVendors(dump), indexHeads(dump))).toEqual(new Set());
+    for (const index of [indexSessions, indexHeads, indexLeaves, indexCacheAts, hasHookStamp]) {
+      expect(index(dump)).toEqual(index(file(bare)));
+    }
+  });
+
+  it('даёт только контекст, отсутствующие ключи остаются пустыми', () => {
+    expect(indexContexts(dump)).toEqual({ c1: { contextPct: 8, compactAt: 95 } });
   });
 });

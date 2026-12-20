@@ -15,11 +15,12 @@ import { slotStatus } from '../ha/session-slots.js';
 import { quietHidesButton } from '../taskbar-helpers.js';
 import { basenameOfCwd } from '../project-helpers.js';
 import { childrenActiveFor } from '../dock/slots.js';
+import { cacheRed } from '../cache-red-helpers.js';
 import {
-  BG, BG_CHILDREN, RING_DISC, MARK_SIZE, markFor, markStroke, contextRing,
+  BG, BG_CHILDREN, BG_CACHE, RING_DISC, MARK_SIZE, markFor, markStroke, contextRing,
   shortTitle, esc, FONT, modelLetter, MODEL_OPACITY, round2,
 } from '../dock/render.js';
-import { DIM_OPACITY, STALE_HOURS, isDimmed } from './dimmed.js';
+import { DIM_OPACITY, STALE_HOURS, COMPACT_STALE_MINUTES, isDimmed } from './dimmed.js';
 import { dimmedLast } from './tree.js';
 
 const REFRESH_SEC = 10;
@@ -67,8 +68,9 @@ function statusOf(session, isChild) {
   return slotStatus(seen ? { ...session, agentSeen: true } : session);
 }
 
-function fillOf(session, isChild) {
+function fillOf(session, isChild, cache) {
   const status = statusOf(session, isChild);
+  if (cacheRed(session, status, cache.nowSec, cache.redMin)) return { status: 'cache', fill: BG_CACHE };
   if (childrenActiveFor(session, status)) return { status: 'children', fill: BG_CHILDREN };
   return { status, fill: BG[status] ?? BG.idle };
 }
@@ -155,10 +157,10 @@ function sameProject(child, parent) {
   return child === parent || child.startsWith(`${parent}.`);
 }
 
-function block({ session, children }, depth, parentProject, dim, levels) {
+function block({ session, children }, depth, parentProject, dim, levels, cache) {
   // Проект — владелец worktree, как у иконок окон (`iconFor`), иначе cwd.
   const project = basenameOfCwd(session.projectCwd || session.cwd);
-  const { status, fill } = fillOf(session, depth > 0);
+  const { status, fill } = fillOf(session, depth > 0, cache);
   // Своё затемнение — только своё: ни от родителя, ни от детей (dimmed.js).
   const dimmed = dim(session);
   const proj = project && !sameProject(project, parentProject) ? `<div class="proj">${esc(project)}</div>` : '';
@@ -174,7 +176,7 @@ function block({ session, children }, depth, parentProject, dim, levels) {
   const model = letter ? `<div class="model">${esc(letter)}</div>` : '';
   const size = RING_SIZES[Math.min(depth, RING_SIZES.length - 1)];
   const kids = children.length
-    ? `<div class="kids">${children.map((k) => block(k, depth + 1, project, dim, levels)).join('')}</div>`
+    ? `<div class="kids">${children.map((k) => block(k, depth + 1, project, dim, levels, cache)).join('')}</div>`
     : '';
   return `<div class="s ${status}${model ? ' m' : ''}${dimmed ? ' dimmed' : ''}" style="background:${dimmed ? dimFill(fill) : fill}">`
     + `<div class="head"><div class="txt">${proj}${title}</div>${ring(session, size, markOf(session), levels)}</div>`
@@ -200,19 +202,23 @@ const clock = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.get
  * `roots` — дерево из `buildTree`. `error` — сессии не прочитаны: страница всё
  * равно отдаётся и перечитывается, причина видна вместо дерева.
  * `contextLevels`, `contextTokenLevels` — пороги цвета колец (умолчания доски).
- * `staleHours` — порог затемнения (`claudeWt.dashboard.staleHours`); погашенные
- * узлы уходят в конец своего уровня (`dimmedLast`).
+ * `cacheRedMin` — `claudeWt.cacheRedMin`, не задан — умолчание (`cacheRed`).
+ * `staleHours` и `compactStaleMinutes` — пороги затемнения
+ * (`claudeWt.dashboard.*`); погашенные узлы уходят в конец своего уровня
+ * (`dimmedLast`).
  */
 function dashboardHtml(roots, {
-  now = new Date(), host = '', error = '', staleHours = STALE_HOURS, contextLevels, contextTokenLevels,
+  now = new Date(), host = '', error = '', staleHours = STALE_HOURS, compactStaleMinutes = COMPACT_STALE_MINUTES,
+  contextLevels, contextTokenLevels, cacheRedMin,
 } = {}) {
   const levels = { contextLevels, contextTokenLevels };
   const nowSec = now.getTime() / 1000;
-  const dim = (session) => isDimmed(session, nowSec, staleHours);
+  const cache = { nowSec, redMin: cacheRedMin };
+  const dim = (session) => isDimmed(session, nowSec, staleHours, compactStaleMinutes);
   let body;
   if (error) body = `<div class="empty error">сессии не прочитаны: ${esc(error)}</div>`;
   else if (!roots?.length) body = '<div class="empty">нет живых сессий</div>';
-  else body = `<div class="grid">${dimmedLast(roots, dim).map((n) => block(n, 0, null, dim, levels)).join('')}</div>`;
+  else body = `<div class="grid">${dimmedLast(roots, dim).map((n) => block(n, 0, null, dim, levels, cache)).join('')}</div>`;
   return [
     '<!DOCTYPE html>',
     '<html lang="ru">',

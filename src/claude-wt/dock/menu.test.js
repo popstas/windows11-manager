@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { normalizeDockMenu, mapPath, localPathOf, menuItems } from './menu.js';
+import { normalizeDockMenu, mapPath, localPathOf, menuItems, agentMenuItems } from './menu.js';
 import { createMenuOpeners, findZed } from './menu-open.js';
 
 const PR = 'https://github.com/owner/repo/pull/7';
@@ -37,7 +37,7 @@ describe('menuItems', () => {
 
   it('всё есть — пять пунктов с целями', () => {
     const items = menuItems(session, cfg);
-    expect(ids(items)).toEqual(['terminal', 'zed', 'explorer', 'codex', 'pr #7']);
+    expect(ids(items)).toEqual(['terminal', 'zed', 'explorer', 'agent', 'pr #7']);
     expect(items.map((i) => i.target)).toEqual([
       '/home/u/projects/demo', 'V:\\projects\\demo', 'V:\\projects\\demo', '/home/u/projects/demo', PR,
     ]);
@@ -57,7 +57,7 @@ describe('menuItems', () => {
   });
 
   it('без карты путей — explorer и zed пустые; Zed не найден — zed пустой', () => {
-    expect(ids(menuItems(session, { ...cfg, pathMap: { remote: '', local: '' } }))).toEqual(['terminal', '', '', 'codex', 'pr #7']);
+    expect(ids(menuItems(session, { ...cfg, pathMap: { remote: '', local: '' } }))).toEqual(['terminal', '', '', 'agent', 'pr #7']);
     expect(ids(menuItems(session, { ...cfg, zedExe: '' }))[1]).toBe('');
   });
 
@@ -66,13 +66,39 @@ describe('menuItems', () => {
     expect(items[1].target).toBe('ssh://pc-virt/home/u/a%20b');
   });
 
-  it('каталог Windows — без terminal и codex; codex-сессия — без codex', () => {
+  it('каталог Windows — без terminal и agent', () => {
     expect(ids(menuItems({ ...session, cwd: 'C:\\p\\x' }, cfg))).toEqual(['', 'zed', 'explorer', '', 'pr #7']);
-    expect(ids(menuItems({ ...session, vendor: 'codex' }, cfg))[3]).toBe('');
   });
 
-  it('каталог с ; — terminal и codex пустые (codexCwdProblem)', () => {
+  it('у codex-сессии клавиша agent есть: другой агент найдётся', () => {
+    expect(ids(menuItems({ ...session, vendor: 'codex' }, cfg))[3]).toBe('agent');
+  });
+
+  it('каталог с ; — terminal и agent пустые (codexCwdProblem)', () => {
     expect(ids(menuItems({ ...session, cwd: '/home/u/a;b' }, cfg))).toEqual(['', 'zed', 'explorer', '', 'pr #7']);
+  });
+});
+
+describe('agentMenuItems', () => {
+  const session = { id: 's', cwd: '/home/u/p', vendor: '' };
+  const labels = (items) => items.map((i) => i?.label ?? null);
+
+  it('Claude — codex и agy, цель — каталог сессии', () => {
+    const items = agentMenuItems(session);
+    expect(labels(items)).toEqual(['codex', 'agy', null, null, null]);
+    expect(items[1]).toEqual({ id: 'open-agent', vendor: 'agy', label: 'agy', target: '/home/u/p' });
+  });
+
+  it('агента самой сессии в списке нет', () => {
+    expect(labels(agentMenuItems({ ...session, vendor: 'codex' }))).toEqual(['agy', null, null, null, null]);
+    expect(labels(agentMenuItems({ ...session, vendor: 'agy' }))).toEqual(['codex', null, null, null, null]);
+  });
+
+  it('каталог Windows, с ; или нет сессии — все пустые', () => {
+    const empty = [null, null, null, null, null];
+    expect(agentMenuItems({ ...session, cwd: 'C:\\p\\x' })).toEqual(empty);
+    expect(agentMenuItems({ ...session, cwd: '/home/u/a;b' })).toEqual(empty);
+    expect(agentMenuItems(null)).toEqual(empty);
   });
 });
 
@@ -116,12 +142,12 @@ describe('createMenuOpeners', () => {
     expect(await throws.pr({ target: PR })).toMatchObject({ ok: false, reason: 'bad' });
   });
 
-  it('terminal и codex — окна менеджера в каталоге', async () => {
-    const winMan = { openShellInDir: vi.fn(async () => ({ ok: true, action: 'shell' })), openCodexInDir: vi.fn(async () => ({ ok: true, action: 'codex-new' })) };
+  it('terminal и open-agent — окна менеджера в каталоге', async () => {
+    const winMan = { openShellInDir: vi.fn(async () => ({ ok: true, action: 'shell' })), openAgentInDir: vi.fn(async () => ({ ok: true, action: 'codex-new' })) };
     const o = createMenuOpeners({ winMan });
     await o.terminal({ target: '/home/u/p' });
-    await o.codex({ target: '/home/u/p' });
+    await o['open-agent']({ id: 'open-agent', vendor: 'agy', target: '/home/u/p' });
     expect(winMan.openShellInDir).toHaveBeenCalledWith({ cwd: '/home/u/p' });
-    expect(winMan.openCodexInDir).toHaveBeenCalledWith({ cwd: '/home/u/p' });
+    expect(winMan.openAgentInDir).toHaveBeenCalledWith('agy', { cwd: '/home/u/p' });
   });
 });

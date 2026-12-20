@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { slotText, slotUsage, sessionEntity, VENDOR_LABEL } from './entities.js';
+import { slotText, slotUsage, sessionEntity } from './entities.js';
+import { VENDORS } from '../vendors.js';
 import { buildSlots } from './session-slots.js';
 
 const NOW = 1_800_000_000;
@@ -11,6 +12,11 @@ describe('slotText и вендор', () => {
     expect(slotText({ status: 'closed', title: 'x', vendor: 'codex' })).toBe('x cx:x');
     expect(slotText({ status: 'active', title: 'agy-adopt', vendor: 'agy' })).toBe('> ag:agy-adopt');
     expect(slotText({ status: 'review', title: 'agy-adopt', vendor: 'agy' })).toBe('! ag:agy-adopt');
+  });
+
+  it('неизвестный агент — без префикса, claude — без префикса', () => {
+    expect(slotText({ status: 'idle', title: 'x', vendor: 'zzz' })).toBe('- x');
+    expect(slotText({ status: 'idle', title: 'x', vendor: 'claude' })).toBe('- x');
   });
 
   it('у Claude текст прежний: и с vendor claude, и без поля', () => {
@@ -26,7 +32,7 @@ describe('slotText и вендор', () => {
   });
 
   it('метка — только ASCII: встроенный шрифт openHASP другого не рисует', () => {
-    for (const label of Object.values(VENDOR_LABEL)) expect(label).toMatch(/^[\x20-\x7e]+$/);
+    for (const label of Object.values(VENDORS).map((r) => r.haPrefix).filter(Boolean)) expect(label).toMatch(/^[\x20-\x7e]+$/);
   });
 });
 

@@ -1,4 +1,5 @@
 /** Pure helpers for the session picker view. No external I/O. */
+import { ownCache } from './cache-red-helpers.js';
 import { canAnswer, lastActivityAt, quietFlags, seenSinceUpdate, sessionDescription } from './progress-helpers.js';
 
 /**
@@ -78,7 +79,7 @@ function isWorking(id, progress, agents) {
 
 function buildSessionList({
   slots, openMap, mons, progress = {}, meta = {}, agents = {}, shells = new Set(), deploys = {}, heads = {}, leaves = {},
-  owners = {}, vendors = {}, minimized = new Set(),
+  owners = {}, vendors = {}, minimized = new Set(), cacheAts = {}, cacheSpent = new Map(),
 }) {
   const working = Object.keys(slots ?? {}).filter((id) => openMap.has(id) && isWorking(id, progress, agents));
   const waiting = ancestorsOf(working, heads);
@@ -138,6 +139,9 @@ function buildSessionList({
       // них (старый ccfzf) — по agentContextPct. Ноль — «не знаем».
       agentContextTokens: agent?.contextTokens ?? 0,
       agentCompactPct: agent?.compactPct ?? 0,
+      // Когда сессию сжали и с тех пор не продолжили (`compactAt` дампа), 0 —
+      // метки нет. По нему дашборд гасит карточку (dashboard/dimmed.js).
+      agentCompactAt: agent?.compactAt ?? 0,
       // Ветка и PR. Имя `pr_url` держится одинаковым во всей цепочке — от
       // файла хука до пункта меню, — чтобы поле искалось по одному слову.
       branch: agent?.branch ?? '',
@@ -205,6 +209,10 @@ function buildSessionList({
       // Claude ключа нет, и её форма остаётся прежней; Home Assistant пишет
       // `claude` сам (ha/session-slots.js).
       ...(vendors?.[id]?.vendor ? { vendor: vendors[id].vendor } : {}),
+      // Метка кеша промпта (`cacheAt` дампа) и состояние самой сессии для
+      // признака нового хода: по ним доска и дашборд красят карточку
+      // (cache-red-helpers.js). Метки нет или она отжита — нет и ключей.
+      ...ownCache(id, cacheAts?.[id], progress[id], cacheSpent),
     };
   });
 }

@@ -233,3 +233,58 @@ describe('patchConfigScalar: вложенная секция по разреше
     expect(out).toBe(`${raw}      icon: icons/x.ico\n`);
   });
 });
+
+// `dashboard:` без единого ключа — YAML-ный null. Так блок выглядит после того,
+// как поле формы очистили (вырезан его единственный ключ), и когда все ключи
+// в нём закомментированы руками.
+describe('patchConfigScalar: пустой блок — пустая карта', () => {
+  const BASE = 'claudeWt:\n  enabled: true\n';
+
+  it.each([
+    ['claudeWt.dashboard', 'compactStaleMinutes', 25, 30],
+    ['claudeWt.say', 'ruVoices', 'Irina', 'Zira'],
+    ['claudeWt.windowIcons', 'headMode', 'badge', 'icon'],
+  ])('%s: очистили единственный ключ %s — он записывается снова', (section, key, first, second) => {
+    const name = section.split('.')[1];
+    const set = (raw, value) => patchConfigScalar(raw, section, key, value, { createSection: true });
+    const cleared = set(set(BASE, first), undefined);
+    expect(cleared).toBe(`${BASE}  ${name}:\n`);
+    const out = set(cleared, second);
+    expect(out).toBe(`${BASE}  ${name}:\n    ${key}: ${second}\n`);
+    expect(set(out, undefined)).toBe(cleared);
+  });
+
+  it('комментарии пустого блока и соседи остаются на месте', () => {
+    const raw = 'claudeWt:\n  say: # голоса\n    # ruVoices: Irina\n  enabled: true\n';
+    expect(patchConfigScalar(raw, 'claudeWt.say', 'ruVoices', 'Zira'))
+      .toBe('claudeWt:\n  say: # голоса\n    ruVoices: Zira\n    # ruVoices: Irina\n  enabled: true\n');
+  });
+
+  it.each(['~', 'null'])('записанный словом %s null заменяется блоком', (word) => {
+    const raw = `claudeWt:\n  say: ${word} # голоса\n  enabled: true\n`;
+    expect(patchConfigScalar(raw, 'claudeWt.say', 'ruVoices', 'Zira'))
+      .toBe('claudeWt:\n  say: # голоса\n    ruVoices: Zira\n  enabled: true\n');
+  });
+
+  it('пустая секция верхнего уровня', () => {
+    const raw = `homeassistant:\n${BASE}`;
+    expect(patchConfigScalar(raw, 'homeassistant', 'slots', 5)).toBe(`homeassistant:\n  slots: 5\n${BASE}`);
+  });
+
+  it('CRLF и конец файла без перевода строки', () => {
+    expect(patchConfigScalar('claudeWt:\r\n  say:\r\n', 'claudeWt.say', 'ruVoices', 'Zira'))
+      .toBe('claudeWt:\r\n  say:\r\n    ruVoices: Zira\r\n');
+    expect(patchConfigScalar('claudeWt:\n  say:', 'claudeWt.say', 'ruVoices', 'Zira'))
+      .toBe('claudeWt:\n  say:\n    ruVoices: Zira\n');
+  });
+
+  it('очистка ключа в пустом блоке ничего не меняет', () => {
+    const raw = 'claudeWt:\n  say:\n';
+    expect(patchConfigScalar(raw, 'claudeWt.say', 'ruVoices', undefined)).toBe(raw);
+  });
+
+  it('null внутри флоу-карты — по-прежнему отказ', () => {
+    const raw = 'claudeWt: { say: null, enabled: true }\n';
+    expect(() => patchConfigScalar(raw, 'claudeWt.say', 'ruVoices', 'Zira')).toThrow(/не отображение ключей/);
+  });
+});

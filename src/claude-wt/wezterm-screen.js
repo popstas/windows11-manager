@@ -1,10 +1,12 @@
 /**
  * Разбор экрана и панели WezTerm. Чистые функции, без I/O.
  *
- * `normTitle`, `titleMatches`, `pickPane`, `plainScreen`, `inputBox` — копии из
- * `ccfzf/cli/lib/type.mjs` (их тесты — из `tests/cli/session-type.test.mjs`
- * там же). Если изменится экран Claude Code, править надо обе копии.
+ * `normTitle`, `titleMatches`, `pickPane`, `plainScreen`, `claudeInputBox` (там
+ * он `inputBox`) — копии из `ccfzf/cli/lib/type.mjs` (их тесты — из
+ * `tests/cli/session-type.test.mjs` там же). Если изменится экран Claude Code,
+ * править надо обе копии.
  * Codex выбирается только по vendor индекса; его разбор — по снимкам nb.
+ * Какой разборщик поля ввода брать по vendor, решает `vendor-screen.js`.
  */
 
 // Заголовок панели — `<глиф> <имя>` (`✳ demo`), внутри zellij —
@@ -85,10 +87,7 @@ function plainScreen(raw) {
 // Поле ввода Claude Code: строка `❯ …` и её продолжения между двумя линиями
 // `────`, последняя такая пара на экране. Нет поля — null (на экране диалог).
 // Экран — сырой из `get-text --escapes` или уже простой: бледное снимается.
-function inputBox(screen, vendor = 'claude') {
-  if (vendor === 'codex') return codexInputBox(screen)?.text ?? null;
-  if (vendor === 'agy') return agyInputBox(screen)?.text ?? null;
-  if (vendor !== 'claude') return null;
+function claudeInputBox(screen) {
   const lines = plainScreen(screen).split(/\r?\n/).map((l) => l.replace(/\r$/, ''));
   for (let end = lines.length - 1; end > 0; end--) {
     if (!RULE.test(lines[end])) continue;
@@ -130,7 +129,11 @@ function codexInputBox(screen) {
   if (!body.length || !/^›(?: |$)/u.test(body[0]) || !/\x1b\[(?:0;)?1m›/u.test(raw[start + 1])) return null;
   if (body.slice(1).some((line) => line.trim() && !line.startsWith('  '))) return null;
   const text = body.map((line, i) => i === 0 ? line.replace(/^› ?/u, '') : line.slice(2)).join('\n').trim();
-  return { text: /\[Pasted Content \d+ chars\]/u.test(text) ? null : text, output: lines.slice(0, start).join('\n') };
+  return {
+    text: /\[Pasted Content \d+ chars\]/u.test(text) ? null : text,
+    visibleText: text,
+    output: lines.slice(0, start).join('\n'),
+  };
 }
 
 // Снимает серый placeholder agy (SGR 38;5;246) и faint (SGR 2) из хвоста строки после `>`.
@@ -193,18 +196,39 @@ const AGY_PROMPT_RAW = /^(?:\x1b\(B|\x1b\[(?:0|39|49)m)*\x1b\[38;5;32m>(?: |$)/u
 const AGY_SCROLL_RAW = /\x1b\[38;5;246m[↑↓] \d+ more lines/u;
 const AGY_TOP_RULE = /^─{8,}$/u;
 const AGY_BOTTOM_RULE = /^─{8,}(?:\s+ctx\s+(?:100|[1-9]?\d)%\s+─+)?$/u;
+const AGY_BOTTOM_CTX = /\s+ctx\s+(?:100|[1-9]?\d)%\s+─+$/u;
 const AGY_MODE_STATUS = /(?:^|\s)(?:plan|auto|accept-edits|ask)\s+·\s+\S/u;
 const AGY_MODE_ONLY = /^(?:\? for shortcuts|esc to cancel)?\s+(?:plan|auto|accept-edits|ask)\s*$/u;
+// agy 1.6.0 в auto-режиме не печатает префикс `auto ·`: подвал — либо левая
+// подсказка + модель, либо `<модель> · <effort>`, либо (для модели с
+// фиксированным effort) выровненная вправо модель под рамкой с `ctx N% ──`.
+const AGY_HINT_STATUS = /^(?:\? for shortcuts|esc to cancel)\s{2,}\S/u;
+const AGY_MODEL_EFFORT = /^\s*[A-Za-z][A-Za-z0-9 ._()/-]*\s+·\s+(?:minimal|low|medium|high|xhigh|max)\s*$/u;
+const AGY_RIGHT_MODEL = /^\s{2,}[A-Za-z][A-Za-z0-9 ._-]*$/u;
+const AGY_DIALOG_FOOTER = /\b(?:navigate|confirm)\b|\besc cancel\b/iu;
+const AGY_FORBIDDEN_MODEL = /\b(?:navigate|confirm|cancel)\b/iu;
+
+function agyFooterOk(footer, bottomRule) {
+  if (footer.some((line) => AGY_MODE_STATUS.test(line)
+    || AGY_MODE_ONLY.test(line.trim())
+    || AGY_HINT_STATUS.test(line.trim())
+    || (AGY_MODEL_EFFORT.test(line) && !AGY_FORBIDDEN_MODEL.test(line)))) {
+    return true;
+  }
+  const last = footer.at(-1).trimEnd();
+  return AGY_BOTTOM_CTX.test(bottomRule) && AGY_RIGHT_MODEL.test(last) && !AGY_FORBIDDEN_MODEL.test(last);
+}
 
 function agyInputBox(screen) {
   const raw = String(screen ?? '').split(/\r?\n/);
   const lines = plainScreen(screen).split(/\r?\n/).map((line) => line.replace(/\r$/, ''));
   for (let end = lines.length - 1; end > 0; end--) {
-    if (!AGY_BOTTOM_RULE.test(lines[end].trim())) continue;
+    const bottomRule = lines[end].trim();
+    if (!AGY_BOTTOM_RULE.test(bottomRule)) continue;
     const footer = lines.slice(end + 1).filter((line) => line.trim());
     const hints = footer.join(' ');
-    if (!footer.length || footer.length > 10 || /copy & follow|copy mode/u.test(hints)) return null;
-    if (!footer.some((line) => AGY_MODE_STATUS.test(line) || AGY_MODE_ONLY.test(line.trim()))) return null;
+    if (!footer.length || footer.length > 10 || /copy & follow|copy mode/u.test(hints) || AGY_DIALOG_FOOTER.test(hints)) return null;
+    if (!agyFooterOk(footer, bottomRule)) continue;
     let start = end - 1;
     while (start >= 0 && !AGY_TOP_RULE.test(lines[start].trim()) && !AGY_BOTTOM_RULE.test(lines[start].trim())) start--;
     if (start < 0 || !AGY_TOP_RULE.test(lines[start].trim())) continue;
@@ -218,42 +242,20 @@ function agyInputBox(screen) {
     if (body.slice(1).some((line) => line.trim() && !line.startsWith('  '))) continue;
     const output = lines.slice(0, start).join('\n');
     if (body.length > 1 && (AGY_SCROLL_RAW.test(firstRaw) || AGY_SCROLL_RAW.test(raw[end - 1] ?? ''))) {
-      return { text: null, output };
+      const bottomHidden = AGY_SCROLL_RAW.test(raw[end - 1] ?? '');
+      const visibleText = bottomHidden ? '' : body.slice(1).map((line) => line.slice(2)).join('\n').trim();
+      return { text: null, visibleText, output };
     }
     if (body.length === 1) {
       const m = AGY_PROMPT_RAW.exec(firstRaw);
       if (agyNonPlaceholderText(firstRaw.slice(m[0].length)) === '') {
-        return { text: '', output };
+        return { text: '', visibleText: '', output };
       }
     }
     const text = body.map((line, i) => (i === 0 ? line.replace(/^> ?/u, '') : line.slice(2))).join('\n').trim();
-    return { text, output };
+    return { text, visibleText: text, output };
   }
   return null;
-}
-
-// A soft wrap and a typed newline cannot be distinguished from get-text.
-// Accept only the exact layout; ambiguous wrapping leaves the draft unsent.
-const sameInput = (box, text, vendor = 'claude') => typeof box === 'string'
-  && (vendor === 'codex' || vendor === 'agy'
-    ? box === String(text).trim()
-    : box.replace(/\s/gu, '') === String(text).replace(/\s/gu, ''));
-
-/**
- * Видна ли на экране хоть одна метка ответа (`choices.marks`).
- *
- * Метка — первые буквы и цифры строки ответа, без пробелов и знаков. С экрана
- * оставляется то же самое, через все строки сразу: так находится и строка,
- * которую терминал перенёс. Бледное не считается — это подсказка, а не ответ.
- */
-function hasMark(rawScreen, marks, vendor = 'claude') {
-  const visible = vendor === 'codex'
-    ? codexInputBox(rawScreen)?.output ?? ''
-    : vendor === 'agy'
-      ? agyInputBox(rawScreen)?.output ?? ''
-      : plainScreen(rawScreen);
-  const text = visible.replace(/[^\p{L}\p{N}]+/gu, '');
-  return (marks ?? []).some((mark) => Boolean(mark) && text.includes(mark));
 }
 
 // Пункт диалога Claude Code: `❯ 1. Yes` (курсор) или `  2. No`. Номер — одна
@@ -317,7 +319,7 @@ function optionParsers(column) {
  * `{ question, body, options: [{ n, text }], typing, multi }` или `null`. Замер 03.12
  * на 2.1.336 — в спеке `2026-12-03-dock-context-design.md`.
  *
- * Диалог — когда всё сразу: поля ввода на экране нет (`inputBox`); есть строка
+ * Диалог — когда всё сразу: поля ввода на экране нет (`claudeInputBox`); есть строка
  * пункта с курсором `❯ N.`; пункты идут подряд с 1 в одной колонке номеров;
  * ниже них — не больше `MAX_FOOTER` строк подвала, потом может быть одна
  * линия и под ней не больше `MAX_BELOW_RULE` строк. Строки пункта с отступом глубже
@@ -334,7 +336,7 @@ function optionParsers(column) {
  * multiSelect): цифра ставит галочку, а не отвечает.
  */
 function dialogOptions(screen) {
-  if (inputBox(screen) !== null) return null;
+  if (claudeInputBox(screen) !== null) return null;
   const lines = screenLines(screen);
   let cursor = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -421,7 +423,7 @@ const SCROLL_OPTION = /^(\s*(?:([❯↑↓])\s+)?)(\d)\.\s+(\S.*)$/u;
  * только разбор.
  */
 function scrolledDialog(screen) {
-  if (inputBox(screen) !== null) return null;
+  if (claudeInputBox(screen) !== null) return null;
   const lines = screenLines(screen);
   const parse = (line) => {
     const m = SCROLL_OPTION.exec(line);
@@ -469,4 +471,7 @@ function scrolledDialog(screen) {
   return { scrolled: true, question, body, options, typing, multi };
 }
 
-export { plainScreen, inputBox, sameInput, normTitle, pickPane, hasMark, dialogOptions, scrolledDialog, ASK_HEADER };
+export {
+  plainScreen, normTitle, pickPane, dialogOptions, scrolledDialog, ASK_HEADER,
+  claudeInputBox, codexInputBox, agyInputBox,
+};

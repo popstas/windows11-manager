@@ -21,8 +21,7 @@ function deps(overrides = {}) {
       arrangeClaudeWindows: vi.fn().mockResolvedValue({ ok: true, placed: 2 }),
       openClaudeProject: vi.fn().mockResolvedValue({ ok: true, action: 'focus' }),
       resumeClaudeSession: vi.fn().mockResolvedValue({ ok: true, action: 'resume', sessionId: 'zzz' }),
-      openCodexInDir: vi.fn().mockResolvedValue({ ok: true, action: 'codex-new' }),
-      openAgyInDir: vi.fn().mockResolvedValue({ ok: true, action: 'agy-new' }),
+      openAgentInDir: vi.fn(async (id) => ({ ok: true, action: `${id}-new` })),
       openNewSession: vi.fn().mockResolvedValue({ ok: true, action: 'spawn', sessionId: 'u-1', name: 'task-a' }),
       virtualDesktop: {
         GetWindowDesktopNumber: vi.fn().mockResolvedValue(1),
@@ -1062,7 +1061,7 @@ describe('claude-codex-new', () => {
     const d = deps();
     const res = await claudeCommands(d)['claude-codex-new']({ cwd: '/home/popstas/projects/js/ccfzf-picker' });
     expect(res).toEqual({ action: 'codex-new' });
-    expect(d.winMan.openCodexInDir).toHaveBeenCalledWith({ cwd: '/home/popstas/projects/js/ccfzf-picker' });
+    expect(d.winMan.openAgentInDir).toHaveBeenCalledWith('codex', { cwd: '/home/popstas/projects/js/ccfzf-picker' });
     // Ни одна дорога Claude не тронута.
     expect(d.winMan.openClaudeProject).not.toHaveBeenCalled();
     expect(d.winMan.resumeClaudeSession).not.toHaveBeenCalled();
@@ -1072,13 +1071,13 @@ describe('claude-codex-new', () => {
   it('принимает тело JSON-строкой (MQTT) и размещение ключами верхнего уровня', async () => {
     const d = deps();
     await claudeCommands(d)['claude-codex-new'](JSON.stringify({ cwd: ' /p/x ', cursor: { x: -100, y: 5 }, noAutoplace: true }));
-    expect(d.winMan.openCodexInDir).toHaveBeenCalledWith({ cwd: '/p/x', cursor: { x: -100, y: 5, noAutoplace: true } });
+    expect(d.winMan.openAgentInDir).toHaveBeenCalledWith('codex', { cwd: '/p/x', cursor: { x: -100, y: 5, noAutoplace: true } });
   });
 
   it('кривая точка курсора не доезжает', async () => {
     const d = deps();
     await claudeCommands(d)['claude-codex-new']({ cwd: '/p/x', cursor: { x: 'a', y: 1 }, noAutoplace: true });
-    expect(d.winMan.openCodexInDir).toHaveBeenCalledWith({ cwd: '/p/x' });
+    expect(d.winMan.openAgentInDir).toHaveBeenCalledWith('codex', { cwd: '/p/x' });
   });
 
   it.each([[{}], [{ cwd: 'C:\\x' }], [{ cwd: '/p;calc' }], ['']])('кривое тело %j — 400, в журнал и человеку, без запуска', async (body) => {
@@ -1086,11 +1085,11 @@ describe('claude-codex-new', () => {
     const res = await claudeCommands(d)['claude-codex-new'](body);
     expect(res.httpStatus).toBe(400);
     expect(d.notify).toHaveBeenCalled();
-    expect(d.winMan.openCodexInDir).not.toHaveBeenCalled();
+    expect(d.winMan.openAgentInDir).not.toHaveBeenCalled();
   });
 
   it('отказ менеджера — 500 с причиной', async () => {
-    const d = deps({ winMan: { openCodexInDir: vi.fn().mockResolvedValue({ ok: false, reason: 'no launch' }) } });
+    const d = deps({ winMan: { openAgentInDir: vi.fn().mockResolvedValue({ ok: false, reason: 'no launch' }) } });
     expect(await claudeCommands(d)['claude-codex-new']({ cwd: '/p/x' })).toEqual({ httpStatus: 500, error: 'no launch' });
   });
 
@@ -1100,7 +1099,7 @@ describe('claude-codex-new', () => {
     await cmds['claude-codex-new']({ cwd: '/p/x' });
     expect(await cmds['claude-codex-new']({ cwd: '/p/x' })).toEqual({ action: 'pending' });
     await cmds['claude-codex-new']({ cwd: '/p/y' });
-    expect(d.winMan.openCodexInDir).toHaveBeenCalledTimes(2);
+    expect(d.winMan.openAgentInDir).toHaveBeenCalledTimes(2);
   });
 
   it('claude-session-open с теми же полями — прежняя дорога Claude, codex не открывается', async () => {
@@ -1110,7 +1109,7 @@ describe('claude-codex-new', () => {
     expect(d.winMan.openClaudeProject).toHaveBeenCalledWith({ cwd: '/p/x', name: 'x' });
     await cmds['claude-session-open']({ id: 'zzz', action: 'terminal', cwd: '/p/x' });
     expect(d.winMan.resumeClaudeSession).toHaveBeenCalledWith({ id: 'zzz', cwd: '/p/x' });
-    expect(d.winMan.openCodexInDir).not.toHaveBeenCalled();
+    expect(d.winMan.openAgentInDir).not.toHaveBeenCalled();
   });
 });
 
@@ -1119,15 +1118,15 @@ describe('claude-agy-new', () => {
     const d = deps();
     const res = await claudeCommands(d)['claude-agy-new']({ cwd: '/home/popstas/projects/js/ccfzf-picker' });
     expect(res).toEqual({ action: 'agy-new' });
-    expect(d.winMan.openAgyInDir).toHaveBeenCalledWith({ cwd: '/home/popstas/projects/js/ccfzf-picker' });
+    expect(d.winMan.openAgentInDir).toHaveBeenCalledWith('agy', { cwd: '/home/popstas/projects/js/ccfzf-picker' });
     expect(d.winMan.openClaudeProject).not.toHaveBeenCalled();
-    expect(d.winMan.openCodexInDir).not.toHaveBeenCalled();
+    expect(d.winMan.openAgentInDir).not.toHaveBeenCalledWith('codex', expect.anything());
   });
 
   it('принимает тело JSON-строкой (MQTT) и размещение ключами верхнего уровня', async () => {
     const d = deps();
     await claudeCommands(d)['claude-agy-new'](JSON.stringify({ cwd: ' /p/x ', cursor: { x: -100, y: 5 }, noAutoplace: true }));
-    expect(d.winMan.openAgyInDir).toHaveBeenCalledWith({ cwd: '/p/x', cursor: { x: -100, y: 5, noAutoplace: true } });
+    expect(d.winMan.openAgentInDir).toHaveBeenCalledWith('agy', { cwd: '/p/x', cursor: { x: -100, y: 5, noAutoplace: true } });
   });
 
   it.each([[{}], [{ cwd: 'C:\\x' }], [{ cwd: '/p;calc' }], ['']])('кривое тело %j — 400, без запуска', async (body) => {
@@ -1135,11 +1134,11 @@ describe('claude-agy-new', () => {
     const res = await claudeCommands(d)['claude-agy-new'](body);
     expect(res.httpStatus).toBe(400);
     expect(d.notify).toHaveBeenCalled();
-    expect(d.winMan.openAgyInDir).not.toHaveBeenCalled();
+    expect(d.winMan.openAgentInDir).not.toHaveBeenCalled();
   });
 
   it('отказ менеджера — 500 с причиной', async () => {
-    const d = deps({ winMan: { openAgyInDir: vi.fn().mockResolvedValue({ ok: false, reason: 'no launch' }) } });
+    const d = deps({ winMan: { openAgentInDir: vi.fn().mockResolvedValue({ ok: false, reason: 'no launch' }) } });
     expect(await claudeCommands(d)['claude-agy-new']({ cwd: '/p/x' })).toEqual({ httpStatus: 500, error: 'no launch' });
   });
 
@@ -1149,6 +1148,6 @@ describe('claude-agy-new', () => {
     await cmds['claude-agy-new']({ cwd: '/p/x' });
     expect(await cmds['claude-agy-new']({ cwd: '/p/x' })).toEqual({ action: 'pending' });
     await cmds['claude-agy-new']({ cwd: '/p/y' });
-    expect(d.winMan.openAgyInDir).toHaveBeenCalledTimes(2);
+    expect(d.winMan.openAgentInDir).toHaveBeenCalledTimes(2);
   });
 });

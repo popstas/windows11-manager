@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { focusSpawnedWindow, focusNewTerminalWindow, openClaudeProject, resumeClaudeSession, openCodexInDir, openAgyInDir, openShellInDir } from './project.js';
+import { focusSpawnedWindow, focusNewTerminalWindow, openClaudeProject, resumeClaudeSession, openAgentInDir, openShellInDir } from './project.js';
 import { cursorRule } from './cursor-place.js';
 
 /**
@@ -547,10 +547,10 @@ describe('openShellInDir', () => {
   });
 });
 
-describe('openCodexInDir', () => {
+describe('openAgentInDir codex', () => {
   it('открывает окно launch-шаблоном с ccfzf --codex-new <cwd> --kiosk и профилем каталога', async () => {
     const h = resumeHarness();
-    const res = await openCodexInDir({ cwd: '/home/popstas/projects/ExpertizeMe' }, h.deps);
+    const res = await openAgentInDir('codex', { cwd: '/home/popstas/projects/ExpertizeMe' }, h.deps);
     expect(res).toEqual({ ok: true, action: 'codex-new' });
     expect(h.spawned).toEqual([{
       command: 'wt.exe',
@@ -560,19 +560,19 @@ describe('openCodexInDir', () => {
 
   it("каталог экранируется под одинарные кавычки, как {cwd} у launchNew", async () => {
     const h = resumeHarness();
-    await openCodexInDir({ cwd: "/p/it's here" }, h.deps);
+    await openAgentInDir('codex', { cwd: "/p/it's here" }, h.deps);
     expect(h.spawned[0].args.at(-1)).toBe("ccfzf --codex-new '/p/it'\\''s here' --kiosk");
   });
 
   it('свой launchCodex главнее выведенного из launch', async () => {
     const h = resumeHarness({ cfg: { launchCodex: { args: ['ssh', 'other', "codex-here '{cwd}'"] } } });
-    await openCodexInDir({ cwd: '/p/x' }, h.deps);
+    await openAgentInDir('codex', { cwd: '/p/x' }, h.deps);
     expect(h.spawned[0].args.slice(-3)).toEqual(['ssh', 'other', "codex-here '/p/x'"]);
   });
 
   it('launch без ccfzf --session {id} и без launchCodex — отказ, окно не открывается', async () => {
     const h = resumeHarness({ cfg: { launch: { args: ['ssh', 'pc-virt', 'claude --resume {id}'] } } });
-    const res = await openCodexInDir({ cwd: '/p/x' }, h.deps);
+    const res = await openAgentInDir('codex', { cwd: '/p/x' }, h.deps);
     expect(res.ok).toBe(false);
     expect(res.reason).toMatch(/launchCodex/);
     expect(h.spawned).toEqual([]);
@@ -586,7 +586,7 @@ describe('openCodexInDir', () => {
     ['/p/a\nb', /управляющие/],
   ])('кривой каталог %j — отказ без запуска', async (cwd, reason) => {
     const h = resumeHarness();
-    const res = await openCodexInDir({ cwd }, h.deps);
+    const res = await openAgentInDir('codex', { cwd }, h.deps);
     expect(res.ok).toBe(false);
     expect(res.reason).toMatch(reason);
     expect(h.spawned).toEqual([]);
@@ -594,17 +594,25 @@ describe('openCodexInDir', () => {
 
   it('поднимает окно, которого не было среди терминалов до запуска; обёртки переподключения нет', async () => {
     const h = resumeHarness({ cfg: { terminals: { wt: { reconnect: true } } } });
-    await openCodexInDir({ cwd: '/p/x' }, h.deps);
+    await openAgentInDir('codex', { cwd: '/p/x' }, h.deps);
     await vi.waitFor(() => expect(h.focused).toEqual([33]));
     expect(h.seen).toEqual([[11, 22]]);
     expect(h.spawned[0].args.join(' ')).not.toMatch(/--retry/);
   });
 });
 
-describe('openAgyInDir', () => {
+describe('openAgentInDir без openNew', () => {
+  it.each(['zzz', 'claude'])('%s — отказ без запуска', async (id) => {
+    const h = resumeHarness();
+    expect(await openAgentInDir(id, { cwd: '/p/x' }, h.deps)).toEqual({ ok: false, reason: `агент ${id} не открывается в каталоге` });
+    expect(h.spawned).toEqual([]);
+  });
+});
+
+describe('openAgentInDir agy', () => {
   it('открывает окно launch-шаблоном с ccfzf --agy-new <cwd> --kiosk и профилем каталога', async () => {
     const h = resumeHarness();
-    const res = await openAgyInDir({ cwd: '/home/popstas/projects/ExpertizeMe' }, h.deps);
+    const res = await openAgentInDir('agy', { cwd: '/home/popstas/projects/ExpertizeMe' }, h.deps);
     expect(res).toEqual({ ok: true, action: 'agy-new' });
     expect(h.spawned).toEqual([{
       command: 'wt.exe',
@@ -614,19 +622,19 @@ describe('openAgyInDir', () => {
 
   it("каталог экранируется под одинарные кавычки", async () => {
     const h = resumeHarness();
-    await openAgyInDir({ cwd: "/p/it's here" }, h.deps);
+    await openAgentInDir('agy', { cwd: "/p/it's here" }, h.deps);
     expect(h.spawned[0].args.at(-1)).toBe("ccfzf --agy-new '/p/it'\\''s here' --kiosk");
   });
 
   it('свой launchAgy главнее выведенного из launch', async () => {
     const h = resumeHarness({ cfg: { launchAgy: { args: ['ssh', 'other', "agy-here '{cwd}'"] } } });
-    await openAgyInDir({ cwd: '/p/x' }, h.deps);
+    await openAgentInDir('agy', { cwd: '/p/x' }, h.deps);
     expect(h.spawned[0].args.slice(-3)).toEqual(['ssh', 'other', "agy-here '/p/x'"]);
   });
 
   it('launch без ccfzf --session {id} и без launchAgy — отказ, окно не открывается', async () => {
     const h = resumeHarness({ cfg: { launch: { args: ['ssh', 'pc-virt', 'claude --resume {id}'] } } });
-    const res = await openAgyInDir({ cwd: '/p/x' }, h.deps);
+    const res = await openAgentInDir('agy', { cwd: '/p/x' }, h.deps);
     expect(res.ok).toBe(false);
     expect(res.reason).toMatch(/launchAgy/);
     expect(h.spawned).toEqual([]);
@@ -634,7 +642,7 @@ describe('openAgyInDir', () => {
 
   it('кривой каталог — отказ без запуска', async () => {
     const h = resumeHarness();
-    const res = await openAgyInDir({ cwd: '/p/a;calc' }, h.deps);
+    const res = await openAgentInDir('agy', { cwd: '/p/a;calc' }, h.deps);
     expect(res.ok).toBe(false);
     expect(h.spawned).toEqual([]);
   });

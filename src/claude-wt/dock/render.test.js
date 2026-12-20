@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { slotSvg, textW, markFor, modelLetter, MARK_ASKS, MARK_DEPLOY } from './render.js';
+import { slotSvg, textW, markFor, modelLetter, MARK_ASKS, MARK_DEPLOY, BG, BG_CHILDREN, BG_CACHE } from './render.js';
 
 const slot = (over = {}) => ({
   slot: 1,
@@ -452,5 +452,26 @@ describe('slotSvg: буква модели', () => {
     for (const title of ['kid', 'wwwww wwwww wwwww', 'windows11-manager-exec-model']) {
       expect(titleLines(slotSvg(slot({ title, model: 'S' }))), title).toEqual(titleLines(slotSvg(slot({ title }))));
     }
+  });
+});
+
+describe('остывающий кеш', () => {
+  it('красит всю кнопку поверх question, review, idle и цвета потомков', () => {
+    for (const status of ['question', 'review', 'idle']) {
+      expect(slotSvg(slot({ status, cacheRed: true })), status).toContain(`fill="${BG_CACHE}"`);
+    }
+    const waiting = slotSvg(slot({ status: 'idle', childrenActive: true, cacheRed: true }));
+    expect(waiting).toContain(`fill="${BG_CACHE}"`);
+    expect(waiting).not.toContain(BG_CHILDREN);
+  });
+
+  it('без признака цвет прежний, пустая кнопка не краснеет', () => {
+    expect(slotSvg(slot({ status: 'idle' }))).not.toContain(BG_CACHE);
+    expect(slotSvg({ slot: 2, status: 'empty', cacheRed: true })).not.toContain(BG_CACHE);
+  });
+
+  it('цвет свой и строчный hex', () => {
+    expect(BG_CACHE).toMatch(/^#[0-9a-f]{6}$/);
+    expect([...Object.values(BG), BG_CHILDREN, MARK_DEPLOY.color]).not.toContain(BG_CACHE);
   });
 });

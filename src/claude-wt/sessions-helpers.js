@@ -1,5 +1,6 @@
 /** Pure helper functions for the ccfzf session dump. No external I/O. */
 import { stripTitleDecoration } from './title-helpers.js';
+import { vendorOf } from './vendors.js';
 
 /**
  * У записи есть собственная отметка активности, добытая ccfzf, а не той, что
@@ -218,6 +219,21 @@ function indexDeploys(dump) {
 }
 
 /**
+ * id → `cacheAt` дампа ccfzf (epoch-секунды): метка, от которой остывает кеш
+ * промпта. Пишется только живым сессиям Claude; здесь — тоже только живой и
+ * только положительное число. Дамп без поля (ccfzf старше) — пусто, и никто
+ * не краснеет (`cache-red-helpers.js`).
+ */
+function indexCacheAts(dump) {
+  const cacheAts = {};
+  for (const s of dumpSessions(dump)) {
+    if (!s?.id || s.live !== true || !Number.isFinite(s.cacheAt) || s.cacheAt <= 0) continue;
+    cacheAts[s.id] = s.cacheAt;
+  }
+  return cacheAts;
+}
+
+/**
  * id → projectCwd: каталог проекта-владельца у сессий, чей владелец — не их
  * собственный каталог. Поле пишет ccfzf (worktree рядом с основным репо,
  * подкаталог, подмодуль); по нему менеджер ищет иконку, значки и профиль
@@ -285,33 +301,49 @@ function indexLeaves(dump) {
   return leaves;
 }
 
-// Вендоры, которых менеджер знает кроме Claude. У строк Claude поля `vendor`
-// в дампе нет вовсе (план «Codex в связке claude-wt», Global Constraints).
-const VENDORS = new Set(['codex', 'agy']);
-
 /**
- * id → `{vendor, agent}` у строк дампа чужого вендора (codex).
+ * id → `{vendor, agent}` у строк дампа агентов, чьё состояние берётся из дампа
+ * (`dumpMerge` не `'context'`: codex, agy и неизвестный агент).
  *
  * У codex нет хуков и файла `<id>.state.json`: его состояние ccfzf считает из
  * хвоста rollout и кладёт в дамп компактным `agent: {state, summary, turnAt,
  * contextPct}`. Сырой `agent` здесь не нормализуется — это дело
- * `progressFromDumpAgent`, у которого есть `normalizeProgress`. `updated` —
+ * `withVendorAgents` с его `normalizeProgress`. `updated` —
  * отметка активности строки (`activityAt`, иначе mtime rollout): на ней
  * держится «просмотрено», как у записи хука.
  *
  * Строки Claude сюда не попадают никогда, даже с `agent`: для них источник
- * состояния — файл хука, и дамп его не перебивает.
+ * состояния — файл хука, и дамп его не перебивает (из их `agent` берётся
+ * только контекст, `indexContexts`). У строк Claude поля `vendor` в дампе нет
+ * вовсе или оно пустое.
  */
 function indexVendors(dump) {
   const sessions = dumpSessions(dump);
   const out = {};
   for (const s of sessions) {
-    if (!s?.id || !VENDORS.has(s.vendor)) continue;
+    if (!s?.id || vendorOf(s.vendor).dumpMerge === 'context') continue;
     const agent = s.agent && typeof s.agent === 'object' ? s.agent : null;
     const updated = Number.isFinite(s.activityAt) && s.activityAt > 0
       ? s.activityAt
       : (Number.isFinite(s.mtime) ? Math.floor(s.mtime) : 0);
     out[s.id] = { vendor: s.vendor, agent: agent ? { ...agent, updated } : null };
+  }
+  return out;
+}
+
+/**
+ * id → `{contextPct, contextTokens, compactPct, compactAt}` из `agent` строк
+ * Claude. В файле дампа (`ccfzf --dump`, не `--state`) он есть у живых и
+ * частичный: ни `state`, ни `updated`, нулевые ключи опущены. Всё остальное у
+ * них по-прежнему из файла хука; числа проверяет `withDumpContext`. Строки
+ * чужого вендора сюда не попадают (`indexVendors`).
+ */
+function indexContexts(dump) {
+  const out = {};
+  for (const s of dumpSessions(dump)) {
+    if (!s?.id || vendorOf(s.vendor).dumpMerge !== 'context' || !s.agent || typeof s.agent !== 'object') continue;
+    const { contextPct, contextTokens, compactPct, compactAt } = s.agent;
+    out[s.id] = { contextPct, contextTokens, compactPct, compactAt };
   }
   return out;
 }
@@ -339,5 +371,5 @@ function mergeIndexes(local = [], remote = []) {
 
 export {
   dumpSessions, compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
-  indexShellSessions, indexDeploys, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, mergeIndexes,
+  indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, indexContexts, codexChildIds, mergeIndexes,
 };

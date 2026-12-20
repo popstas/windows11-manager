@@ -40,6 +40,29 @@ describe('writeClaudeConfig — claudeWt.childPlacement', () => {
   });
 });
 
+describe('writeClaudeConfig — поле пишется снова после очистки', () => {
+  let dir;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-config-'));
+    file = path.join(dir, 'windows11-manager.config.yaml');
+    fs.writeFileSync(file, YAML);
+    config = parse(YAML);
+  });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); config = {}; });
+
+  it.each([
+    ['claudeWt.say.ruVoices', 'say', 'ruVoices'],
+    ['claudeWt.windowIcons.head', 'windowIcons', 'head'],
+  ])('%s: был единственным ключом блока', (name, block, key) => {
+    for (const value of ['first', '', 'second']) {
+      writeClaudeConfig({ [name]: value });
+      config = parse(fs.readFileSync(file, 'utf8'));
+    }
+    expect(config.claudeWt[block]).toEqual({ [key]: 'second' });
+    expect(readClaudeConfig()[name]).toBe('second');
+  });
+});
+
 // Входящие (telegram, почта) — элементы `claudeWt.inboxes`, правятся в YAML
 // (Open config): на вкладке Claude полей `telegramInbox` нет.
 describe('вкладка Claude не знает telegramInbox', () => {
@@ -306,5 +329,61 @@ describe('правки конфига не трогают badges', () => {
     expect(got.icon).toBe('C:\\x.ico');
     expect(got.badges).toEqual(wantBadges);
     expect(fs.readFileSync(file, 'utf8')).toContain(BADGES);
+  });
+});
+
+describe('claudeWt.cacheRedMin — get и set', () => {
+  let dir;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-config-'));
+    file = path.join(dir, 'windows11-manager.config.yaml');
+    fs.writeFileSync(file, YAML);
+    config = parse(YAML);
+  });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); config = {}; });
+
+  it('set дописывает ключ, get отдаёт его, пустое значение убирает', () => {
+    expect(readClaudeConfig()['claudeWt.cacheRedMin']).toBeNull();
+    writeClaudeConfig({ 'claudeWt.cacheRedMin': '25' });
+    config = parse(fs.readFileSync(file, 'utf8'));
+    expect(config.claudeWt.cacheRedMin).toBe(25);
+    expect(readClaudeConfig()['claudeWt.cacheRedMin']).toBe(25);
+    writeClaudeConfig({ 'claudeWt.cacheRedMin': '' });
+    expect(fs.readFileSync(file, 'utf8')).toBe(YAML);
+  });
+});
+
+describe('claudeWt.dashboard.compactStaleMinutes — get и set', () => {
+  const NAME = 'claudeWt.dashboard.compactStaleMinutes';
+  let dir;
+  const save = (value) => {
+    writeClaudeConfig({ [NAME]: value });
+    config = parse(fs.readFileSync(file, 'utf8'));
+  };
+  const start = (yaml) => {
+    fs.writeFileSync(file, yaml);
+    config = parse(yaml);
+  };
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-config-'));
+    file = path.join(dir, 'windows11-manager.config.yaml');
+  });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); config = {}; });
+
+  it('без блока dashboard: set создаёт его, get отдаёт значение', () => {
+    start(YAML);
+    expect(readClaudeConfig()[NAME]).toBeNull();
+    save('25');
+    expect(config.claudeWt.dashboard).toEqual({ compactStaleMinutes: 25 });
+    expect(readClaudeConfig()[NAME]).toBe(25);
+  });
+
+  it('в готовом блоке соседний staleHours не трогается', () => {
+    const yaml = `${YAML}  dashboard:\n    staleHours: 3\n`;
+    start(yaml);
+    save('25');
+    expect(config.claudeWt.dashboard).toEqual({ staleHours: 3, compactStaleMinutes: 25 });
+    save('');
+    expect(fs.readFileSync(file, 'utf8')).toBe(yaml);
   });
 });
