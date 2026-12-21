@@ -39,6 +39,7 @@ function setup({ windows, sessions = {}, agents = {}, control = true, withStore 
     agents,
     tray: 100,
     blinking: new Set(),
+    woken: {},
     boundsOf: [],
   };
   const winMan = {
@@ -82,6 +83,7 @@ function setup({ windows, sessions = {}, agents = {}, control = true, withStore 
     store,
     onShown: ids => shown.push(ids),
     isBlinking: id => world.blinking.has(id),
+    wokenAt: id => world.woken[id] ?? 0,
     now: () => clock,
     setIntervalFn: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearIntervalFn: t => cleared.push(t),
@@ -182,6 +184,26 @@ describe('startTaskbarHide', () => {
     world.blinking.clear();
     svc.tick();
     expect(calls, 'мигание кончилось — набор снова прячет').toEqual([['delete', 1], ['delete', 2]]);
+  });
+
+  it('wokenAt(id) > setAt возвращает кнопку даже без isBlinking; при <= setAt не возвращает', () => {
+    const { svc, world, calls, shown, advance, reset } = setup({ sessions: { 1: A, 2: B } });
+    advance(1000);
+    reset();
+    svc.setSet({ sessions: [A, B] });
+    expect(calls).toEqual([['delete', 1], ['delete', 2]]);
+    // A проснулась позже setAt (1000), B — ровно в setAt (1000).
+    world.woken[A] = 1001;
+    world.woken[B] = 1000;
+    reset();
+    svc.tick();
+    expect(calls, 'устаревший набор не держит A спрятанной').toEqual([['add', 1]]);
+    expect(shown).toEqual([[1]]);
+    // Новый набор после пробуждения снова решает про A.
+    advance(500);
+    reset();
+    svc.setSet({ sessions: [A, B] });
+    expect(calls).toEqual([['delete', 1]]);
   });
 
   it('свёрнутое окно из набора прячется только через минуту', () => {

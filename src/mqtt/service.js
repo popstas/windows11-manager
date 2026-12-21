@@ -160,7 +160,8 @@ function startService({
   });
   // Дашборд агентов в браузере (GET /claude-wt/dashboard). От блока
   // `streamdock` не зависит: страница нужна и без доски.
-  const dashboard = createDashboard({ winMan, log, config: withBase });
+  // Служба кнопок панели задач (ниже) хранит snooze пикеров — отсюда замыкание.
+  const dashboard = createDashboard({ winMan, log, config: withBase, snoozedIds: () => taskbar.snoozedIds() });
 
   // Кнопки окон WezTerm на панели задач (прогресс и подсветка по состоянию
   // агента) — wt рисует их сам, WezTerm не умеет. Брокер не нужен. Заводится
@@ -175,6 +176,7 @@ function startService({
   });
   const taskbar = startTaskbarState({
     winMan, log, bellQuiet: createBellQuietWriter({ log }), childIds,
+    wakesFile: path.resolve(process.cwd(), 'data', 'snooze-wakes.json'),
     onBellMailTitles: titles => {
       bellMailSnapshot = { at: Date.now(), titles };
       void bellMail.refresh();
@@ -200,8 +202,10 @@ function startService({
       windowIcons?.resync(ids);
       taskbar.resync(ids);
     },
-    // Мигающая перед остыванием кеша кнопка не прячется и возвращается сразу.
+    // Мигающая перед остыванием кеша или после snooze кнопка не прячется и возвращается сразу.
     isBlinking: (id) => taskbar.isBlinking(id),
+    // Страховка на случай устаревшего набора от пикера после пробуждения snooze.
+    wokenAt: (id) => taskbar.wokenAt(id),
   });
 
   // Входящие (Telegram, почта): брокер не нужен и им. Заводится всегда, а включается

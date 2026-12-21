@@ -7,11 +7,13 @@
  * сетевом диске чаще не читается разово, чем ломается насовсем.
  */
 import os from 'node:os';
-import { buildTree } from './tree.js';
+import { buildTree, pruneTree } from './tree.js';
 import { dashboardHtml } from './render.js';
 import { contextThresholds } from '../dock/slots.js';
 
-function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = () => new Date(), config }) {
+function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = () => new Date(), config,
+  snoozedIds = () => new Set(),
+}) {
   // Пороги цвета колец — те же ключи `streamdock`, что у доски (читаются при
   // старте службы, как весь блок); секции нет — умолчания.
   const thresholds = contextThresholds(config);
@@ -33,7 +35,7 @@ function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = (
       try {
         const res = winMan.claudeWtSessions({ openOnly: true });
         if (!res?.ok) throw new Error(res?.reason || 'сессии недоступны');
-        roots = buildTree(res.sessions);
+        roots = pruneTree(buildTree(res.sessions), snoozedIds(), res.heads);
       } catch (e) {
         error = e.message;
         log(`dashboard: сессии не прочитаны — ${error}`, 'error');

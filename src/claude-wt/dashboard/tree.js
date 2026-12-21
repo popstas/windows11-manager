@@ -6,6 +6,7 @@
  * только сессии с окном: закрытых на дашборде нет вовсе, а ребёнок закрытого
  * родителя становится корнем — иначе живая сессия пропала бы со страницы.
  */
+import { ancestorsOf } from '../view-helpers.js';
 
 /** Сессии, чья цепочка предков возвращается к ним самим. */
 function cycleMembers(parentOf) {
@@ -49,6 +50,19 @@ function buildTree(sessions) {
   return roots;
 }
 
+/**
+ * Дерево без узлов из `hidden` вместе со всеми их потомками. Предки берутся из
+ * `heads` (id → id родителя), а не из дерева: сессии без окна в нём нет, и цепочка
+ * `внук → закрытый coord → head` видна только по карте.
+ */
+function pruneTree(nodes, hidden, heads = {}) {
+  const under = ({ id, headId }) => hidden.has(id) || hidden.has(headId)
+    || [...ancestorsOf([headId], heads)].some((a) => hidden.has(a));
+  return nodes
+    .filter((n) => !under(n.session))
+    .map((n) => ({ session: n.session, children: pruneTree(n.children, hidden, heads) }));
+}
+
 /** Погашено всё поддерево: сам узел и все потомки на любой глубине. */
 function wholeDimmed(node, dim) {
   return dim(node.session) && node.children.every((k) => wholeDimmed(k, dim));
@@ -69,4 +83,4 @@ function dimmedLast(nodes, dim) {
   return [...bright, ...dimmed];
 }
 
-export { buildTree, dimmedLast };
+export { buildTree, pruneTree, dimmedLast };

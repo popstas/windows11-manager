@@ -122,3 +122,36 @@ describe('порог красной карточки на дашборде', () 
     expect(dash.html()).not.toContain('class="s cache"');
   });
 });
+
+describe('snoozed на дашборде', () => {
+  it('snoozed head прячется со всем деревом, остальные на месте', () => {
+    const s = (id, headId = null) => ({ id, title: `t-${id}`, cwd: `/p/${id}`, open: true, headId, agentState: 'question' });
+    // `gone` — snoozed head без окна: его ребёнок стоит корнем, но тоже прячется.
+    let snoozed = new Set(['h', 'gone']);
+    const dash = createDashboard({
+      winMan: { claudeWtSessions: () => ({ ok: true, sessions: [s('h'), s('c', 'h'), s('k', 'c'), s('x'), s('o', 'gone')] }) },
+      log: vi.fn(), host: 'nb', now: NOW, snoozedIds: () => snoozed,
+    });
+    const shown = () => ['h', 'c', 'k', 'x', 'o'].filter((id) => dash.html().includes(`>t-${id}<`) || dash.html().includes(`>${id}<`));
+    expect(shown()).toEqual(['x']);
+    snoozed = new Set();
+    expect(shown()).toEqual(['h', 'c', 'k', 'x', 'o']);
+  });
+
+  it('внук snoozed head прячется и без окна у промежуточного родителя', () => {
+    const s = (id, headId = null) => ({ id, title: `t-${id}`, cwd: `/p/${id}`, open: true, headId, agentState: 'idle' });
+    // `c` закрыт: в списке открытых его нет, связь `c -> h` есть только в `heads`.
+    const dash = createDashboard({
+      winMan: {
+        claudeWtSessions: () => ({
+          ok: true, sessions: [s('k', 'c'), s('g', 'k'), s('x')], heads: { c: 'h', k: 'c', g: 'k', x: 'y', y: 'x' },
+        }),
+      },
+      log: vi.fn(), host: 'nb', now: NOW, snoozedIds: () => new Set(['h']),
+    });
+    const html = dash.html();
+    expect(html).not.toContain('t-k');
+    expect(html).not.toContain('t-g');
+    expect(html).toContain('t-x');
+  });
+});

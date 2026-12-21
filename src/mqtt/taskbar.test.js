@@ -1,13 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { startTaskbarState } from './taskbar.js';
 
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
 const WT = 'C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal\\WindowsTerminal.exe';
 
-function setup({ windows = [], agents = {}, control = true, bellQuiet, children = new Set() } = {}) {
+function setup({ windows = [], agents = {}, control = true, bellQuiet, children = new Set(), wakesFile, now = 0 } = {}) {
   const calls = [];
   const logs = [];
-  const world = { windows, agents, seen: {}, updated: {}, shell: {}, quiet: {}, unread: {}, loud: {}, foreground: 0, now: 0, muted: false };
+  const world = { windows, agents, seen: {}, updated: {}, shell: {}, quiet: {}, unread: {}, loud: {}, foreground: 0, now, muted: false };
   const timers = [];
   const cleared = [];
   const childIds = vi.fn(() => children);
@@ -40,6 +43,7 @@ function setup({ windows = [], agents = {}, control = true, bellQuiet, children 
     childIds,
     childrenMuted: () => world.muted,
     ...(bellQuiet ? { bellQuiet } : {}),
+    ...(wakesFile ? { wakesFile } : {}),
   });
   return { svc, calls, logs, winMan, world, timers, cleared, childIds };
 }
@@ -706,5 +710,192 @@ describe('cacheWarn — мигание перед остыванием кеша'
     const id = timers.indexOf(blinkTimer(timers)) + 1;
     svc.stop();
     expect(cleared).toContain(id);
+  });
+});
+
+describe('wakes — жёлтое мигание пробуждения после snooze', () => {
+  const AT = 1_000_000;
+  const WAKE = AT + 300;
+  const blinkTimer = timers => timers.find(t => t.ms === 750);
+
+  function ready(state = 'idle') {
+    const t = setup({ windows: [{ id: 1, path: WEZ, title: 'a' }], agents: { 1: state } });
+    t.world.updated[1] = AT;
+    t.world.now = WAKE;
+    t.svc.tick();
+    t.calls.length = 0;
+    return t;
+  }
+
+  it('мигает жёлтым после истечения snooze даже при warnMin 0 и при active', () => {
+    const { svc, calls, timers } = ready('active');
+    svc.cacheWarn(JSON.stringify({ warnMin: 0, sessions: [], wakes: [{ id: 's1', at: WAKE }] }));
+    expect(calls).toEqual([['progress', 1, 8, 100]]);
+    expect(svc.isBlinking(1)).toBe(true);
+    calls.length = 0;
+    blinkTimer(timers).fn();
+    expect(calls).toEqual([['progress', 1, 2, 100]]);
+  });
+
+  it('до срока не мигает, после SNOOZE_BLINK_TTL_SEC (3600) гаснет сам', () => {
+    const { svc, calls, world, cleared } = ready();
+    world.now = WAKE - 1;
+    svc.cacheWarn(JSON.stringify({ warnMin: 0, sessions: [], wakes: [{ id: 's1', at: WAKE }] }));
+    expect(calls).toEqual([]);
+    expect(svc.isBlinking(1)).toBe(false);
+    world.now = WAKE;
+    svc.tick();
+    expect(calls).toEqual([['progress', 1, 8, 100]]);
+    world.now = WAKE + 3600;
+    calls.length = 0;
+    svc.tick();
+    expect(calls).toEqual([['progress', 1, 0, 0]]);
+    expect(svc.isBlinking(1)).toBe(false);
+    expect(cleared.length).toBeGreaterThan(0);
+  });
+
+  it('объединяет ключи cache-warn и wake на одном hwnd — фокус снимает оба', () => {
+    const cacheAt = WAKE - 3300;
+    const { svc, calls, timers, world } = ready('review');
+    world.updated[1] = cacheAt;
+    svc.cacheWarn(JSON.stringify({
+      warnMin: 10,
+      sessions: [{ id: 's1', cacheAt }],
+      wakes: [{ id: 's1', at: WAKE }],
+    }));
+    expect(calls).toEqual([['progress', 1, 8, 100]]);
+    world.foreground = 1;
+    calls.length = 0;
+    blinkTimer(timers).fn();
+    expect(calls).toEqual([['progress', 1, 0, 0]]);
+    world.foreground = 0;
+    calls.length = 0;
+    // Повтор того же набора не зажигает ни cache-warn, ни wake.
+    svc.cacheWarn(JSON.stringify({
+      warnMin: 10,
+      sessions: [{ id: 's1', cacheAt }],
+      wakes: [{ id: 's1', at: WAKE }],
+    }));
+    expect(calls).toEqual([]);
+    // Убранный wake не мешает сохранению снятого cache-warn, а новый wake мигает.
+    svc.cacheWarn(JSON.stringify({
+      warnMin: 10,
+      sessions: [{ id: 's1', cacheAt }],
+      wakes: [],
+    }));
+    expect(calls).toEqual([]);
+    svc.cacheWarn(JSON.stringify({
+      warnMin: 10,
+      sessions: [{ id: 's1', cacheAt }],
+      wakes: [{ id: 's1', at: WAKE + 10 }],
+    }));
+    world.now = WAKE + 10;
+    calls.length = 0;
+    svc.tick();
+    expect(calls).toEqual([['progress', 1, 8, 100]]);
+  });
+
+  it('Mark seen снимает оба ключа на одном hwnd и сохраняет снятие при warnMin 0', () => {
+    const cacheAt = WAKE - 3300;
+    const { svc, calls, world } = ready('review');
+    world.updated[1] = cacheAt;
+    svc.cacheWarn(JSON.stringify({
+      warnMin: 10,
+      sessions: [{ id: 's1', cacheAt }],
+      wakes: [{ id: 's1', at: WAKE }],
+    }));
+    calls.length = 0;
+    svc.dismiss('s1');
+    expect(calls).toContainEqual(['progress', 1, 0, 0]);
+    expect(calls).not.toContainEqual(['progress', 1, 8, 100]);
+    calls.length = 0;
+    // warnMin 0 очищает cache-warn ключ, но снятый wake остаётся погашенным.
+    svc.cacheWarn(JSON.stringify({
+      warnMin: 0,
+      sessions: [{ id: 's1', cacheAt }],
+      wakes: [{ id: 's1', at: WAKE }],
+    }));
+    expect(calls).toEqual([]);
+  });
+
+  it('снятый cache-warn сохраняется при активном wake, а снятый wake не мешает новому', () => {
+    const cacheAt = WAKE - 3300;
+    const { svc, calls, timers, world } = ready('review');
+    world.updated[1] = cacheAt;
+    // Сначала мигает только cache-warn и снимается фокусом.
+    svc.cacheWarn(JSON.stringify({
+      warnMin: 10,
+      sessions: [{ id: 's1', cacheAt }],
+      wakes: [],
+    }));
+    world.foreground = 1;
+    blinkTimer(timers).fn();
+    world.foreground = 0;
+    // Затем приходит wake — он мигает, и его снятие не теряет снятый cache-warn.
+    calls.length = 0;
+    svc.cacheWarn(JSON.stringify({
+      warnMin: 10,
+      sessions: [{ id: 's1', cacheAt }],
+      wakes: [{ id: 's1', at: WAKE }],
+    }));
+    expect(calls).toEqual([['progress', 1, 8, 100]]);
+    svc.dismiss('s1');
+    calls.length = 0;
+    svc.cacheWarn(JSON.stringify({
+      warnMin: 10,
+      sessions: [{ id: 's1', cacheAt }],
+      wakes: [],
+    }));
+    expect(calls).toEqual([]);
+  });
+
+  it('wakes хранятся по from: чужой пустой набор не стирает, свой — стирает', () => {
+    const { svc, world } = ready();
+    const send = (from, ...wakes) => svc.cacheWarn(JSON.stringify({ from, warnMin: 0, sessions: [], wakes }));
+    send('nb', { id: 's1', at: WAKE });
+    send('mac');
+    expect(svc.wokenAt('s1')).toBe(WAKE * 1000);
+    // Истёкший срок дашборд не прячет; для одного id берётся больший at.
+    expect([...svc.snoozedIds()]).toEqual([]);
+    send('mac', { id: 's1', at: WAKE + 100 });
+    send('nb', { id: 's1', at: WAKE });
+    expect([...svc.snoozedIds()]).toEqual(['s1']);
+    send('mac');
+    expect(svc.wokenAt('s1')).toBe(WAKE * 1000);
+    send('nb');
+    world.now = WAKE + 1;
+    expect(svc.wokenAt('s1')).toBe(0);
+    expect([...setup({ control: false }).svc.snoozedIds()]).toEqual([]);
+  });
+
+  it('wakes переживают рестарт службы, не дожидаясь повтора пикера', () => {
+    const wakesFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-wakes-')), 'data', 'wakes.json');
+    const send = (svc, from, ...wakes) => svc.cacheWarn(JSON.stringify({ from, warnMin: 0, sessions: [], wakes }));
+    const first = setup({ wakesFile, now: AT }).svc;
+    send(first, 'nb', { id: 's1', at: WAKE });
+    send(first, 'mac', { id: 's2', at: AT - 3600 });
+
+    const second = setup({ wakesFile, now: AT }).svc;
+    expect([...second.snoozedIds()]).toEqual(['s1']);
+    // Просроченное дольше жизни мигания при чтении выбрасывается.
+    expect(second.wokenAt('s2')).toBe(0);
+    // Unsnooze после рестарта снимает и прочитанное из файла.
+    send(second, 'nb');
+    expect([...setup({ wakesFile, now: AT }).svc.snoozedIds()]).toEqual([]);
+
+    fs.writeFileSync(wakesFile, '{');
+    expect([...setup({ wakesFile, now: AT }).svc.snoozedIds()]).toEqual([]);
+  });
+
+  it('wokenAt возвращает wake.at * 1000 после срока и 0 до него или без записи', () => {
+    const { svc, world } = ready();
+    expect(svc.wokenAt('s1')).toBe(0);
+    expect(setup({ control: false }).svc.wokenAt('s1')).toBe(0);
+    world.now = WAKE - 1;
+    svc.cacheWarn(JSON.stringify({ warnMin: 0, sessions: [], wakes: [{ id: 's1', at: WAKE }] }));
+    expect(svc.wokenAt('s1')).toBe(0);
+    world.now = WAKE;
+    expect(svc.wokenAt('s1')).toBe(WAKE * 1000);
+    expect(svc.wokenAt('s2')).toBe(0);
   });
 });

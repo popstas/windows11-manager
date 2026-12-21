@@ -210,6 +210,8 @@ const NEW_TURN_MARGIN_SEC = 30;
 const BLINK_MS = 750;
 // 60 и больше — мигала бы каждая ждущая сессия весь час.
 const MAX_WARN_MIN = 59;
+// Потолок окна жёлтого мигания после snooze: ПК, проснувшийся после долгого сна, не мигает вечно.
+const SNOOZE_BLINK_TTL_SEC = 3600;
 
 /**
  * Мигать ли кнопке сессии сейчас.
@@ -268,17 +270,39 @@ function cacheWarnKey(sessionId, cacheAt) {
 }
 
 /**
- * Тело просьбы `claude-cache-warn` → `{warnSec, warns}`. Кривое тело и
+ * Ключ снятия мигания пробуждения после snooze (отдельный от `cacheWarnKey`).
+ */
+function snoozeWakeKey(sessionId, at) {
+  return `wake:${sessionId}:${at}`;
+}
+
+/**
+ * Мигать ли кнопке сессии из-за истёкшего таймера snooze.
+ * В отличие от `cacheWarnDue`, срабатывает и при `agentState === 'active'`:
+ * истечение snooze — напоминание проверить сессию независимо от её активности.
+ */
+function snoozeWakeDue(wake, nowSec, agent) {
+  if (!agent || !Number.isFinite(nowSec)) return false;
+  const at = Number(wake?.at);
+  if (!Number.isFinite(at) || at <= 0) return false;
+  return nowSec >= at && nowSec < at + SNOOZE_BLINK_TTL_SEC;
+}
+
+/**
+ * Тело просьбы `claude-cache-warn` → `{from, warnSec, warns, wakes}`; `from` —
+ * отправитель (windowHost пикера), без поля — `''`. Кривое тело и
  * `warnMin` вне 0…59 выключают мигание: набор заменяется целиком, и на
- * непонятное ответ — погасить, а не держать прошлое.
+ * непонятное ответ — погасить, а не держать прошлое. При `warnMin: 0`
+ * валидный `wakes` сохраняется.
  */
 function parseCacheWarn(body) {
-  const off = { warnSec: 0, warns: new Map() };
+  const off = { from: '', warnSec: 0, warns: new Map(), wakes: new Map() };
   let src = body;
   if (typeof body === 'string') {
     try { src = JSON.parse(body || '{}'); } catch { return off; }
   }
   if (!src || typeof src !== 'object') return off;
+  if (typeof src.from === 'string') off.from = src.from;
   const min = Number(src.warnMin);
   if (!Number.isInteger(min) || min < 0 || min > MAX_WARN_MIN) return off;
   const warns = new Map();
@@ -286,11 +310,17 @@ function parseCacheWarn(body) {
     const at = Number(s?.cacheAt);
     if (typeof s?.id === 'string' && s.id && Number.isFinite(at) && at > 0) warns.set(s.id, { cacheAt: at });
   }
-  return { warnSec: min * 60, warns };
+  const wakes = new Map();
+  for (const w of Array.isArray(src.wakes) ? src.wakes : []) {
+    const at = Number(w?.at);
+    if (typeof w?.id === 'string' && w.id && Number.isFinite(at) && at > 0) wakes.set(w.id, { at });
+  }
+  return { from: off.from, warnSec: min * 60, warns, wakes };
 }
 
 export {
   TBPF, taskbarLook, isQuietAgent, quietHidesButton, childHidesButton, isWeztermPath, planTaskbar, resetOps, markHolds, pruneMarks,
-  CACHE_TTL_SEC, CACHE_SAFETY_SEC, NEW_TURN_MARGIN_SEC, BLINK_MS,
+  CACHE_TTL_SEC, CACHE_SAFETY_SEC, NEW_TURN_MARGIN_SEC, BLINK_MS, SNOOZE_BLINK_TTL_SEC,
   cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, newTurnSince, newTurnToRemember,
+  snoozeWakeKey, snoozeWakeDue,
 };

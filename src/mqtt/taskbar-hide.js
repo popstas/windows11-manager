@@ -81,7 +81,7 @@ function returnTerminalTabs(winMan) {
 }
 
 function startTaskbarHide({
-  winMan, log, store, onShown = () => {}, isBlinking = () => false,
+  winMan, log, store, onShown = () => {}, isBlinking = () => false, wokenAt = () => 0,
   intervalMs = TASKBAR_HIDE_INTERVAL_MS, ttlMs = TASKBAR_HIDE_TTL_MS, rehideMs = TASKBAR_REHIDE_MS,
   now = () => Date.now(), setIntervalFn = setInterval, clearIntervalFn = clearInterval,
 }) {
@@ -313,7 +313,10 @@ function startTaskbarHide({
       const termIds = new Set(windows.map(w => w.id));
       returnAppeared(termIds);
       if (!hidden.size) lastRehide = now();
-      const current = liveSet();
+      const rawSet = liveSet();
+      const current = typeof wokenAt === 'function'
+        ? new Set([...rawSet].filter(id => !(wokenAt(id) > setAt)))
+        : rawSet;
       if (!current.size && !store.ids().length && !hidden.size) {
         trayRehide = 0;
         minimizedSince = new Map();
