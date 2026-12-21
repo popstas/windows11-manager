@@ -70,6 +70,8 @@ function setup({
         agentState: world.agents[w.id]?.state ?? null, agentSeen: Boolean(world.agents[w.id]?.seen),
         agentUpdated: world.agents[w.id]?.updated ?? 1,
         agentApiError: Boolean(world.agents[w.id]?.apiError),
+        agentLoudUnseen: Boolean(world.agents[w.id]?.loudUnseen),
+        agentQuestionOpen: Boolean(world.agents[w.id]?.question),
       }))),
     getTaskbarWindow: vi.fn(() => world.tray),
     deleteTab: vi.fn(id => { calls.push(['delete', id]); return true; }),
@@ -988,5 +990,71 @@ describe('скрытый запуск', () => {
     t.svc.tick();
     const again = createTaskbarHideStore({ file: t.file });
     expect(again.get(A)).toEqual({ mode: 'background', name: 'task-a', hwnd: 1, failed: true });
+  });
+});
+
+describe('скрытый запуск: окно досталось не то', () => {
+  const launch = (t, id, hwnd) => {
+    t.store.set(id, 'background');
+    t.store.patch(id, { name: 'task', hwnd });
+    t.svc.tick();
+  };
+  const two = () => [
+    { id: 1, path: WT, title: 'other', minimized: true },
+    { id: 2, path: WT, title: 'task' },
+  ];
+
+  it('заголовок назвал другое окно — оно свёрнуто, чужому кнопка возвращена', () => {
+    const t = setup({ windows: two(), agents: { 1: { state: 'active' }, 2: { state: 'active' } } });
+    launch(t, A, 1); // свернули чужое окно
+    t.world.sessions = { 1: B, 2: A };
+    t.reset();
+    t.svc.tick();
+    expect(t.world.windows[1].minimized).toBe(true);
+    expect(t.store.get(A).hwnd).toBe(2);
+    expect(t.calls).toEqual([['delete', 2], ['add', 1]]);
+  });
+
+  it('позже минуты сессию в новом окне не сворачивают', () => {
+    const t = setup({ windows: two(), sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    launch(t, A, 1);
+    t.advance(BACKGROUND_START_MS);
+    t.world.sessions = { 2: A };
+    t.world.agents = { 2: { state: 'active' } };
+    t.svc.tick();
+    expect(t.store.get(A).hwnd).toBe(2);
+    expect(t.world.windows[1].minimized).toBeFalsy();
+  });
+
+  it('неподнявшийся запуск не забирает окно соседней скрытой сессии', () => {
+    const t = setup({ windows: two(), agents: { 1: { state: 'active' } } });
+    launch(t, A, 1);
+    launch(t, B, 2);
+    t.world.sessions = { 1: B }; // B поднялась в окне, отданном A
+    t.reset();
+    t.svc.tick();
+    expect(t.store.get(B).hwnd).toBe(1);
+    // Вопрос B должен вернуть кнопку: окно за ней, а не за неподнявшейся A.
+    t.world.agents[1] = { state: 'question' };
+    t.reset();
+    t.svc.tick();
+    expect(t.calls.filter(c => c[1] === 1).at(-1)).toEqual(['add', 1]);
+  });
+});
+
+describe('отметка background: простой и фоновый субагент', () => {
+  it('review → idle без просмотра и открытый вопрос держат кнопку', () => {
+    const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    t.world.windows[0].minimized = true;
+    t.store.set(A, 'background');
+    t.svc.tick();
+    for (const state of [{ state: 'idle', loudUnseen: true }, { state: 'active', question: true }]) {
+      t.world.agents[1] = state;
+      t.svc.tick();
+      expect(t.calls.filter(c => c[1] === 1).at(-1), JSON.stringify(state)).toEqual(['add', 1]);
+      t.world.agents[1] = { state: 'active' };
+      t.svc.tick();
+      expect(t.calls.filter(c => c[1] === 1).at(-1)).toEqual(['delete', 1]);
+    }
   });
 });

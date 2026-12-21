@@ -109,6 +109,17 @@ describe('background', () => {
     expect(hasSignal(final, kid)).toBe(false);
     expect(hasSignal({ agentState: 'idle', agentApiError: true })).toBe(false); // обычная сессия - как раньше
   });
+  it('background: idle с непросмотренным итогом и открытый вопрос — сигнал', () => {
+    // Хук через минуту простоя переводит review в idle, а фоновый субагент — question в active.
+    const unseen = { agentState: 'idle', agentSeen: false, agentLoudUnseen: true };
+    expect(hasSignal(unseen, { background: true })).toBe(true);
+    expect(hasSignal(unseen, { background: true, child: true })).toBe(false);
+    expect(hasSignal(unseen)).toBe(false);
+    expect(hasSignal({ agentState: 'idle', agentLoudUnseen: false }, { background: true })).toBe(false); // свежая
+    const asked = { agentState: 'active', agentQuestionOpen: true };
+    expect(hasSignal(asked, { background: true, child: true })).toBe(true);
+    expect(hasSignal(asked)).toBe(false);
+  });
   it('background прячет кнопку только у свёрнутого окна', () => {
     const base = { sessions: [{ id: 1, sessionId: U }], set: new Set(), explicitOf: () => ({ mode: 'background' }), signalOf: () => false };
     expect(wantedHidden({ ...base, minimizedOf: () => true })).toEqual(new Set([1]));

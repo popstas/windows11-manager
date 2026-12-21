@@ -245,6 +245,9 @@ function startTaskbarHide({
     for (const id of store.ids()) {
       const e = store.get(id);
       if (!unstarted(e) || bySession.has(id) || !termIds.has(e.hwnd)) continue;
+      // Два запуска обменялись окнами, а один не поднялся: окно, названное
+      // заголовком скрытой сессии, остаётся за ней.
+      if (out.some(s => s.id === e.hwnd && store.get(s.sessionId)?.mode === 'background')) continue;
       out = [...out.filter(s => s.id !== e.hwnd), { id: e.hwnd, sessionId: id }];
       bySession.set(id, e.hwnd);
     }
@@ -273,6 +276,11 @@ function startTaskbarHide({
       const at = bySession.get(id);
       // `background` идёт за сессией: два запуска подряд могли обменяться окнами.
       if (at !== undefined && (!Number.isFinite(e.hwnd) || (e.mode === 'background' && e.hwnd !== at))) {
+        // Запуск свернул чужое новое окно (открытое руками, соседний запуск):
+        // сворачивается настоящее. Позже минуты это уже не запуск.
+        if (Number.isFinite(e.hwnd) && e.name && now() - store.setAtOf(id) < BACKGROUND_START_MS) {
+          terminalWindows.windowOf(at)?.minimize();
+        }
         store.patch(id, { hwnd: at });
       } else if (Number.isFinite(e.hwnd) && !present.has(e.hwnd) && !winMan.getWindowById(e.hwnd)) {
         if (unstarted(e) && !e.failed) didNotStart(e);
@@ -386,11 +394,13 @@ function startTaskbarHide({
       // только через минуты бэкоффа, а мигать спрятанной кнопкой некуда.
       // Сеть не трогается — это память соседнего модуля.
       const blinkingSessions = new Set(sessions.filter(s => isBlinking(s.id)).map(s => s.sessionId));
+      // Раз за проход: childIds читает местный реестр.
+      let kids;
       const signalOf = (id) => {
         const e = store.get(id);
         if (e?.failed) return true;
         const background = e?.mode === 'background';
-        const child = background && childIds().has(id);
+        const child = background && (kids ??= childIds()).has(id);
         return hasSignal(agentOf.get(id), { background, child }) || (!background && blinkingSessions.has(id));
       };
       const wanted = wantedHidden({

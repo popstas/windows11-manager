@@ -189,7 +189,7 @@ function windowSessions(windows, onBellMailTitles, bellWindows = windows) {
 
 /**
  * То же плюс состояние агента: [{id, title}] → [{id, sessionId, cwd, agentState, agentSeen, agentUpdated,
- * agentApiError, agentQuiet, agentUnread, agentLoudUnseen, shell}].
+ * agentApiError, agentQuestionOpen, agentQuiet, agentUnread, agentLoudUnseen, shell}].
  * С сети читаются state.json только переданных окон (кэш 3 с у loadProgress).
  * `agentSeen` — окно выходило вперёд после последней записи агента
  * (`seenSinceUpdate`, тот же признак, что у пикера и панели). `shell` — ход
@@ -216,6 +216,7 @@ function claudeWtWindowAgents(windows, onBellMailTitles, bellWindows) {
     agentSeen: seenSinceUpdate({ focusedAt: r.focusedAt }, progress[r.sessionId]),
     agentUpdated: progress[r.sessionId]?.updated ?? 0,
     agentApiError: progress[r.sessionId]?.apiError === true,
+    agentQuestionOpen: Boolean(progress[r.sessionId]?.question),
     ...quietFlags(r, progress[r.sessionId]),
     shell: shells.has(r.sessionId),
   }));

@@ -29,14 +29,17 @@ function parseHideSet(body) {
  * (head, ребёнок работает) — не сигнал, если итог последнего нетихого хода
  * просмотрен (`quietHidesButton`, решение head 26.11).
  *
- * У скрытой сессии (`background`) зовёт ещё ошибка API, а итог ребёнка (`child`)
- * не зовёт: человеку отчитывается только сама сессия.
+ * У скрытой сессии (`background`) зовут ещё ошибка API и открытый вопрос при
+ * любом состоянии (фоновый субагент переводит question в active), а свой итог —
+ * и после перехода review в idle (хук делает это через минуту простоя). Итог
+ * ребёнка (`child`) не зовёт: человеку отчитывается только сама сессия.
  */
 function hasSignal(agent = {}, { background = false, child = false } = {}) {
-  const { agentState, agentSeen, agentApiError } = agent ?? {};
+  const { agentState, agentSeen, agentApiError, agentQuestionOpen, agentLoudUnseen } = agent ?? {};
   if (agentState === 'question') return true;
-  if (background && agentApiError) return true;
+  if (background && (agentApiError || agentQuestionOpen)) return true;
   if (background && child) return false;
+  if (background && agentState === 'idle' && agentLoudUnseen) return true;
   return agentState === 'review' && !agentSeen && !quietHidesButton(agent);
 }
 
