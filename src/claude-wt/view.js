@@ -64,6 +64,19 @@ function openSessionMap(sessionIndex, state, minimized = null) {
 const cacheSpent = new Map();
 
 /**
+ * Открытые сессии без слота — в форме слота. Окно, свёрнутое с рождения
+ * (скрытый запуск), слота не имеет, пока его не развернут, а без строки в списке
+ * такой сессии нет ни на доске, ни в HA, и `claude-focus` её не знает.
+ */
+function slotlessOpen(openMap, index, slots) {
+  const out = {};
+  for (const [title, hit] of Object.entries(index ?? {})) {
+    if (openMap.has(hit.id) && !slots[hit.id]) out[hit.id] = { titles: [title], cwd: hit.cwd ?? '' };
+  }
+  return out;
+}
+
+/**
  * Everything the picker needs about claude sessions, open and closed.
  *
  * State comes from disk rather than the daemon's in-memory copy: the daemon
@@ -88,19 +101,6 @@ const cacheSpent = new Map();
  * `oneOff` — вызов по команде, а не по таймеру: полный список не должен
  * завести в службе опрос сотен закрытых сессий (`loadProgress`).
  */
-/**
- * Открытые сессии без слота — в форме слота. Окно, свёрнутое с рождения
- * (скрытый запуск), слота не имеет, пока его не развернут, а без строки в списке
- * такой сессии нет ни на доске, ни в HA, и `claude-focus` её не знает.
- */
-function slotlessOpen(openMap, index, slots) {
-  const out = {};
-  for (const [title, hit] of Object.entries(index ?? {})) {
-    if (openMap.has(hit.id) && !slots[hit.id]) out[hit.id] = { titles: [title], cwd: hit.cwd ?? '' };
-  }
-  return out;
-}
-
 function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, oneOff = false } = {}) {
   const cfg = getClaudeWtConfig();
   if (!cfg.enabled) return { ok: false, reason: 'claudeWt.enabled is false in config' };
