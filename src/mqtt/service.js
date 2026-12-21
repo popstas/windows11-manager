@@ -163,7 +163,10 @@ function startService({
   // до роутера: команда `claude-session-seen` гасит подсветку через него.
   // Тот же тик пишет и список тихих окон для звонка WezTerm
   // (%USERPROFILE%\.wezterm-bell-quiet): состояние агентов окон у него уже есть.
-  const taskbar = startTaskbarState({ winMan, log, bellQuiet: createBellQuietWriter({ log }), childIds });
+  const taskbar = startTaskbarState({
+    winMan, log, bellQuiet: createBellQuietWriter({ log }), childIds,
+    wakesFile: path.resolve(process.cwd(), 'data', 'snooze-wakes.json'),
+  });
 
   // Явные иконки и значки окон сессий (claude-wt window icon|badge): одно
   // хранилище на маршруты и службу иконок. Маршрут пишет его сам, а службу
