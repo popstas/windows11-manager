@@ -404,8 +404,12 @@ async function start() {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(1500),
       });
-      console.log(await res.text());
-      process.exit(res.ok ? 0 : 1);
+      const text = await res.text();
+      console.log(text);
+      // HTTP 200 с {ok:false} — отказ (например, запоздалый release у свежей службы).
+      let ok = false;
+      try { ok = JSON.parse(text)?.ok === true; } catch { /* не JSON — не успех */ }
+      process.exit(res.ok && ok ? 0 : 1);
     } catch (e) {
       const why = e.cause?.code ?? e.message;
       console.error(`[claude-wt] service is not reachable on port ${port}: ${why}`);

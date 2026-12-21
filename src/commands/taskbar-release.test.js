@@ -10,12 +10,15 @@ import { startHttpServer } from '../http-server.js';
 import { createRouter } from './router.js';
 import { taskbarHideCommands } from './taskbar-hide-commands.js';
 
-it('reports cleanup failure over HTTP and exits nonzero in the real taskbar-release CLI', async () => {
+it.each([
+  { stale: false, status: 500, message: 'cannot unlink fixture' },
+  { stale: true, status: 200, message: 'stale release' },
+])('real taskbar-release CLI rejects HTTP $status with $message', async ({ stale, status, message }) => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'taskbar-release-'));
   const release = vi.fn(() => 2);
   const log = vi.fn();
   const router = createRouter(taskbarHideCommands({
-    service: { startedAt: 0, release }, log,
+    service: { startedAt: stale ? Number.MAX_SAFE_INTEGER : 0, release }, log,
     bellMail: { stop: async () => { throw new Error('cannot unlink fixture'); } },
   }));
   const server = startHttpServer({ port: 0, router, log });
@@ -26,16 +29,18 @@ it('reports cleanup failure over HTTP and exits nonzero in the real taskbar-rele
     const response = await fetch('http://127.0.0.1:' + port + '/claude-wt/taskbar-release', {
       method: 'POST', body: JSON.stringify({ startedAt: Date.now() }),
     });
-    expect.soft(response.status).toBe(500);
-    expect.soft(await response.json()).toMatchObject({ error: expect.stringContaining('cannot unlink fixture') });
+    expect(response.status).toBe(status);
+    const body = await response.json();
+    if (stale) expect(body).toMatchObject({ ok: false });
+    expect(body.error ?? body.reason).toContain(message);
     const cli = fileURLToPath(new URL('../index.js', import.meta.url));
     const result = await promisify(execFile)(process.execPath, [cli, 'claude-wt', 'taskbar-release'], {
       cwd: home, env: { ...process.env, HOME: home, USERPROFILE: home, APPDATA: home, XDG_CONFIG_HOME: home },
       timeout: 4000,
     }).catch(error => error);
-    expect(release).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(stale ? 0 : 2);
     expect(result.code).toBe(1);
-    expect(result.stdout).toContain('cannot unlink fixture');
+    expect(result.stdout).toContain(message);
   } finally {
     server.close();
     await fs.rm(home, { recursive: true, force: true });

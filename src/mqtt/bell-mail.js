@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
 import { bellTitleKey } from '../claude-wt/bell-children-helpers.js';
 import { renameWithRetryAsync } from '../rename-retry.js';
@@ -46,9 +47,9 @@ async function listWeztermPanes(pid, timeoutMs, remaining) {
 /** One serialized state machine and one writer, armed only after HTTP listens. */
 function createBellMailStore({
   file, now = Date.now, write = writeMailFile, remove = target => fs.rm(target, { force: true }),
-  resolveTitles, listPanes = listWeztermPanes, log, maxMetadata = MAX_METADATA,
+  resolveTitles, listPanes = listWeztermPanes, log, maxMetadata = MAX_METADATA, removeReleased,
 }) {
-  const ownership = createBellMailOwner(file);
+  const ownership = createBellMailOwner(file, { removeReleased });
   const sessions = new Map();
   const active = new Map();
   let tail = Promise.resolve();
@@ -311,12 +312,13 @@ function createBellMailStore({
 
       let publicationFailed = false;
       if (operation === 'activateV2' && protocol === 2 && !record.movedTo && generation === record.generation
-          && pending && pending.letterId === letterId && pending.promptHash === promptHash && !record.humanTurns.has(turnId)) {
+          && pending && pending.letterId === letterId && pending.promptHash === promptHash) {
         // Consume once, but only a committed, on-time publication can be acknowledged on replay.
+        // A turn already marked human still records its turn, so a replay cannot clear a newer mute.
         const attempt = { letterId, turnId, promptHash, generation, published: false };
         record.pending.delete(attemptId);
         record.used.set(attemptId, attempt);
-        const binding = onTime && live() && await bindPane(sessionId, remaining, live);
+        const binding = !record.humanTurns.has(turnId) && onTime && live() && await bindPane(sessionId, remaining, live);
         if (binding && live() && pending.expires > now()) {
           active.set(sessionId, { pid: binding.pid, paneId: binding.paneId, expires: at + ACTIVE_MS });
           const ok = await publish(at, { id: sessionId, ...binding, live });
@@ -352,15 +354,31 @@ function createBellMailStore({
     });
   }
 
-  function stop() {
+  // Explicit release confirms only when no list or lock of any instance remains.
+  async function confirmReleased() {
+    for (const target of [file, file + '.lock']) {
+      try {
+        await fs.lstat(target);
+      } catch (error) {
+        if (error.code === 'ENOENT') continue;
+        throw error;
+      }
+      throw new Error(`${path.basename(target)} другого владельца на месте, очистка не подтверждена`);
+    }
+  }
+
+  function stop({ explicit = false } = {}) {
     stopping = true;
     armed = false;
     shutdown ??= enqueue(async () => {
       active.clear();
       sessions.clear();
       if (!acquired) return;
-      if (!await ownership.owns()) throw new Error('потеряно владение списком при остановке');
-      await remove(file);
+      // After the lock rename only the renamed directory is left to remove.
+      if (!ownership.releasing()) {
+        if (!await ownership.owns()) throw new Error('потеряно владение списком при остановке');
+        await remove(file);
+      }
       await ownership.release();
       acquired = false;
     }).catch(error => {
@@ -368,7 +386,7 @@ function createBellMailStore({
       shutdown = undefined;
       throw error;
     });
-    return shutdown;
+    return explicit ? shutdown.then(confirmReleased) : shutdown;
   }
 
   return { start, apply, refresh, stop };

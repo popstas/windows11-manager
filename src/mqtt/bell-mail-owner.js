@@ -40,7 +40,7 @@ async function exists(target) {
 }
 
 /** Exclusive local profile ownership, independent of the HTTP port. */
-function createBellMailOwner(file) {
+function createBellMailOwner(file, { removeReleased = target => fs.rm(target, { recursive: true, force: true }) } = {}) {
   const lock = file + '.lock';
   const owner = { pid: process.pid, token: randomUUID() };
   const owns = async () => sameOwner(await readOwner(lock), owner);
@@ -105,14 +105,20 @@ function createBellMailOwner(file) {
     return await reclaim() && await installOwnerDirectory(lock);
   }
 
+  let released = null;
   async function release() {
-    if (!await owns()) throw new Error('потеряно владение списком при освобождении');
-    const released = lock + '.released-' + owner.token;
-    await fs.rename(lock, released);
-    await fs.rm(released, { recursive: true, force: true });
+    // A failed removal after the rename retries only this directory: the lock may already be a successor's.
+    if (!released) {
+      if (!await owns()) throw new Error('потеряно владение списком при освобождении');
+      const target = lock + '.released-' + owner.token;
+      await fs.rename(lock, target);
+      released = target;
+    }
+    await removeReleased(released);
+    released = null;
   }
 
-  return { acquire, owns, release };
+  return { acquire, owns, release, releasing: () => released !== null };
 }
 
 export { createBellMailOwner };

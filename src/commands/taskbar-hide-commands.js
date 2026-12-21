@@ -20,7 +20,7 @@ function taskbarHideCommands({ store, service, bellMail, log }) {
 
   async function stopMail() {
     try {
-      await bellMail?.stop();
+      await bellMail?.stop({ explicit: true });
     } catch (error) {
       const message = `bell-mail: taskbar-release: ${error.message}`;
       log(message, 'error');

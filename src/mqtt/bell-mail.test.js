@@ -884,3 +884,79 @@ describe('generation cleanup durability', () => {
     expect(await store.apply(current(act(NEXT, LETTER, 'later-turn')))).toMatchObject({ applied: true });
   });
 });
+
+describe('release and human replay safeguards', () => {
+  it('consumes a matching ACT for a turn marked human before prepare', async () => {
+    const store = await start();
+    await store.apply(human());
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'unconfirmed' });
+    await store.apply(prepare(B));
+    expect(await store.apply(act(B, LETTER, 'another'))).toMatchObject({ applied: true });
+    await store.apply(prepare(NEXT));
+    const published = await read();
+    now += 5;
+    expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'unconfirmed', state: 'active' });
+    expect(await read()).toBe(published);
+    expect(await store.apply(act(NEXT, LETTER, 'next'))).toMatchObject({ applied: true });
+  });
+
+  function releaseCommand(store) {
+    const release = vi.fn(() => 1);
+    const run = taskbarHideCommands({
+      service: { startedAt: START, release }, bellMail: store, log: vi.fn(),
+    })['claude-taskbar-release'];
+    return { release, send: () => run({ startedAt: START }) };
+  }
+
+  it.each(['owner', 'lock only', 'file only'])('refuses explicit release by a non-owner with %s', async mode => {
+    const first = await start();
+    if (mode === 'owner') {
+      await first.apply(prepare());
+      await first.apply(act());
+    }
+    const other = await start();
+    const { release, send } = releaseCommand(other);
+    if (mode === 'file only') {
+      await first.stop();
+      await fs.writeFile(file, 'stale');
+    }
+    const lock = path.join(file + '.lock', 'owner.json');
+    const owner = mode === 'file only' ? null : await fs.readFile(lock, 'utf8');
+    expect(await send()).toMatchObject({ ok: false, httpStatus: 500 });
+    expect(release).toHaveBeenCalledOnce();
+    if (owner) expect(await fs.readFile(lock, 'utf8')).toBe(owner);
+    if (mode === 'owner') expect(await read()).toContain(row());
+    if (mode === 'file only') {
+      expect(await read()).toBe('stale');
+      await fs.unlink(file);
+    }
+    await first.stop();
+    expect(await send()).toMatchObject({ ok: true });
+  });
+
+  it('retries removal of just the renamed directory after a successor acquires the lock', async () => {
+    const removeReleased = vi.fn(async target => {
+      if (removeReleased.mock.calls.length === 1) throw new Error('directory busy');
+      await fs.rm(target, { recursive: true, force: true });
+    });
+    const first = await start({ removeReleased });
+    const lock = path.join(file + '.lock', 'owner.json');
+    const original = JSON.parse(await fs.readFile(lock, 'utf8'));
+    const renamed = file + '.lock.released-' + original.token;
+    await expect(first.stop()).rejects.toThrow('directory busy');
+    expect((await fs.stat(renamed)).isDirectory()).toBe(true);
+    const second = await start();
+    await second.apply(prepare());
+    expect(await second.apply(act())).toMatchObject({ applied: true });
+    const successor = await fs.readFile(lock, 'utf8');
+    const retry = first.stop();
+    expect(first.stop()).toBe(retry);
+    await retry;
+    expect(removeReleased.mock.calls).toEqual([[renamed], [renamed]]);
+    await expect(fs.stat(renamed)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await fs.readFile(lock, 'utf8')).toBe(successor);
+    expect(await read()).toContain(row());
+    expect(await releaseCommand(first).send()).toMatchObject({ ok: false, httpStatus: 500 });
+  });
+});
