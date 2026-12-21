@@ -451,10 +451,15 @@ const PROMPT_TAIL = ' -- "$(printf %s {promptB64} | base64 --decode)"';
  * «первая кавычка после claude» попала бы внутрь `'{name}'` — команда
  * собралась бы, но не та. Такой шаблон — отказ, а не догадка.
  *
+ * С `model` промпт встаёт после `--model` из `modelLaunch`. Свой `launchPrompt`
+ * модель не несёт, поэтому с ним и моделью - `null`.
+ *
  * @returns {{ args: string[], command?: string } | null}
  */
-function promptLaunch(cfg) {
-  return deriveLaunch(cfg, 'launchPrompt', 'launchNew', CLAUDE_SCRIPT, (_, body) => `${body}${PROMPT_TAIL}'`);
+function promptLaunch(cfg, model = '') {
+  if (model && cfg?.launchPrompt?.args?.length) return null;
+  const base = model ? { launchNew: modelLaunch(cfg, model) } : cfg;
+  return deriveLaunch(base, 'launchPrompt', 'launchNew', CLAUDE_SCRIPT, (_, body) => `${body}${PROMPT_TAIL}'`);
 }
 
 // Скрипт `-ic '… claude …'` в удалённой команде `launchNew`: хвосты промпта и
@@ -467,7 +472,7 @@ const CLAUDE_SCRIPT = /(-ic\s+'[^']*\bclaude\b[^']*)'/;
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /**
- * Модель из тела просьбы `terminal-new` - или причина отказа. Нет модели
+ * Модель из тела просьбы `terminal-new` / `terminal-prompt` - или причина отказа. Нет модели
  * (`undefined`, `''`) - `{ model: '' }`: модель по умолчанию.
  */
 function modelFromRequest(raw) {

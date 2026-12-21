@@ -62,6 +62,18 @@ describe('promptLaunch', () => {
     expect(promptLaunch({ launchNew: LIVE, launchPrompt: own })).toBe(own);
   });
 
+  it('с моделью: --model перед промптом; без неё шаблон прежний', () => {
+    expect(promptLaunch({ launchNew: LIVE }, 'opus').args[4]).toContain(
+      `--session-id "$3" --model opus -- "$(printf %s {promptB64} | base64 --decode)"' claude-wt '{cwd}'`,
+    );
+    expect(promptLaunch({ launchNew: LIVE }, '')).toEqual(promptLaunch({ launchNew: LIVE }));
+  });
+
+  it('свой launchPrompt модель не несёт - null, а не сессия на модели по умолчанию', () => {
+    const own = { args: ['own', '{promptB64}'] };
+    expect(promptLaunch({ launchNew: LIVE, launchPrompt: own }, 'opus')).toBeNull();
+  });
+
   it('пустой launchPrompt из умолчаний не мешает выводу', () => {
     const cfg = mergeClaudeWtConfig({ launchNew: LIVE });
     expect(cfg.launchPrompt).toEqual({ args: [] });

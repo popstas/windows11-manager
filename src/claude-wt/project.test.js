@@ -482,6 +482,26 @@ describe('openClaudeProject: первый промпт', () => {
     expect(spawned[0].at(-1)).not.toContain('base64');
   });
 
+  it('с промптом и моделью в команде есть и то, и другое', async () => {
+    const { res, spawned } = await run(
+      { launchNew: { args: ['ssh', '-t', 'h', REMOTE] } },
+      { promptB64: 'QUJD', model: 'opus' },
+    );
+    expect(res.ok).toBe(true);
+    expect(spawned[0].at(-1)).toContain(`exec claude -n "$2" --model opus -- "$(printf %s QUJD | base64 --decode)"'`);
+  });
+
+  it('свой launchPrompt вместе с моделью - отказ, терминал не запускается', async () => {
+    const { res, spawned } = await run(
+      { launchNew: { args: ['ssh', '-t', 'h', REMOTE] }, launchPrompt: { args: ['own', '{promptB64}'] } },
+      { promptB64: 'QUJD', model: 'opus' },
+    );
+    expect(res.ok).toBe(false);
+    expect(res.reason).toMatch(/launchPrompt/);
+    expect(res.reason).toMatch(/model opus/);
+    expect(spawned).toEqual([]);
+  });
+
   it('шаблона под промпт нет — отказ, терминал не запускается', async () => {
     const { res, spawned } = await run(
       { launchNew: { args: ['ssh', '-t', 'h', 'claude -n {name}'] } },
