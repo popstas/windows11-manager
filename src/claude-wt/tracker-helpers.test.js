@@ -451,6 +451,26 @@ describe('step rebinding a window whose session restarted', () => {
     expect(out.nextState.slots.new).toBeUndefined();
   });
 
+  // Скрытый запуск с именем закрытой тёзки: на первом устоявшемся тике дамп ещё
+  // без новой сессии, и свёрнутое с рождения окно достаётся тёзке.
+  it('rebinds a minimized window to a background session the dump now names', () => {
+    const born = [{ id: 1, title: 'ExpertizeMe', bounds: bounds(-32000, -32000) }];
+    const slot = upsertSlot(undefined, { title: 'ExpertizeMe', bounds: bounds(500, 500), desktop: 2, now: 1 });
+    let out = { nextWindows: [], nextState: { ...emptyState(), slots: { old: slot } } };
+    [old, old, old, fresh, fresh].forEach((sessionIndex, i) => {
+      out = step({
+        prevWindows: out.nextWindows, windows: born, sessionIndex, state: out.nextState,
+        now: 1000 + i * 6000, background: new Set(['new']),
+      });
+    });
+    expect(out.nextWindows[0].sessionId).toBe('new');
+    expect(out.nextState.lastLayout).toEqual(['new']);
+    expect(Object.keys(out.nextState.slots)).toEqual(['old']);
+    expect(out.nextState.slots.old.bounds).toEqual(bounds(500, 500));
+    expect(out.actions).toEqual([]);
+    expect(out.bindings).toEqual([]);
+  });
+
   it('leaves a minimized window on its old session', () => {
     const away = [{ id: 1, title: 'ExpertizeMe', bounds: bounds(-32000, 20) }];
     let out = runWithIndexes([old, old, old]);
