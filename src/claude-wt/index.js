@@ -253,6 +253,7 @@ async function claudeWtTick(tickGen = null) {
     // курсором). Читается каждый тик, а не запоминается: пишет пометки другой
     // процесс — служба MQTT, — и запомненный список не узнал бы о новой.
     noAutoplace: noAutoplaceIds(),
+    background: backgroundIds(),
     options: { stableTicks: cfg.stableTicks },
   });
   prevWindows = nextWindows;

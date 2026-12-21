@@ -126,7 +126,7 @@ function boundsEqual(a, b) {
  * вчера. Перезапись же кончает спор совсем: со следующего тика запомненное и
  * настоящее совпадают, и двигать нечего.
  */
-function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, options = {}, monitors = [], noAutoplace = new Set() }) {
+function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, options = {}, monitors = [], noAutoplace = new Set(), background = new Set() }) {
   const { stableTicks, moveTimeoutMs, minimizedX } = { ...DEFAULTS, ...options };
   // `now` stays in ms because pendingMove.since/moveTimeoutMs need that resolution;
   // everything persisted to state (lastSeen, updated) is stamped in epoch seconds.
@@ -163,9 +163,11 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
     // не попала в него), молчим: иначе окно теряло бы слот на каждое отставание
     // дампа. Свёрнутое окно и незавершённый перенос пропускаем — у первого
     // нечего записать в слот, у второго на привязке держится сторож pendingMove.
+    // Кроме свёрнутого скрытым запуском: дамп назвал сессию с отметкой
+    // `background`, а окно досталось закрытой тёзке, пока новой в нём не было.
     const dumpSays = sessionIndex?.[tracked.stableTitle];
     const rebinds = Boolean(tracked.sessionId) && !losesToNewer && !titleChanged
-      && !minimized && !tracked.pendingMove
+      && (!minimized || Boolean(background?.has(dumpSays?.id))) && !tracked.pendingMove
       && Boolean(dumpSays) && dumpSays.id !== tracked.sessionId;
     // Виртуальный стол у окна прежний — оно никуда не уезжало. Спрашивать его
     // заново значило бы спавнить VirtualDesktop11.exe на каждую перепривязку.
