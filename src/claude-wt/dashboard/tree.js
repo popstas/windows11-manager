@@ -49,6 +49,16 @@ function buildTree(sessions) {
   return roots;
 }
 
+/**
+ * Дерево без узлов из `hidden` вместе со всеми их потомками. `headId` смотрится
+ * тоже: head без окна в дереве нет, и его ребёнок стоит корнем.
+ */
+function pruneTree(nodes, hidden) {
+  return nodes
+    .filter((n) => !hidden.has(n.session.id) && !hidden.has(n.session.headId))
+    .map((n) => ({ session: n.session, children: pruneTree(n.children, hidden) }));
+}
+
 /** Погашено всё поддерево: сам узел и все потомки на любой глубине. */
 function wholeDimmed(node, dim) {
   return dim(node.session) && node.children.every((k) => wholeDimmed(k, dim));
@@ -69,4 +79,4 @@ function dimmedLast(nodes, dim) {
   return [...bright, ...dimmed];
 }
 
-export { buildTree, dimmedLast };
+export { buildTree, pruneTree, dimmedLast };

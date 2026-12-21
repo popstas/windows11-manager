@@ -845,6 +845,25 @@ describe('wakes — жёлтое мигание пробуждения посл�
     expect(calls).toEqual([]);
   });
 
+  it('wakes хранятся по from: чужой пустой набор не стирает, свой — стирает', () => {
+    const { svc, world } = ready();
+    const send = (from, ...wakes) => svc.cacheWarn(JSON.stringify({ from, warnMin: 0, sessions: [], wakes }));
+    send('nb', { id: 's1', at: WAKE });
+    send('mac');
+    expect(svc.wokenAt('s1')).toBe(WAKE * 1000);
+    // Истёкший срок дашборд не прячет; для одного id берётся больший at.
+    expect([...svc.snoozedIds()]).toEqual([]);
+    send('mac', { id: 's1', at: WAKE + 100 });
+    send('nb', { id: 's1', at: WAKE });
+    expect([...svc.snoozedIds()]).toEqual(['s1']);
+    send('mac');
+    expect(svc.wokenAt('s1')).toBe(WAKE * 1000);
+    send('nb');
+    world.now = WAKE + 1;
+    expect(svc.wokenAt('s1')).toBe(0);
+    expect([...setup({ control: false }).svc.snoozedIds()]).toEqual([]);
+  });
+
   it('wokenAt возвращает wake.at * 1000 после срока и 0 до него или без записи', () => {
     const { svc, world } = ready();
     expect(svc.wokenAt('s1')).toBe(0);
