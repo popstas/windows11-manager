@@ -635,8 +635,10 @@ function claudeCommands({
         if (!dir) return refuse('session-open: terminal-prompt нужен cwd проекта');
         const { promptB64, error } = promptFromRequest(prompt);
         if (error) return refuse(`session-open: ${error}`);
+        const { model: wantedModel, error: modelError } = modelFromRequest(model);
+        if (modelError) return refuse(`session-open: ${modelError}`);
         return answer(await openProject(dir, asked, {
-          reuseOpen: false, terminal: wantedTerminal, cursor: at, promptB64,
+          reuseOpen: false, terminal: wantedTerminal, cursor: at, promptB64, model: wantedModel,
           // Только настоящее `true`: тело пишет чужая машина.
           background: background === true,
         }));

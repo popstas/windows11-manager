@@ -551,6 +551,29 @@ describe('claude-session-open', () => {
     expect(d.winMan.openClaudeProject.mock.lastCall[0]).not.toHaveProperty('background');
   });
 
+  it('terminal-prompt с model доводит до openClaudeProject и промпт, и модель, и background', async () => {
+    const d = deps();
+    const marks = { isBackground: vi.fn(), markBackground: vi.fn() };
+    const cmd = claudeCommands({ ...d, marks })['claude-session-open'];
+    const body = { action: 'terminal-prompt', cwd: '/p/site', name: 'site-2', prompt: 'hi', model: 'opus' };
+    const opts = { cwd: '/p/site', name: 'site-2', reuseOpen: false, promptB64: 'aGk=', model: 'opus' };
+    await cmd(body);
+    expect(d.winMan.openClaudeProject).toHaveBeenLastCalledWith(opts);
+    await cmd({ ...body, background: true });
+    expect(d.winMan.openClaudeProject).toHaveBeenLastCalledWith({
+      ...opts, background: true, markBackground: marks.markBackground,
+    });
+  });
+
+  it.each(['opus; rm', '--resume', 7])('terminal-prompt с моделью %j - 400, окно не открыто', async (model) => {
+    const d = deps();
+    const res = await claudeCommands(d)['claude-session-open']({
+      action: 'terminal-prompt', cwd: '/p/site', prompt: 'hi', model,
+    });
+    expect(res).toEqual({ httpStatus: 400, error: expect.stringContaining('model') });
+    expect(d.winMan.openClaudeProject).not.toHaveBeenCalled();
+  });
+
   it('session-new получает отметки скрытых сессий', async () => {
     const d = deps();
     const marks = { isBackground: vi.fn(), markBackground: vi.fn() };

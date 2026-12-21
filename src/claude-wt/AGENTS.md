@@ -165,15 +165,18 @@ head 22.11; до него seen состояние демона не трогал
 Пикеру (`publishedTerminal`) обёртка не отдаётся: его местные запуски — откат.
 
 
-### Модель новой сессии: поле `model` у `terminal-new`
+### Модель новой сессии: поле `model` у `terminal-new` и `terminal-prompt`
 
-Тело `claude-session-open` `{action:'terminal-new', cwd, name, model?}`. Шлёт пикер
-(`projectHotkeyShiftModel`: Shift + проектная клавиша), без модели ключа в теле
-нет. Образец `^[A-Za-z0-9][A-Za-z0-9._-]*$` (`modelFromRequest`), тот же в пикере:
+Тело `claude-session-open` `{action:'terminal-new', cwd, name, model?}` или
+`{action:'terminal-prompt', cwd, name, prompt, model?}`. Шлёт пикер модель
+`projectHotkeyShiftModel` (Shift + проектная клавиша, Ctrl+Enter в окне ask),
+без модели ключа в теле нет. Образец `^[A-Za-z0-9][A-Za-z0-9._-]*$` (`modelFromRequest`), тот же в пикере:
 http на 9722 без авторизации, а модель попадает в командную строку шелла, поэтому
 не прошедшее образец (`sonnet; rm`, `$(x)`, `a'b`, `sonnet[1m]`) - отказ 400 и
 окна нет, не экранирование. Команда выводится из живого `launchNew`
 (`modelLaunch`): `--model <m>` встаёт внутрь `$SHELL -ic '… claude …'`, как хвост
 у `promptLaunch`, конфиг менять не нужно. Нет такого скрипта - отказ вслух, а не
-сессия на модели по умолчанию. Только у `terminal-new`; промпт и модель вместе не
-приходят. Менеджер прежней версии поле молча выбросит - выкатывать менеджер первым.
+сессия на модели по умолчанию. С промптом `--model <m>` встаёт перед его хвостом
+(`promptLaunch(cfg, model)`); свой `claudeWt.launchPrompt` модель не несёт - с ним
+и моделью отказ. Менеджер прежней версии поле молча выбросит - выкатывать менеджер
+первым.
