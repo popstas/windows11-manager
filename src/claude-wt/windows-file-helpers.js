@@ -39,7 +39,7 @@ const WINDOWS_FILE_HEARTBEAT_MS = 30_000;
  */
 function buildWindowsFile({
   windows, slots, host, pid, nowMs, snapshots, projects, httpPort, httpHost, layout = null, headZones = {},
-  icons = {}, projectIcons = {}, headIcon = '', lastInputAt = null,
+  icons = {}, projectIcons = {}, headIcon = '', lastInputAt = null, background = new Set(),
 }) {
   const out = {};
   for (const w of windows ?? []) {
@@ -85,7 +85,10 @@ function buildWindowsFile({
       // же: разойдись они, трекер игнорировал бы окно при расстановке, а список
       // на той стороне показывал бы его обычным — и поймать это можно было бы
       // только глазами на живой машине.
-      minimized: isMinimized(w),
+      // Скрытой сессии (отметка `background`) свёрнутость не называется: читатель
+      // погасил бы строку. Раскладку это не задевает — `claude-place` смотрит
+      // настоящие границы окна.
+      minimized: !background.has(id) && isMinimized(w),
       // Где стоит окно: монитор FancyZones (нумерация кода, как у headZones),
       // основная зона и место в ней (1–3). Читают head на pc-virt
       // (session-find) и пикер — окон у них нет. Свёрнутое окно нигде не

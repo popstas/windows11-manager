@@ -9,6 +9,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { REPO_ROOT } from './window-icons-helpers.js';
 import { writeFileAtomic } from '../commands/write-file-atomic.js';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -33,6 +34,29 @@ function readEntries(file) {
     return out;
   } catch {
     return Object.create(null);
+  }
+}
+
+// Где служба держит отметки; демон и CLI читают тот же файл, из любого cwd.
+const taskbarMarksFile = () => path.join(REPO_ROOT, 'data', 'session-taskbar.json');
+
+let background = { file: '', mtime: 0, ids: new Set() };
+
+/**
+ * Сессии с отметкой `background` — для списка и файла окон: такая свёрнута, но
+ * читателям свёрнутой не называется, иначе пикер и дашборд её погасили бы. Один
+ * statSync на вызов (зовёт тик демона). Нет файла — пусто.
+ */
+function backgroundIds(file = taskbarMarksFile()) {
+  try {
+    const mtime = fs.statSync(file).mtimeMs;
+    if (file !== background.file || mtime !== background.mtime) {
+      const ids = Object.entries(readEntries(file)).filter(([, e]) => e.mode === 'background').map(([id]) => id);
+      background = { file, mtime, ids: new Set(ids) };
+    }
+    return background.ids;
+  } catch {
+    return new Set();
   }
 }
 
@@ -104,4 +128,4 @@ function createTaskbarHideStore({ file, now = () => Date.now() }) {
   };
 }
 
-export { createTaskbarHideStore, KEEP_MS };
+export { createTaskbarHideStore, taskbarMarksFile, backgroundIds, KEEP_MS };

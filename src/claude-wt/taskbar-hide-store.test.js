@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createTaskbarHideStore, KEEP_MS } from './taskbar-hide-store.js';
+import { createTaskbarHideStore, backgroundIds, KEEP_MS } from './taskbar-hide-store.js';
 
 describe('createTaskbarHideStore', () => {
   let root;
@@ -16,6 +16,14 @@ describe('createTaskbarHideStore', () => {
   });
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('backgroundIds читает отметки background из файла службы', () => {
+    expect(backgroundIds(file)).toEqual(new Set());
+    const s = make();
+    s.set('a', 'background');
+    s.set('b', 'hide');
+    expect(backgroundIds(file)).toEqual(new Set(['a']));
   });
 
   it('set/get, set(null) удаляет', () => {

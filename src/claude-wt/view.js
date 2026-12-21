@@ -2,6 +2,7 @@ import { getWindows } from '../windows.js';
 import { getMons } from '../monitors.js';
 import { isMinimized } from '../windows-helpers.js';
 import { readState } from './state.js';
+import { backgroundIds } from './taskbar-hide-store.js';
 import {
   loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadCodexChildIdsFor,
 } from './sessions.js';
@@ -87,6 +88,19 @@ const cacheSpent = new Map();
  * `oneOff` — вызов по команде, а не по таймеру: полный список не должен
  * завести в службе опрос сотен закрытых сессий (`loadProgress`).
  */
+/**
+ * Открытые сессии без слота — в форме слота. Окно, свёрнутое с рождения
+ * (скрытый запуск), слота не имеет, пока его не развернут, а без строки в списке
+ * такой сессии нет ни на доске, ни в HA, и `claude-focus` её не знает.
+ */
+function slotlessOpen(openMap, index, slots) {
+  const out = {};
+  for (const [title, hit] of Object.entries(index ?? {})) {
+    if (openMap.has(hit.id) && !slots[hit.id]) out[hit.id] = { titles: [title], cwd: hit.cwd ?? '' };
+  }
+  return out;
+}
+
 function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, oneOff = false } = {}) {
   const cfg = getClaudeWtConfig();
   if (!cfg.enabled) return { ok: false, reason: 'claudeWt.enabled is false in config' };
@@ -102,9 +116,12 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   const minimized = new Set();
   const openMap = openSessionMap(index, state, minimized);
   mark('sessions:openMap');
+  // Скрытая сессия свёрнутой читателям не называется (`backgroundIds`).
+  if (minimized.size) for (const id of backgroundIds()) minimized.delete(id);
+  const slots = { ...state.slots, ...slotlessOpen(openMap, index, state.slots) };
   // Прогресс и мета читаются только здесь — то есть пока открыт пикер. Каталог
   // лежит на сетевом диске, и в тике демона им не место.
-  const slotIds = Object.keys(state.slots);
+  const slotIds = Object.keys(slots);
   // `openOnly` — состояние и мета только у открытых: закрытые строки в списке
   // остаются, но без полей агента. Окна уже сопоставлены (`openMap`), и это
   // ничего не стоит, а слотов на машине копятся сотни — на ноутбуке 458 давали
@@ -123,7 +140,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   const meta = brief ? {} : loadMeta(cfg.progressDir, metaIds, Date.now(), { oneOff });
   mark('sessions:meta');
   const list = buildSessionList({
-    slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells, deploys, heads, leaves, owners,
+    slots, openMap, mons: getMons(), progress, meta, agents, shells, deploys, heads, leaves, owners,
     vendors, minimized, cacheAts, cacheSpent,
   });
   mark('sessions:build');

@@ -211,6 +211,23 @@ describe('step', () => {
     expect(out.bindings).toEqual([{ windowId: 1, sessionId: 'a1' }]);
   });
 
+  // Скрытый запуск: окно свёрнуто с рождения, а дамп узнал имя позже заголовка.
+  it('binds a born-minimized window without a slot, creates it with cwd on restore', () => {
+    const min = [{ id: 1, title: 'ccfzf', bounds: { x: -32000, y: -32000, width: 800, height: 600 } }];
+    const first = run([min, min], { sessionIndex: {} });
+    const tick = (windows, prev, now) => step({
+      prevWindows: prev.nextWindows, windows, sessionIndex: index, state: prev.nextState, now,
+    });
+    const bound = tick(min, first, 5000);
+    expect(bound.nextWindows[0].sessionId).toBe('a1');
+    expect(bound.nextState.slots).toEqual({});
+    expect(bound.bindings).toEqual([]);
+    expect(bound.nextState.lastLayout).toEqual(['a1']);
+    const restored = tick([{ id: 1, title: 'ccfzf', bounds: bounds(10, 20) }], bound, 6000);
+    expect(restored.nextState.slots.a1).toMatchObject({ cwd: '/p', bounds: bounds(10, 20), titles: ['ccfzf'] });
+    expect(restored.bindings).toEqual([{ windowId: 1, sessionId: 'a1' }]);
+  });
+
   it('never records a minimized window', () => {
     const w = [{ id: 1, title: 'ccfzf', bounds: { x: -32000, y: -32000, width: 800, height: 600 } }];
     const out = run([w, w]);

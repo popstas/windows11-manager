@@ -7,9 +7,14 @@ import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest
 // сколько раз она ходит за файлами. На машине они лежат на сетевом диске, и
 // каждое обращение держит службу. Окна, мониторы и слоты — заглушки.
 const cfg = vi.hoisted(() => ({ enabled: true, statePath: 's' }));
+const extra = vi.hoisted(() => ({ windows: [], background: new Set() }));
 vi.mock('../windows.js', () => ({
-  getWindows: () => ['asking', 'building', 'forked'].map((title, i) => ({ id: i + 1, getTitle: () => `✳ ${title}` })),
+  getWindows: () => [
+    ...['asking', 'building', 'forked'].map((title, i) => ({ id: i + 1, getTitle: () => `✳ ${title}` })),
+    ...extra.windows,
+  ],
 }));
+vi.mock('./taskbar-hide-store.js', () => ({ backgroundIds: () => extra.background }));
 vi.mock('../monitors.js', () => ({ getMons: () => [] }));
 vi.mock('./index.js', () => ({ getClaudeWtConfig: () => cfg, isTerminalWindow: () => true }));
 vi.mock('./state.js', () => ({ readState: () => ({ slots: { ask: {}, build: {}, fork: {} } }) }));
@@ -36,6 +41,7 @@ beforeAll(() => {
       session('mid', 'middle', { headId: 'ask' }),
       session('fork', 'forked', { agent: { contextPct: 8, contextTokens: 84520, compactPct: 21, compactAt: updated } }),
       session('bg', 'forked', { kind: 'background', parent: 'fork' }),
+      session('born', 'newborn'),
     ],
   }));
   const record = (id, over) => fs.writeFileSync(
@@ -127,5 +133,23 @@ describe('claudeWtSessions — частичный agent строки файла 
       agentContextPct: 0, agentCompactPct: 0, agentCompactAt: 0,
     });
     expect(row).not.toHaveProperty('vendor');
+  });
+});
+
+describe('claudeWtSessions — окно, свёрнутое с рождения', () => {
+  const born = () => claudeWtSessions({ openOnly: true }).sessions.find((s) => s.id === 'born');
+  afterEach(() => { extra.windows = []; extra.background = new Set(); });
+  const minimized = () => [{ id: 9, getTitle: () => 'newborn', getBounds: () => ({ x: -32000, y: -32000 }) }];
+
+  it('есть в списке без слота; без окна — нет', () => {
+    expect(born()).toBeUndefined();
+    extra.windows = minimized();
+    expect(born()).toMatchObject({ open: true, windowId: 9, cwd: '/x/born', title: 'newborn', bounds: null, minimized: true });
+  });
+
+  it('с отметкой background свёрнутой не называется', () => {
+    extra.windows = minimized();
+    extra.background = new Set(['born']);
+    expect(born()).toMatchObject({ open: true, minimized: false });
   });
 });
