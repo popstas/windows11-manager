@@ -1,13 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { startTaskbarState } from './taskbar.js';
 
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
 const WT = 'C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal\\WindowsTerminal.exe';
 
-function setup({ windows = [], agents = {}, control = true, bellQuiet, children = new Set() } = {}) {
+function setup({ windows = [], agents = {}, control = true, bellQuiet, children = new Set(), wakesFile, now = 0 } = {}) {
   const calls = [];
   const logs = [];
-  const world = { windows, agents, seen: {}, updated: {}, shell: {}, quiet: {}, unread: {}, loud: {}, foreground: 0, now: 0, muted: false };
+  const world = { windows, agents, seen: {}, updated: {}, shell: {}, quiet: {}, unread: {}, loud: {}, foreground: 0, now, muted: false };
   const timers = [];
   const cleared = [];
   const childIds = vi.fn(() => children);
@@ -40,6 +43,7 @@ function setup({ windows = [], agents = {}, control = true, bellQuiet, children 
     childIds,
     childrenMuted: () => world.muted,
     ...(bellQuiet ? { bellQuiet } : {}),
+    ...(wakesFile ? { wakesFile } : {}),
   });
   return { svc, calls, logs, winMan, world, timers, cleared, childIds };
 }
@@ -862,6 +866,25 @@ describe('wakes — жёлтое мигание пробуждения посл�
     world.now = WAKE + 1;
     expect(svc.wokenAt('s1')).toBe(0);
     expect([...setup({ control: false }).svc.snoozedIds()]).toEqual([]);
+  });
+
+  it('wakes переживают рестарт службы, не дожидаясь повтора пикера', () => {
+    const wakesFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-wakes-')), 'data', 'wakes.json');
+    const send = (svc, from, ...wakes) => svc.cacheWarn(JSON.stringify({ from, warnMin: 0, sessions: [], wakes }));
+    const first = setup({ wakesFile, now: AT }).svc;
+    send(first, 'nb', { id: 's1', at: WAKE });
+    send(first, 'mac', { id: 's2', at: AT - 3600 });
+
+    const second = setup({ wakesFile, now: AT }).svc;
+    expect([...second.snoozedIds()]).toEqual(['s1']);
+    // Просроченное дольше жизни мигания при чтении выбрасывается.
+    expect(second.wokenAt('s2')).toBe(0);
+    // Unsnooze после рестарта снимает и прочитанное из файла.
+    send(second, 'nb');
+    expect([...setup({ wakesFile, now: AT }).svc.snoozedIds()]).toEqual([]);
+
+    fs.writeFileSync(wakesFile, '{');
+    expect([...setup({ wakesFile, now: AT }).svc.snoozedIds()]).toEqual([]);
   });
 
   it('wokenAt возвращает wake.at * 1000 после срока и 0 до него или без записи', () => {

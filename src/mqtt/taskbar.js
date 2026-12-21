@@ -39,11 +39,12 @@ import {
   TBPF, taskbarLook, isWeztermPath, planTaskbar, resetOps, markHolds, pruneMarks,
   isQuietAgent, quietHidesButton, childHidesButton, BLINK_MS,
   cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, newTurnToRemember,
-  snoozeWakeDue, snoozeWakeKey,
+  snoozeWakeDue, snoozeWakeKey, SNOOZE_BLINK_TTL_SEC,
 } from '../claude-wt/taskbar-helpers.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { writeFileAtomic } from '../commands/write-file-atomic.js';
 import { bellQuietKeys, bellMutesChildren } from '../claude-wt/bell-children-helpers.js';
 import { NO_BELL_QUIET } from './bell-quiet.js';
 
@@ -57,6 +58,7 @@ function startTaskbarState({
   blinkMs = BLINK_MS, nowSec = () => Math.floor(Date.now() / 1000), bellQuiet = NO_BELL_QUIET,
   childIds = () => new Set(),
   childrenMuted = () => bellMutesChildren(name => fs.existsSync(path.join(os.homedir(), name))),
+  wakesFile = null,
 }) {
   const off = {
     tick() {}, dismiss() {}, markUnread() {}, cacheWarn() {}, resync() {}, isBlinking: () => false, wokenAt: () => 0,
@@ -90,13 +92,55 @@ function startTaskbarState({
   let warnSec = 0;
   let warns = new Map();
   // `wakes` — объединение наборов всех пикеров, `wakesBy` — по отправителям.
-  const wakesBy = new Map();
-  let wakes = new Map();
+  // `wakesBy` лежит ещё и в `wakesFile`: пикер повторяет набор раз в пять минут,
+  // и без файла отложенное после рестарта службы всё это время было бы видно.
+  const wakesBy = readWakes();
+  let wakesSaved = dumpWakes();
+  let wakes = mergeWakes();
   let warnDismissed = new Set();
   let bySession = new Map();
   let blinking = new Map();
   let blinkTimer = null;
   let blinkOn = false;
+
+  function readWakes() {
+    const out = new Map();
+    if (!wakesFile) return out;
+    try {
+      for (const [from, set] of Object.entries(JSON.parse(fs.readFileSync(wakesFile, 'utf8')))) {
+        const live = Object.entries(set)
+          .filter(([, at]) => Number.isFinite(at) && at + SNOOZE_BLINK_TTL_SEC > nowSec());
+        if (live.length) out.set(from, new Map(live.map(([id, at]) => [id, { at }])));
+      }
+    } catch (e) {
+      if (e.code !== 'ENOENT') log(`taskbar: ${wakesFile} не прочитан — ${e.message}`, 'warn');
+    }
+    return out;
+  }
+
+  function dumpWakes() {
+    return JSON.stringify(Object.fromEntries([...wakesBy].map(
+      ([from, set]) => [from, Object.fromEntries([...set].map(([id, w]) => [id, w.at]))],
+    )));
+  }
+
+  function saveWakes() {
+    const next = dumpWakes();
+    if (!wakesFile || next === wakesSaved) return;
+    try {
+      fs.mkdirSync(path.dirname(wakesFile), { recursive: true });
+      writeFileAtomic(wakesFile, next);
+      wakesSaved = next;
+    } catch (e) {
+      log(`taskbar: ${wakesFile} не записан — ${e.message}`, 'warn');
+    }
+  }
+
+  /** Для одного id побеждает больший `at`. */
+  function mergeWakes() {
+    const all = [...wakesBy.values()].flatMap(set => [...set]);
+    return new Map(all.sort(([, a], [, b]) => a.at - b.at));
+  }
 
   function weztermWindows() {
     const ids = winMan.getVisibleWindowIds();
@@ -316,11 +360,11 @@ function startTaskbarState({
     warns = parsed.warns;
     if (parsed.wakes.size) wakesBy.set(parsed.from, parsed.wakes);
     else wakesBy.delete(parsed.from);
-    const allWakes = [...wakesBy.values()].flatMap(set => [...set]);
-    wakes = new Map(allWakes.sort(([, a], [, b]) => a.at - b.at));
+    wakes = mergeWakes();
+    saveWakes();
     const keys = new Set([
       ...[...warns].map(([id, w]) => cacheWarnKey(id, w.cacheAt)),
-      ...allWakes.map(([id, w]) => snoozeWakeKey(id, w.at)),
+      ...[...wakesBy.values()].flatMap(set => [...set]).map(([id, w]) => snoozeWakeKey(id, w.at)),
     ]);
     warnDismissed = new Set([...warnDismissed].filter(k => keys.has(k)));
     tick();

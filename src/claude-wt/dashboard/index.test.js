@@ -137,4 +137,21 @@ describe('snoozed на дашборде', () => {
     snoozed = new Set();
     expect(shown()).toEqual(['h', 'c', 'k', 'x', 'o']);
   });
+
+  it('внук snoozed head прячется и без окна у промежуточного родителя', () => {
+    const s = (id, headId = null) => ({ id, title: `t-${id}`, cwd: `/p/${id}`, open: true, headId, agentState: 'idle' });
+    // `c` закрыт: в списке открытых его нет, связь `c -> h` есть только в `heads`.
+    const dash = createDashboard({
+      winMan: {
+        claudeWtSessions: () => ({
+          ok: true, sessions: [s('k', 'c'), s('g', 'k'), s('x')], heads: { c: 'h', k: 'c', g: 'k', x: 'y', y: 'x' },
+        }),
+      },
+      log: vi.fn(), host: 'nb', now: NOW, snoozedIds: () => new Set(['h']),
+    });
+    const html = dash.html();
+    expect(html).not.toContain('t-k');
+    expect(html).not.toContain('t-g');
+    expect(html).toContain('t-x');
+  });
 });
