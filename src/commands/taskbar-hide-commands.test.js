@@ -19,6 +19,7 @@ describe('taskbarHideCommands', () => {
       release: vi.fn(() => 5),
       startedAt: 1000,
       isReleased: vi.fn(() => false),
+      minimize: vi.fn(() => true),
     };
     logs = [];
     cmds = taskbarHideCommands({ store, service, log: (m, level = 'info') => logs.push(`${level}: ${m}`) });
@@ -46,7 +47,7 @@ describe('taskbarHideCommands', () => {
 
   it('claude-window-taskbar: чужое значение — отказ', async () => {
     expect(await cmds['claude-window-taskbar']({ id: S1, taskbar: 'maybe' }))
-      .toEqual({ ok: false, reason: 'need hide, show or null' });
+      .toEqual({ ok: false, reason: 'need hide, show, background or null' });
     expect(store.set).not.toHaveBeenCalled();
   });
 
@@ -57,6 +58,26 @@ describe('taskbarHideCommands', () => {
     expect(service.tick).toHaveBeenCalledTimes(1);
     await cmds['claude-window-taskbar']({ id: S1, taskbar: null });
     expect(store.set).toHaveBeenLastCalledWith(S1, null);
+  });
+
+  it('claude-window-taskbar background: сохраняет отметку и сворачивает окно', async () => {
+    const res = await cmds['claude-window-taskbar']({ id: S1, taskbar: 'background' });
+    expect(res).toEqual({ ok: true, id: S1, taskbar: 'background', applied: true });
+    expect(store.set).toHaveBeenCalledWith(S1, 'background');
+    expect(service.minimize).toHaveBeenCalledWith(S1);
+  });
+
+  it('claude-window-taskbar background без окна: отметка сохранена, applied: false', async () => {
+    service.minimize.mockReturnValue(false);
+    service.statusOf.mockReturnValue({ applied: false, reason: 'no window' });
+    const res = await cmds['claude-window-taskbar']({ id: S1, taskbar: 'background' });
+    expect(res).toEqual({ ok: true, id: S1, taskbar: 'background', applied: false, reason: 'no window' });
+    expect(store.set).toHaveBeenCalledWith(S1, 'background');
+  });
+
+  it('claude-window-taskbar hide окно не сворачивает', async () => {
+    await cmds['claude-window-taskbar']({ id: S1, taskbar: 'hide' });
+    expect(service.minimize).not.toHaveBeenCalled();
   });
 
   it('claude-taskbar-show-all возвращает shown', async () => {

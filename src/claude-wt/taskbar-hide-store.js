@@ -1,6 +1,6 @@
 /**
- * Явные отметки прятания кнопки сессии (`hide`/`show`), заданные агентом
- * через claude-wt CLI. JSON у службы, ключ — sessionId:
+ * Явные отметки прятания кнопки сессии (`hide`/`show`/`background`), заданные
+ * агентом через claude-wt CLI или скрытым запуском. JSON у службы, ключ — sessionId:
  * `{ mode, hwnd?, sawIdle?, at, setAt? }`. Журнала спрятанных hwnd нет: старт службы
  * возвращает кнопки всем окнам терминалов. Писатель один — служба; файл
  * читается раз при создании. Записи без обновления дольше KEEP_MS
@@ -11,7 +11,7 @@ import path from 'node:path';
 import { writeFileAtomic } from '../commands/write-file-atomic.js';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
-const MODES = ['hide', 'show'];
+const MODES = ['hide', 'show', 'background'];
 
 function readEntries(file) {
   try {
@@ -66,6 +66,9 @@ function createTaskbarHideStore({ file, now = () => Date.now() }) {
     },
 
     set(id, mode) {
+      // Повтор `background` не сбрасывает окно и пометки запуска: сессия,
+      // запущенная скрытой, ставит отметку себе ещё раз (скилл head-session).
+      if (mode === 'background' && entries[id]?.mode === mode) return;
       if (mode === null) delete entries[id];
       else if (MODES.includes(mode)) entries[id] = { mode, at: now(), setAt: now() };
       else throw new Error(`unknown mode ${mode}`);

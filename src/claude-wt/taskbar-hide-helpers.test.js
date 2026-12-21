@@ -93,3 +93,25 @@ describe('planTabs', () => {
     expect(r).toEqual({ remove: [1, 2], add: [] });
   });
 });
+
+describe('background', () => {
+  it('background не снимается новым ходом', () => {
+    const e = { mode: 'background', sawIdle: true };
+    expect(nextExplicit(e, 'active')).toEqual(e);
+  });
+  it('background: сигнал - вопрос, ошибка API, свой непросмотренный итог', () => {
+    const own = { background: true };
+    const kid = { background: true, child: true };
+    const final = { agentState: 'review', agentSeen: false };
+    expect(hasSignal({ agentState: 'question' }, kid)).toBe(true);
+    expect(hasSignal({ agentState: 'idle', agentApiError: true }, kid)).toBe(true);
+    expect(hasSignal(final, own)).toBe(true);
+    expect(hasSignal(final, kid)).toBe(false);
+    expect(hasSignal({ agentState: 'idle', agentApiError: true })).toBe(false); // обычная сессия - как раньше
+  });
+  it('background прячет кнопку только у свёрнутого окна', () => {
+    const base = { sessions: [{ id: 1, sessionId: U }], set: new Set(), explicitOf: () => ({ mode: 'background' }), signalOf: () => false };
+    expect(wantedHidden({ ...base, minimizedOf: () => true })).toEqual(new Set([1]));
+    expect(wantedHidden({ ...base, minimizedOf: () => false })).toEqual(new Set());
+  });
+});

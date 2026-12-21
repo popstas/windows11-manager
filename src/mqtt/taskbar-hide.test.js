@@ -22,7 +22,9 @@ afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-function setup({ windows, sessions = {}, agents = {}, control = true, withStore = true } = {}) {
+function setup({
+  windows, sessions = {}, agents = {}, control = true, withStore = true, file, children = [],
+} = {}) {
   const logs = [];
   const shown = [];
   const calls = [];
@@ -49,7 +51,7 @@ function setup({ windows, sessions = {}, agents = {}, control = true, withStore 
       const w = world.windows.find(x => x.id === id);
       // Свёрнутое окно Windows паркует на x = -32000 (isMinimized).
       return w ? {
-        path: w.path, getTitle: () => w.title,
+        path: w.path, getTitle: () => w.title, minimize: () => { w.minimized = true; },
         getBounds: () => {
           world.boundsOf.push(w.id);
           return { x: w.minimized ? -32000 : 0, y: 0, width: 800, height: 600 };
@@ -66,6 +68,7 @@ function setup({ windows, sessions = {}, agents = {}, control = true, withStore 
         id: w.id, sessionId: world.sessions[w.id], title: w.title,
         agentState: world.agents[w.id]?.state ?? null, agentSeen: Boolean(world.agents[w.id]?.seen),
         agentUpdated: world.agents[w.id]?.updated ?? 1,
+        agentApiError: Boolean(world.agents[w.id]?.apiError),
       }))),
     getTaskbarWindow: vi.fn(() => world.tray),
     deleteTab: vi.fn(id => { calls.push(['delete', id]); return true; }),
@@ -73,9 +76,12 @@ function setup({ windows, sessions = {}, agents = {}, control = true, withStore 
   };
   let store = null;
   if (withStore) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taskbar-hide-'));
-    dirs.push(dir);
-    store = createTaskbarHideStore({ file: path.join(dir, 'session-taskbar.json'), now: () => clock });
+    if (!file) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taskbar-hide-'));
+      dirs.push(dir);
+      file = path.join(dir, 'session-taskbar.json');
+    }
+    store = createTaskbarHideStore({ file, now: () => clock });
   }
   const svc = startTaskbarHide({
     winMan,
@@ -84,13 +90,14 @@ function setup({ windows, sessions = {}, agents = {}, control = true, withStore 
     onShown: ids => shown.push(ids),
     isBlinking: id => world.blinking.has(id),
     wokenAt: id => world.woken[id] ?? 0,
+    childIds: () => new Set(children),
     now: () => clock,
     setIntervalFn: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearIntervalFn: t => cleared.push(t),
   });
   const reset = () => { calls.length = 0; shown.length = 0; logs.length = 0; };
   return {
-    svc, winMan, world, store, logs, shown, calls, timers, cleared, reset,
+    svc, winMan, world, store, file, logs, shown, calls, timers, cleared, reset,
     advance: ms => { clock += ms; },
   };
 }
@@ -801,5 +808,93 @@ describe('returnTerminalTabs', () => {
     const { winMan } = setup({ control: false });
     expect(returnTerminalTabs(winMan)).toEqual({ supported: false, shown: 0 });
     expect(winMan.addTab).not.toHaveBeenCalled();
+  });
+});
+
+describe('отметка background', () => {
+  const hiddenNow = ({ calls }) => calls.filter(c => c[1] === 1).at(-1)?.[0] === 'delete';
+
+  it('переживает новый ход, свёрнутое прячется без минутной задержки', () => {
+    const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'idle' } } });
+    t.world.windows[0].minimized = true;
+    t.reset();
+    t.store.set(A, 'background');
+    t.svc.tick();
+    expect(t.calls).toEqual([['delete', 1]]);
+    t.world.agents[1] = { state: 'active', updated: 2 };
+    t.reset();
+    t.svc.tick();
+    expect(t.store.get(A)?.mode).toBe('background');
+    expect(t.calls).toEqual([]);
+  });
+
+  it('развернули — кнопка вернулась, свернули — снова спрятана; в dimmed не идёт', () => {
+    const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    t.world.windows[0].minimized = true;
+    t.store.set(A, 'background');
+    t.svc.tick();
+    expect(t.svc.dimmedSessions()).toEqual(new Set());
+    t.world.windows[0].minimized = false;
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([['add', 1]]);
+    t.world.windows[0].minimized = true;
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([['delete', 1]]);
+  });
+
+  it('мигание кеша не возвращает, вопрос возвращает, после active снова спрятана', () => {
+    const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    t.world.windows[0].minimized = true;
+    t.store.set(A, 'background');
+    t.svc.tick();
+    t.world.blinking.add(1);
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([]);
+    t.world.agents[1] = { state: 'question' };
+    t.svc.tick();
+    expect(t.calls).toEqual([['add', 1]]);
+    t.world.agents[1] = { state: 'active' };
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([['delete', 1]]);
+  });
+
+  it('свой итог и ошибка API возвращают; у ребёнка итог не возвращает, ошибка — да', () => {
+    for (const [children, state, hidden] of [
+      [[], { state: 'review' }, false],
+      [[A], { state: 'review' }, true],
+      [[], { state: 'idle', apiError: true }, false],
+      [[A], { state: 'idle', apiError: true }, false],
+    ]) {
+      const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } }, children });
+      t.world.windows[0].minimized = true;
+      t.store.set(A, 'background');
+      t.svc.tick();
+      t.world.agents[1] = state;
+      t.svc.tick();
+      expect(hiddenNow(t), JSON.stringify([children, state])).toBe(hidden);
+    }
+  });
+
+  it('новый экземпляр службы с тем же файлом прячет снова', () => {
+    const first = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    first.store.set(A, 'background');
+    const windows = [{ id: 1, path: WT, title: 'a', minimized: true }];
+    const t = setup({ windows, sessions: { 1: A }, agents: { 1: { state: 'active' } }, file: first.file });
+    expect(t.calls.filter(c => c[1] === 1)).toEqual([['add', 1], ['delete', 1]]);
+  });
+
+  it('command: сворачивает окно сессии и сразу прячет кнопку; повтор отметку не сбрасывает', async () => {
+    const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    const cmds = taskbarHideCommands({ store: t.store, service: t.svc, log: () => {} });
+    const res = await cmds['claude-window-taskbar']({ id: A, taskbar: 'background' });
+    expect(res).toEqual({ ok: true, id: A, taskbar: 'background', applied: true });
+    expect(t.world.windows[0].minimized).toBe(true);
+    const mark = t.store.get(A);
+    t.store.set(A, 'background');
+    expect(t.store.get(A)).toEqual(mark);
   });
 });

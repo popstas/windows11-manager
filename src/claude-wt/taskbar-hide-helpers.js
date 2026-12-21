@@ -28,10 +28,15 @@ function parseHideSet(body) {
  * Сессия зовёт человека: вопрос или непросмотренное «готово». Тихий review
  * (head, ребёнок работает) — не сигнал, если итог последнего нетихого хода
  * просмотрен (`quietHidesButton`, решение head 26.11).
+ *
+ * У скрытой сессии (`background`) зовёт ещё ошибка API, а итог ребёнка (`child`)
+ * не зовёт: человеку отчитывается только сама сессия.
  */
-function hasSignal(agent = {}) {
-  const { agentState, agentSeen } = agent ?? {};
+function hasSignal(agent = {}, { background = false, child = false } = {}) {
+  const { agentState, agentSeen, agentApiError } = agent ?? {};
   if (agentState === 'question') return true;
+  if (background && agentApiError) return true;
+  if (background && child) return false;
   return agentState === 'review' && !agentSeen && !quietHidesButton(agent);
 }
 
@@ -45,13 +50,13 @@ function nextExplicit(entry, agentState) {
   return entry.sawIdle ? null : entry;
 }
 
-/** Набор hwnd окон, кнопки которых должны быть спрятаны. */
-function wantedHidden({ sessions, set, explicitOf, signalOf }) {
+/** Набор hwnd окон, кнопки которых должны быть спрятаны. `background` прячет только свёрнутое. */
+function wantedHidden({ sessions, set, explicitOf, signalOf, minimizedOf = () => true }) {
   const out = new Set();
   for (const { id, sessionId } of sessions) {
     if (signalOf(sessionId)) continue;
     const mode = explicitOf(sessionId)?.mode;
-    if (mode === 'hide' || (!mode && set.has(sessionId))) out.add(id);
+    if (mode === 'hide' || (mode === 'background' && minimizedOf(id)) || (!mode && set.has(sessionId))) out.add(id);
   }
   return out;
 }

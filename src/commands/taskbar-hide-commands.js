@@ -1,8 +1,8 @@
 /**
  * Прятание кнопок погашенных сессий с панели задач:
  * `claude-taskbar-hide {sessions}` — набор от пикера (раз в 5 минут),
- * `claude-window-taskbar {id, taskbar: 'hide'|'show'|null}` — явная отметка из
- * claude-wt CLI, `claude-taskbar-show-all {}` — вернуть все кнопки (пункт
+ * `claude-window-taskbar {id, taskbar: 'hide'|'show'|'background'|null}` — явная
+ * отметка из claude-wt CLI (`background` ещё и сворачивает окно), `claude-taskbar-show-all {}` — вернуть все кнопки (пункт
  * трея), `claude-taskbar-release {startedAt}` — вернуть все кнопки, сохранив
  * отметки, и больше не прятать (трей, перед kill-ом службы). Доступны по http
  * (`/claude-wt/...`) и по MQTT `<base>/<команда>` — кроме release: он только
@@ -42,8 +42,8 @@ function taskbarHideCommands({ store, service, bellMail, log }) {
       const body = parseIdPayload(payload);
       const { id, taskbar } = body;
       if (!id || !isSessionUuid(id)) return { ok: false, reason: 'bad id' };
-      if (taskbar !== null && taskbar !== 'hide' && taskbar !== 'show') {
-        return { ok: false, reason: 'need hide, show or null' };
+      if (![null, 'hide', 'show', 'background'].includes(taskbar)) {
+        return { ok: false, reason: 'need hide, show, background or null' };
       }
       try {
         store.set(id, taskbar);
@@ -52,6 +52,8 @@ function taskbarHideCommands({ store, service, bellMail, log }) {
         return { ok: false, reason: e.message };
       }
       service.tick();
+      // После тика: окно сессии служба узнаёт на нём.
+      if (taskbar === 'background') service.minimize(id);
       const status = service.statusOf(id);
       log(`claude-wt window taskbar ${id}: ${taskbar ?? 'снята'} (${status.applied ? 'applied' : status.reason})`);
       return { ok: true, id, taskbar, ...status };
