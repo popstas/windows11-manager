@@ -8,6 +8,8 @@ function indexBellMailCandidates(sessions) {
   const candidates = new Map();
   for (const session of sessions) {
     if (typeof session?.id !== 'string' || !session.id || session.kind === 'background') continue;
+    // Only a confirmed closed process frees the title; unknown liveness still blocks the mute.
+    if (session.live === false) continue;
     const titleKey = bellTitleKey(session.title);
     const key = stripTitleDecoration(titleKey);
     if (!key) continue;

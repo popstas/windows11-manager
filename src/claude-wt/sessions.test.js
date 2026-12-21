@@ -125,6 +125,16 @@ describe('strict bell mail candidates', () => {
     expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(0);
   });
 
+  it('ignores only a namesake whose process is confirmed closed', () => {
+    const count = sessions => resolveBellMailTitles([window],
+      loadSessionIndexAndOwnersFor(sources(sessions), +T0, dir, true).bellMailCandidates).size;
+    expect(count([entry(first, 20), entry(second, 10, { live: false })])).toBe(1);
+    for (const live of [true, undefined, null, 'false', 0]) {
+      expect(count([entry(first, 20), entry(second, 10, { live })])).toBe(0);
+    }
+    expect(count([entry(first, 20, { live: false })])).toBe(0);
+  });
+
   it('keeps local and remote namesakes before the remote winner overwrites local', () => {
     const cfg = sources([entry(first, 20)], [entry(second, 10)]);
     const { index, bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
