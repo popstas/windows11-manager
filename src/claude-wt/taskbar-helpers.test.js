@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   TBPF, taskbarLook, isQuietAgent, quietHidesButton, childHidesButton, isWeztermPath, planTaskbar, resetOps, markHolds, pruneMarks,
-  cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn,
+  SNOOZE_BLINK_TTL_SEC, cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, snoozeWakeKey, snoozeWakeDue,
 } from './taskbar-helpers.js';
 
 describe('taskbarLook', () => {
@@ -254,18 +254,80 @@ describe('cacheWarnKey', () => {
   });
 });
 
+describe('snoozeWakeKey', () => {
+  it('отдельное пространство ключей от cacheWarnKey', () => {
+    expect(snoozeWakeKey('a', 5)).toBe('wake:a:5');
+    expect(snoozeWakeKey('a', 5)).not.toBe(cacheWarnKey('a', 5));
+    expect(snoozeWakeKey('a', 5)).not.toBe(snoozeWakeKey('a', 6));
+  });
+});
+
+describe('snoozeWakeDue', () => {
+  const at = 1_000_000;
+  const idle = { agentState: 'idle', agentUpdated: at };
+
+  it('до срока — false, в окне [at, at + SNOOZE_BLINK_TTL_SEC) — true, после — false', () => {
+    expect(snoozeWakeDue({ at }, at - 1, idle)).toBe(false);
+    expect(snoozeWakeDue({ at }, at, idle)).toBe(true);
+    expect(snoozeWakeDue({ at }, at + SNOOZE_BLINK_TTL_SEC - 1, idle)).toBe(true);
+    expect(snoozeWakeDue({ at }, at + SNOOZE_BLINK_TTL_SEC, idle)).toBe(false);
+  });
+
+  it('срабатывает и при agentState === active', () => {
+    expect(snoozeWakeDue({ at }, at + 10, { agentState: 'active', agentUpdated: at })).toBe(true);
+  });
+
+  it('пустой agent или невалидный at — false', () => {
+    expect(snoozeWakeDue({ at }, at, null)).toBe(false);
+    expect(snoozeWakeDue({ at }, at, undefined)).toBe(false);
+    expect(snoozeWakeDue({ at: 0 }, 10, idle)).toBe(false);
+    expect(snoozeWakeDue({ at: -5 }, 10, idle)).toBe(false);
+    expect(snoozeWakeDue({ at: NaN }, 10, idle)).toBe(false);
+    expect(snoozeWakeDue({ at: Infinity }, 10, idle)).toBe(false);
+    expect(snoozeWakeDue(null, at, idle)).toBe(false);
+  });
+});
+
 describe('parseCacheWarn', () => {
-  it('минуты → секунды, набор по id', () => {
+  it('минуты → секунды, набор по id, без wakes — пустая карта', () => {
     const r = parseCacheWarn('{"warnMin":10,"sessions":[{"id":"a","cacheAt":5}]}');
     expect(r.warnSec).toBe(600);
     expect([...r.warns]).toEqual([['a', { cacheAt: 5 }]]);
+    expect([...r.wakes]).toEqual([]);
+  });
+  it('разбирает wakes и отбрасывает невалидные записи', () => {
+    const r = parseCacheWarn({
+      warnMin: 10,
+      sessions: [],
+      wakes: [
+        { id: 'a', at: 100 },
+        { id: 'b', at: '200' },
+        { id: '', at: 300 },
+        { at: 400 },
+        { id: 'c', at: 0 },
+        { id: 'd', at: -1 },
+        { id: 'e', at: 'bad' },
+        { id: 'f', at: NaN },
+        { id: 'g', at: Infinity },
+      ],
+    });
+    expect([...r.wakes]).toEqual([['a', { at: 100 }], ['b', { at: 200 }]]);
+  });
+  it('при warnMin: 0 валидный wakes сохраняется', () => {
+    const r = parseCacheWarn({ warnMin: 0, sessions: [{ id: 'a', cacheAt: 5 }], wakes: [{ id: 's1', at: 123 }] });
+    expect(r.warnSec).toBe(0);
+    expect([...r.wakes]).toEqual([['s1', { at: 123 }]]);
   });
   it('кривое тело и записи без cacheAt отбрасываются', () => {
-    expect(parseCacheWarn('{').warnSec).toBe(0);
+    const bad = parseCacheWarn('{');
+    expect(bad.warnSec).toBe(0);
+    expect([...bad.wakes]).toEqual([]);
     expect([...parseCacheWarn({ warnMin: 10, sessions: [{ id: 'a' }, { cacheAt: 5 }] }).warns]).toEqual([]);
   });
   it('warnMin вне 0…59 — выключено', () => {
-    expect(parseCacheWarn({ warnMin: 60, sessions: [] }).warnSec).toBe(0);
+    const hi = parseCacheWarn({ warnMin: 60, sessions: [], wakes: [{ id: 's1', at: 10 }] });
+    expect(hi.warnSec).toBe(0);
+    expect([...hi.wakes]).toEqual([]);
     expect(parseCacheWarn({ warnMin: -1, sessions: [] }).warnSec).toBe(0);
   });
 });
