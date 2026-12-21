@@ -5,7 +5,7 @@ import path from 'node:path';
 import {
   startTaskbarHide, returnTerminalTabs,
   TASKBAR_HIDE_TTL_MS, TASKBAR_REHIDE_MS, TASKBAR_REHIDE_TICKS_AFTER_TRAY, TASKBAR_STALE_GRACE_MS,
-  MINIMIZED_HIDE_DELAY_MS,
+  MINIMIZED_HIDE_DELAY_MS, BACKGROUND_START_MS,
 } from './taskbar-hide.js';
 import { createTaskbarHideStore } from '../claude-wt/taskbar-hide-store.js';
 import { taskbarHideCommands } from '../commands/taskbar-hide-commands.js';
@@ -22,8 +22,11 @@ afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-function setup({ windows, sessions = {}, agents = {}, control = true, withStore = true } = {}) {
+function setup({
+  windows, sessions = {}, agents = {}, control = true, withStore = true, file, children = [],
+} = {}) {
   const logs = [];
+  const notes = [];
   const shown = [];
   const calls = [];
   const timers = [];
@@ -49,7 +52,7 @@ function setup({ windows, sessions = {}, agents = {}, control = true, withStore 
       const w = world.windows.find(x => x.id === id);
       // Свёрнутое окно Windows паркует на x = -32000 (isMinimized).
       return w ? {
-        path: w.path, getTitle: () => w.title,
+        path: w.path, getTitle: () => w.title, minimize: () => { w.minimized = true; },
         getBounds: () => {
           world.boundsOf.push(w.id);
           return { x: w.minimized ? -32000 : 0, y: 0, width: 800, height: 600 };
@@ -66,6 +69,9 @@ function setup({ windows, sessions = {}, agents = {}, control = true, withStore 
         id: w.id, sessionId: world.sessions[w.id], title: w.title,
         agentState: world.agents[w.id]?.state ?? null, agentSeen: Boolean(world.agents[w.id]?.seen),
         agentUpdated: world.agents[w.id]?.updated ?? 1,
+        agentApiError: Boolean(world.agents[w.id]?.apiError),
+        agentLoudUnseen: Boolean(world.agents[w.id]?.loudUnseen),
+        agentQuestionOpen: Boolean(world.agents[w.id]?.question),
       }))),
     getTaskbarWindow: vi.fn(() => world.tray),
     deleteTab: vi.fn(id => { calls.push(['delete', id]); return true; }),
@@ -73,9 +79,12 @@ function setup({ windows, sessions = {}, agents = {}, control = true, withStore 
   };
   let store = null;
   if (withStore) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taskbar-hide-'));
-    dirs.push(dir);
-    store = createTaskbarHideStore({ file: path.join(dir, 'session-taskbar.json'), now: () => clock });
+    if (!file) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taskbar-hide-'));
+      dirs.push(dir);
+      file = path.join(dir, 'session-taskbar.json');
+    }
+    store = createTaskbarHideStore({ file, now: () => clock });
   }
   const svc = startTaskbarHide({
     winMan,
@@ -84,13 +93,15 @@ function setup({ windows, sessions = {}, agents = {}, control = true, withStore 
     onShown: ids => shown.push(ids),
     isBlinking: id => world.blinking.has(id),
     wokenAt: id => world.woken[id] ?? 0,
+    childIds: () => new Set(children),
+    notify: m => notes.push(m),
     now: () => clock,
     setIntervalFn: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearIntervalFn: t => cleared.push(t),
   });
   const reset = () => { calls.length = 0; shown.length = 0; logs.length = 0; };
   return {
-    svc, winMan, world, store, logs, shown, calls, timers, cleared, reset,
+    svc, winMan, world, store, file, logs, notes, shown, calls, timers, cleared, reset,
     advance: ms => { clock += ms; },
   };
 }
@@ -801,5 +812,249 @@ describe('returnTerminalTabs', () => {
     const { winMan } = setup({ control: false });
     expect(returnTerminalTabs(winMan)).toEqual({ supported: false, shown: 0 });
     expect(winMan.addTab).not.toHaveBeenCalled();
+  });
+});
+
+describe('отметка background', () => {
+  const hiddenNow = ({ calls }) => calls.filter(c => c[1] === 1).at(-1)?.[0] === 'delete';
+
+  it('переживает новый ход, свёрнутое прячется без минутной задержки', () => {
+    const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'idle' } } });
+    t.world.windows[0].minimized = true;
+    t.reset();
+    t.store.set(A, 'background');
+    t.svc.tick();
+    expect(t.calls).toEqual([['delete', 1]]);
+    t.world.agents[1] = { state: 'active', updated: 2 };
+    t.reset();
+    t.svc.tick();
+    expect(t.store.get(A)?.mode).toBe('background');
+    expect(t.calls).toEqual([]);
+  });
+
+  it('развернули — кнопка вернулась, свернули — снова спрятана; в dimmed не идёт', () => {
+    const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    t.world.windows[0].minimized = true;
+    t.store.set(A, 'background');
+    t.svc.tick();
+    expect(t.svc.dimmedSessions()).toEqual(new Set());
+    t.world.windows[0].minimized = false;
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([['add', 1]]);
+    t.world.windows[0].minimized = true;
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([['delete', 1]]);
+  });
+
+  it('мигание кеша не возвращает, вопрос возвращает, после active снова спрятана', () => {
+    const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    t.world.windows[0].minimized = true;
+    t.store.set(A, 'background');
+    t.svc.tick();
+    t.world.blinking.add(1);
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([]);
+    t.world.agents[1] = { state: 'question' };
+    t.svc.tick();
+    expect(t.calls).toEqual([['add', 1]]);
+    t.world.agents[1] = { state: 'active' };
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([['delete', 1]]);
+  });
+
+  it('свой итог и ошибка API возвращают; у ребёнка итог не возвращает, ошибка — да', () => {
+    for (const [children, state, hidden] of [
+      [[], { state: 'review' }, false],
+      [[A], { state: 'review' }, true],
+      [[], { state: 'idle', apiError: true }, false],
+      [[A], { state: 'idle', apiError: true }, false],
+    ]) {
+      const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } }, children });
+      t.world.windows[0].minimized = true;
+      t.store.set(A, 'background');
+      t.svc.tick();
+      t.world.agents[1] = state;
+      t.svc.tick();
+      expect(hiddenNow(t), JSON.stringify([children, state])).toBe(hidden);
+    }
+  });
+
+  it('новый экземпляр службы с тем же файлом прячет снова', () => {
+    const first = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    first.store.set(A, 'background');
+    const windows = [{ id: 1, path: WT, title: 'a', minimized: true }];
+    const t = setup({ windows, sessions: { 1: A }, agents: { 1: { state: 'active' } }, file: first.file });
+    expect(t.calls.filter(c => c[1] === 1)).toEqual([['add', 1], ['delete', 1]]);
+  });
+
+  it('command: сворачивает окно сессии и сразу прячет кнопку; повтор отметку не сбрасывает', async () => {
+    const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    const cmds = taskbarHideCommands({ store: t.store, service: t.svc, log: () => {} });
+    const res = await cmds['claude-window-taskbar']({ id: A, taskbar: 'background' });
+    expect(res).toEqual({ ok: true, id: A, taskbar: 'background', applied: true });
+    expect(t.world.windows[0].minimized).toBe(true);
+    const mark = t.store.get(A);
+    t.store.set(A, 'background');
+    expect(t.store.get(A)).toEqual(mark);
+  });
+});
+
+describe('скрытый запуск', () => {
+  const DID_NOT_START = 'claude-wt: task-a did not start';
+  // Как у запуска: отметка с именем до окна, hwnd — когда окно свернули.
+  const launch = (t, hwnd) => {
+    t.store.set(A, 'background');
+    t.store.patch(A, { name: 'task-a' });
+    if (hwnd) t.store.patch(A, { hwnd });
+    t.svc.tick();
+  };
+  const minimized = () => [{ id: 1, path: WEZ, title: 'ssh pc-virt', minimized: true }];
+  const last = t => t.calls.filter(c => c[1] === 1).at(-1)?.[0];
+
+  it('окно без сессии в заголовке прячется по hwnd, первую минуту deleteTab повторяется', () => {
+    const t = setup({ windows: minimized() });
+    t.reset();
+    launch(t, 1);
+    expect(t.calls).toEqual([['delete', 1]]);
+    t.reset();
+    t.advance(3000);
+    t.svc.tick();
+    expect(t.calls).toEqual([['delete', 1]]);
+    expect(t.logs).toEqual([]);
+  });
+
+  it('состояния нет 60 с — кнопка видна и одно уведомление', () => {
+    const t = setup({ windows: minimized() });
+    launch(t, 1);
+    t.advance(BACKGROUND_START_MS - 1);
+    t.svc.tick();
+    expect(t.notes).toEqual([]);
+    t.advance(1);
+    t.svc.tick();
+    expect(t.notes).toEqual([DID_NOT_START]);
+    expect(last(t)).toBe('add');
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    expect(t.notes).toHaveLength(1);
+    expect(last(t)).toBe('add');
+  });
+
+  it('состояние после 60 с возвращает обычную скрытую сессию', () => {
+    const t = setup({ windows: minimized() });
+    launch(t, 1);
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    t.world.sessions[1] = A;
+    t.world.agents[1] = { state: 'active' };
+    t.svc.tick();
+    t.svc.tick();
+    expect(last(t)).toBe('delete');
+  });
+
+  it('окно так и не нашлось — уведомление через 60 с', () => {
+    const t = setup({ windows: [] });
+    launch(t);
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    expect(t.notes).toEqual([DID_NOT_START]);
+  });
+
+  it('окно закрылось до первого состояния — то же уведомление, отметка снята', () => {
+    const t = setup({ windows: minimized() });
+    launch(t, 1);
+    t.world.windows = [];
+    t.svc.tick();
+    expect(t.notes).toEqual([DID_NOT_START]);
+    expect(t.store.get(A)).toBeUndefined();
+  });
+
+  it('состояние пришло вовремя — ничего, и после перезапуска службы тоже', () => {
+    const t = setup({ windows: minimized(), sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    launch(t, 1);
+    t.advance(BACKGROUND_START_MS * 2);
+    t.svc.tick();
+    t.world.windows = [];
+    t.svc.tick();
+    expect(t.notes).toEqual([]);
+    expect(t.store.get(A)).toBeUndefined();
+  });
+
+  it('пометки запуска переживают перечитывание файла', () => {
+    const t = setup({ windows: minimized() });
+    launch(t, 1);
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    const again = createTaskbarHideStore({ file: t.file });
+    expect(again.get(A)).toEqual({ mode: 'background', name: 'task-a', hwnd: 1, failed: true });
+  });
+});
+
+describe('скрытый запуск: окно досталось не то', () => {
+  const launch = (t, id, hwnd) => {
+    t.store.set(id, 'background');
+    t.store.patch(id, { name: 'task', hwnd });
+    t.svc.tick();
+  };
+  const two = () => [
+    { id: 1, path: WT, title: 'other', minimized: true },
+    { id: 2, path: WT, title: 'task' },
+  ];
+
+  it('заголовок назвал другое окно — оно свёрнуто, чужому кнопка возвращена', () => {
+    const t = setup({ windows: two(), agents: { 1: { state: 'active' }, 2: { state: 'active' } } });
+    launch(t, A, 1); // свернули чужое окно
+    t.world.sessions = { 1: B, 2: A };
+    t.reset();
+    t.svc.tick();
+    expect(t.world.windows[1].minimized).toBe(true);
+    expect(t.store.get(A).hwnd).toBe(2);
+    expect(t.calls).toEqual([['delete', 2], ['add', 1]]);
+  });
+
+  it('позже минуты сессию в новом окне не сворачивают', () => {
+    const t = setup({ windows: two(), sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    launch(t, A, 1);
+    t.advance(BACKGROUND_START_MS);
+    t.world.sessions = { 2: A };
+    t.world.agents = { 2: { state: 'active' } };
+    t.svc.tick();
+    expect(t.store.get(A).hwnd).toBe(2);
+    expect(t.world.windows[1].minimized).toBeFalsy();
+  });
+
+  it('неподнявшийся запуск не забирает окно соседней скрытой сессии', () => {
+    const t = setup({ windows: two(), agents: { 1: { state: 'active' } } });
+    launch(t, A, 1);
+    launch(t, B, 2);
+    t.world.sessions = { 1: B }; // B поднялась в окне, отданном A
+    t.reset();
+    t.svc.tick();
+    expect(t.store.get(B).hwnd).toBe(1);
+    // Вопрос B должен вернуть кнопку: окно за ней, а не за неподнявшейся A.
+    t.world.agents[1] = { state: 'question' };
+    t.reset();
+    t.svc.tick();
+    expect(t.calls.filter(c => c[1] === 1).at(-1)).toEqual(['add', 1]);
+  });
+});
+
+describe('отметка background: простой и фоновый субагент', () => {
+  it('review → idle без просмотра и открытый вопрос держат кнопку', () => {
+    const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    t.world.windows[0].minimized = true;
+    t.store.set(A, 'background');
+    t.svc.tick();
+    for (const state of [{ state: 'idle', loudUnseen: true }, { state: 'active', question: true }]) {
+      t.world.agents[1] = state;
+      t.svc.tick();
+      expect(t.calls.filter(c => c[1] === 1).at(-1), JSON.stringify(state)).toEqual(['add', 1]);
+      t.world.agents[1] = { state: 'active' };
+      t.svc.tick();
+      expect(t.calls.filter(c => c[1] === 1).at(-1)).toEqual(['delete', 1]);
+    }
   });
 });

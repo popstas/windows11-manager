@@ -50,9 +50,9 @@ vi.mock('./progress.js', () => ({
   loadProgress: () => ({
     q1: { state: 'review', updated: 40, quiet: true },
     u1: { state: 'idle', updated: 40, quiet: true },
-    f1: { state: 'idle', updated: 40, quiet: false },
+    f1: { state: 'idle', updated: 40, quiet: false, apiError: true },
     l1: { state: 'review', updated: 50, quiet: true, loudAt: 45 },
-    l2: { state: 'review', updated: 50, quiet: true, loudAt: 45 },
+    l2: { state: 'review', updated: 50, quiet: true, loudAt: 45, question: 'Мержить?' },
   }),
 }));
 
@@ -75,6 +75,16 @@ describe('claudeWtWindowAgents — тихий ход', () => {
       ['u1', true, true],
       ['f1', false, false],
     ]);
+  });
+
+  it('agentApiError — apiError из state.json, без него false', () => {
+    const got = claudeWtWindowAgents([{ id: 1, title: 'seen-head' }, { id: 2, title: 'unread-head' }]);
+    expect(got.map(a => [a.sessionId, a.agentApiError])).toEqual([['f1', true], ['u1', false]]);
+  });
+
+  it('agentQuestionOpen — открытый вопрос из state.json при любом состоянии', () => {
+    const got = claudeWtWindowAgents([{ id: 1, title: 'loud-seen' }, { id: 2, title: 'loud-head' }]);
+    expect(got.map(a => [a.sessionId, a.agentQuestionOpen])).toEqual([['l2', true], ['l1', false]]);
   });
 
   it('agentLoudUnseen — loudAt хука новее фокуса окна; без loudAt — false', () => {

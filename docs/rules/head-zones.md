@@ -40,6 +40,8 @@ Head-сессия открывает детей через `POST /claude-wt/sess
   он возвращается окну, активному до spawn (`restoreFocus` в `session-new.js`,
   строка `session-new <имя>: фокус возвращён <hwnd>`). `free` не делит зону
   самого head, пока есть другие варианты.
+- **Ребёнок скрытого head (отметка `background`) в зону не ставится**: он и coord
+  открываются свёрнутыми (`claude-place.md`, «Скрытый запуск»).
 - **coord встаёт в зону head, под head (Стас 07.12, как в раскладке группы).**
   coord узнаётся по имени `co-…` (`isCoordName` в `head-zones-helpers.js`,
   константа: соглашение head-session, а не правило значка из

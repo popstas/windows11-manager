@@ -7,6 +7,13 @@
  * служба возвращает такую кнопку сама, не дожидаясь пикера (скрытый пикер
  * опрашивает с бэкоффом до 8 минут). Решения — src/claude-wt/taskbar-hide-helpers.js.
  *
+ * Отметка `background` — сессия, которую человек не видит: кнопка спрятана, пока
+ * окно свёрнуто и нет сигнала (вопрос, ошибка API, свой итог; мигание кеша не в
+ * счёт). Новый ход её не снимает. У отметки запуска (есть `name`) окно берётся
+ * по hwnd, пока заголовок не назвал сессию; за BACKGROUND_START_MS без
+ * состояния агента (ssh, вопрос о доверии каталогу) кнопка возвращается с
+ * уведомлением.
+ *
  * Возвращать кнопки — обязанность службы. DeleteTab переживает вызвавший
  * процесс, а трей гасит службу через kill, и stop() может не случиться вовсе:
  * поэтому на старте addTab получают все окна терминалов. Перед своим kill
@@ -60,6 +67,12 @@ const TASKBAR_STALE_GRACE_MS = 10 * 1000;
 // не сразу»). Явная hide и развёрнутое погашенное — сразу, спрятанное
 // остаётся спрятанным.
 const MINIMIZED_HIDE_DELAY_MS = 60 * 1000;
+// Сколько скрытый запуск ждёт первого состояния агента. Столько же deleteTab
+// нового окна повторяется: кнопку explorer создаёт не сразу.
+const BACKGROUND_START_MS = 60 * 1000;
+
+// Отметка запуска, под которой агент ещё не подал состояния.
+const unstarted = e => e?.mode === 'background' && Boolean(e.name) && !e.started;
 
 /**
  * addTab всем видимым окнам терминалов в обход службы — для CLI, когда служба
@@ -81,7 +94,8 @@ function returnTerminalTabs(winMan) {
 }
 
 function startTaskbarHide({
-  winMan, log, store, onShown = () => {}, isBlinking = () => false, wokenAt = () => 0,
+  winMan, log, store, onShown = () => {}, isBlinking = () => false, wokenAt = () => 0, childIds = () => new Set(),
+  notify = () => {},
   intervalMs = TASKBAR_HIDE_INTERVAL_MS, ttlMs = TASKBAR_HIDE_TTL_MS, rehideMs = TASKBAR_REHIDE_MS,
   now = () => Date.now(), setIntervalFn = setInterval, clearIntervalFn = clearInterval,
 }) {
@@ -91,6 +105,7 @@ function startTaskbarHide({
     dimmedSessions: () => new Set(),
     statusOf: () => ({ applied: false, reason: 'no taskbar tab support' }),
     showAll: () => 0,
+    minimize: () => false,
     release: () => 0,
     isReleased: () => false,
     startedAt: now(),
@@ -223,6 +238,33 @@ function startTaskbarHide({
     if (hidden.size) log('taskbar hide: панель задач пересоздана (перезапуск explorer) — кнопки прячутся заново');
   }
 
+  // Окно только что запущенной скрытой сессии служба знает по hwnd: заголовок с
+  // именем появится позже (или никогда — тогда сработает BACKGROUND_START_MS).
+  function withLaunched(sessions, bySession, termIds) {
+    let out = sessions;
+    for (const id of store.ids()) {
+      const e = store.get(id);
+      if (!unstarted(e) || bySession.has(id) || !termIds.has(e.hwnd)) continue;
+      // Два запуска обменялись окнами, а один не поднялся: окно, названное
+      // заголовком скрытой сессии, остаётся за ней.
+      if (out.some(s => s.id === e.hwnd && store.get(s.sessionId)?.mode === 'background')) continue;
+      out = [...out.filter(s => s.id !== e.hwnd), { id: e.hwnd, sessionId: id }];
+      bySession.set(id, e.hwnd);
+    }
+    return out;
+  }
+
+  const didNotStart = e => notify(`claude-wt: ${e.name} did not start`);
+
+  function watchStart() {
+    for (const id of store.ids()) {
+      const e = store.get(id);
+      if (!unstarted(e) || e.failed || now() - store.setAtOf(id) < BACKGROUND_START_MS) continue;
+      store.patch(id, { failed: true });
+      didNotStart(e);
+    }
+  }
+
   // Явные отметки: закрылось окно — снять, появилось окно сессии — запомнить.
   // «Закрылось» — окна нет вовсе (getWindowById → null), а не «нет среди
   // видимых»: невидимое окно ещё вернётся (решение ревью Task 4). Спрашиваются
@@ -231,10 +273,18 @@ function startTaskbarHide({
     for (const id of store.ids()) {
       const e = store.get(id);
       if (!e) continue;
-      if (Number.isFinite(e.hwnd)) {
-        if (!present.has(e.hwnd) && !winMan.getWindowById(e.hwnd)) store.set(id, null);
-      } else if (bySession.has(id)) {
-        store.patch(id, { hwnd: bySession.get(id) });
+      const at = bySession.get(id);
+      // `background` идёт за сессией: два запуска подряд могли обменяться окнами.
+      if (at !== undefined && (!Number.isFinite(e.hwnd) || (e.mode === 'background' && e.hwnd !== at))) {
+        // Запуск свернул чужое новое окно (открытое руками, соседний запуск):
+        // сворачивается настоящее. Позже минуты это уже не запуск.
+        if (Number.isFinite(e.hwnd) && e.name && now() - store.setAtOf(id) < BACKGROUND_START_MS) {
+          terminalWindows.windowOf(at)?.minimize();
+        }
+        store.patch(id, { hwnd: at });
+      } else if (Number.isFinite(e.hwnd) && !present.has(e.hwnd) && !winMan.getWindowById(e.hwnd)) {
+        if (unstarted(e) && !e.failed) didNotStart(e);
+        store.set(id, null);
       }
     }
   }
@@ -253,6 +303,7 @@ function startTaskbarHide({
     for (const a of agents) {
       if (!a.agentState) continue;
       const e = store.get(a.sessionId);
+      if (unstarted(e)) store.patch(a.sessionId, { started: true, failed: false });
       if (e?.mode !== 'hide') continue;
       const setAt = store.setAtOf?.(a.sessionId);
       const stale = Number.isFinite(setAt) && !((a.agentUpdated ?? 0) * 1000 > setAt)
@@ -279,7 +330,8 @@ function startTaskbarHide({
     const t = now();
     for (const [id, at] of [...restoredAt]) if (at < setAt || !termIds.has(id)) restoredAt.delete(id);
     for (const id of [...wanted]) {
-      if (store.get(sessionOf.get(id))?.mode === 'hide') continue;
+      const mode = store.get(sessionOf.get(id))?.mode;
+      if (mode === 'hide' || mode === 'background') continue;
       const w = terminalWindows.windowOf(id);
       if (!w) continue;
       if (isMinimized(w.getBounds())) {
@@ -326,27 +378,45 @@ function startTaskbarHide({
         signaled = new Set();
         return;
       }
-      const sessions = windows.length ? winMan.claudeWtWindowSessions(windows) : [];
+      const titled = windows.length ? winMan.claudeWtWindowSessions(windows) : [];
       const bySession = new Map();
-      for (const s of sessions) if (s.sessionId && !bySession.has(s.sessionId)) bySession.set(s.sessionId, s.id);
+      for (const s of titled) if (s.sessionId && !bySession.has(s.sessionId)) bySession.set(s.sessionId, s.id);
+      const sessions = withLaunched(titled, bySession, termIds);
       trackExplicit(present, bySession);
       const candidates = new Set(sessions
-        .filter(s => current.has(s.sessionId) || store.get(s.sessionId)?.mode === 'hide' || hidden.has(s.id))
+        .filter(s => current.has(s.sessionId) || ['hide', 'background'].includes(store.get(s.sessionId)?.mode) || hidden.has(s.id))
         .map(s => s.id));
       const agents = candidates.size ? winMan.claudeWtWindowAgents(windows.filter(w => candidates.has(w.id))) : [];
       advanceExplicit(agents);
+      watchStart();
       const agentOf = new Map(agents.map(a => [a.sessionId, a]));
       // Мигание кеша (taskbar.js) — тоже сигнал: скрытый пикер узнал бы о нём
       // только через минуты бэкоффа, а мигать спрятанной кнопкой некуда.
       // Сеть не трогается — это память соседнего модуля.
       const blinkingSessions = new Set(sessions.filter(s => isBlinking(s.id)).map(s => s.sessionId));
-      const signalOf = id => hasSignal(agentOf.get(id)) || blinkingSessions.has(id);
-      const wanted = wantedHidden({ sessions, set: current, explicitOf: id => store.get(id), signalOf });
+      // Раз за проход: childIds читает местный реестр.
+      let kids;
+      const signalOf = (id) => {
+        const e = store.get(id);
+        if (e?.failed) return true;
+        const background = e?.mode === 'background';
+        const child = background && (kids ??= childIds()).has(id);
+        return hasSignal(agentOf.get(id), { background, child }) || (!background && blinkingSessions.has(id));
+      };
+      const wanted = wantedHidden({
+        sessions, set: current, explicitOf: id => store.get(id), signalOf,
+        minimizedOf: id => isMinimized(terminalWindows.windowOf(id)?.getBounds()),
+      });
       holdMinimized(wanted, sessions, termIds);
       const reapply = trayRehide > 0 || (hidden.size > 0 && now() - lastRehide >= rehideMs);
       if (trayRehide > 0) trayRehide -= 1;
       if (reapply) lastRehide = now();
       const { remove, add } = planTabs(new Set(hidden.keys()), wanted, termIds, reapply);
+      for (const s of sessions) {
+        if (!wanted.has(s.id) || remove.includes(s.id)) continue;
+        const e = store.get(s.sessionId);
+        if (e?.mode === 'background' && e.name && now() - store.setAtOf(s.sessionId) < BACKGROUND_START_MS) remove.push(s.id);
+      }
       // Панели нет (explorer лежит) — прятать некуда: ждать её возвращения.
       if (tray || typeof winMan.getTaskbarWindow !== 'function') hide(remove, new Map(sessions.map(s => [s.id, s.sessionId])));
       show(add);
@@ -403,6 +473,20 @@ function startTaskbarHide({
     if (hidden.has(id)) return { applied: true };
     if (signaled.has(sessionId)) return { applied: false, reason: 'session needs attention' };
     return { applied: false, reason: 'not applied (see tray log)' };
+  }
+
+  /** Свернуть окно сессии (постановка `background`). false — окна нет. */
+  function minimize(sessionId) {
+    const w = terminalWindows.windowOf(windowOf.get(sessionId));
+    if (!w) return false;
+    try {
+      w.minimize();
+    } catch (e) {
+      report(e);
+      return false;
+    }
+    tick();
+    return true;
   }
 
   // Спрятанное плюс все окна терминалов на экране: кнопку могли потерять и мимо
@@ -478,6 +562,7 @@ function startTaskbarHide({
     dimmedSessions,
     statusOf,
     showAll,
+    minimize,
     release,
     isReleased: () => released,
     startedAt,
@@ -494,5 +579,5 @@ function startTaskbarHide({
 export {
   startTaskbarHide, returnTerminalTabs,
   TASKBAR_HIDE_INTERVAL_MS, TASKBAR_HIDE_TTL_MS, TASKBAR_REHIDE_MS, TASKBAR_REHIDE_TICKS_AFTER_TRAY,
-  TASKBAR_STALE_GRACE_MS, MINIMIZED_HIDE_DELAY_MS,
+  TASKBAR_STALE_GRACE_MS, MINIMIZED_HIDE_DELAY_MS, BACKGROUND_START_MS,
 };

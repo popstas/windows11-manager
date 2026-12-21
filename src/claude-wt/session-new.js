@@ -13,6 +13,10 @@
  *
  * Ответ уходит сразу после spawn; окно ловится хвостом, как у
  * `openClaudeProject`.
+ *
+ * Ребёнок скрытого head (отметка `background`) получает её до spawn и
+ * сворачивается по hwnd; в зону не ставится — та ждёт заголовка, и окно висело
+ * бы на экране.
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -22,6 +26,7 @@ import { planWtLaunch, profileForTerminal, parseCursorPoint } from './project-he
 import { chooseTerminal } from './terminal-helpers.js';
 import { focusSpawnedWindow, focusNewTerminalWindow, placeSpawnedWindow } from './project.js';
 import { placeChildWindow } from './child-place.js';
+import { minimizeNewWindow } from './background-window.js';
 import { claudeWtSessions } from './view.js';
 import { parseSessionNewRequest } from './session-new-helpers.js';
 import { startTiming } from './timing.js';
@@ -119,6 +124,9 @@ async function openNewSession(body, deps = {}) {
     getWindow = getWindowById,
     focusPrev = focusWindowById,
     placeBelow = placeWindowBelow,
+    isBackground = () => false,
+    markBackground,
+    minimizeNew = minimizeNewWindow,
   } = deps;
   const parsed = parseSessionNewRequest(body, {
     projects: cfg.projects,
@@ -167,14 +175,18 @@ async function openNewSession(body, deps = {}) {
   // новое окно уже не отличить, а без курсора окно ищется по заголовку.
   const headId = vars.headId === '-' ? null : vars.headId;
   const childPlan = Boolean(headId || parsed.zone);
-  const known = cursor && !childPlan ? new Set(listWindows().map(w => w.id)) : null;
+  const background = Boolean(headId && markBackground && isBackground(headId));
+  const known = background || (cursor && !childPlan) ? new Set(listWindows().map(w => w.id)) : null;
   // Окно, где человек работает сейчас, — до spawn: ребёнку head фокус не
   // положен никогда (решение Стаса 04.12), и если его всё же отдадут ОС или
   // терминал при создании окна, фокус вернётся сюда.
   const prevActive = childPlan ? safeActiveId(activeId) : 0;
+  let hidden = null;
   try {
+    if (background) hidden = markBackground(vars.sessionId, vars.name);
     spawnProcess(command, args, { detached: true, stdio: 'ignore' }).unref();
   } catch (e) {
+    hidden?.drop();
     return { ok: false, status: 500, action: 'spawn', reason: e.message };
   }
   mark('spawn');
@@ -201,7 +213,8 @@ async function openNewSession(body, deps = {}) {
       return r;
     });
   let tail;
-  if (childPlan) tail = focusByTitle(vars.name, { mark, cursor, place, raise: false });
+  if (background) tail = minimizeNew(known, { prevActive }).then(hwnd => hwnd && hidden?.attach(hwnd));
+  else if (childPlan) tail = focusByTitle(vars.name, { mark, cursor, place, raise: false });
   else if (cursor) tail = focusNew(known, { ...deps, mark, cursor });
   else tail = focusByTitle(vars.name, { mark });
   Promise.resolve(tail).catch((e) => {

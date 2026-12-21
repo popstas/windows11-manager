@@ -64,6 +64,7 @@ const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function claudeCommands({
   winMan, log, notify, slots, now = () => Date.now(), sleep = defaultSleep, setProjectType = defaultSetProjectType,
+  marks = null,
 }) {
   // id сессии → до какого момента новое открытие её не запускает. Infinity —
   // открытие ещё идёт. Ключ — настоящий id после поиска по имени, чтобы имя и
@@ -214,7 +215,9 @@ function claudeCommands({
    * из каталога — ровно так же его считает сам `openClaudeProject`, и так же
    * называет новую сессию ccfzf.
    */
-  async function openProject(cwd, name, { reuseOpen = true, terminal = '', cursor = null, promptB64 = '', model = '' } = {}) {
+  async function openProject(cwd, name, {
+    reuseOpen = true, terminal = '', cursor = null, promptB64 = '', model = '', background = false,
+  } = {}) {
     const opts = { cwd, name: name || basenameOfCwd(cwd) };
     // Ключа `reuseOpen: true` в обычной просьбе нет: у `openClaudeProject` это
     // и так умолчание, а лишний ключ пришлось бы дописать в каждый
@@ -231,6 +234,8 @@ function claudeCommands({
     if (promptB64) opts.promptB64 = promptB64;
     // И модель - только непустая, тем же правилом.
     if (model) opts.model = model;
+    // Отметчика нет — `openClaudeProject` откажет вслух, а не откроет видимую.
+    if (background) Object.assign(opts, { background: true, markBackground: marks?.markBackground });
     let res;
     try {
       res = await winMan.openClaudeProject(opts);
@@ -568,7 +573,7 @@ function claudeCommands({
      * head-session второй проход session-new.
      */
     async 'claude-session-open'(payload) {
-      const { id, action, cwd, name, terminal, cursor, noAutoplace, prompt, model } = parseIdPayload(payload);
+      const { id, action, cwd, name, terminal, cursor, noAutoplace, prompt, model, background } = parseIdPayload(payload);
       // Отказ: в журнал и человеку — у публикации в MQTT ответа нет, и
       // молчание было бы неотличимо от успеха, — и кодом для http.
       const refuse = (reason, status = 400) => {
@@ -632,6 +637,8 @@ function claudeCommands({
         if (error) return refuse(`session-open: ${error}`);
         return answer(await openProject(dir, asked, {
           reuseOpen: false, terminal: wantedTerminal, cursor: at, promptB64,
+          // Только настоящее `true`: тело пишет чужая машина.
+          background: background === true,
         }));
       }
       // Строка, а не что попало: id из JSON может приехать числом или
@@ -683,7 +690,7 @@ function claudeCommands({
     async 'claude-session-new'(payload) {
       let res;
       try {
-        res = await winMan.openNewSession(payload);
+        res = await winMan.openNewSession(payload, ...(marks ? [marks] : []));
       } catch (e) {
         log(`claude-wt session-new: ${e.message}`, 'error');
         return { httpStatus: 500, error: e.message };

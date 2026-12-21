@@ -44,6 +44,7 @@ import {
   applyPendingUnread,
 } from './daemon-helpers.js';
 import { loadProgress, withVendorAgents } from './progress.js';
+import { backgroundIds } from './taskbar-hide-store.js';
 import { activeAgent } from './view-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import { snapshotTick, resetSnapshotter, currentSnapshots } from './snapshotter.js';
@@ -528,6 +529,7 @@ function publishWindows(cfg, windows, slots) {
     // pc-virt (`nb.popstas.pro`). Пусто — читатель берёт имя машины.
     httpHost: getConfig().httpHost,
     lastInputAt: getLastInputAt(nowMs),
+    background: backgroundIds(),
   });
   // Сигнал пикеру: узкий отпечаток (без сердцебиения, см. signalPrint) — до
   // гейта ниже, у него своё правило записи.

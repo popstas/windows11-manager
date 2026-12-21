@@ -711,3 +711,15 @@ describe('localWindowsFileName', () => {
     expect(localWindowsFileName('')).toBe('unknown.json');
   });
 });
+
+describe('buildWindowsFile: скрытая сессия', () => {
+  it('без слота попадает в файл; свёрнутой не называется только с отметкой background', () => {
+    const min = (id, sessionId) => ({ id, sessionId, title: sessionId, bounds: { x: -32000, y: -32000, width: 800, height: 600 } });
+    const file = buildWindowsFile({
+      windows: [min(1, 'hidden'), min(2, 'plain')], slots: {}, host: 'nb', pid: 1, nowMs: 0,
+      background: new Set(['hidden']),
+    });
+    expect(file.windows.hidden).toMatchObject({ minimized: false, desktop: null, monitor: null });
+    expect(file.windows.plain.minimized).toBe(true);
+  });
+});

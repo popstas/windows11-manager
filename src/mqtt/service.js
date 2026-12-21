@@ -28,7 +28,7 @@ import { startWindowIcons } from './window-icons.js';
 import { startTaskbarHide } from './taskbar-hide.js';
 import { startBellChildren } from './bell-children.js';
 import { createSessionIconStore } from '../claude-wt/session-icons.js';
-import { createTaskbarHideStore } from '../claude-wt/taskbar-hide-store.js';
+import { createTaskbarHideStore, taskbarMarksFile } from '../claude-wt/taskbar-hide-store.js';
 import { startDaemonWatchdog } from './daemon-watchdog.js';
 import { startInboxes } from './telegram-inbox.js';
 import { pauseLine } from '../claude-wt/inbox-pause-helpers.js';
@@ -195,9 +195,9 @@ function startService({
   // терминалов должен пройти до первого тика иконок, иначе кнопка, оставленная
   // спрятанной убитым процессом, вернулась бы без значка, а `applied` иконок
   // считал бы его поставленным. `windowIcons` здесь ещё null — отсюда `?.`.
-  const taskbarHideStore = createTaskbarHideStore({ file: path.resolve(process.cwd(), 'data', 'session-taskbar.json') });
+  const taskbarHideStore = createTaskbarHideStore({ file: taskbarMarksFile() });
   const taskbarHide = startTaskbarHide({
-    winMan, log, store: taskbarHideStore,
+    winMan, log, notify, store: taskbarHideStore, childIds,
     onShown: (ids) => {
       windowIcons?.resync(ids);
       taskbar.resync(ids);

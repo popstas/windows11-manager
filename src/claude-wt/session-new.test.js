@@ -340,3 +340,51 @@ describe('restoreFocus', () => {
     err.mockRestore();
   });
 });
+
+describe('openNewSession: ребёнок скрытого head', () => {
+  const HEAD_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
+  function hidden(over = {}) {
+    const order = [];
+    const handle = { attach: vi.fn(), drop: vi.fn() };
+    const markBackground = vi.fn((id, name) => { order.push(`mark:${id}:${name}`); return handle; });
+    const placeChild = vi.fn();
+    const minimizeNew = vi.fn(async () => 33);
+    const spawnProcess = vi.fn(() => { order.push('spawn'); return { unref() {} }; });
+    return {
+      order, handle, markBackground, placeChild, minimizeNew,
+      deps: {
+        isBackground: id => id === HEAD_ID, markBackground, placeChild, minimizeNew, spawnProcess,
+        listWindows: () => [{ id: 11 }], activeId: () => 11, ...over,
+      },
+    };
+  }
+
+  it('получает отметку до запуска и сворачивается по hwnd, в зону не ставится', async () => {
+    const h = hidden();
+    const { res, focusByTitle, focusNew } = await run({ ...BODY, headId: HEAD_ID, cursor: { x: 1, y: 2 } }, h.deps);
+    expect(res.ok).toBe(true);
+    expect(h.order).toEqual([`mark:${ID}:task-a`, 'spawn']);
+    expect(h.minimizeNew).toHaveBeenCalledWith(new Set([11]), expect.objectContaining({ prevActive: 11 }));
+    expect(focusByTitle).not.toHaveBeenCalled();
+    expect(focusNew).not.toHaveBeenCalled();
+    expect(h.placeChild).not.toHaveBeenCalled();
+    await new Promise(r => setImmediate(r));
+    expect(h.handle.attach).toHaveBeenCalledWith(33);
+  });
+
+  it('у обычного head — как раньше', async () => {
+    const h = hidden({ isBackground: () => false });
+    const { focusByTitle } = await run({ ...BODY, headId: HEAD_ID }, h.deps);
+    expect(h.markBackground).not.toHaveBeenCalled();
+    expect(h.minimizeNew).not.toHaveBeenCalled();
+    expect(focusByTitle).toHaveBeenCalledWith('task-a', expect.objectContaining({ raise: false }));
+  });
+
+  it('spawn бросил — отметка снята', async () => {
+    const h = hidden({ spawnProcess: () => { throw new Error('ENOENT wt.exe'); } });
+    const { res } = await run({ ...BODY, headId: HEAD_ID }, h.deps);
+    expect(res.ok).toBe(false);
+    expect(h.handle.drop).toHaveBeenCalled();
+  });
+});

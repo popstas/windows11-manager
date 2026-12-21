@@ -239,21 +239,27 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
             && boundsEqual(win.bounds, clampBoundsToMonitors(known.bounds, monitors));
           slots[tracked.sessionId] = upsertSlot(known, {
             title: tracked.stableTitle,
+            // Слот новой сессии, свёрнутой с рождения, заводится здесь — с каталогом.
+            cwd: known ? undefined : resolveSession(tracked.stableTitle, sessionIndex, slots)?.cwd,
             ...(atRemembered ? {} : { bounds: win.bounds }),
             now: nowSec,
           });
           if (!known) bindings.push({ windowId: win.id, sessionId: tracked.sessionId });
         }
       }
-    } else if (tracked.stableTitle && !minimized) {
+    } else if (tracked.stableTitle) {
       // Заголовок устоялся раньше, чем сессия попала в дамп ccfzf: дамп
       // переписывается периодически, а привязка пробовалась ровно один раз —
       // в момент смены заголовка. Без второй попытки такое окно осталось бы
       // без слота навсегда, пока заголовок не сменится ещё раз. Стоило это
       // на живом прогоне двух сессий из шести.
+      //
+      // Свёрнутое окно (скрытый запуск) тоже привязывается — по привязке его
+      // видят файл окон и `session type`, — но без слота: писать в него нечего,
+      // слот заведёт ветка выше, когда окно развернут.
       const resolved = resolveSession(tracked.stableTitle, sessionIndex, slots);
-      if (resolved) {
-        tracked.sessionId = resolved.id;
+      if (resolved) tracked.sessionId = resolved.id;
+      if (resolved && !minimized) {
         const known = slots[resolved.id];
         // Окно не двигаем: это не вход в сессию, а догнавший дамп. Окно стоит
         // здесь давно, и его позиция — выбор пользователя, а не то, что нужно

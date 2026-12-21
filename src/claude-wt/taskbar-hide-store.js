@@ -1,17 +1,19 @@
 /**
- * Явные отметки прятания кнопки сессии (`hide`/`show`), заданные агентом
- * через claude-wt CLI. JSON у службы, ключ — sessionId:
- * `{ mode, hwnd?, sawIdle?, at, setAt? }`. Журнала спрятанных hwnd нет: старт службы
+ * Явные отметки прятания кнопки сессии (`hide`/`show`/`background`), заданные
+ * агентом через claude-wt CLI или скрытым запуском. JSON у службы, ключ — sessionId:
+ * `{ mode, hwnd?, sawIdle?, name?, started?, failed?, at, setAt? }` (`name`,
+ * `started`, `failed` — у отметки скрытого запуска). Журнала спрятанных hwnd нет: старт службы
  * возвращает кнопки всем окнам терминалов. Писатель один — служба; файл
  * читается раз при создании. Записи без обновления дольше KEEP_MS
  * выбрасываются при записи. Устройство — как у session-icons.js.
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { REPO_ROOT } from './window-icons-helpers.js';
 import { writeFileAtomic } from '../commands/write-file-atomic.js';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
-const MODES = ['hide', 'show'];
+const MODES = ['hide', 'show', 'background'];
 
 function readEntries(file) {
   try {
@@ -23,12 +25,38 @@ function readEntries(file) {
       const entry = { mode: e.mode, at: Number(e.at) || 0 };
       if (Number.isFinite(e.hwnd)) entry.hwnd = e.hwnd;
       if (e.sawIdle === true) entry.sawIdle = true;
+      if (typeof e.name === 'string' && e.name) entry.name = e.name;
+      if (e.started === true) entry.started = true;
+      if (e.failed === true) entry.failed = true;
       if (Number.isFinite(e.setAt)) entry.setAt = e.setAt;
       out[id] = entry;
     }
     return out;
   } catch {
     return Object.create(null);
+  }
+}
+
+// Где служба держит отметки; демон и CLI читают тот же файл, из любого cwd.
+const taskbarMarksFile = () => path.join(REPO_ROOT, 'data', 'session-taskbar.json');
+
+let background = { file: '', mtime: 0, ids: new Set() };
+
+/**
+ * Сессии с отметкой `background` — для списка и файла окон: такая свёрнута, но
+ * читателям свёрнутой не называется, иначе пикер и дашборд её погасили бы. Один
+ * statSync на вызов (зовёт тик демона). Нет файла — пусто.
+ */
+function backgroundIds(file = taskbarMarksFile()) {
+  try {
+    const mtime = fs.statSync(file).mtimeMs;
+    if (file !== background.file || mtime !== background.mtime) {
+      const ids = Object.entries(readEntries(file)).filter(([, e]) => e.mode === 'background').map(([id]) => id);
+      background = { file, mtime, ids: new Set(ids) };
+    }
+    return background.ids;
+  } catch {
+    return new Set();
   }
 }
 
@@ -66,6 +94,9 @@ function createTaskbarHideStore({ file, now = () => Date.now() }) {
     },
 
     set(id, mode) {
+      // Повтор `background` не сбрасывает окно и пометки запуска: сессия,
+      // запущенная скрытой, ставит отметку себе ещё раз (скилл head-session).
+      if (mode === 'background' && entries[id]?.mode === mode) return;
       if (mode === null) delete entries[id];
       else if (MODES.includes(mode)) entries[id] = { mode, at: now(), setAt: now() };
       else throw new Error(`unknown mode ${mode}`);
@@ -97,4 +128,4 @@ function createTaskbarHideStore({ file, now = () => Date.now() }) {
   };
 }
 
-export { createTaskbarHideStore, KEEP_MS };
+export { createTaskbarHideStore, taskbarMarksFile, backgroundIds, KEEP_MS };

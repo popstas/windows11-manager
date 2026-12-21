@@ -2,6 +2,7 @@ import { getWindows } from '../windows.js';
 import { getMons } from '../monitors.js';
 import { isMinimized } from '../windows-helpers.js';
 import { readState } from './state.js';
+import { backgroundIds } from './taskbar-hide-store.js';
 import {
   loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadCodexChildIdsFor,
 } from './sessions.js';
@@ -63,6 +64,19 @@ function openSessionMap(sessionIndex, state, minimized = null) {
 const cacheSpent = new Map();
 
 /**
+ * Открытые сессии без слота — в форме слота. Окно, свёрнутое с рождения
+ * (скрытый запуск), слота не имеет, пока его не развернут, а без строки в списке
+ * такой сессии нет ни на доске, ни в HA, и `claude-focus` её не знает.
+ */
+function slotlessOpen(openMap, index, slots) {
+  const out = {};
+  for (const [title, hit] of Object.entries(index ?? {})) {
+    if (openMap.has(hit.id) && !slots[hit.id]) out[hit.id] = { titles: [title], cwd: hit.cwd ?? '' };
+  }
+  return out;
+}
+
+/**
  * Everything the picker needs about claude sessions, open and closed.
  *
  * State comes from disk rather than the daemon's in-memory copy: the daemon
@@ -102,9 +116,12 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   const minimized = new Set();
   const openMap = openSessionMap(index, state, minimized);
   mark('sessions:openMap');
+  // Скрытая сессия свёрнутой читателям не называется (`backgroundIds`).
+  if (minimized.size) for (const id of backgroundIds()) minimized.delete(id);
+  const slots = { ...state.slots, ...slotlessOpen(openMap, index, state.slots) };
   // Прогресс и мета читаются только здесь — то есть пока открыт пикер. Каталог
   // лежит на сетевом диске, и в тике демона им не место.
-  const slotIds = Object.keys(state.slots);
+  const slotIds = Object.keys(slots);
   // `openOnly` — состояние и мета только у открытых: закрытые строки в списке
   // остаются, но без полей агента. Окна уже сопоставлены (`openMap`), и это
   // ничего не стоит, а слотов на машине копятся сотни — на ноутбуке 458 давали
@@ -123,7 +140,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   const meta = brief ? {} : loadMeta(cfg.progressDir, metaIds, Date.now(), { oneOff });
   mark('sessions:meta');
   const list = buildSessionList({
-    slots: state.slots, openMap, mons: getMons(), progress, meta, agents, shells, deploys, heads, leaves, owners,
+    slots, openMap, mons: getMons(), progress, meta, agents, shells, deploys, heads, leaves, owners,
     vendors, minimized, cacheAts, cacheSpent,
   });
   mark('sessions:build');
@@ -189,7 +206,7 @@ function windowSessions(windows, onBellMailTitles, bellWindows = windows) {
 
 /**
  * То же плюс состояние агента: [{id, title}] → [{id, sessionId, cwd, agentState, agentSeen, agentUpdated,
- * agentQuiet, agentUnread, agentLoudUnseen, shell}].
+ * agentApiError, agentQuestionOpen, agentQuiet, agentUnread, agentLoudUnseen, shell}].
  * С сети читаются state.json только переданных окон (кэш 3 с у loadProgress).
  * `agentSeen` — окно выходило вперёд после последней записи агента
  * (`seenSinceUpdate`, тот же признак, что у пикера и панели). `shell` — ход
@@ -215,6 +232,8 @@ function claudeWtWindowAgents(windows, onBellMailTitles, bellWindows) {
     agentState: progress[r.sessionId]?.state ?? null,
     agentSeen: seenSinceUpdate({ focusedAt: r.focusedAt }, progress[r.sessionId]),
     agentUpdated: progress[r.sessionId]?.updated ?? 0,
+    agentApiError: progress[r.sessionId]?.apiError === true,
+    agentQuestionOpen: Boolean(progress[r.sessionId]?.question),
     ...quietFlags(r, progress[r.sessionId]),
     shell: shells.has(r.sessionId),
   }));

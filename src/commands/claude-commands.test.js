@@ -538,6 +538,26 @@ describe('claude-session-open', () => {
     expect(d.winMan.focusTerminalWindow).not.toHaveBeenCalled();
   });
 
+  it('terminal-prompt с background: true доводит флаг и отметчика до openClaudeProject', async () => {
+    const d = deps();
+    const marks = { isBackground: vi.fn(), markBackground: vi.fn() };
+    const cmd = claudeCommands({ ...d, marks })['claude-session-open'];
+    const body = { action: 'terminal-prompt', cwd: '/p/site', name: 'site-2', prompt: 'hi' };
+    await cmd({ ...body, background: true });
+    expect(d.winMan.openClaudeProject).toHaveBeenLastCalledWith(expect.objectContaining({
+      background: true, markBackground: marks.markBackground,
+    }));
+    await cmd({ ...body, background: 'yes' });
+    expect(d.winMan.openClaudeProject.mock.lastCall[0]).not.toHaveProperty('background');
+  });
+
+  it('session-new получает отметки скрытых сессий', async () => {
+    const d = deps();
+    const marks = { isBackground: vi.fn(), markBackground: vi.fn() };
+    await claudeCommands({ ...d, marks })['claude-session-new']({ cwd: '/p' });
+    expect(d.winMan.openNewSession).toHaveBeenCalledWith({ cwd: '/p' }, marks);
+  });
+
   it('terminal-prompt без промпта или каталога — отказ вслух, а не сессия без промпта', async () => {
     const d = deps();
     const cmd = claudeCommands(d)['claude-session-open'];

@@ -62,7 +62,11 @@ function snapshotTick({ cfg, slots, openSessionIds, nowMs }) {
     lastWritten = snapshotsFingerprint(cache.snapshots);
   }
 
-  const key = compositionKey(openSessionIds);
+  // Состав — только из сессий со слотом: в строки снимка идут они, и ключ по
+  // всем открытым не совпал бы с последним снимком никогда (скрытая сессия
+  // слота не имеет) — новый снимок на каждом тике.
+  const sessionIds = (openSessionIds ?? []).filter(id => slots?.[id]?.bounds);
+  const key = compositionKey(sessionIds);
   const decision = decideSnapshot({
     key,
     lastKey: compositionKey((cache.snapshots[0]?.sessions ?? []).map(s => s.id)),
@@ -76,7 +80,7 @@ function snapshotTick({ cfg, slots, openSessionIds, nowMs }) {
 
   const mons = getMons();
   const sessions = buildSnapshotSessions({
-    sessionIds: openSessionIds,
+    sessionIds,
     slots,
     monitorOf: bounds => monitorNumberForBounds(mons, bounds),
   });

@@ -4,7 +4,7 @@ const arrangeGroup = vi.fn(async () => ({ ok: true, placed: 2 }));
 vi.mock('./claude-wt/group-layout.js', () => ({ arrangeGroup: (...a) => arrangeGroup(...a) }));
 const placeSessionInZone = vi.fn(async () => ({ ok: true, placed: 1, zone: '3:1' }));
 vi.mock('./claude-wt/zone-place.js', () => ({ placeSessionInZone: (...a) => placeSessionInZone(...a) }));
-vi.mock('./windows.js', () => ({ focusWindowById: vi.fn(), getActiveWindowId: vi.fn(), getWindowById: vi.fn() }));
+vi.mock('./windows.js', () => ({ focusWindowById: vi.fn(), getActiveWindowId: vi.fn(() => 0), getWindowById: vi.fn() }));
 vi.mock('./placement.js', () => ({ placeWindow: vi.fn() }));
 vi.mock('./claude-wt/view.js', () => ({ claudeWtSessions: vi.fn() }));
 vi.mock('./virtual-desktop.js', () => ({ virtualDesktop: {} }));
@@ -15,8 +15,27 @@ vi.mock('./config.js', () => ({ getConfig: () => ({}) }));
 const { arrangeClaudeWindows } = await import('./claude-layout.js');
 const { claudeWtSessions } = await import('./claude-wt/view.js');
 const { getPrimaryMonitor } = await import('./monitors.js');
+const { getWindowById } = await import('./windows.js');
+const { placeWindow } = await import('./placement.js');
 
 describe('arrangeClaudeWindows', () => {
+  // Скрытая сессия отдаётся пикеру как не свёрнутая (`minimized: false`), и
+  // клетку ей не даёт только эта проверка настоящих границ.
+  it('свёрнутое окно пропускается по настоящим bounds, что бы ни говорил список', async () => {
+    getPrimaryMonitor.mockReturnValue({ getWorkArea: () => ({ x: 0, y: 0, width: 800, height: 600 }) });
+    getWindowById.mockImplementation(id => ({
+      id, getBounds: () => (id === 1 ? { x: -32000, y: -32000, width: 800, height: 600 } : { x: 0, y: 0, width: 400, height: 300 }),
+    }));
+    claudeWtSessions.mockReturnValue({ ok: true, sessions: [
+      { id: 'hidden', open: true, windowId: 1, minimized: false },
+      { id: 'seen', open: true, windowId: 2 },
+    ] });
+    const log = vi.fn();
+    await arrangeClaudeWindows({ mode: 'tile', ids: ['hidden', 'seen'], log });
+    expect(log).toHaveBeenCalledWith('claude-place: окно сессии hidden свёрнуто — пропущено');
+    expect(placeWindow.mock.calls.map(c => c[0].window)).not.toContain(1);
+  });
+
   it('список сессий запрашивается разово: полный не должен завести опрос сотен файлов', async () => {
     getPrimaryMonitor.mockReturnValue({ getWorkArea: () => ({ x: 0, y: 0, width: 800, height: 600 }) });
     claudeWtSessions.mockReturnValue({ ok: false, reason: 'хватит' });
