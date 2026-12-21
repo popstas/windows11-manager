@@ -93,6 +93,9 @@ local BELL_CHILDREN = wezterm.home_dir .. '/.wezterm-bell-children'
 local BELL_CHILDREN_HEADER = '# wezterm-bell-children'
 local BELL_QUIET = wezterm.home_dir .. '/.wezterm-bell-quiet'
 local BELL_QUIET_HEADER = '# wezterm-bell-quiet'
+local BELL_MAIL = wezterm.home_dir .. '/.wezterm-bell-mail'
+local BELL_MAIL_TTL_MS = 300000
+local BELL_MAIL_UUID = '^' .. ('%x'):rep(8) .. ('%-' .. ('%x'):rep(4)):rep(3) .. '%-' .. ('%x'):rep(12) .. '$'
 -- Секунд верим списку (обоим): служба переписывает их не реже раза в минуту.
 local BELL_CHILDREN_TTL = 300
 -- Глифы статуса в начале заголовка, как GLYPH_RANGES в bell-children-helpers.js.
@@ -159,12 +162,65 @@ local function in_list(pane, path, header)
   end)
   return ok and hit
 end
+local function only_bell_pane(pane)
+  local windows = wezterm.gui.gui_windows()
+  if #windows ~= 1 then return false end
+  local tabs = windows[1]:mux_window():tabs()
+  if #tabs ~= 1 then return false end
+  local panes = tabs[1]:panes()
+  if #panes ~= 1 then return false end
+  local id = pane:pane_id()
+  return type(id) == 'number' and panes[1]:pane_id() == id
+end
+
+local function mail_title_valid(title)
+  for _, cp in utf8.codes(title) do
+    if cp < 32 or (cp >= 127 and cp <= 159) then return false end
+  end
+  return true
+end
+
+local function in_mail_list(pane)
+  local ok, hit = pcall(function()
+    local f = io.open(BELL_MAIL, 'rb')
+    if not f then return false end
+    local text = f:read('*a')
+    f:close()
+    if not text or text:sub(-1) ~= '\n' then return false end
+    local head, rows = text:match('^([^\n]*)\n(.*)$')
+    local generated = tonumber(head:match('^# wezterm%-bell%-mail 2 (%d+)$'))
+    -- os.time is whole seconds. Use their upper edge so an expiry
+    -- within the current second cannot prolong a mute.
+    local now = os.time() * 1000 + 999
+    if not generated or generated > now or now - generated >= BELL_MAIL_TTL_MS then return false end
+    local pid = wezterm.procinfo.pid()
+    local key = bell_key(pane:get_title())
+    if type(pid) ~= 'number' or pid <= 0 or key == '' then return false end
+    local expires_at
+    for line in rows:gmatch('([^\n]*)\n') do
+      local expires, sid, row_pid, pane_id, title = line:match('^(%d+)\t([%x-]+)\t(%d+)\t(%d+)\t(.+)$')
+      expires, row_pid = tonumber(expires), tonumber(row_pid)
+      if not expires or expires > generated + BELL_MAIL_TTL_MS or not sid:match(BELL_MAIL_UUID)
+          or not row_pid or row_pid <= 0 or not mail_title_valid(title) then
+        return false
+      end
+      if row_pid == pid and tonumber(pane_id) == pane:pane_id() and title == key then
+        if expires_at then return false end
+        expires_at = expires
+      end
+    end
+    return expires_at ~= nil and expires_at > now and only_bell_pane(pane)
+  end)
+  return ok and hit
+end
+
 local function bell_muted(pane)
   if exists(BELL_OFF) then return true, 'off' end
   if in_list(pane, BELL_QUIET, BELL_QUIET_HEADER) then return true, 'quiet' end
-  if not exists(BELL_CHILDREN_OFF) then return false, 'on' end
-  if in_list(pane, BELL_CHILDREN, BELL_CHILDREN_HEADER) then return true, 'child' end
-  return false, 'no children'
+  local no_children = exists(BELL_CHILDREN_OFF)
+  if no_children and in_list(pane, BELL_CHILDREN, BELL_CHILDREN_HEADER) then return true, 'child' end
+  if in_mail_list(pane) then return true, 'mail' end
+  return false, no_children and 'no children' or 'on'
 end
 wezterm.on('bell', function(_, pane)
   local muted, why = bell_muted(pane)

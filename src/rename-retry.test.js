@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
-import { renameWithRetry } from './rename-retry.js';
+import { renameWithRetry, renameWithRetryAsync } from './rename-retry.js';
 
 const err = code => Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
 
@@ -57,4 +57,15 @@ describe('renameWithRetry', () => {
     renameWithRetry('a', 'b', { rename, delayMs: 15 });
     expect(Date.now() - t).toBeGreaterThanOrEqual(10);
   });
+});
+
+it('rechecks permission to publish before each async rename attempt', async () => {
+  let attempts = 0;
+  const guard = () => { if (attempts) throw new Error('expired'); };
+  const rename = async () => {
+    attempts++;
+    throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+  };
+  await expect(renameWithRetryAsync('old', 'new', guard, rename)).rejects.toThrow('expired');
+  expect(attempts).toBe(1);
 });

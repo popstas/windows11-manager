@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { startNetReads, netReads } from './net-reads.js';
+import { resolveBellMailTitles } from './bell-mail-helpers.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // Мокается модуль целиком, а не через vi.spyOn: sessions.js держит ссылку на
@@ -51,6 +53,136 @@ const withStamps = (...titles) => ({
 // "re-read only when the mtime changed" is exactly what is under test here.
 const T0 = new Date(1700000000000);
 const T1 = new Date(1700000005000);
+
+describe('strict bell mail candidates', () => {
+  const first = 'a0000000-0000-4000-8000-000000000001';
+  const second = 'a0000000-0000-4000-8000-000000000002';
+  const entry = (id, activityAt, fields = {}) => ({
+    id, title: 'agent', vendor: 'codex', live: true, activityAt, ...fields,
+  });
+  const window = { id: 17, title: '✳ agent', pid: 42 };
+
+  function sources(remote, local) {
+    const sessionsFile = freshPath();
+    writeDump(sessionsFile, { sessions: remote }, T0);
+    if (local) writeDump(localDumpPath(dir), { sessions: local }, T0);
+    return { sessionsFile, features: { localSource: Boolean(local) } };
+  }
+
+  it.each(['missing', 'broken', 'stale', 'future'])('blocks local mute with %s required remote until verified', kind => {
+    const cfg = sources([], [entry(second, 10)]);
+    const read = at => loadSessionIndexAndOwnersFor(cfg, at, dir, true);
+    if (kind === 'missing') fs.unlinkSync(cfg.sessionsFile);
+    if (kind === 'broken') fs.writeFileSync(cfg.sessionsFile, '{');
+    if (kind === 'stale') writeDump(cfg.sessionsFile, { sessions: [] }, new Date(+T0 - 301_000));
+    if (kind === 'future') writeDump(cfg.sessionsFile, { sessions: [] }, T1);
+    const initial = read(+T0);
+    expect(initial.index.agent.id).toBe(second);
+    expect(resolveBellMailTitles([window], initial.bellMailCandidates).size).toBe(0);
+    writeDump(cfg.sessionsFile, { sessions: [entry(first, 20)] }, new Date(+T1 + 1));
+    expect(resolveBellMailTitles([window], read(+T1 + 1).bellMailCandidates).size).toBe(0);
+    writeDump(cfg.sessionsFile, { sessions: [] }, new Date(+T1 + 2));
+    expect(resolveBellMailTitles([window], read(+T1 + 2).bellMailCandidates).size).toBe(1);
+  });
+
+  it('allows absent optional local but requires a verified read once present', () => {
+    const cfg = sources([entry(first, 20)]);
+    cfg.features.localSource = true;
+    const count = at => resolveBellMailTitles([window],
+      loadSessionIndexAndOwnersFor(cfg, at, dir, true).bellMailCandidates).size;
+    expect(count(+T0)).toBe(1);
+    fs.writeFileSync(localDumpPath(dir), '{}');
+    expect(count(+T0 + 1)).toBe(0);
+    writeDump(localDumpPath(dir), { sessions: [] }, T1);
+    expect(count(+T1)).toBe(1);
+  });
+
+  it('remembers a local claimant after net cache eviction and disappearance', () => {
+    let now = +T0;
+    const network = startNetReads({ log: vi.fn(), keepMs: 1000, now: () => now, setIntervalFn: () => null });
+    try {
+      const cfg = sources([entry(first, 20)], [entry(second, 10)]);
+      const count = () => resolveBellMailTitles([window],
+        loadSessionIndexAndOwnersFor(cfg, now, dir, true).bellMailCandidates).size;
+      expect(count()).toBe(0);
+      fs.unlinkSync(localDumpPath(dir));
+      now += 1001;
+      netReads().pass();
+      expect(count()).toBe(0);
+      writeDump(localDumpPath(dir), { sessions: [] }, new Date(now));
+      now += 1001;
+      netReads().pass();
+      expect(count()).toBe(1);
+    } finally {
+      network.stop();
+    }
+  });
+
+  it('keeps live namesakes with different ranks before selecting the picker winner', () => {
+    const cfg = sources([entry(first, 20), entry(second, 10)]);
+    const { index, bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
+    expect(index.agent).toMatchObject({ id: first, ambiguous: false });
+    expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(0);
+  });
+
+  it('keeps local and remote namesakes before the remote winner overwrites local', () => {
+    const cfg = sources([entry(first, 20)], [entry(second, 10)]);
+    const { index, bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
+    expect(index.agent.id).toBe(first);
+    expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(0);
+  });
+
+  it.each(['{', '{}', '{"sessions":42}'])('keeps a previous title claimant as a blocker for %s', (invalid) => {
+    const cfg = sources([entry(first, 20)], [entry(second, 10)]);
+    const readCandidates = at => loadSessionIndexAndOwnersFor(cfg, at, dir, true).bellMailCandidates;
+    expect(resolveBellMailTitles([window], readCandidates(+T0)).size).toBe(0);
+    const local = localDumpPath(dir);
+    fs.writeFileSync(local, invalid);
+    fs.utimesSync(local, T1, T1);
+    expect(resolveBellMailTitles([window], readCandidates(+T1)).size).toBe(0);
+    writeDump(local, { sessions: [] }, new Date(+T1 + 1000));
+    expect(resolveBellMailTitles([window], readCandidates(+T1 + 1000)).size).toBe(1);
+  });
+
+  it('keeps the ordinary fallback read but disallows a positive match when the cache bypass fails', () => {
+    const cfg = sources([entry(first, 20)]);
+    fs.chmodSync(cfg.sessionsFile, 0o400);
+    try {
+      const { index, bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
+      expect(index.agent.id).toBe(first);
+      expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(0);
+    } finally {
+      fs.chmodSync(cfg.sessionsFile, 0o600);
+    }
+    const { bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0 + 16_000, dir, true);
+    expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(1);
+  });
+
+  it('counts a second candidate that the ordinary title normalization also matches', () => {
+    const cfg = sources([entry(first, 20), entry(second, 10, { title: '$ agent', vendor: undefined })]);
+    const { index, bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
+    expect(index.agent.id).toBe(first);
+    expect(resolveBellMailTitles([window], bellMailCandidates).size).toBe(0);
+  });
+
+  it('deduplicates a UUID across sources without hiding an unknown or ambiguous sibling window', () => {
+    const cfg = sources([entry(first, 20)], [entry(first.toUpperCase(), 10)]);
+    const { bellMailCandidates } = loadSessionIndexAndOwnersFor(cfg, +T0, dir, true);
+    expect(resolveBellMailTitles([window], bellMailCandidates))
+      .toEqual(new Map([[first, { pid: 42, titleKey: 'agent' }]]));
+    expect(resolveBellMailTitles([window, { ...window, id: 18, pid: 0 }], bellMailCandidates).size).toBe(0);
+    expect(resolveBellMailTitles([{ ...window, title: 'unknown' }], bellMailCandidates).size).toBe(0);
+  });
+
+  it('refuses to prove a mapping from an old dump or a vanished source', () => {
+    const cfg = sources([entry(first, 20)]);
+    const readCandidates = at => loadSessionIndexAndOwnersFor(cfg, at, dir, true).bellMailCandidates;
+    expect(resolveBellMailTitles([window], readCandidates(+T0 + 301_000)).size).toBe(0);
+    expect(resolveBellMailTitles([window], readCandidates(+T0)).size).toBe(1);
+    fs.unlinkSync(cfg.sessionsFile);
+    expect(resolveBellMailTitles([window], readCandidates(+T0 + 1)).size).toBe(0);
+  });
+});
 
 function writeDump(filePath, dump, when) {
   fs.writeFileSync(filePath, JSON.stringify(dump));

@@ -7,13 +7,17 @@ import {
 } from './sessions-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
 import { fileOps, netReads, runSync } from './net-reads.js';
+import { indexBellMailCandidates, mergeBellMailCandidates } from './bell-mail-helpers.js';
 
 // Кэш — по пути: дампов теперь бывает два (удалённый на V: и местный при
 // `features.localSource`), и общий слот на двоих вытеснял бы один другим —
 // каждый тик перечитывался бы дамп в двести килобайт по сетевому диску.
 const caches = new Map();
+// A service can evict a dump from netReads without forgetting it existed.
+const observedLocalPaths = new WeakMap();
 /** Пустые индексы дампа; новый индекс дописывается сюда и в `dumpRules`. */
 const emptyIndexes = () => ({
+  bellMailCandidates: new Map(), bellMailReadable: false,
   index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, leaves: {}, vendors: {}, contexts: {}, cacheAts: {},
 });
 const EMPTY = Object.freeze(emptyIndexes());
@@ -64,15 +68,17 @@ const MAX_AGE_MS = 15000;
  * читаем как есть: устаревший индекс лучше пустого.
  */
 function* readDump(filePath) {
+  let cacheBypassed = true;
   try {
     yield {
       sync: () => fs.closeSync(fs.openSync(filePath, 'r+')),
       async: async () => (await fs.promises.open(filePath, 'r+')).close(),
     };
   } catch (e) {
+    cacheBypassed = false;
     warnThrottled(`session dump cache not bustable (${filePath}): ${e.message}`);
   }
-  return JSON.parse(yield fileOps.read(filePath));
+  return { dump: JSON.parse(yield fileOps.read(filePath)), cacheBypassed };
 }
 
 /** Отметка каталога состояний; при ошибке 0, как у `progressStamp`. */
@@ -153,29 +159,37 @@ function dumpNeedsHookStamps(dump) {
  */
 function loadDump(filePath, progressDir = '', nowMs = Date.now(), wanted = false, { quietMissing = false } = {}) {
   if (!filePath) return EMPTY;
-  const net = wanted ? null : netReads();
+  const service = netReads();
+  const net = wanted ? null : service;
+  let observed;
+  if (quietMissing && service) {
+    if (!observedLocalPaths.has(service)) observedLocalPaths.set(service, new Set());
+    observed = observedLocalPaths.get(service);
+  }
   if (net) {
     return net.get(`${filePath}|${progressDir}`, (cache, at, aheadMs) => (
-      dumpRules(cache, { filePath, progressDir, nowMs: at, quietMissing, aheadMs })));
+      dumpRules(cache, { filePath, progressDir, nowMs: at, quietMissing, observed, aheadMs })));
   }
   const cache = caches.get(filePath) ?? null;
-  const next = runSync(dumpRules(cache, { filePath, progressDir, nowMs, wanted, quietMissing }));
+  const next = runSync(dumpRules(cache, { filePath, progressDir, nowMs, wanted, quietMissing, observed }));
   if (next !== EMPTY) caches.set(filePath, next);
   return next;
 }
 
 /** Правила чтения дампа (`net-reads.js`); что при какой ошибке — у `loadDump`. */
 function* dumpRules(cache, {
-  filePath, progressDir, nowMs, wanted = false, quietMissing = false, aheadMs = 0,
+  filePath, progressDir, nowMs, wanted = false, quietMissing = false, observed, aheadMs = 0,
 }) {
   let stat;
   try {
     stat = yield fileOps.stat(filePath);
+    observed?.add(filePath);
   } catch (e) {
     // Местного дампа нет — пикер на этой машине не запускали: норма, а не
     // поломка, и жалоба шла бы в журнал каждые пять минут.
+    if (quietMissing && e.code === 'ENOENT' && !cache?.path && !observed?.has(filePath)) return { ...EMPTY, optionalAbsent: true };
     if (!(quietMissing && e.code === 'ENOENT')) warnThrottled(`session dump unreachable (${filePath}): ${e.message}`);
-    return cache ?? EMPTY;
+    return cache ? { ...cache, optionalAbsent: false, bellMailReachable: false } : EMPTY;
   }
   // Индекс зависит не только от дампа: у спорных заголовков победителя выбирают
   // отметки хуков, а они меняются независимо. Каталог состояний меняет mtime
@@ -191,23 +205,29 @@ function* dumpRules(cache, {
   // годности тогда незачем: сессию за этим окном завели секунды назад, и
   // пятнадцать секунд здесь — это пятнадцать секунд, которые окно простоит
   // непривязанным. Вхолостую спрос не возникает вовсе: окна не меняются часами.
-  if (!wanted && cache && cache.mtimeMs === stat.mtimeMs
+  if (!wanted && cache && cache.bellMailReachable !== false && cache.mtimeMs === stat.mtimeMs
       && cache.stamp === stamp && nowMs - cache.readAt < MAX_AGE_MS - aheadMs) {
     return cache;
   }
   try {
-    const dump = yield* readDump(filePath);
+    const { dump, cacheBypassed } = yield* readDump(filePath);
+    const bellMailReadable = cacheBypassed && Array.isArray(dump?.sessions);
+    const bellMailCandidates = bellMailReadable ? indexBellMailCandidates(dumpSessions(dump)) : new Map();
     const index = indexSessions(dump, progressDir ? yield probeOp(progressDir, dump) : undefined);
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump), deploys: indexDeploys(dump),
       owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), leaves: indexLeaves(dump),
+      bellMailCandidates, bellMailReadable,
       vendors: indexVendors(dump), contexts: indexContexts(dump), cacheAts: indexCacheAts(dump),
       usesHookStamps: dumpNeedsHookStamps(dump),
     };
   } catch (e) {
     warnThrottled(`session dump unreadable (${filePath}): ${e.message}`);
-    return { path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, ...emptyIndexes(), usesHookStamps: true };
+    return {
+      path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs, ...emptyIndexes(), usesHookStamps: true,
+      bellMailCandidates: cache?.bellMailCandidates ?? EMPTY.bellMailCandidates,
+    };
   }
 }
 
@@ -282,9 +302,12 @@ function mergeField(all, field) {
  * источникам: каждый проход — `stat` дампа на сетевом диске, а службы иконок
  * и кнопок панели задач спрашивают оба сразу.
  */
-function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir()) {
+function loadSessionIndexAndOwnersFor(cfg, nowMs = Date.now(), home = os.homedir(), withBellMail = false) {
   const all = loadAll(cfg, nowMs, false, home);
   return {
+    ...(withBellMail && { bellMailCandidates: mergeBellMailCandidates(
+      all.filter(source => !(source.local && source.dump.optionalAbsent)).map(source => source.dump), nowMs,
+    ) }),
     index: mergeField(all, 'index'), owners: mergeField(all, 'owners'), vendors: mergeField(all, 'vendors'),
     tasks: mergeField(all, 'tasks'), contexts: mergeField(all, 'contexts'),
   };

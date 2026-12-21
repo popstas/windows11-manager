@@ -183,3 +183,32 @@ describe('listedInDir', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe('mail discovery', () => {
+  it('releases the queue on discovery timeout and never spawns when the probe eventually finishes', async () => {
+    let finish;
+    const delayed = new Promise(resolve => { finish = resolve; });
+    const { wez, calls } = setup({ existsAsync: file => file === SOCK ? true : delayed });
+    expect(await wez.list(42, () => 10)).toMatchObject({ ok: false });
+    finish(true);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each(['expired', 'disconnected', 'live'])('uses async probes and rechecks the %s budget before spawn', async mode => {
+    let left = 750;
+    const exists = vi.fn(() => true);
+    const existsAsync = vi.fn(async file => {
+      await Promise.resolve();
+      if (file === EXE) left = mode === 'live' ? 123 : mode === 'expired' ? -1 : 0;
+      return true;
+    });
+    const { wez, calls } = setup({ exists, existsAsync });
+    const result = await wez.list(42, () => left);
+    expect(exists).not.toHaveBeenCalled();
+    expect(existsAsync.mock.calls).toEqual([[SOCK], [EXE]]);
+    expect(calls).toHaveLength(mode === 'live' ? 1 : 0);
+    expect(result.ok).toBe(mode === 'live');
+    if (mode === 'live') expect(calls[0].options.timeout).toBe(123);
+  });
+});

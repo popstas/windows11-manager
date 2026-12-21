@@ -11,6 +11,7 @@
  * о чём тут же и написано ниже.
  */
 import path from 'node:path';
+import os from 'node:os';
 import { createRouter } from '../commands/router.js';
 import { redactPayload } from '../log-redact.js';
 import { buildCommandMap } from '../commands/build.js';
@@ -20,8 +21,9 @@ import { connectMqtt, readMqttSettings } from './client.js';
 import { createLinkReporter } from './link.js';
 import { createStatsPublisher } from './stats.js';
 import { startAutoplacer } from './autoplacer.js';
-import { startTaskbarState } from './taskbar.js';
+import { startTaskbarState, TASKBAR_INTERVAL_MS } from './taskbar.js';
 import { createBellQuietWriter } from './bell-quiet.js';
+import { BELL_MAIL_FILE, createBellMailStore } from './bell-mail.js';
 import { startWindowIcons } from './window-icons.js';
 import { startTaskbarHide } from './taskbar-hide.js';
 import { startBellChildren } from './bell-children.js';
@@ -64,6 +66,7 @@ const HTTP_ONLY_COMMANDS = new Set([
   'claude-taskbar-release', 'inbox-pause', 'inbox-resume', 'inbox-status',
   // Озвучку шлёт только `claude-wt say` по http: второй дороги не нужно.
   'claude-say',
+  'claude-bell-mail',
 ]);
 
 function startService({
@@ -71,6 +74,8 @@ function startService({
   // Служебная строка для трея — в stdout без префикса `[mqtt]`: трей узнаёт
   // её по началу строки (`mqtt_link::parse_line`).
   writeLink = (line) => process.stdout.write(`${line}\n`),
+  listPanes,
+  bellMailFile = path.join(os.homedir(), BELL_MAIL_FILE),
 }) {
   // Первым делом: часть служб ниже делает первый тик прямо при создании.
   const netReads = startNetReads({ log, keepMs: keepMsFor(config) });
@@ -163,9 +168,19 @@ function startService({
   // до роутера: команда `claude-session-seen` гасит подсветку через него.
   // Тот же тик пишет и список тихих окон для звонка WezTerm
   // (%USERPROFILE%\.wezterm-bell-quiet): состояние агентов окон у него уже есть.
+  let bellMailSnapshot = { at: 0, titles: new Map() };
+  const bellMail = createBellMailStore({
+    file: bellMailFile, log, listPanes,
+    resolveTitles: () => Date.now() - bellMailSnapshot.at <= 2 * TASKBAR_INTERVAL_MS
+      ? bellMailSnapshot.titles : new Map(),
+  });
   const taskbar = startTaskbarState({
     winMan, log, bellQuiet: createBellQuietWriter({ log }), childIds,
     wakesFile: path.resolve(process.cwd(), 'data', 'snooze-wakes.json'),
+    onBellMailTitles: titles => {
+      bellMailSnapshot = { at: Date.now(), titles };
+      void bellMail.refresh();
+    },
   });
 
   // Явные иконки и значки окон сессий (claude-wt window icon|badge): одно
@@ -213,6 +228,7 @@ function startService({
     taskbarHide: { store: taskbarHideStore, service: taskbarHide },
     inboxes,
     say: { queue: sayQueue },
+    bellMail,
   }));
 
   // Брокер этим троим не нужен, и ждать подключения они не должны: расстановка
@@ -221,6 +237,9 @@ function startService({
   // причина, по которой служба теперь поднимается без брокера вовсе.
   const httpServer = startHttpServer({
     router, port: config?.httpPort ?? 9722, log, dock, answers, answersWait, dashboard, sessionAnswers, slotsWait,
+  });
+  httpServer.once('listening', () => {
+    void bellMail.start().then(armed => { if (armed) taskbar.tick(); });
   });
   const autoplacer = startAutoplacer({ winMan, config: withBase, log });
   const daemonWatchdog = startDaemonWatchdog({ winMan, log, notify });
@@ -281,8 +300,10 @@ function startService({
     });
   }
 
-  return {
-    stop() {
+  let shutdown;
+  async function stopService() {
+    const mailStopped = bellMail.stop();
+    try {
       haExport.stop?.();
       stats?.stop();
       autoplacer.stop();
@@ -299,7 +320,12 @@ function startService({
       slotsWait?.stop();
       httpServer.close();
       netReads.stop();
-    },
+    } finally {
+      await mailStopped;
+    }
+  }
+  return {
+    stop: () => { shutdown ??= stopService(); return shutdown; },
     httpPort: () => httpServer.address()?.port ?? 0,
     mqttConnected: () => Boolean(client?.connected),
     haExport: () => haExport,

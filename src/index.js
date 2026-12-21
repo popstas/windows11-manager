@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { program } from 'commander';
 import * as winMan from './lib/index.js';
+import { registerServiceShutdown } from './mqtt/shutdown.js';
 winMan.watchAppliedLayouts();
 
 start();
@@ -95,16 +96,7 @@ async function start() {
       // переключатели живыми даже после остановки службы из трея: и `online`,
       // и состояния слотов уходят retained. Падение и reboot перекрыты
       // завещанием брокеру (см. mqtt/service.js).
-      let stopping = false;
-      const shutdown = (signal) => {
-        if (stopping) return;
-        stopping = true;
-        log(`${signal}: снимаю доступность в Home Assistant и отключаюсь`);
-        service.stop();
-        process.exit(0);
-      };
-      process.on('SIGINT', () => shutdown('SIGINT'));
-      process.on('SIGTERM', () => shutdown('SIGTERM'));
+      registerServiceShutdown({ stop: service.stop, log });
     });
 
   program.command('stats').action(() => {
@@ -412,8 +404,12 @@ async function start() {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(1500),
       });
-      console.log(await res.text());
-      process.exit(res.ok ? 0 : 1);
+      const text = await res.text();
+      console.log(text);
+      // HTTP 200 с {ok:false} — отказ (например, запоздалый release у свежей службы).
+      let ok = false;
+      try { ok = JSON.parse(text)?.ok === true; } catch { /* не JSON — не успех */ }
+      process.exit(res.ok && ok ? 0 : 1);
     } catch (e) {
       const why = e.cause?.code ?? e.message;
       console.error(`[claude-wt] service is not reachable on port ${port}: ${why}`);
@@ -425,7 +421,8 @@ async function start() {
       }
       console.log(`[claude-wt] returned taskbar buttons directly: AddTab on ${shown} terminal window(s); `
         + 'explicit hide marks are kept and applied again when the service starts');
-      process.exit(0);
+      // AddTab cannot confirm that the service removed the mail file and lock.
+      process.exit(route === 'taskbar-release' ? 1 : 0);
     }
   }
 

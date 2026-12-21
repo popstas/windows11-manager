@@ -50,6 +50,7 @@ const ROUTES = {
   '/claude-wt/window-taskbar': 'claude-window-taskbar',
   '/claude-wt/taskbar-show-all': 'claude-taskbar-show-all',
   '/claude-wt/taskbar-release': 'claude-taskbar-release',
+  '/claude-wt/bell-mail': 'claude-bell-mail',
   '/claude-wt/say': 'claude-say',
   '/inbox/pause': 'inbox-pause',
   '/inbox/resume': 'inbox-resume',
@@ -64,11 +65,10 @@ const LOCAL_ONLY_COMMANDS = new Set(['inbox-pause', 'inbox-resume', 'inbox-statu
 
 /**
  * Предел тела по команде. Озвучка везёт аудио в base64 (до 5 МБ после
- * декодирования) — её предел с запасом на base64 и JSON; больше него тело не
- * копится в памяти, ответ 413 приходит сразу. Остальные команды предела не
- * имеют, как и раньше.
+ * декодирования), почта передаёт несколько UUID и хеш. При превышении
+ * предела остаток тела не копится в памяти и сразу приходит ответ 413.
  */
-const BODY_LIMITS = { 'claude-say': MAX_SAY_BODY_BYTES };
+const BODY_LIMITS = { 'claude-say': MAX_SAY_BODY_BYTES, 'claude-bell-mail': 8 * 1024 };
 
 function routeToCommand(url) {
   const clean = String(url ?? '').replace(/\/+$/, '') || '/';
@@ -515,7 +515,9 @@ function startHttpServer({
       return;
     }
     log(`POST ${req.url}: ${JSON.stringify(redactBody(body))}`);
-    const result = await router.dispatch(command, body);
+    const result = command === 'claude-bell-mail'
+      ? await router.dispatch(command, body, { disconnected: () => res.destroyed || req.socket.destroyed })
+      : await router.dispatch(command, body);
     replyResult(res, log, req.url, result);
   });
 

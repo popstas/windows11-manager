@@ -16,6 +16,7 @@ import path from 'node:path';
  */
 const startHttpServer = vi.hoisted(() => vi.fn(({ port }) => ({
   address: () => ({ port: typeof port === 'number' ? port : 0 }),
+  once: () => {}, // The stub never listens or starts the profile writer.
   close: () => {},
 })));
 vi.mock('../http-server.js', () => ({ startHttpServer }));
@@ -32,7 +33,7 @@ describe('согласие умолчания httpPort между службой
     // конфиге, куда человек его не дописал.
     const service = startService({ winMan: fakeWinMan(), config: {}, log: vi.fn(), env: {} });
     const servicePort = startHttpServer.mock.calls.at(-1)[0].port;
-    service.stop();
+    await service.stop();
 
     // Конец 2: файл трекера. Тот же сценарий — getConfig() без ключа
     // httpPort — готовит index.js::publishWindows.

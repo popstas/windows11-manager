@@ -1,4 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { indexBellMailCandidates, resolveBellMailTitles } from '../claude-wt/bell-mail-helpers.js';
 
 // Клиент подменяем целиком: настоящий connectMqtt лезет в брокер, а проверять
 // надо ровно то, что решает служба, — топики, завещание и разбор входящих.
@@ -8,7 +12,7 @@ vi.mock('./client.js', async (importOriginal) => {
   return { ...actual, connectMqtt };
 });
 
-const { startService, HTTP_ONLY_COMMANDS } = await import('./service.js');
+const { startService: startRealService, HTTP_ONLY_COMMANDS } = await import('./service.js');
 const { netReads } = await import('../claude-wt/net-reads.js');
 
 const ENV = { W11M_MQTT_HOST: 'mqtt.lan', W11M_MQTT_BASE: 'home/room/pc/windows' };
@@ -25,6 +29,16 @@ function fakeWinMan() {
 // остановить, не должно доставаться EADDRINUSE от предыдущего: порт — 0
 // (любой свободный), а закрывает его общий afterEach ниже.
 let startedServices = [];
+let profile;
+
+function startService(options) {
+  const service = startRealService({
+    ...options,
+    bellMailFile: options.bellMailFile ?? path.join(profile, `bell-mail-${startedServices.length}`),
+  });
+  startedServices.push(service);
+  return service;
+}
 
 function setup({ env = ENV, config = {}, writeLink = () => {}, ...overrides } = {}) {
   const published = [];
@@ -56,16 +70,125 @@ function setup({ env = ENV, config = {}, writeLink = () => {}, ...overrides } = 
     log: (message, level = 'info') => logged.push(`${level}: ${message}`),
     env,
     writeLink,
+    listPanes: async () => [{ pane_id: 7, title: 'co-mail' }],
+    bellMailFile: overrides.bellMailFile,
   });
-  startedServices.push(service);
   return { service, published, logged, handlers, client, winMan, args: () => args };
 }
 
-beforeEach(() => connectMqtt.mockReset());
+beforeEach(() => {
+  connectMqtt.mockReset();
+  profile = fs.mkdtempSync(path.join(os.tmpdir(), 'mqtt-service-test-'));
+});
 
-afterEach(() => {
-  startedServices.forEach((service) => service.stop());
+afterEach(async () => {
+  await Promise.all(startedServices.map(service => service.stop()));
   startedServices = [];
+  fs.rmSync(profile, { recursive: true, force: true });
+});
+
+const MAIL = {
+  operation: 'prepare', protocol: 2, generation: 1,
+  sessionId: 'a0000000-0000-4000-8000-000000000001',
+  letterId: 'b0000000-0000-4000-8000-000000000001',
+  attemptId: 'c0000000-0000-4000-8000-000000000001',
+  promptHash: 'f'.repeat(64),
+};
+const ACT = { ...MAIL, operation: 'activateV2', get deadlineAt() { return Date.now() + 750; }, turnId: 'turn-a' };
+
+async function post(service, route, body) {
+  const res = await fetch(`http://127.0.0.1:${service.httpPort()}/claude-wt/${route}`, {
+    method: 'POST', body: JSON.stringify(body),
+  });
+  expect(res.status).toBe(200);
+  return res.json();
+}
+
+function mailWindows({ otherTerminal = false } = {}) {
+  const candidates = indexBellMailCandidates([
+    { id: MAIL.sessionId, title: 'co-mail', live: true, vendor: 'codex' },
+  ]);
+  return {
+    hasTaskbarControl: () => true,
+    getVisibleWindowIds: () => otherTerminal ? [17, 18] : [17],
+    getWindowById: id => ({
+      path: id === 17 ? 'C:/wezterm/wezterm-gui.exe' : 'C:/WindowsTerminal.exe',
+      processId: id === 17 ? 42 : 43,
+      getTitle: () => 'co-mail',
+    }),
+    isTerminalWindow: window => /WindowsTerminal\.exe$/i.test(window.path),
+    claudeWtWindowAgents: (windows, onMailTitles, bellWindows = windows) => {
+      onMailTitles?.(resolveBellMailTitles(bellWindows, candidates));
+      return [];
+    },
+    setTaskbarProgress() {},
+    flashWindow() {},
+  };
+}
+
+it('does not mute a WezTerm window with a title also shown in Windows Terminal', async () => {
+  const file = path.join(profile, 'mail');
+  const { service } = setup({ bellMailFile: file, winMan: mailWindows({ otherTerminal: true }) });
+  await vi.waitFor(() => expect(service.httpPort()).toBeGreaterThan(0));
+  expect(await post(service, 'bell-mail', MAIL)).toMatchObject({ applied: true });
+  expect(await post(service, 'bell-mail', ACT)).toMatchObject({ applied: false, state: 'loud' });
+  expect(fs.existsSync(file)).toBe(false);
+});
+
+it('preserves newer mail across delayed resume cleanup generation retries over HTTP', async () => {
+  const file = path.join(profile, 'mail');
+  const { service } = setup({ bellMailFile: file, winMan: mailWindows() });
+  await vi.waitFor(() => expect(service.httpPort()).toBeGreaterThan(0));
+  const send = body => post(service, 'bell-mail', body);
+  const human = { operation: 'human', sessionId: MAIL.sessionId, turnId: 'resume-old' };
+  const late = { ...human, generation: 1 };
+  expect(await send({ ...MAIL, generation: 2 })).toMatchObject({ applied: true, generation: 2 });
+  expect(await send(late)).toMatchObject({ ...late, ok: true, applied: true, reason: 'superseded', state: 'loud' });
+  expect(await send({ ...ACT, generation: 2 })).toMatchObject({ applied: true, state: 'active' });
+  const published = fs.readFileSync(file, 'utf8');
+  expect(await send(late)).toMatchObject({ ...late, ok: true, applied: true, reason: 'superseded', state: 'active' });
+  expect(fs.readFileSync(file, 'utf8')).toBe(published);
+  const result = await send(human);
+  expect(result).toMatchObject({ ...human, ok: true, applied: true, state: 'loud' });
+  expect(result).not.toHaveProperty('generation');
+  expect(fs.existsSync(file)).toBe(false);
+});
+
+it('dispatches bell-mail only through HTTP and clears it before taskbar-release replies', async () => {
+  const file = path.join(profile, 'mail');
+  const { service, args } = setup({ bellMailFile: file, winMan: mailWindows() });
+  await vi.waitFor(() => expect(service.httpPort()).toBeGreaterThan(0));
+  expect(HTTP_ONLY_COMMANDS.has('claude-bell-mail')).toBe(true);
+  await args().onCommand('claude-bell-mail', JSON.stringify(MAIL));
+  expect(await post(service, 'bell-mail', ACT)).toMatchObject({ applied: false, state: 'loud' });
+  const attemptId = 'c0000000-0000-4000-8000-000000000002';
+  expect(await post(service, 'bell-mail', { ...MAIL, attemptId })).toMatchObject({ applied: true });
+  expect(await post(service, 'bell-mail', { ...ACT, attemptId, turnId: 'turn-b' })).toMatchObject({ applied: true });
+  expect(fs.readFileSync(file, 'utf8')).toContain('\t42\t7\tco-mail');
+  expect(await post(service, 'taskbar-release', { startedAt: 9e15 })).toMatchObject({ ok: true });
+  expect(fs.existsSync(file)).toBe(false);
+  expect(await post(service, 'bell-mail', MAIL)).toMatchObject({ applied: false });
+});
+
+it('arms no writer on a blocked HTTP port, and a live profile owner excludes another port', async () => {
+  const file = path.join(profile, 'mail');
+  const blocker = setup().service;
+  await vi.waitFor(() => expect(blocker.httpPort()).toBeGreaterThan(0));
+  fs.writeFileSync(file, 'stale sentinel');
+  const failed = setup({ bellMailFile: file, config: { httpPort: blocker.httpPort() } });
+  await vi.waitFor(() => expect(failed.logged.some(message => message.includes('EADDRINUSE'))).toBe(true));
+  expect(fs.readFileSync(file, 'utf8')).toBe('stale sentinel');
+  expect(fs.existsSync(file + '.lock')).toBe(false);
+  const owner = setup({ bellMailFile: file, winMan: mailWindows() }).service;
+  await vi.waitFor(() => expect(owner.httpPort()).toBeGreaterThan(0));
+  await post(owner, 'bell-mail', MAIL);
+  expect(await post(owner, 'bell-mail', ACT)).toMatchObject({ applied: true });
+  const current = fs.readFileSync(file, 'utf8');
+  const other = setup({ bellMailFile: file }).service;
+  await vi.waitFor(() => expect(other.httpPort()).toBeGreaterThan(0));
+  expect(await post(other, 'bell-mail', MAIL)).toMatchObject({ applied: false });
+  await other.stop();
+  expect(fs.readFileSync(file, 'utf8')).toBe(current);
 });
 
 describe('startService', () => {
@@ -317,7 +440,6 @@ describe('startService', () => {
         winMan: { claudeWtSessions: () => ({ ok: true, sessions: [] }), getActiveWindowId: () => 0 },
         config: { httpPort: 0, ...config }, log: () => {}, env: {},
       });
-      startedServices.push(service);
       return `http://127.0.0.1:${service.httpPort()}/claude-wt/answers`;
     };
 
@@ -338,7 +460,6 @@ describe('startService', () => {
       winMan: { claudeWtSessions: () => ({ ok: true, sessions: [] }), getActiveWindowId: () => 0 },
       config: { httpPort: 0 }, log: () => {}, env: {},
     });
-    startedServices.push(service);
     const res = await fetch(`http://127.0.0.1:${service.httpPort()}/claude-wt/session-answers`);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ id: null, kind: 'none', reason: 'никто не ждёт', waiting: [] });
@@ -386,7 +507,6 @@ describe('startService', () => {
       winMan: { claudeWtSessions: () => ({ ok: true, sessions, heads: { kid: 'head' } }), getActiveWindowId: () => 0 },
       config: { httpPort: 0, streamdock: { enabled: true } }, log: () => {}, env: {},
     });
-    startedServices.push(service);
     const base = `http://127.0.0.1:${service.httpPort()}/claude-wt`;
     const first = await fetch(`${base}/slots`);
     expect(first.headers.get('x-slots-wait')).toBe('10000');

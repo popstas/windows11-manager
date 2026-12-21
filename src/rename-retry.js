@@ -9,13 +9,14 @@
  * ронял тик на `rename claude-wt.json.tmp -> claude-wt.json` раз в несколько
  * минут, и тот же тик не публиковал файл окон.
  *
- * Пауза синхронная (`Atomics.wait`): все записи здесь синхронные, и делать их
+ * Пауза синхронная (`Atomics.wait`): основные записи здесь синхронные, и делать их
  * асинхронными ради повтора — переписать полпроекта. Худший случай —
  * 20 + 40 + 60 + 80 = 200 мс на тик в 1 с, и только когда файл держат.
  * Прочие ошибки (нет каталога, ENOSPC) не повторяются: подождав, их не
  * переждать.
  */
 import fs from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const ATTEMPTS = 5;
@@ -41,4 +42,18 @@ function renameWithRetry(from, to, { attempts = ATTEMPTS, delayMs = DELAY_MS, re
   }
 }
 
-export { renameWithRetry, RETRY_CODES };
+// Mail publication must let disconnects and shutdown signals run between attempts.
+async function renameWithRetryAsync(from, to, beforeRename, rename = fs.promises.rename) {
+  for (let attempt = 1; ; attempt++) {
+    beforeRename();
+    try {
+      await rename(from, to);
+      return;
+    } catch (e) {
+      if (!RETRY_CODES.has(e?.code) || attempt >= ATTEMPTS) throw e;
+      await delay(DELAY_MS * attempt);
+    }
+  }
+}
+
+export { renameWithRetry, renameWithRetryAsync, RETRY_CODES };

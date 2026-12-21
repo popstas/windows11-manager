@@ -84,4 +84,24 @@ describe('taskbarHideCommands', () => {
       .toEqual({ ok: false, reason: 'stale release: service started after the request' });
     expect(service.release).not.toHaveBeenCalled();
   });
+
+  it('awaits mail cleanup for a valid release before responding, and reports failures without losing buttons', async () => {
+    let failCleanup;
+    const cleared = new Promise((_resolve, reject) => { failCleanup = reject; });
+    const stop = vi.fn(() => cleared);
+    const release = taskbarHideCommands({
+      store, service, bellMail: { stop }, log: (message, level) => logs.push(`${level}: ${message}`),
+    })['claude-taskbar-release'];
+    await release({ startedAt: 999 });
+    expect(stop).not.toHaveBeenCalled();
+    const replied = vi.fn();
+    const done = release({ startedAt: 1000 }).then(replied);
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+    expect(replied).not.toHaveBeenCalled();
+    failCleanup(new Error('cannot unlink'));
+    await done;
+    expect(service.release).toHaveBeenCalledOnce();
+    expect(replied).toHaveBeenCalledWith(expect.objectContaining({ ok: false, httpStatus: 500, error: expect.stringContaining('cannot unlink') }));
+    expect(logs).toContainEqual(expect.stringMatching(/^error: .*cannot unlink/));
+  });
 });

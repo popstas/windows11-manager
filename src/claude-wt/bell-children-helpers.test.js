@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BELL_MAIL_FILE } from '../mqtt/bell-mail.js';
 import {
   BELL_CHILDREN_FILE, BELL_FLAG_OFF, BELL_FLAG_CHILDREN_OFF, BELL_HEADER, GLYPH_RANGES,
   BELL_QUIET_FILE, BELL_QUIET_HEADER, bellQuietKeys,
@@ -32,11 +33,11 @@ describe('контракт имён с wezterm.lua и пикером', () => {
     expect(BELL_FLAG_CHILDREN_OFF).toBe('.wezterm-bell-children-off');
   });
 
-  it('wezterm.lua называет в путях ровно флаги и оба файла списков', () => {
+  it('wezterm.lua называет в путях флаги и три файла списков', () => {
     // Только строки пути вида '/.wezterm-bell…' — имя в комментарии не в счёт.
     const names = new Set([...LUA.matchAll(/'\/(\.wezterm-bell[a-z-]*)'/g)].map(m => m[1]));
     expect([...names].sort())
-      .toEqual([BELL_CHILDREN_FILE, BELL_QUIET_FILE, BELL_FLAG_CHILDREN_OFF, BELL_FLAG_OFF].sort());
+      .toEqual([BELL_CHILDREN_FILE, BELL_QUIET_FILE, BELL_MAIL_FILE, BELL_FLAG_CHILDREN_OFF, BELL_FLAG_OFF].sort());
   });
 
   it('заголовок файла списка в lua тот же', () => {

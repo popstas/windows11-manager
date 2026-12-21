@@ -27,6 +27,7 @@
  * - `guardTurnId` — ключ reply-guard;
  * - `dialog` — диалог разрешения отвечается с доски;
  * - `openNew` — как открыть нового агента в каталоге;
+ * - `bellMail` — поддерживает приглушение писем;
  * - `dumpMerge` — что брать из дампа ccfzf: `'context'` — только контекст
  *   (состояние даёт хук), `'rollout'` — состояние, вопросы Plan mode сливаются с
  *   хуком, `'state'` — состояние как есть.
@@ -37,7 +38,7 @@ import { claudeInputBox, codexInputBox, agyInputBox } from './wezterm-screen.js'
 
 const RECORD_KEYS = [
   'id', 'name', 'haPrefix', 'turnSource', 'strict', 'inputBox',
-  'validTurn', 'guardTurnId', 'dialog', 'openNew', 'dumpMerge',
+  'validTurn', 'guardTurnId', 'dialog', 'openNew', 'bellMail', 'dumpMerge',
 ];
 
 const hasTurnId = (p) => typeof p.turnId === 'string' && Boolean(p.turnId);
@@ -58,6 +59,7 @@ const VENDORS = Object.freeze({
     guardTurnId: null,
     dialog: true,
     openNew: null,
+    bellMail: false,
     dumpMerge: 'context',
   }),
   codex: Object.freeze({
@@ -71,6 +73,7 @@ const VENDORS = Object.freeze({
     guardTurnId: (ask) => ask?.turnId,
     dialog: false,
     openNew: Object.freeze({ launchKey: 'launchCodex', ccfzfFlag: '--codex-new' }),
+    bellMail: true,
     dumpMerge: 'rollout',
   }),
   agy: Object.freeze({
@@ -85,6 +88,7 @@ const VENDORS = Object.freeze({
     guardTurnId: (ask) => ask?.turnId || `idle:${ask?.turnAt || 0}`,
     dialog: false,
     openNew: Object.freeze({ launchKey: 'launchAgy', ccfzfFlag: '--agy-new' }),
+    bellMail: false,
     dumpMerge: 'state',
   }),
 });
@@ -101,6 +105,7 @@ const UNKNOWN = Object.freeze({
   guardTurnId: null,
   dialog: false,
   openNew: null,
+  bellMail: false,
   dumpMerge: 'state',
 });
 

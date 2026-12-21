@@ -56,7 +56,7 @@ function startTaskbarState({
   winMan, log, intervalMs = TASKBAR_INTERVAL_MS,
   setIntervalFn = setInterval, clearIntervalFn = clearInterval,
   blinkMs = BLINK_MS, nowSec = () => Math.floor(Date.now() / 1000), bellQuiet = NO_BELL_QUIET,
-  childIds = () => new Set(),
+  childIds = () => new Set(), onBellMailTitles,
   childrenMuted = () => bellMutesChildren(name => fs.existsSync(path.join(os.homedir(), name))),
   wakesFile = null,
 }) {
@@ -77,8 +77,9 @@ function startTaskbarState({
     return off;
   }
 
-  // hwnd → объект окна WezTerm или null (не WezTerm). Вердикт один на всю жизнь
-  // hwnd: Windows переиспользует хэндлы, поэтому пропавший забывается.
+  // hwnd → окно терминала или null. WezTerm получает кнопки и строки звонка.
+  // Остальные терминалы могут только сделать привязку письма неоднозначной.
+  // Вердикт один на всю жизнь hwnd: пропавший хэндл забывается.
   const verdicts = new Map();
   let applied = new Map();
   // sessionId → {kind: 'seen'|'unread', at} — отметка человека из пикера.
@@ -142,20 +143,34 @@ function startTaskbarState({
     return new Map(all.sort(([, a], [, b]) => a.at - b.at));
   }
 
-  function weztermWindows() {
+  function weztermWindows(withMail = false) {
     const ids = winMan.getVisibleWindowIds();
     const present = new Set(ids);
     for (const id of [...verdicts.keys()]) if (!present.has(id)) verdicts.delete(id);
     const windows = [];
+    const otherTerminals = [];
     for (const id of ids) {
       if (!verdicts.has(id)) {
         const w = winMan.getWindowById(id);
-        verdicts.set(id, w && isWeztermPath(w.path) ? w : null);
+        const wezterm = Boolean(w && isWeztermPath(w.path));
+        const otherTerminal = !wezterm && w && onBellMailTitles && winMan.isTerminalWindow?.(w);
+        verdicts.set(id, wezterm || otherTerminal ? { w, wezterm } : null);
       }
-      const w = verdicts.get(id);
-      if (w) windows.push({ id, title: w.getTitle() });
+      const hit = verdicts.get(id);
+      if (!hit) continue;
+      if (hit.wezterm) {
+        windows.push({ id, title: hit.w.getTitle(), ...(withMail && { pid: hit.w.processId }) });
+      } else if (withMail) {
+        otherTerminals.push(hit.w);
+      }
     }
-    return { windows, present };
+    // Another terminal's title can block a match but never produces a PID
+    // for the WezTerm-only publication. Avoid reading its title when there
+    // are no WezTerm windows to match.
+    const bellWindows = withMail && windows.length
+      ? [...windows, ...otherTerminals.map(w => ({ title: w.getTitle(), pid: 0 }))]
+      : windows;
+    return { windows, present, bellWindows };
   }
 
   function apply(ops) {
@@ -276,7 +291,8 @@ function startTaskbarState({
     // портит, удалять незачем.
     let listed = false;
     try {
-      const { windows, present } = weztermWindows();
+      const { windows, present, bellWindows } = weztermWindows(Boolean(onBellMailTitles));
+      if (!windows.length) onBellMailTitles?.(new Map());
       if (!windows.length && !applied.size) {
         bySession = new Map();
         updateBlink();
@@ -288,7 +304,7 @@ function startTaskbarState({
       mutedBefore = muted;
       // Список детей нужен только в подавленном режиме.
       const children = muted ? childIds() : new Set();
-      const agents = windows.length ? winMan.claudeWtWindowAgents(windows) : [];
+      const agents = windows.length ? winMan.claudeWtWindowAgents(windows, onBellMailTitles, bellWindows) : [];
       marks = pruneMarks(marks, agents);
       const markOf = a => (markHolds(marks.get(a.sessionId), a.agentUpdated) ? marks.get(a.sessionId).kind : null);
       const quiet = a => quietHidesButton(a) || childHidesButton(a, children, muted);
@@ -308,6 +324,7 @@ function startTaskbarState({
     } catch (e) {
       // Ключ, застрявший в списке тихих, глушил бы звонок вопроса — убрать сразу.
       if (!listed) bellQuiet.drop();
+      onBellMailTitles?.(new Map());
       report(e);
     }
   }
