@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { startNetReads, netReads } from './net-reads.js';
 import { resolveBellMailTitles } from './bell-mail-helpers.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
@@ -94,6 +95,27 @@ describe('strict bell mail candidates', () => {
     expect(count(+T0 + 1)).toBe(0);
     writeDump(localDumpPath(dir), { sessions: [] }, T1);
     expect(count(+T1)).toBe(1);
+  });
+
+  it('remembers a local claimant after net cache eviction and disappearance', () => {
+    let now = +T0;
+    const network = startNetReads({ log: vi.fn(), keepMs: 1000, now: () => now, setIntervalFn: () => null });
+    try {
+      const cfg = sources([entry(first, 20)], [entry(second, 10)]);
+      const count = () => resolveBellMailTitles([window],
+        loadSessionIndexAndOwnersFor(cfg, now, dir, true).bellMailCandidates).size;
+      expect(count()).toBe(0);
+      fs.unlinkSync(localDumpPath(dir));
+      now += 1001;
+      netReads().pass();
+      expect(count()).toBe(0);
+      writeDump(localDumpPath(dir), { sessions: [] }, new Date(now));
+      now += 1001;
+      netReads().pass();
+      expect(count()).toBe(1);
+    } finally {
+      network.stop();
+    }
   });
 
   it('keeps live namesakes with different ranks before selecting the picker winner', () => {

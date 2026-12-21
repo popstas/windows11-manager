@@ -13,6 +13,8 @@ import { indexBellMailCandidates, mergeBellMailCandidates } from './bell-mail-he
 // `features.localSource`), и общий слот на двоих вытеснял бы один другим —
 // каждый тик перечитывался бы дамп в двести килобайт по сетевому диску.
 const caches = new Map();
+// A service can evict a dump from netReads without forgetting it existed.
+const observedLocalPaths = new WeakMap();
 /** Пустые индексы дампа; новый индекс дописывается сюда и в `dumpRules`. */
 const emptyIndexes = () => ({
   bellMailCandidates: new Map(), bellMailReadable: false,
@@ -157,28 +159,35 @@ function dumpNeedsHookStamps(dump) {
  */
 function loadDump(filePath, progressDir = '', nowMs = Date.now(), wanted = false, { quietMissing = false } = {}) {
   if (!filePath) return EMPTY;
-  const net = wanted ? null : netReads();
+  const service = netReads();
+  const net = wanted ? null : service;
+  let observed;
+  if (quietMissing && service) {
+    if (!observedLocalPaths.has(service)) observedLocalPaths.set(service, new Set());
+    observed = observedLocalPaths.get(service);
+  }
   if (net) {
     return net.get(`${filePath}|${progressDir}`, (cache, at, aheadMs) => (
-      dumpRules(cache, { filePath, progressDir, nowMs: at, quietMissing, aheadMs })));
+      dumpRules(cache, { filePath, progressDir, nowMs: at, quietMissing, observed, aheadMs })));
   }
   const cache = caches.get(filePath) ?? null;
-  const next = runSync(dumpRules(cache, { filePath, progressDir, nowMs, wanted, quietMissing }));
+  const next = runSync(dumpRules(cache, { filePath, progressDir, nowMs, wanted, quietMissing, observed }));
   if (next !== EMPTY) caches.set(filePath, next);
   return next;
 }
 
 /** Правила чтения дампа (`net-reads.js`); что при какой ошибке — у `loadDump`. */
 function* dumpRules(cache, {
-  filePath, progressDir, nowMs, wanted = false, quietMissing = false, aheadMs = 0,
+  filePath, progressDir, nowMs, wanted = false, quietMissing = false, observed, aheadMs = 0,
 }) {
   let stat;
   try {
     stat = yield fileOps.stat(filePath);
+    observed?.add(filePath);
   } catch (e) {
     // Местного дампа нет — пикер на этой машине не запускали: норма, а не
     // поломка, и жалоба шла бы в журнал каждые пять минут.
-    if (quietMissing && e.code === 'ENOENT' && !cache?.path) return { ...EMPTY, optionalAbsent: true };
+    if (quietMissing && e.code === 'ENOENT' && !cache?.path && !observed?.has(filePath)) return { ...EMPTY, optionalAbsent: true };
     if (!(quietMissing && e.code === 'ENOENT')) warnThrottled(`session dump unreachable (${filePath}): ${e.message}`);
     return cache ? { ...cache, optionalAbsent: false, bellMailReachable: false } : EMPTY;
   }

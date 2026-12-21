@@ -106,14 +106,14 @@ function createBellMailStore({
     const pending = record.pending.get(attemptId);
     if (pending && pending.expires <= at) {
       record.pending.delete(attemptId);
-      record.used.set(attemptId, null);
+      record.used.set(attemptId, pending);
       return undefined;
     }
     return pending;
   }
 
   function retirePending(record) {
-    for (const attemptId of record.pending.keys()) record.used.set(attemptId, null);
+    for (const [id, pending] of record.pending) record.used.set(id, pending);
     record.pending.clear();
   }
 
@@ -225,10 +225,14 @@ function createBellMailStore({
       }
       const at = now();
       const record = session(sessionId);
-      // Only resume cleanup carries a generation. An ordinary human always clears.
+      // Resume and uncertain ACT cleanup can carry a generation. Ordinary human always clears.
       if (operation === 'human' && validGeneration && Number.isSafeInteger(record.generation)
           && record.generation > generation) {
-        return response(request, stateOf(sessionId, at), true, 'superseded');
+        // Generation may already have advanced when removing the old row failed.
+        if (publishedRows === null && !await publish(at)) {
+          return response(request, 'loud', false, 'publication failed', false);
+        }
+        return response(request, stateOf(sessionId, now()), true, 'superseded');
       }
       if (operation === 'prepare' || (operation === 'retire' && generation !== undefined)) {
         if (!validGeneration || (operation === 'prepare' && protocol !== 2) || generation < record.generation) {
@@ -278,7 +282,7 @@ function createBellMailStore({
         }
         if (!pending) {
           if (!reserveMetadata()) return disableAtCapacity(request, at);
-          record.pending.set(attemptId, { letterId, promptHash, expires: at + PENDING_MS });
+          record.pending.set(attemptId, { generation, letterId, promptHash, expires: at + PENDING_MS });
         }
         return response(request, 'pending', true);
       }
@@ -288,7 +292,7 @@ function createBellMailStore({
         if (cancelled) {
           if (!pending && !reserveMetadata()) return disableAtCapacity(request, at);
           record.pending.delete(attemptId);
-          record.used.set(attemptId, null);
+          record.used.set(attemptId, pending ?? null);
         }
         return response(request, stateOf(sessionId, at), cancelled);
       }
@@ -296,9 +300,13 @@ function createBellMailStore({
       // An exact replay never enters the human fallback, even after its
       // activation expired, was cleared, or another letter became active.
       if (operation === 'activateV2' && protocol === 2 && fingerprint && fingerprint.generation === generation
-          && fingerprint.letterId === letterId
-          && fingerprint.turnId === turnId && fingerprint.promptHash === promptHash) {
-        return response(request, stateOf(sessionId, at), false, fingerprint.published ? 'duplicate' : 'unconfirmed');
+          && fingerprint.letterId === letterId && fingerprint.promptHash === promptHash) {
+        if (fingerprint.turnId === turnId) {
+          return response(request, stateOf(sessionId, at), false, fingerprint.published ? 'duplicate' : 'unconfirmed');
+        }
+        // An expired or retired preparation has no turn yet. Clear once on its
+        // first matching ACT, then recognize retries even after a new generation.
+        fingerprint.turnId ??= turnId;
       }
 
       let publicationFailed = false;

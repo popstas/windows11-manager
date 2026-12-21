@@ -833,3 +833,54 @@ describe('resume cleanup generation', () => {
     await loud();
   });
 });
+
+describe('generation cleanup durability', () => {
+  it('withholds superseded until retry removes the old disk row', async () => {
+    let busy = false;
+    const store = await start({ remove: async target => {
+      if (busy) throw new Error('fixture busy');
+      await fs.rm(target, { force: true });
+    } });
+    await store.apply(prepare());
+    expect(await store.apply(act())).toMatchObject({ applied: true });
+    const newer = { ...prepare(B), generation: 2 };
+    const fallback = { ...human(), generation: 1 };
+    busy = true;
+    expect(await store.apply(newer)).toMatchObject({ ok: false, applied: false });
+    for (let i = 0; i < 2; i++) {
+      expect(await store.apply(fallback)).toMatchObject({ ...fallback, ok: false, applied: false });
+      expect(await read()).toContain(row());
+    }
+    busy = false;
+    expect(await store.apply(fallback)).toMatchObject({ ...fallback, ok: true, applied: true, reason: 'superseded' });
+    await loud();
+    expect(await store.apply(newer)).toMatchObject({ applied: true });
+    expect(await store.apply({ ...act(B), generation: 2 })).toMatchObject({ applied: true });
+    expect(await store.apply(fallback)).toMatchObject({ state: 'active', reason: 'superseded' });
+    expect(await read()).toContain(row());
+  });
+
+  it.each(['expiry', 'retire', 'human', 'cancel'])('makes a matching late ACT replay harmless after %s', async cause => {
+    const store = await start();
+    await store.apply(prepare());
+    if (cause === 'expiry') {
+      now += 1_800_000;
+      await store.refresh();
+    }
+    if (cause === 'retire') await store.apply(request('retire', { generation: 1, movedTo: NEXT }));
+    if (cause === 'human') await store.apply(human('reset'));
+    if (cause === 'cancel') await store.apply(cancel());
+    const current = req => ({ ...req, generation: cause === 'retire' ? 2 : 1 });
+    await store.apply(current(prepare(LETTER2)));
+    expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'unconfirmed' });
+    expect(await store.apply(current(prepare(LETTER2)))).toMatchObject({ applied: false });
+    await store.apply(current(prepare(B)));
+    expect(await store.apply(current(act(B, LETTER, 'new-turn')))).toMatchObject({ applied: true });
+    await store.apply(current(prepare(NEXT)));
+    const published = await read();
+    now += 100;
+    expect(await store.apply(act())).toMatchObject({ applied: false, reason: 'unconfirmed', state: 'active' });
+    expect(await read()).toBe(published);
+    expect(await store.apply(current(act(NEXT, LETTER, 'later-turn')))).toMatchObject({ applied: true });
+  });
+});

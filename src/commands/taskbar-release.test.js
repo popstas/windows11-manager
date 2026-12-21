@@ -41,3 +41,38 @@ it('reports cleanup failure over HTTP and exits nonzero in the real taskbar-rele
     await fs.rm(home, { recursive: true, force: true });
   }
 });
+
+it('returns buttons directly on unreachable service but only show-all exits zero', async () => {
+  // Run the unchanged CLI with a fixture window adapter. Port zero cannot
+  // address a running service. The repo parent supplies commander.
+  const home = await fs.mkdtemp(path.join(fileURLToPath(new URL('../../', import.meta.url)), '.taskbar-cli-'));
+  try {
+    await fs.copyFile(new URL('../index.js', import.meta.url), path.join(home, 'index.js'));
+    await fs.mkdir(path.join(home, 'lib'));
+    await fs.mkdir(path.join(home, 'mqtt'));
+    await fs.writeFile(path.join(home, 'config.js'), 'export const getConfig = () => ({ httpPort: 0 });');
+    await fs.writeFile(path.join(home, 'lib/index.js'), `
+      export function watchAppliedLayouts() {}
+      export const hasTabControl = () => true;
+      export const getVisibleWindowIds = () => [42];
+      export const getWindowById = () => ({ getTitle: () => 'fixture' });
+      export const isTerminalWindow = () => true;
+      export const addTab = id => id === 42;
+    `);
+    for (const name of ['shutdown', 'taskbar-hide']) {
+      const source = new URL('../mqtt/' + name + '.js', import.meta.url).href;
+      await fs.writeFile(path.join(home, 'mqtt', name + '.js'), 'export * from ' + JSON.stringify(source));
+    }
+    for (const command of ['taskbar-show-all', 'taskbar-release']) {
+      const result = await promisify(execFile)(process.execPath, ['index.js', 'claude-wt', command], {
+        cwd: home, env: { ...process.env, HOME: home, USERPROFILE: home, APPDATA: home, XDG_CONFIG_HOME: home },
+        timeout: 4000,
+      }).catch(error => error);
+      expect(result.stderr).toContain('service is not reachable on port 0');
+      expect(result.stdout).toContain('AddTab on 1 terminal window');
+      expect(result.code ?? 0).toBe(command === 'taskbar-release' ? 1 : 0);
+    }
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});

@@ -116,6 +116,7 @@ entry in a valid dump updated within 300 seconds, a successful cache-bypass
 read, and a window snapshot from the last two ticks. Every configured source must
 pass these freshness and read checks, even if it had no previous claimants.
 Only a missing optional local dump that has never been observed is exempt.
+The service remembers observed local paths across network cache eviction.
 The Lua bell handler checks the local list and its own GUI topology. It makes no network or process calls for the
 mail check.
 

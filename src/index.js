@@ -417,7 +417,8 @@ async function start() {
       }
       console.log(`[claude-wt] returned taskbar buttons directly: AddTab on ${shown} terminal window(s); `
         + 'explicit hide marks are kept and applied again when the service starts');
-      process.exit(0);
+      // AddTab cannot confirm that the service removed the mail file and lock.
+      process.exit(route === 'taskbar-release' ? 1 : 0);
     }
   }
 
