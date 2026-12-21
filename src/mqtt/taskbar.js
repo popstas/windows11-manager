@@ -37,7 +37,9 @@
  */
 import {
   TBPF, taskbarLook, isWeztermPath, planTaskbar, resetOps, markHolds, pruneMarks,
-  isQuietAgent, quietHidesButton, childHidesButton, BLINK_MS, cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, newTurnToRemember,
+  isQuietAgent, quietHidesButton, childHidesButton, BLINK_MS,
+  cacheWarnDue, blinkBar, cacheWarnKey, parseCacheWarn, newTurnToRemember,
+  snoozeWakeDue, snoozeWakeKey,
 } from '../claude-wt/taskbar-helpers.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -57,7 +59,7 @@ function startTaskbarState({
   childrenMuted = () => bellMutesChildren(name => fs.existsSync(path.join(os.homedir(), name))),
 }) {
   const off = {
-    tick() {}, dismiss() {}, markUnread() {}, cacheWarn() {}, resync() {}, isBlinking: () => false, stop() {},
+    tick() {}, dismiss() {}, markUnread() {}, cacheWarn() {}, resync() {}, isBlinking: () => false, wokenAt: () => 0, stop() {},
   };
   // Без кнопок не считается и список тихих: файл от прошлого процесса — убрать,
   // пусть звенят все.
@@ -81,11 +83,12 @@ function startTaskbarState({
   let lastError = '';
   // Режим звонка с прошлого тика — для строки в лог на смене.
   let mutedBefore = false;
-  // Мигание перед остыванием кеша: набор от пикера, снятые фокусом или
-  // «Mark seen» пары (id, cacheAt), окна сессий с последнего тика и те, что
-  // мигают сейчас (hwnd → sessionId).
+  // Мигание перед остыванием кеша и после snooze: наборы от пикера, снятые
+  // фокусом или «Mark seen» ключи, окна сессий с последнего тика и те, что
+  // мигают сейчас (hwnd → { sessionId, keys }).
   let warnSec = 0;
   let warns = new Map();
+  let wakes = new Map();
   let warnDismissed = new Set();
   let bySession = new Map();
   let blinking = new Map();
@@ -154,9 +157,9 @@ function startTaskbarState({
     try {
       blinkOn = !blinkOn;
       const fg = winMan.getActiveWindowId?.() ?? 0;
-      for (const [id, sessionId] of [...blinking]) {
+      for (const [id, entry] of [...blinking]) {
         if (fg === id) {
-          warnDismissed.add(cacheWarnKey(sessionId, warns.get(sessionId)?.cacheAt));
+          for (const key of entry.keys) warnDismissed.add(key);
           blinking.delete(id);
           restoreBar(id);
           log(`taskbar: ${id} cache warn off (foreground)`);
@@ -171,9 +174,15 @@ function startTaskbarState({
     }
   }
 
-  // Кто должен мигать сейчас — по набору пикера и состоянию окон с тика.
+  // Кто должен мигать сейчас — по наборам пикера (кеш и snooze) и состоянию окон с тика.
   function updateBlink() {
     const due = new Map();
+    const now = nowSec();
+    const addDue = (hwnd, sessionId, key) => {
+      const entry = due.get(hwnd);
+      if (!entry) due.set(hwnd, { sessionId, keys: [key] });
+      else if (!entry.keys.includes(key)) entry.keys.push(key);
+    };
     for (const [sessionId, warn] of warns) {
       const w = bySession.get(sessionId);
       const key = cacheWarnKey(sessionId, warn.cacheAt);
@@ -187,7 +196,13 @@ function startTaskbarState({
         warnDismissed.add(key);
         continue;
       }
-      if (cacheWarnDue(warn, warnSec, nowSec(), w.agent)) due.set(w.id, sessionId);
+      if (cacheWarnDue(warn, warnSec, now, w.agent)) addDue(w.id, sessionId, key);
+    }
+    for (const [sessionId, wake] of wakes) {
+      const w = bySession.get(sessionId);
+      const key = snoozeWakeKey(sessionId, wake.at);
+      if (!w || warnDismissed.has(key)) continue;
+      if (snoozeWakeDue(wake, now, w.agent)) addDue(w.id, sessionId, key);
     }
     for (const id of blinking.keys()) {
       if (due.has(id)) continue;
@@ -271,10 +286,10 @@ function startTaskbarState({
   function dismiss(sessionId) {
     // Только идущее мигание: Shift+клик гасит оранжевый конец хода через
     // минуту после него, и отменять этим предупреждение на 50-й минуте
-    // значило бы молча выключить его у большинства сессий.
-    const warn = warns.get(sessionId);
-    if (warn && [...blinking.values()].includes(sessionId)) {
-      warnDismissed.add(cacheWarnKey(sessionId, warn.cacheAt));
+    // или будущий snooze значило бы молча выключить его у большинства сессий.
+    for (const entry of blinking.values()) {
+      if (entry.sessionId !== sessionId) continue;
+      for (const key of entry.keys) warnDismissed.add(key);
     }
     mark(sessionId, 'seen');
   }
@@ -285,16 +300,20 @@ function startTaskbarState({
   }
 
   /**
-   * Набор от ccfzf-picker: `{warnMin, sessions: [{id, cacheAt}]}`. Заменяет
-   * прежний целиком — сессия, которой в наборе нет, мигать перестаёт. Снятые
-   * пары, которых в наборе больше нет, забываются: иначе карта росла бы всю
-   * жизнь службы. Возвращает число сессий в наборе.
+   * Набор от ccfzf-picker: `{warnMin, sessions: [{id, cacheAt}], wakes?: [{id, at}]}`.
+   * Заменяет прежний целиком — сессия, которой в наборе нет, мигать перестаёт.
+   * Снятые ключи, которых в наборах больше нет, забываются: иначе карта росла бы
+   * всю жизнь службы. Возвращает число сессий в `sessions`.
    */
   function cacheWarn(body) {
     const parsed = parseCacheWarn(body);
     warnSec = parsed.warnSec;
     warns = parsed.warns;
-    const keys = new Set([...warns].map(([id, w]) => cacheWarnKey(id, w.cacheAt)));
+    wakes = parsed.wakes;
+    const keys = new Set([
+      ...[...warns].map(([id, w]) => cacheWarnKey(id, w.cacheAt)),
+      ...[...wakes].map(([id, w]) => snoozeWakeKey(id, w.at)),
+    ]);
     warnDismissed = new Set([...warnDismissed].filter(k => keys.has(k)));
     tick();
     return warns.size;
@@ -309,9 +328,15 @@ function startTaskbarState({
     for (const id of ids) applied.delete(id);
   }
 
-  /** Мигает ли окно сейчас перед остыванием кеша — для taskbar-hide.js. */
+  /** Мигает ли окно сейчас перед остыванием кеша или после snooze — для taskbar-hide.js. */
   function isBlinking(id) {
     return blinking.has(id);
+  }
+
+  /** Срок истёкшего snooze сессии в мс (либо 0) — для taskbar-hide.js. */
+  function wokenAt(sessionId) {
+    const wake = wakes.get(sessionId);
+    return wake && nowSec() >= wake.at ? wake.at * 1000 : 0;
   }
 
   return {
@@ -321,6 +346,7 @@ function startTaskbarState({
     cacheWarn,
     resync,
     isBlinking,
+    wokenAt,
     stop() {
       clearIntervalFn(timer);
       stopBlinkTimer();
