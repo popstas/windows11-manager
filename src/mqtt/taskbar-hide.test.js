@@ -5,7 +5,7 @@ import path from 'node:path';
 import {
   startTaskbarHide, returnTerminalTabs,
   TASKBAR_HIDE_TTL_MS, TASKBAR_REHIDE_MS, TASKBAR_REHIDE_TICKS_AFTER_TRAY, TASKBAR_STALE_GRACE_MS,
-  MINIMIZED_HIDE_DELAY_MS,
+  MINIMIZED_HIDE_DELAY_MS, BACKGROUND_START_MS,
 } from './taskbar-hide.js';
 import { createTaskbarHideStore } from '../claude-wt/taskbar-hide-store.js';
 import { taskbarHideCommands } from '../commands/taskbar-hide-commands.js';
@@ -26,6 +26,7 @@ function setup({
   windows, sessions = {}, agents = {}, control = true, withStore = true, file, children = [],
 } = {}) {
   const logs = [];
+  const notes = [];
   const shown = [];
   const calls = [];
   const timers = [];
@@ -91,13 +92,14 @@ function setup({
     isBlinking: id => world.blinking.has(id),
     wokenAt: id => world.woken[id] ?? 0,
     childIds: () => new Set(children),
+    notify: m => notes.push(m),
     now: () => clock,
     setIntervalFn: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearIntervalFn: t => cleared.push(t),
   });
   const reset = () => { calls.length = 0; shown.length = 0; logs.length = 0; };
   return {
-    svc, winMan, world, store, file, logs, shown, calls, timers, cleared, reset,
+    svc, winMan, world, store, file, logs, notes, shown, calls, timers, cleared, reset,
     advance: ms => { clock += ms; },
   };
 }
@@ -896,5 +898,95 @@ describe('отметка background', () => {
     const mark = t.store.get(A);
     t.store.set(A, 'background');
     expect(t.store.get(A)).toEqual(mark);
+  });
+});
+
+describe('скрытый запуск', () => {
+  const DID_NOT_START = 'claude-wt: task-a did not start';
+  // Как у запуска: отметка с именем до окна, hwnd — когда окно свернули.
+  const launch = (t, hwnd) => {
+    t.store.set(A, 'background');
+    t.store.patch(A, { name: 'task-a' });
+    if (hwnd) t.store.patch(A, { hwnd });
+    t.svc.tick();
+  };
+  const minimized = () => [{ id: 1, path: WEZ, title: 'ssh pc-virt', minimized: true }];
+  const last = t => t.calls.filter(c => c[1] === 1).at(-1)?.[0];
+
+  it('окно без сессии в заголовке прячется по hwnd, первую минуту deleteTab повторяется', () => {
+    const t = setup({ windows: minimized() });
+    t.reset();
+    launch(t, 1);
+    expect(t.calls).toEqual([['delete', 1]]);
+    t.reset();
+    t.advance(3000);
+    t.svc.tick();
+    expect(t.calls).toEqual([['delete', 1]]);
+    expect(t.logs).toEqual([]);
+  });
+
+  it('состояния нет 60 с — кнопка видна и одно уведомление', () => {
+    const t = setup({ windows: minimized() });
+    launch(t, 1);
+    t.advance(BACKGROUND_START_MS - 1);
+    t.svc.tick();
+    expect(t.notes).toEqual([]);
+    t.advance(1);
+    t.svc.tick();
+    expect(t.notes).toEqual([DID_NOT_START]);
+    expect(last(t)).toBe('add');
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    expect(t.notes).toHaveLength(1);
+    expect(last(t)).toBe('add');
+  });
+
+  it('состояние после 60 с возвращает обычную скрытую сессию', () => {
+    const t = setup({ windows: minimized() });
+    launch(t, 1);
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    t.world.sessions[1] = A;
+    t.world.agents[1] = { state: 'active' };
+    t.svc.tick();
+    t.svc.tick();
+    expect(last(t)).toBe('delete');
+  });
+
+  it('окно так и не нашлось — уведомление через 60 с', () => {
+    const t = setup({ windows: [] });
+    launch(t);
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    expect(t.notes).toEqual([DID_NOT_START]);
+  });
+
+  it('окно закрылось до первого состояния — то же уведомление, отметка снята', () => {
+    const t = setup({ windows: minimized() });
+    launch(t, 1);
+    t.world.windows = [];
+    t.svc.tick();
+    expect(t.notes).toEqual([DID_NOT_START]);
+    expect(t.store.get(A)).toBeUndefined();
+  });
+
+  it('состояние пришло вовремя — ничего, и после перезапуска службы тоже', () => {
+    const t = setup({ windows: minimized(), sessions: { 1: A }, agents: { 1: { state: 'active' } } });
+    launch(t, 1);
+    t.advance(BACKGROUND_START_MS * 2);
+    t.svc.tick();
+    t.world.windows = [];
+    t.svc.tick();
+    expect(t.notes).toEqual([]);
+    expect(t.store.get(A)).toBeUndefined();
+  });
+
+  it('пометки запуска переживают перечитывание файла', () => {
+    const t = setup({ windows: minimized() });
+    launch(t, 1);
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    const again = createTaskbarHideStore({ file: t.file });
+    expect(again.get(A)).toEqual({ mode: 'background', name: 'task-a', hwnd: 1, failed: true });
   });
 });

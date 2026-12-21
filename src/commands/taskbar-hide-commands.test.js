@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { taskbarHideCommands } from './taskbar-hide-commands.js';
+import { taskbarHideCommands, backgroundMarks } from './taskbar-hide-commands.js';
 
 const S1 = 'aaaaaaaa-0000-4000-8000-000000000001';
 
@@ -124,5 +124,23 @@ describe('taskbarHideCommands', () => {
     expect(service.release).toHaveBeenCalledOnce();
     expect(replied).toHaveBeenCalledWith(expect.objectContaining({ ok: false, httpStatus: 500, error: expect.stringContaining('cannot unlink') }));
     expect(logs).toContainEqual(expect.stringMatching(/^error: .*cannot unlink/));
+  });
+});
+
+describe('backgroundMarks', () => {
+  it('отметка с именем, привязка окна с тиком, снятие; без хранилища — null', () => {
+    const store = { get: vi.fn(() => ({ mode: 'background' })), set: vi.fn(), patch: vi.fn() };
+    const service = { tick: vi.fn() };
+    const marks = backgroundMarks({ store, service });
+    expect(marks.isBackground(S1)).toBe(true);
+    const handle = marks.markBackground(S1, 'task-a');
+    expect(store.set).toHaveBeenLastCalledWith(S1, 'background');
+    expect(store.patch).toHaveBeenLastCalledWith(S1, { name: 'task-a' });
+    handle.attach(33);
+    expect(store.patch).toHaveBeenLastCalledWith(S1, { hwnd: 33 });
+    expect(service.tick).toHaveBeenCalled();
+    handle.drop();
+    expect(store.set).toHaveBeenLastCalledWith(S1, null);
+    expect(backgroundMarks(null)).toBe(null);
   });
 });

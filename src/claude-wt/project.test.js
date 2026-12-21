@@ -493,6 +493,66 @@ describe('openClaudeProject: первый промпт', () => {
   });
 });
 
+describe('openClaudeProject: скрытый запуск', () => {
+  const REMOTE = `exec $SHELL -ic 'cd -- "$1" && exec claude -n "$2" --session-id "$3"' x '{cwd}' '{name}' '{sessionId}'`;
+  function run({ args = ['ssh', '-t', 'h', REMOTE], opts = {}, ...over } = {}) {
+    const order = [];
+    const handle = { attach: vi.fn(), drop: vi.fn() };
+    const markBackground = vi.fn((id, name) => { order.push(['mark', id, name]); return handle; });
+    const focusByTitle = vi.fn(async () => true);
+    const minimizeNew = vi.fn(async () => 33);
+    const deps = {
+      cfg: { projects: [], launchNew: { args } },
+      spawnProcess: (command, a) => { order.push(['spawn', a.at(-1)]); return { unref: () => {} }; },
+      listWindows: () => [{ id: 11 }],
+      activeId: () => 11,
+      focusByTitle,
+      focusNew: vi.fn(async () => true),
+      minimizeNew,
+      ...over,
+    };
+    return openClaudeProject({
+      cwd: '/p/site', name: 'site-2', reuseOpen: false, promptB64: 'QUJD', background: true, markBackground, ...opts,
+    }, deps).then(res => ({ res, order, handle, markBackground, focusByTitle, minimizeNew, deps }));
+  }
+
+  it('отметка до запуска с тем же id, что ушёл в команду; хвост сворачивает, а не фокусирует', async () => {
+    const h = await run({ opts: { cursor: { x: 1, y: 2 } } });
+    expect(h.res.ok).toBe(true);
+    expect(h.order.map(o => o[0])).toEqual(['mark', 'spawn']);
+    const [, id, name] = h.order[0];
+    expect(name).toBe('site-2');
+    expect(h.order[1][1]).toContain(`'${id}'`);
+    expect(h.minimizeNew).toHaveBeenCalledWith(new Set([11]), expect.objectContaining({ prevActive: 11 }));
+    expect(h.focusByTitle).not.toHaveBeenCalled();
+    expect(h.deps.focusNew).not.toHaveBeenCalled();
+    await new Promise(r => setImmediate(r));
+    expect(h.handle.attach).toHaveBeenCalledWith(33);
+  });
+
+  it('spawn бросил — отметка снята', async () => {
+    const h = await run({ spawnProcess: () => { throw new Error('ENOENT'); } });
+    expect(h.res.ok).toBe(false);
+    expect(h.handle.drop).toHaveBeenCalled();
+  });
+
+  it('шаблон без {sessionId} или некому отметить — отказ, терминал не запускается', async () => {
+    const noId = await run({ args: ['ssh', '-t', 'h', `exec $SHELL -ic 'cd -- "$1" && exec claude -n "$2"' x '{cwd}' '{name}'`] });
+    expect(noId.res).toMatchObject({ ok: false, reason: expect.stringContaining('{sessionId}') });
+    expect(noId.order).toEqual([]);
+    const noMarks = await run({ opts: { markBackground: undefined } });
+    expect(noMarks.res.ok).toBe(false);
+    expect(noMarks.order).toEqual([]);
+  });
+
+  it('без background — как раньше: по заголовку, без отметки', async () => {
+    const h = await run({ opts: { background: false } });
+    expect(h.markBackground).not.toHaveBeenCalled();
+    expect(h.minimizeNew).not.toHaveBeenCalled();
+    expect(h.focusByTitle).toHaveBeenCalled();
+  });
+});
+
 describe('openClaudeProject: модель', () => {
   const REMOTE = `exec $SHELL -ic 'cd -- "$1" && exec claude -n "$2"' x '{cwd}' '{name}'`;
   function run(cfg, opts) {

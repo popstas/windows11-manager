@@ -76,4 +76,28 @@ function taskbarHideCommands({ store, service, bellMail, log }) {
   };
 }
 
-export { taskbarHideCommands };
+/**
+ * Отметки скрытого запуска для `terminal-prompt` и `session-new`. null — у
+ * процесса нет хранилища отметок (команды собраны без службы прятания).
+ */
+function backgroundMarks(taskbarHide) {
+  if (!taskbarHide) return null;
+  const { store, service } = taskbarHide;
+  return {
+    isBackground: id => store.get(id)?.mode === 'background',
+    markBackground(sessionId, name) {
+      store.set(sessionId, 'background');
+      // `name` есть только у отметки запуска: по нему служба ждёт первого состояния.
+      store.patch(sessionId, { name });
+      return {
+        attach(hwnd) {
+          store.patch(sessionId, { hwnd });
+          service.tick();
+        },
+        drop: () => store.set(sessionId, null),
+      };
+    },
+  };
+}
+
+export { taskbarHideCommands, backgroundMarks };

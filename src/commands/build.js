@@ -10,7 +10,7 @@ import { claudeCommands, parseIdPayload, slotFromPayload } from './claude-comman
 import { throttlePress } from './press-throttle.js';
 import { createDelayedSlotOff } from './delayed-slot-off.js';
 import { sessionIconCommands } from './session-icon-commands.js';
-import { taskbarHideCommands } from './taskbar-hide-commands.js';
+import { taskbarHideCommands, backgroundMarks } from './taskbar-hide-commands.js';
 import { inboxCommands } from './inbox-commands.js';
 import { sayCommands } from './say-commands.js';
 import { bellMailCommands } from './bell-mail-commands.js';
@@ -31,7 +31,9 @@ function buildCommandMap({
   answers = null, say = null, bellMail = null,
 }) {
   const windows = windowCommands({ winMan, config, log, notify });
-  const claude = claudeCommands({ winMan, log, notify, slots: () => haExport.slots() });
+  const claude = claudeCommands({
+    winMan, log, notify, slots: () => haExport.slots(), marks: backgroundMarks(taskbarHide),
+  });
 
   // Панель с toggle:true рисует локальное включение раньше, чем доедет MQTT.
   // Полсекунды — после локального toggle, до ощущения «залипло».

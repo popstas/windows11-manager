@@ -197,7 +197,7 @@ function startService({
   // считал бы его поставленным. `windowIcons` здесь ещё null — отсюда `?.`.
   const taskbarHideStore = createTaskbarHideStore({ file: path.resolve(process.cwd(), 'data', 'session-taskbar.json') });
   const taskbarHide = startTaskbarHide({
-    winMan, log, store: taskbarHideStore, childIds,
+    winMan, log, notify, store: taskbarHideStore, childIds,
     onShown: (ids) => {
       windowIcons?.resync(ids);
       taskbar.resync(ids);

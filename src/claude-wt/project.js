@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { getWindowById, getWindows } from '../windows.js';
+import { getWindowById, getWindows, getActiveWindowId } from '../windows.js';
 import { placeWindowByConfig } from '../placement.js';
 import { getMonitorByPoint } from '../monitors.js';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
@@ -17,6 +17,7 @@ import {
 import { vendorOf } from './vendors.js';
 import { chooseTerminal } from './terminal-helpers.js';
 import { waitForNewWindow } from './restore.js';
+import { minimizeNewWindow } from './background-window.js';
 import { cursorRule, placeByCursor } from './cursor-place.js';
 import { focusTerminalWindow } from './focus-terminal.js';
 import { startTiming, noTiming } from './timing.js';
@@ -463,15 +464,24 @@ async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, miss
  * `model` — модель новой сессии (просьба `terminal-new`, разбор — `modelFromRequest`):
  * команда берётся из `modelLaunch`, `--model` встаёт внутрь скрипта `launchNew`.
  *
- * @param {{ cwd: string, name: string, profile?: string, reuseOpen?: boolean, terminal?: string, cursor?: {x: number, y: number} | null, promptB64?: string, model?: string }} opts
+ * `background` — скрытый запуск (окно ввода задачи): `markBackground(sessionId,
+ * name)` ставит отметку до spawn, окно сворачивается без фокуса; курсор и слот
+ * такому окну не нужны. Ответ отметки — `{attach(hwnd), drop()}`.
+ *
+ * @param {{ cwd: string, name: string, profile?: string, reuseOpen?: boolean, terminal?: string, cursor?: {x: number, y: number} | null, promptB64?: string, model?: string, background?: boolean, markBackground?: Function }} opts
  * @returns {Promise<{ ok: boolean, action?: string, reason?: string, sessionId?: string, sessionName?: string }>}
  */
-async function openClaudeProject({ cwd, name, profile, reuseOpen = true, terminal, cursor = null, promptB64 = '', model = '' } = {}, deps = {}) {
+async function openClaudeProject({
+  cwd, name, profile, reuseOpen = true, terminal, cursor = null, promptB64 = '', model = '',
+  background = false, markBackground,
+} = {}, deps = {}) {
   const {
     spawnProcess = spawn,
     listWindows = terminalWindows,
     focusNew = focusNewTerminalWindow,
     focusByTitle = focusSpawnedWindow,
+    minimizeNew = minimizeNewWindow,
+    activeId = getActiveWindowId,
   } = deps;
   if (typeof cwd !== 'string' || !cwd || typeof name !== 'string' || !name) {
     return { ok: false, reason: 'cwd and name are required' };
@@ -538,11 +548,22 @@ async function openClaudeProject({ cwd, name, profile, reuseOpen = true, termina
         : "claudeWt.launchNew has no $SHELL -ic '… claude …' script to carry the model",
     };
   }
+  // Отмечать можно только тот id, который получит claude: без `{sessionId}` в
+  // шаблоне отметка легла бы на несуществующую сессию.
+  if (background && (typeof markBackground !== 'function' || !launchNew.args?.some(a => String(a).includes('{sessionId}')))) {
+    return {
+      ok: false,
+      reason: typeof markBackground !== 'function'
+        ? 'background: этот процесс не ведёт отметки скрытых сессий'
+        : 'claudeWt.launchNew has no {sessionId}: a background session cannot be tracked',
+    };
+  }
+  const sessionId = randomUUID();
   const { command, args } = planLaunchNew({
     launchNew,
     cwd,
     name: sessionName,
-    sessionId: randomUUID(),
+    sessionId,
     promptB64,
     profile: effectiveProfile,
     terminal: chosen.entry,
@@ -555,10 +576,13 @@ async function openClaudeProject({ cwd, name, profile, reuseOpen = true, termina
   // Список окон снимается до запуска: после него новое окно уже не отличить.
   // Нужен он только курсорной дороге — см. ниже, — и на обычной не стоит ни
   // одного вызова в нативный модуль.
-  const known = cursor ? new Set(listWindows().map(w => w.id)) : null;
+  const known = cursor || background ? new Set(listWindows().map(w => w.id)) : null;
+  const prevActive = background ? activeId() : 0;
+  const hidden = background ? markBackground(sessionId, sessionName) : null;
   try {
     spawnProcess(command, args, { detached: true, stdio: 'ignore' }).unref();
   } catch (e) {
+    hidden?.drop();
     return { ok: false, action: 'spawn', reason: e.message };
   }
   mark('spawn');
@@ -579,9 +603,11 @@ async function openClaudeProject({ cwd, name, profile, reuseOpen = true, termina
   // «Окно, которого не было до запуска» — признак точный и мгновенный, тот же,
   // которым живёт `resumeClaudeSession`. Слот на этой дороге не спрашивается, и
   // это не потеря: курсор и так главнее слота (см. `cursorRule`).
-  const tail = cursor
-    ? focusNew(known, { ...deps, mark, cursor })
-    : focusByTitle(sessionName, { mark });
+  const tail = background
+    ? minimizeNew(known, { prevActive }).then(hwnd => hwnd && hidden?.attach(hwnd))
+    : cursor
+      ? focusNew(known, { ...deps, mark, cursor })
+      : focusByTitle(sessionName, { mark });
   tail.catch((e) => {
     console.error(`[claude-wt] failed to focus ${sessionName}: ${e.message}`);
   });

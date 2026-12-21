@@ -1,7 +1,8 @@
 /**
  * Явные отметки прятания кнопки сессии (`hide`/`show`/`background`), заданные
  * агентом через claude-wt CLI или скрытым запуском. JSON у службы, ключ — sessionId:
- * `{ mode, hwnd?, sawIdle?, at, setAt? }`. Журнала спрятанных hwnd нет: старт службы
+ * `{ mode, hwnd?, sawIdle?, name?, started?, failed?, at, setAt? }` (`name`,
+ * `started`, `failed` — у отметки скрытого запуска). Журнала спрятанных hwnd нет: старт службы
  * возвращает кнопки всем окнам терминалов. Писатель один — служба; файл
  * читается раз при создании. Записи без обновления дольше KEEP_MS
  * выбрасываются при записи. Устройство — как у session-icons.js.
@@ -23,6 +24,9 @@ function readEntries(file) {
       const entry = { mode: e.mode, at: Number(e.at) || 0 };
       if (Number.isFinite(e.hwnd)) entry.hwnd = e.hwnd;
       if (e.sawIdle === true) entry.sawIdle = true;
+      if (typeof e.name === 'string' && e.name) entry.name = e.name;
+      if (e.started === true) entry.started = true;
+      if (e.failed === true) entry.failed = true;
       if (Number.isFinite(e.setAt)) entry.setAt = e.setAt;
       out[id] = entry;
     }
