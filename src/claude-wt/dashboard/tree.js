@@ -49,10 +49,13 @@ function buildTree(sessions) {
   return roots;
 }
 
-/** Дерево без узлов из `hidden` вместе со всеми их потомками. */
+/**
+ * Дерево без узлов из `hidden` вместе со всеми их потомками. `headId` смотрится
+ * тоже: head без окна в дереве нет, и его ребёнок стоит корнем.
+ */
 function pruneTree(nodes, hidden) {
   return nodes
-    .filter((n) => !hidden.has(n.session.id))
+    .filter((n) => !hidden.has(n.session.id) && !hidden.has(n.session.headId))
     .map((n) => ({ session: n.session, children: pruneTree(n.children, hidden) }));
 }
 

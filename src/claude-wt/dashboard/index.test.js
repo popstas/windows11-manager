@@ -126,14 +126,15 @@ describe('порог красной карточки на дашборде', () 
 describe('snoozed на дашборде', () => {
   it('snoozed head прячется со всем деревом, остальные на месте', () => {
     const s = (id, headId = null) => ({ id, title: `t-${id}`, cwd: `/p/${id}`, open: true, headId, agentState: 'question' });
-    let snoozed = new Set(['h']);
+    // `gone` — snoozed head без окна: его ребёнок стоит корнем, но тоже прячется.
+    let snoozed = new Set(['h', 'gone']);
     const dash = createDashboard({
-      winMan: { claudeWtSessions: () => ({ ok: true, sessions: [s('h'), s('c', 'h'), s('k', 'c'), s('x')] }) },
+      winMan: { claudeWtSessions: () => ({ ok: true, sessions: [s('h'), s('c', 'h'), s('k', 'c'), s('x'), s('o', 'gone')] }) },
       log: vi.fn(), host: 'nb', now: NOW, snoozedIds: () => snoozed,
     });
-    const shown = () => ['h', 'c', 'k', 'x'].filter((id) => dash.html().includes(`>t-${id}<`) || dash.html().includes(`>${id}<`));
+    const shown = () => ['h', 'c', 'k', 'x', 'o'].filter((id) => dash.html().includes(`>t-${id}<`) || dash.html().includes(`>${id}<`));
     expect(shown()).toEqual(['x']);
     snoozed = new Set();
-    expect(shown()).toEqual(['h', 'c', 'k', 'x']);
+    expect(shown()).toEqual(['h', 'c', 'k', 'x', 'o']);
   });
 });
