@@ -59,7 +59,8 @@ function startTaskbarState({
   childrenMuted = () => bellMutesChildren(name => fs.existsSync(path.join(os.homedir(), name))),
 }) {
   const off = {
-    tick() {}, dismiss() {}, markUnread() {}, cacheWarn() {}, resync() {}, isBlinking: () => false, wokenAt: () => 0, stop() {},
+    tick() {}, dismiss() {}, markUnread() {}, cacheWarn() {}, resync() {}, isBlinking: () => false, wokenAt: () => 0,
+    snoozedIds: () => new Set(), stop() {},
   };
   // Без кнопок не считается и список тихих: файл от прошлого процесса — убрать,
   // пусть звенят все.
@@ -88,6 +89,8 @@ function startTaskbarState({
   // мигают сейчас (hwnd → { sessionId, keys }).
   let warnSec = 0;
   let warns = new Map();
+  // `wakes` — объединение наборов всех пикеров, `wakesBy` — по отправителям.
+  const wakesBy = new Map();
   let wakes = new Map();
   let warnDismissed = new Set();
   let bySession = new Map();
@@ -300,8 +303,10 @@ function startTaskbarState({
   }
 
   /**
-   * Набор от ccfzf-picker: `{warnMin, sessions: [{id, cacheAt}], wakes?: [{id, at}]}`.
-   * Заменяет прежний целиком — сессия, которой в наборе нет, мигать перестаёт.
+   * Набор от ccfzf-picker: `{from?, warnMin, sessions: [{id, cacheAt}], wakes?: [{id, at}]}`.
+   * `sessions` заменяют прежние целиком — сессия, которой в наборе нет, мигать
+   * перестаёт. `wakes` заменяют только набор того же `from`: пикеры разных
+   * машин шлют свои snooze одной службе; для одного id берётся больший `at`.
    * Снятые ключи, которых в наборах больше нет, забываются: иначе карта росла бы
    * всю жизнь службы. Возвращает число сессий в `sessions`.
    */
@@ -309,10 +314,13 @@ function startTaskbarState({
     const parsed = parseCacheWarn(body);
     warnSec = parsed.warnSec;
     warns = parsed.warns;
-    wakes = parsed.wakes;
+    if (parsed.wakes.size) wakesBy.set(parsed.from, parsed.wakes);
+    else wakesBy.delete(parsed.from);
+    const allWakes = [...wakesBy.values()].flatMap(set => [...set]);
+    wakes = new Map(allWakes.sort(([, a], [, b]) => a.at - b.at));
     const keys = new Set([
       ...[...warns].map(([id, w]) => cacheWarnKey(id, w.cacheAt)),
-      ...[...wakes].map(([id, w]) => snoozeWakeKey(id, w.at)),
+      ...allWakes.map(([id, w]) => snoozeWakeKey(id, w.at)),
     ]);
     warnDismissed = new Set([...warnDismissed].filter(k => keys.has(k)));
     tick();
@@ -339,6 +347,12 @@ function startTaskbarState({
     return wake && nowSec() >= wake.at ? wake.at * 1000 : 0;
   }
 
+  /** Корни snooze с неистёкшим сроком — их деревья прячет дашборд. */
+  function snoozedIds() {
+    const now = nowSec();
+    return new Set([...wakes].filter(([, w]) => w.at > now).map(([id]) => id));
+  }
+
   return {
     tick,
     dismiss,
@@ -347,6 +361,7 @@ function startTaskbarState({
     resync,
     isBlinking,
     wokenAt,
+    snoozedIds,
     stop() {
       clearIntervalFn(timer);
       stopBlinkTimer();
