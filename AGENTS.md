@@ -2,6 +2,8 @@
 
 This repository contains a Node.js tool for managing window placement on Windows 11 using PowerToys FancyZones and the VirtualDesktop11 utility. The codebase is small, but the main logic is in the **src** folder.
 
+Подробные правила и факты - `claude-wt kb search <что>`, карта - `claude-wt kb toc`; команды нет - читай `docs/rules/` по таблице «Где читать подробности».
+
 ## Workflow
 - Закончил фичу — выкати её на ноутбук nb: `./data/scripts/deploy-pc.sh` (вне git, цель по умолчанию — `nb.popstas.pro`). Здесь проверить можно только тесты и сборку, работает код на той машине.
 - popstas-pc исключён из выкаток и правок (решение Стаса 2026-11-15: claude-wt там не используется с октября 2026). Не деплоить туда, не править его конфиг и AutoHotkey, не проверять на нём фичи — пока Стас не скажет иначе.
