@@ -176,6 +176,9 @@ function normalizeProgress(raw) {
     // инструмента, второй считает всю сессию. Ноль — «сессия старше правки»,
     // и показывающий откатывается на прежний возраст.
     turnAt: Number.isFinite(raw.turnAt) ? raw.turnAt : 0,
+    // Последний промпт человека или своего head (unix-с): пункты истории ответов
+    // раньше него отвечены (dock/answers-history.js). Ноль — старый хук.
+    humanAt: Number.isFinite(raw.humanAt) ? raw.humanAt : 0,
     // Семейство модели сессии (`opus`, `sonnet`, `haiku`, `fable` или другое
     // слово), пишет хук ccfzf рядом с сырым `model`. Пусто — модель неизвестна.
     // После `/model` отстаёт до следующего события хука (решение coord 05.12).

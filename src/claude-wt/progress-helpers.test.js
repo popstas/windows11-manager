@@ -11,7 +11,7 @@ describe('normalizeProgress', () => {
       prompt: 'добавь тесты', costUsd: 12, contextPct: 47,
     })).toEqual({
       state: 'active', updated: 100, event: '', message: 'hi', summary: '', lastSummary: 'Закоммитил',
-      prompt: 'добавь тесты', question: '', costUsd: 12, contextPct: 47, contextTokens: 0, compactPct: 0, turnAt: 0, modelFamily: '', branch: '', pr_url: '',
+      prompt: 'добавь тесты', question: '', costUsd: 12, contextPct: 47, contextTokens: 0, compactPct: 0, turnAt: 0, humanAt: 0, modelFamily: '', branch: '', pr_url: '',
       quiet: false, turnFrom: '', loudAt: 0, choices: null,
       freeQuestion: false, apiError: false, fresh: false, codeBlocks: [], codeBlocksCommand: '',
     });
@@ -114,7 +114,7 @@ describe('normalizeProgress', () => {
     expect(normalizeProgress({ state: 'unknown', updated: 42 }))
       .toEqual({
         state: null, updated: 42, event: '', message: '', summary: '', lastSummary: '',
-        prompt: '', question: '', costUsd: 0, contextPct: 0, contextTokens: 0, compactPct: 0, turnAt: 0, modelFamily: '', branch: '', pr_url: '',
+        prompt: '', question: '', costUsd: 0, contextPct: 0, contextTokens: 0, compactPct: 0, turnAt: 0, humanAt: 0, modelFamily: '', branch: '', pr_url: '',
         quiet: false, turnFrom: '', loudAt: 0, choices: null,
         freeQuestion: false, apiError: false, fresh: false, codeBlocks: [], codeBlocksCommand: '',
       });
@@ -131,7 +131,7 @@ describe('normalizeProgress', () => {
     expect(normalizeProgress({ state: 'idle', updated: 'soon' }))
       .toEqual({
         state: 'idle', updated: 0, event: '', message: '', summary: '', lastSummary: '',
-        prompt: '', question: '', costUsd: 0, contextPct: 0, contextTokens: 0, compactPct: 0, turnAt: 0, modelFamily: '', branch: '', pr_url: '',
+        prompt: '', question: '', costUsd: 0, contextPct: 0, contextTokens: 0, compactPct: 0, turnAt: 0, humanAt: 0, modelFamily: '', branch: '', pr_url: '',
         quiet: false, turnFrom: '', loudAt: 0, choices: null,
         freeQuestion: false, apiError: false, fresh: false, codeBlocks: [], codeBlocksCommand: '',
       });

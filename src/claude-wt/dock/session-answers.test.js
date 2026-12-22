@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createSessionAnswers, badPressBody, REPLY_HOLD_MS } from './session-answers.js';
 import { readAnswer as readAnswerFile } from '../asked.js';
+import { ANSWERED, NEWER } from './answers-history.js';
 import { codexScreen, codexStatusScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
 import { agyScreen, scrolledAgyScreen } from '../fixtures/agy-screen.fixture.js';
 
@@ -91,6 +92,11 @@ function setup(deps = {}) {
     randomId: () => `v${++n}`,
     sleep: async (ms) => { world.time += ms; },
     readAsked: (dir, sessionId, choicesId) => world.asked[choicesId] ?? null,
+    readAnswers: (dir, sessionId) => world.items?.[sessionId] ?? [],
+    readProgress: (dir, sessionId) => ({
+      state: world.found[world.rows.find((r) => r.id === sessionId)?.title]?.state ?? 'review', humanAt: 0,
+      ...world.progress?.[sessionId],
+    }),
     // Как readDialog: файл того же вопроса state.json, `questions` списком.
     readDialog: (dir, sessionId, question) => {
       const f = world.dialogs?.[sessionId];
@@ -350,7 +356,7 @@ describe('createSessionAnswers: кадр', () => {
     const { answers } = setup();
     const frame = await answers.frame('s1');
     expect(frame).toEqual({
-      version: 'v1', id: 's1', name: 'alpha', state: 'review', at: 200, kind: 'choices', notesOk: true,
+      version: 'v1', id: 's1', name: 'alpha', state: 'review', at: 200, kind: 'choices', notesOk: true, history: null,
       questions: [
         { n: 1, text: 'Поставить обход?', options: [{ letter: 'a', text: 'Да (рекомендую)' }, { letter: 'b', text: 'Нет' }], recommended: 'a' },
         {
@@ -1457,7 +1463,7 @@ describe('createSessionAnswers: review', () => {
     const { answers, wezterm } = reviewSetup();
     expect(await answers.frame('s3')).toEqual({
       version: expect.any(String), id: 's3', name: 'gamma', state: 'review', at: 50, kind: 'review',
-      text: FULL, textFrom: 'answer', notesOk: true,
+      text: FULL, textFrom: 'answer', notesOk: true, history: null,
       waiting: [{ id: 's3', name: 'gamma' }, { id: 's2', name: 'beta' }, { id: 's1', name: 'alpha' }],
     });
     expect(wezterm.list).not.toHaveBeenCalledWith(44);
@@ -1693,6 +1699,7 @@ describe('createSessionAnswers: review', () => {
     expect(await answers.frame('s1')).toEqual({
       version: expect.any(String), id: 's1', name: 'alpha', state: 'active', at: 200, kind: 'dialog',
       dialog: { question: 'Какой фрукт выбрать для теста?', options: [{ n: 1, text: 'Яблоко' }, { n: 2, text: 'Груша' }, { n: 3, text: 'Слива' }] },
+      history: null,
       waiting: [{ id: 's2', name: 'beta' }, { id: 's1', name: 'alpha' }],
     });
   });
@@ -1748,5 +1755,149 @@ describe('createSessionAnswers: кадр по hwnd окна', () => {
     const active = await byHwnd(answers, 10);
     const same = await answers.frame('s1');
     expect(same.version).toBe(active.version);
+  });
+});
+
+describe('createSessionAnswers: история ответов', () => {
+  const questions = (id, at) => ({ id, at, kind: 'questions', message: 'Текст над вопросами', ...ASKED.c1 });
+  const marked = (id, at) => ({ id, at, kind: 'marked', text: 'Итог задачи' });
+  const picks = [{ n: 1, letter: 'a' }, { n: 2, letter: 'b' }];
+
+  // s1 готова без вопросов: ход с вопросами был раньше и ушёл с экрана.
+  function historySetup(items = [questions('q0', 150)]) {
+    const ctx = setup({ readAnswer: () => 'Жду ответа.' });
+    const { world } = ctx;
+    Object.assign(world.found.alpha, { choices: null, turnAt: 180, summary: 'Жду ответа.' });
+    world.rows[0].agentAsks = false;
+    world.screens[42] = choicesScreen('', 'Жду ответа.');
+    world.items = { s1: items };
+    world.progress = { s1: { humanAt: 100 } };
+    return ctx;
+  }
+  const pressItem = async (ctx, over = {}) => {
+    const frame = await ctx.answers.frame('s1', { entry: 'q0' });
+    over.before?.(ctx.world);
+    return ctx.answers.press({ id: 's1', entry: 'q0', version: frame.version, picks });
+  };
+
+  it('по умолчанию — открытые вопросы, а не короткий хвост', async () => {
+    const { answers } = historySetup();
+    const frame = await answers.frame('s1');
+    expect(frame).toMatchObject({
+      kind: 'choices', entry: 'q0', notesOk: true, message: 'Текст над вопросами',
+      history: { index: 1, total: 2, prev: null, next: 'live', at: 150, kind: 'questions', id: 'q0' },
+    });
+    expect(frame).not.toHaveProperty('readOnly');
+    expect(frame.questions[0]).toEqual({
+      n: 1, text: 'Поставить обход?', options: [{ letter: 'a', text: 'Да (рекомендую)' }, { letter: 'b', text: 'Нет' }], recommended: 'a',
+    });
+    expect(await answers.frame('s1', { entry: 'live' })).toMatchObject({
+      kind: 'review', entry: 'live', text: 'Жду ответа.', history: { index: 2, total: 2, prev: 'q0', next: null, id: null },
+    });
+  });
+
+  it('press пункта печатает 1a 2b без метки на экране и закрывает пункт', async () => {
+    const ctx = historySetup();
+    const res = await pressItem(ctx);
+    expect(res.body.result).toBe('sent');
+    expect(ctx.sent).toEqual([[42, '1a 2b', true], [42, '\r', false]]);
+    // Живой хвост после ответа на пункт тоже отвечен: вторую реплику он не берёт.
+    expect(res.body.frame).toMatchObject({ entry: 'live', kind: 'none', reason: 'ответ отправлен' });
+    // Хук ещё не сдвинул humanAt, а пункт уже только для чтения.
+    expect(await ctx.answers.frame('s1', { entry: 'q0' })).toMatchObject({ readOnly: true, reason: ANSWERED });
+  });
+
+  it.each([
+    ['непустое поле', (w) => { w.screens[42] = choicesScreen('черновик'); }, 'поле ввода не пустое'],
+    ['чужое hwnd', (w) => { w.windows[11] = { ...w.windows[10], processId: 42 }; w.rows[0].windowId = 11; }, 'окно сессии сменилось'],
+    ['тёзка', (w) => { w.windows[30] = { path: WEZ, processId: 44, title: 'alpha' }; }, 'у сессии есть тёзка, окно не однозначно'],
+    ['работает', (w) => { w.found.alpha.state = 'active'; }, 'агент работает'],
+  ])('press пункта, %s — refused', async (_name, before, reason) => {
+    const ctx = historySetup();
+    const res = await pressItem(ctx, { before });
+    expect(res.body).toMatchObject({ result: 'refused', reason, frame: { entry: 'q0' } });
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it('humanAt сдвинулся после кадра — stale, ничего не напечатано', async () => {
+    const ctx = historySetup();
+    const res = await pressItem(ctx, { before: (w) => { w.progress.s1.humanAt = 160; } });
+    expect(res.status).toBe(409);
+    expect(res.body.frame).toMatchObject({ entry: 'q0', readOnly: true, reason: ANSWERED });
+    expect(res.body.frame).not.toHaveProperty('notesOk');
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it('повторное нажатие той же версии — 409', async () => {
+    const ctx = historySetup();
+    const frame = await ctx.answers.frame('s1');
+    const body = { id: 's1', entry: 'q0', version: frame.version, picks };
+    await ctx.answers.press(body);
+    expect((await ctx.answers.press(body)).status).toBe(409);
+    expect(ctx.sent).toHaveLength(2);
+  });
+
+  it('новая история не меняет version; версии live и пункта живут независимо', async () => {
+    const ctx = historySetup([]);
+    const before = await ctx.answers.frame('s1');
+    ctx.world.items.s1 = [questions('q0', 150)];
+    const item = await ctx.answers.frame('s1', { entry: 'q0' });
+    const after = await ctx.answers.frame('s1', { entry: 'live' });
+    expect(after.version).toBe(before.version);
+    expect(item.version).not.toBe(after.version);
+    expect((await ctx.answers.press({ id: 's1', entry: 'q0', version: item.version, picks })).body.result).toBe('sent');
+  });
+
+  it('press без entry — это live', async () => {
+    const ctx = historySetup();
+    const item = await ctx.answers.frame('s1');
+    expect((await ctx.answers.press({ id: 's1', version: item.version, picks })).status).toBe(409);
+  });
+
+  it('ответ на live закрывает прежние пункты', async () => {
+    const ctx = historySetup();
+    const frame = await ctx.answers.frame('s1', { entry: 'live' });
+    const res = await ctx.answers.press({ id: 's1', version: frame.version, picks: [], notes: 'дальше' });
+    expect(res.body.result).toBe('sent');
+    expect(await ctx.answers.frame('s1', { entry: 'q0' })).toMatchObject({ readOnly: true, reason: ANSWERED });
+  });
+
+  it('старые вопросы под новыми — только чтение и refused', async () => {
+    const ctx = historySetup([questions('q0', 150), questions('q1', 160)]);
+    expect(await ctx.answers.frame('s1', { entry: 'q0' })).toMatchObject({ readOnly: true, reason: NEWER });
+    const res = await pressItem(ctx);
+    expect(res.body).toMatchObject({ result: 'refused', reason: NEWER });
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it('итог: ответ только notes', async () => {
+    const ctx = historySetup([marked('m1', 150)]);
+    const frame = await ctx.answers.frame('s1');
+    expect(frame).toMatchObject({ kind: 'review', entry: 'm1', text: 'Итог задачи', textFrom: 'answer', notesOk: true });
+    const base = { id: 's1', entry: 'm1', version: frame.version };
+    expect((await ctx.answers.press({ ...base, picks })).status).toBe(400);
+    expect((await ctx.answers.press({ ...base, picks: [], notes: 'принято' })).body.result).toBe('sent');
+    expect(ctx.sent).toEqual([[42, 'принято', true], [42, '\r', false]]);
+  });
+
+  it('живые вопросы из того же сообщения — live с id пункта', async () => {
+    const { answers, world } = setup();
+    world.items = { s1: [questions('c1', 150)] };
+    expect(await answers.frame('s1')).toMatchObject({ kind: 'choices', entry: 'live', history: { total: 1, id: 'c1' } });
+  });
+
+  it('окно хоткея с открытым пунктом получает свой кадр, когда живой — none', async () => {
+    const { answers, world } = setup();
+    world.items = { s1: [questions('c1', 150)] };
+    world.screens[42] = choicesScreen('', 'Совсем другое');
+    const frame = await answers.frame(undefined, { hwnd: 10 });
+    expect(frame).toMatchObject({ id: 's1', active: true, entry: 'c1', kind: 'choices' });
+  });
+
+  it('окна нет — пункт читается, только чтение', async () => {
+    const ctx = historySetup();
+    delete ctx.world.windows[10];
+    expect(await ctx.answers.frame('s1', { entry: 'q0' }))
+      .toMatchObject({ kind: 'choices', entry: 'q0', readOnly: true, reason: 'окна нет' });
   });
 });

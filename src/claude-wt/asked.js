@@ -21,6 +21,7 @@ import { isTurnSource } from './vendors.js';
 const askedFile = (dir, id) => path.join(dir, `${id}.asked.json`);
 const dialogFile = (dir, id) => path.join(dir, `${id}.dialog.json`);
 const answerFile = (dir, id) => path.join(dir, `${id}.answer.json`);
+const answersFile = (dir, id) => path.join(dir, `${id}.answers.json`);
 
 /**
  * Перед `r+` — обычное чтение. Замер 10.12 на nb: файл, который читали только
@@ -85,6 +86,26 @@ function readAnswer(progressDir, sessionId, turnAt, progress = null) {
   return raw.at >= (Number(turnAt) || 0) ? raw.text : null;
 }
 
+/**
+ * История значимых ответов сессии: `<progressDir>/<id>.answers.json`
+ * `{items: [{id, at, kind: 'questions'|'marked', …}]}`, от старых к новым.
+ * Пишет хук ccfzf на stop (только Claude Code). `[]` при любом сбое, кривые
+ * пункты отброшены.
+ */
+function readAnswers(progressDir, sessionId) {
+  if (!progressDir || !/^[\w-]+$/.test(sessionId ?? '')) return [];
+  const raw = readJson(answersFile(progressDir, sessionId));
+  return Array.isArray(raw?.items) ? raw.items.filter(isItem) : [];
+}
+
+const isQuestion = (q) => Boolean(q) && Number.isInteger(q.n)
+  && Boolean(q.options) && typeof q.options === 'object' && Object.keys(q.options).length > 0;
+// `live` — занятое имя текущего кадра.
+const isItem = (it) => Boolean(it) && typeof it.id === 'string' && Boolean(it.id) && it.id !== 'live'
+  && Number.isFinite(it.at)
+  && ((it.kind === 'questions' && Array.isArray(it.questions) && it.questions.length > 0 && it.questions.every(isQuestion))
+    || (it.kind === 'marked' && typeof it.text === 'string' && Boolean(it.text)));
+
 // Codex and agy publish data before state. A timestamp alone can accept the next
 // turn's file while state still names the old turn (or a stale SMB copy).
 const sameTurn = (raw, progress) => !isTurnSource(progress?.source)
@@ -101,4 +122,4 @@ const withMessage = (raw) => ({
   questions: raw.questions, ...(typeof raw.message === 'string' && raw.message ? { message: raw.message } : {}),
 });
 
-export { readAsked, readDialog, readAnswer };
+export { readAsked, readDialog, readAnswer, readAnswers };
