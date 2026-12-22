@@ -1530,12 +1530,36 @@ describe('createSessionAnswers: review', () => {
     expect((await answers.press({ id: 's3', version, picks: [], notes: 'ок' })).body.result).toBe('sent');
   });
 
-  it('ребёнок head и тихая по id — none', async () => {
-    const { answers } = reviewSetup({ childIds: () => new Set(['s3']) });
+  const HIDDEN = [
+    ['тихий ход', {}, (w) => { w.rows[2].agentQuiet = true; }],
+    ['ребёнок head', { childIds: () => new Set(['s3']) }, () => {}],
+    ['погашенная', { dimmedIds: () => new Set(['s3']) }, () => {}],
+  ];
+
+  it.each(HIDDEN)('по прямой просьбе (id) готовая открывается: %s', async (_name, deps, arrange) => {
+    const { answers, world } = reviewSetup(deps);
+    arrange(world);
+    expect(await answers.frame('s3')).toMatchObject({ kind: 'review', text: FULL });
+    Object.assign(world.rows[2], { agentState: 'idle', agentEvent: 'compact' });
+    world.found.gamma.state = 'idle';
     expect(await answers.frame('s3')).toMatchObject({ kind: 'none', reason: 'нет вопросов' });
-    const quiet = reviewSetup();
-    quiet.world.rows[2].agentQuiet = true;
-    expect(await quiet.answers.frame('s3')).toMatchObject({ kind: 'none', reason: 'нет вопросов' });
+  });
+
+  it.each(HIDDEN)('по hwnd окна готовая идёт первой с active: %s', async (_name, deps, arrange) => {
+    const { answers, world } = reviewSetup(deps);
+    arrange(world);
+    const got = await answers.frame(undefined, { hwnd: 30 });
+    expect(got).toMatchObject({ id: 's3', kind: 'review', text: FULL, active: true });
+    expect(ids(got)).toEqual(['s2', 's1']);
+  });
+
+  it('по hwnd окна работающая — обычный порядок', async () => {
+    const { answers, world } = reviewSetup();
+    Object.assign(world.rows[2], { agentState: 'active', agentQuiet: true });
+    world.found.gamma.state = 'active';
+    const got = await answers.frame(undefined, { hwnd: 30 });
+    expect(got.id).toBe('s2');
+    expect(got).not.toHaveProperty('active');
   });
 
   it('второе окно с тем же заголовком (индекс свёл к одной сессии) — refused, ничего не напечатано', async () => {

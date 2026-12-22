@@ -28,6 +28,9 @@
  * доски, иначе список проверки не пустеет и его топят тихие ходы.
  * Остальное действует: окно, дети, погашенные, `idle` только после
  * уведомления. Порядок общий: по давности (решение Стаса 07.12).
+ *
+ * Это список и доска. Кадр по прямой просьбе (`id`, `hwnd`) эти фильтры не
+ * применяет: `readyWaits` с `direct`.
  */
 import { quietHidesButton } from '../taskbar-helpers.js';
 
@@ -46,14 +49,16 @@ function isWaiting(s, children = new Set(), dimmed = new Set(), { includeSeen = 
 /**
  * Ветка готовых: `review` или `idle` после уведомления, правило доски. `relax`
  * — снять «просмотрено» и тихий ход (только `isWaiting` у сессии с вопросами).
- * `seenOk` — снять только «просмотрено»: кадр `review` по id открывает и
- * просмотренную, как кадр вопросов (в `waiting` её нет).
+ * `direct` — кадр по прямой просьбе (`id`, `hwnd`): сессию назвал человек,
+ * поэтому просмотр, тихий ход, дети и погашенные не фильтруют (в `waiting` их нет).
  */
-function readyWaits(s, children = new Set(), dimmed = new Set(), { relax = false, seenOk = false } = {}) {
+function readyWaits(s, children = new Set(), dimmed = new Set(), { relax = false, direct = false } = {}) {
   if (s?.agentState !== 'review' && s?.agentState !== 'idle') return false;
   if (s.agentUnread === true) return true;
-  if (children.has(s.id) || dimmed.has(s.id)) return false;
-  if (!relax && ((!seenOk && s.agentSeen === true) || quietHidesButton(s))) return false;
+  if (!direct) {
+    if (children.has(s.id) || dimmed.has(s.id)) return false;
+    if (!relax && (s.agentSeen === true || quietHidesButton(s))) return false;
+  }
   return s.agentState === 'review' || s.agentEvent === 'attention';
 }
 
