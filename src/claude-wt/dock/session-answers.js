@@ -63,7 +63,8 @@
  *
  * `hwnd` (`?hwnd=N` у кадра без `id`) — окно, бывшее впереди при хоткее ответов
  * пикера (решение Стаса 16.12): сессия этого окна (`windowId` строки) идёт
- * первой с `active: true`, если её кадр не `none` (просмотренная готовая тоже);
+ * первой с `active: true`, если её кадр не `none` (готовая тоже — просмотренная,
+ * тихая, ребёнок head, погашенная);
  * иначе обычный порядок. `waiting` и версия кадра от `active` не зависят.
  *
  * Фонового опроса нет: окна, состояние и экран читаются только по запросу.
@@ -295,7 +296,7 @@ const dialogAction = (d, option) => ({
 
 /**
  * На что отвечают по state.json: `{kind, identity, …}` или `{reason}`, если отвечать не на что.
- * `ready` — сессия готовая по правилу доски (решает `inspect` по строке): без
+ * `ready` — сессия готовая (решает `inspect` по строке): без
  * вопросов и в `idle`/`review` — кадр `review`. Identity по `turnAt` (начало
  * хода), а не `lastActivity`: тот сдвигается, когда `review` через минуту
  * становится `idle` по `attention`, и набранный ответ получил бы 409 (ADR 0004).
@@ -426,12 +427,11 @@ function createSessionAnswers({
   async function waitingOf(rows, seen, includeSeen) {
     const byId = new Map(rows.map((s) => [s.id, s]));
     const out = [];
-    const sets = { children: childIds(), dimmed: dimmedIds() };
-    for (const w of waitingSessions(rows, sets.children, sets.dimmed, { includeSeen })) {
+    for (const w of waitingSessions(rows, childIds(), dimmedIds(), { includeSeen })) {
       const s = byId.get(w.id);
       if (!askable(s) || held(w.id) || !inWezterm(s)) continue;
       if (s.agentAsks !== true || uncertainIds.has(w.id) || strictAnsweredIds.has(w.id) || replyGuard.hasSession(w.id)) {
-        const inspected = await inspect(w.id, rows, { sets });
+        const inspected = await inspect(w.id, rows);
         seen.set(w.id, inspected);
         if (inspected.kind === 'none') continue;
       }
@@ -446,9 +446,10 @@ function createSessionAnswers({
    * `windowFail` — окна нет, не WezTerm или в окне другая сессия (`twin`).
    * `press` — проверка нажатия: готовой считается любая `idle`/`review` (отметка
    * «просмотрено» после кадра нажатие не отменяет), и у `review` читается экран.
-   * Просмотренная готовая открывается и по id (`seenOk`), как кадр вопросов.
+   * Готовая по прямой просьбе (`direct`) открывается и просмотренная, тихая,
+   * ребёнок head или погашенная: фильтры `waiting` применены до вызова.
    */
-  async function inspect(id, rows, { fresh = false, press = false, sets = null } = {}) {
+  async function inspect(id, rows, { fresh = false, press = false } = {}) {
     const r = rows.find((s) => s.id === id);
     const base = { id, name: r ? (r.label ?? r.title ?? '') : '', state: r?.agentState ?? '', at: Number(r?.lastActivity) || 0 };
     const none = (reason, extra = {}) => ({ base, kind: 'none', reason, ...extra });
@@ -460,7 +461,7 @@ function createSessionAnswers({
     if (!found || found.sessionId !== id) return none('окна нет', { windowFail: true, twin: Boolean(found) });
     if (found.state) base.state = found.state;
 
-    const ask = askOf(found, { ready: press || readyWaits(r, sets?.children ?? childIds(), sets?.dimmed ?? dimmedIds(), { seenOk: true }) });
+    const ask = askOf(found, { ready: press || readyWaits(r, undefined, undefined, { direct: true }) });
     if (!ask.kind) return none(ask.reason);
     const shared = isStrictVendor(ask.vendor) ? replyGuard.state(id, guardTurnIdOf(ask)) : null;
     if (shared === 'unclear') return none('отправка не подтверждена: проверьте поле сессии', { ask });
