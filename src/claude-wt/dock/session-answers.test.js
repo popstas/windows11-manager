@@ -1045,6 +1045,26 @@ describe('createSessionAnswers: notes', () => {
     expect(res.body.result).toBe('unclear');
   });
 
+  it.each([
+    ['notes с `@путь` в конце', [], 'смотри @/tmp/a.png', 'смотри @/tmp/a.png '],
+    ['один `@путь`', [], '@/tmp/a.png', '@/tmp/a.png '],
+    ['варианты и notes с `@путь` в конце', [{ n: 1, letter: 'a' }], 'вот\n@/tmp/a.png', '1a\n\nвот\n@/tmp/a.png '],
+    ['`@путь` в середине', [], 'в @/tmp/a.png ошибка', 'в @/tmp/a.png ошибка'],
+    ['адрес почты в конце', [], 'пиши на me@example.com', 'пиши на me@example.com'],
+  ])('%s: подсказка файлов не должна съесть Enter', async (_name, picks, notes, text) => {
+    for (const vendor of ['claude', 'codex', 'agy']) {
+      const t = setup();
+      if (vendor !== 'claude') {
+        Object.assign(t.world.found.alpha, { vendor, source: vendor === 'codex' ? 'codex-choices' : vendor, turnId: 'c1' });
+        t.world.screen = (box) => (vendor === 'codex' ? codexScreen : agyScreen)(box, LINE);
+        t.world.screens[42] = t.world.screen('');
+      }
+      const res = await press(t, { picks, notes });
+      expect(res.body.result, vendor).toBe('sent');
+      expect(t.sent, vendor).toEqual([[42, text, true], [42, '\r', false]]);
+    }
+  });
+
   it('notes в кадре dialog — 400, ничего не напечатано', async () => {
     const t = setup();
     t.world.found.alpha = {
@@ -1499,6 +1519,13 @@ describe('createSessionAnswers: review', () => {
     });
     expect(wezterm.list).not.toHaveBeenCalledWith(44);
     expect(wezterm.getText).not.toHaveBeenCalledWith(44, expect.anything());
+  });
+
+  it('у готовой ответ с `@путь` в конце уходит с пробелом', async () => {
+    const { answers, sent } = reviewSetup();
+    const { version } = await answers.frame('s3');
+    expect((await answers.press({ id: 's3', version, picks: [], notes: '@/tmp/a.png' })).body.result).toBe('sent');
+    expect(sent).toEqual([[44, '@/tmp/a.png ', true], [44, '\r', false]]);
   });
 
   it('кадр без id — самая давняя, готовая тоже', async () => {
