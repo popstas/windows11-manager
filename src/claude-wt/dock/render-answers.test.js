@@ -24,7 +24,7 @@ describe('answerSvg', () => {
   });
 
   it('надпись крупная и влезает в кнопку', () => {
-    for (const [label, kind] of [['1a', 'option'], ['99d', 'option'], ['Enter', 'enter']]) {
+    for (const [label, kind] of [['1a', 'option'], ['99d', 'option'], ['100a', 'option'], ['999z', 'option'], ['999m', 'option'], ['Enter', 'enter']]) {
       const [, size, text] = answerSvg(label, kind).match(/font-size="(\d+)"[^>]*>([^<]*)</);
       expect(text).toBe(label);
       expect(Number(size)).toBeGreaterThanOrEqual(36);

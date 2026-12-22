@@ -344,7 +344,12 @@ describe('normalizeChoices', () => {
     expect(normalizeChoices(good({ marks: ['7'.repeat(40)] }))?.marks).toEqual(['7'.repeat(40)]);
   });
 
-  it.each([0, 100, 1.5, '1', null, undefined, -1])('номер %s — весь choices null', (n) => {
+  it('трёхзначные номера проходят, предел 999', () => {
+    const questions = [100, 101, 105, 999].map((n) => ({ n, options: ['a', 'b'] }));
+    expect(normalizeChoices(good({ questions }))?.questions).toEqual(questions);
+  });
+
+  it.each([0, 1000, 1.5, '1', null, undefined, -1])('номер %s — весь choices null', (n) => {
     expect(normalizeChoices(good({ questions: [{ n: 5, options: ['a', 'b'] }, { n, options: ['a', 'b'] }] }))).toBe(null);
   });
 
