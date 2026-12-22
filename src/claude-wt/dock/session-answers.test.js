@@ -1058,7 +1058,7 @@ describe('createSessionAnswers: notes', () => {
     expect(t.sent).toEqual([]);
   });
 
-  it('медленный экран: ожидания кончаются к сроку нажатия (3 с), Enter не жмётся после срока', async () => {
+  it('медленный экран: ожидания кончаются к сроку нажатия (6 с), Enter не жмётся после срока', async () => {
     const t = setup();
     t.world.lands = false;
     t.world.onGetText = async () => { t.world.time += 400; };
@@ -1066,14 +1066,27 @@ describe('createSessionAnswers: notes', () => {
     const res = await press(t, { picks: [], notes: 'кусок - коммент' });
     expect(res.body.result).toBe('unclear');
     expect(t.sent.map(([, x]) => x)).toEqual(['кусок - коммент']);
-    // Срок 3000 мс + одно чтение экрана после него.
-    expect(t.world.time - started).toBeLessThan(3000 + 400 + 50 + 4 * 400);
+    // Срок 6000 мс + одно чтение экрана после него.
+    expect(t.world.time - started).toBeLessThan(6000 + 400 + 50 + 4 * 400);
+  });
+
+  it('вставка показалась в поле через 3 с — sent', async () => {
+    const t = setup();
+    t.world.lands = false;
+    let pastedAt;
+    t.world.onSend = (text) => { if (text !== '\r') pastedAt = t.world.time; };
+    t.world.onGetText = () => {
+      if (t.sent.length === 1 && t.world.time - pastedAt >= 3000) t.world.screens[42] = choicesScreen('1a');
+    };
+    const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
+    expect(res.body.result).toBe('sent');
+    expect(t.sent.map(([, x]) => x)).toEqual(['1a', '\r']);
   });
 
   it('вставка прочитана в поле уже после срока — Enter не жмётся, unclear', async () => {
     const t = setup();
     let slow = false;
-    t.world.onGetText = async () => { if (slow) t.world.time += 3100; };
+    t.world.onGetText = async () => { if (slow) t.world.time += 6100; };
     t.world.onSend = () => { slow = true; };
     const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
     expect(res.body.result).toBe('unclear');
@@ -1082,7 +1095,7 @@ describe('createSessionAnswers: notes', () => {
 
   it('срок вышел, пока уходил Enter, — поле не проверяется, unclear', async () => {
     const t = setup();
-    t.world.onSend = (text) => { if (text === '\r') t.world.time += 3100; };
+    t.world.onSend = (text) => { if (text === '\r') t.world.time += 6100; };
     const res = await press(t, { picks: [{ n: 1, letter: 'a' }] });
     expect(res.body.result).toBe('unclear');
     expect(res.body.reason).toMatch(/Enter нажат/u);
