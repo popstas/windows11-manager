@@ -4,7 +4,7 @@ import { isMinimized } from '../windows-helpers.js';
 import { readState } from './state.js';
 import { backgroundIds } from './taskbar-hide-store.js';
 import {
-  loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadCodexChildIdsFor,
+  loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadCodexChildIdsFor, loadOrphanChildIdsFor,
 } from './sessions.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
@@ -349,6 +349,13 @@ function claudeWtCodexChildIds() {
   return loadCodexChildIdsFor(cfg);
 }
 
+/** Id детей, чей родитель не жив (`loadOrphanChildIdsFor`). Выключен claude-wt — пусто. */
+function claudeWtOrphanChildIds() {
+  const cfg = getClaudeWtConfig();
+  if (!cfg.enabled) return new Set();
+  return loadOrphanChildIdsFor(cfg);
+}
+
 /**
  * Remembered layouts for the picker / MQTT menu.
  *
@@ -367,5 +374,5 @@ function claudeWtSnapshots() {
 
 export {
   openSessionMap, claudeWtSessions, claudeWtWindowSessions, claudeWtWindowAgents, claudeWtWindowChoices,
-  claudeWtHeadIds, claudeWtCodexChildIds, claudeWtSnapshots,
+  claudeWtHeadIds, claudeWtCodexChildIds, claudeWtOrphanChildIds, claudeWtSnapshots,
 };

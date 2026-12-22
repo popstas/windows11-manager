@@ -24,6 +24,7 @@ Codex-ребёнок head опознаётся по дампу: строка `ve
 spawn-id, а окно codex привязано к `agentId`, поэтому по именам файлов его не
 найти. Эти id дополняют каталог в `child-ids.js` (доска `hideChildren`, кнопки
 панели задач) и в `bell-children.js` (звонок детей); набор детей Claude прежний.
+Ребёнок с неживым родителем из обоих наборов вычитается (`docs/rules/head-zones.md`).
 «Открыть в codex» пикера — своя команда `claude-codex-new` (http
 `/claude-wt/codex-new`, MQTT `<base>/claude-codex-new`), тело `{cwd, cursor?,
 noAutoplace?}`; тело и поведение `claude-session-open` не менялись. Команда и

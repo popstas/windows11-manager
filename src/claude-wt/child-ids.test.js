@@ -7,12 +7,13 @@ import { BELL_FLAG_OFF, BELL_FLAG_CHILDREN_OFF } from './bell-children-helpers.j
 
 const MIN = 60_000;
 
-function setup({ dirIds = [], registry = [], codexIds } = {}) {
+function setup({ dirIds = [], registry = [], codexIds, orphanIds } = {}) {
   const t = { now: 1_000_000 };
-  const state = { dirIds, registry, codexIds: codexIds ?? [] };
+  const state = { dirIds, registry, codexIds: codexIds ?? [], orphanIds: orphanIds ?? [] };
   const winMan = {
     getClaudeWtConfig: () => ({ sessionsFile: 'V:/.ccfzf.sessions.json' }),
     ...(codexIds ? { claudeWtCodexChildIds: vi.fn(() => new Set(state.codexIds)) } : {}),
+    ...(orphanIds ? { claudeWtOrphanChildIds: vi.fn(() => new Set(state.orphanIds)) } : {}),
   };
   const readDir = vi.fn(() => state.dirIds.map(id => `${id}.json`));
   const log = vi.fn();
@@ -153,6 +154,27 @@ describe('createChildIds: codex-дети из дампа', () => {
     t.now += CHILD_IDS_REFRESH_MS;
     childIds();
     expect(log.mock.calls.filter(([m]) => m.includes('dump gone'))).toHaveLength(1);
+  });
+});
+
+describe('createChildIds: осиротевшие дети (родитель не жив)', () => {
+  it('из каталога и из codex вычитаются, дети живого родителя остаются', () => {
+    const { childIds } = setup({ dirIds: ['kid', 'orphan'], codexIds: ['x-kid', 'x-orphan'], orphanIds: ['orphan', 'x-orphan'] });
+    expect(childIds()).toEqual(new Set(['kid', 'x-kid']));
+  });
+
+  it('свежая запись местного реестра остаётся ребёнком: дамп её ещё не догнал', () => {
+    const { t, state, childIds } = setup({ dirIds: ['fresh'], orphanIds: ['fresh'] });
+    state.registry = [{ sessionId: 'fresh', headId: 'head', windowId: 1, at: t.now }];
+    expect(childIds()).toEqual(new Set(['fresh']));
+  });
+
+  it('сбой чтения дампа: остаётся прежний список осиротевших', () => {
+    const { t, childIds, winMan } = setup({ dirIds: ['kid', 'orphan'], orphanIds: ['orphan'] });
+    childIds();
+    winMan.claudeWtOrphanChildIds.mockImplementation(() => { throw new Error('dump gone'); });
+    t.now += CHILD_IDS_REFRESH_MS;
+    expect(childIds()).toEqual(new Set(['kid']));
   });
 });
 

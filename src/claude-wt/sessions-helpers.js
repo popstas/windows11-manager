@@ -286,6 +286,18 @@ function indexHeads(dump) {
 }
 
 /**
+ * id → жива ли строка дампа. Строка без `live` считается живой, а дамп совсем
+ * без поля даёт пусто: «не знаем», а не «все мертвы».
+ */
+function indexLive(dump) {
+  const sessions = dumpSessions(dump);
+  const live = {};
+  if (!sessions.some(s => typeof s?.live === 'boolean')) return live;
+  for (const s of sessions) if (s?.id) live[s.id] = s.live !== false;
+  return live;
+}
+
+/**
  * id → `leaf` дампа: true — у сессии нет детей и она не помечена head
  * (ccfzf считает по всему дереву). Булев хранится и `false`: удалённый
  * источник перебивает местный (`mergeIndexes`). Дамп без поля (старый ccfzf)
@@ -362,6 +374,15 @@ function codexChildIds(vendors, heads) {
 }
 
 /**
+ * Дети, чей прямой родитель (`headId`) не жив: его строки в дампе нет или в ней
+ * `live: false`. Цепочку предков не смотрим. Без данных о `live` — пусто.
+ */
+function orphanChildIds(live, heads) {
+  if (!Object.keys(live ?? {}).length) return new Set();
+  return new Set(Object.keys(heads ?? {}).filter(id => live[heads[id]] !== true));
+}
+
+/**
  * Слить индексы двух источников: сначала местные, поверх — удалённые, то есть
  * на совпадающем ключе выигрывает удалённый (см. `loadSessionIndexFor`).
  */
@@ -371,5 +392,5 @@ function mergeIndexes(local = [], remote = []) {
 
 export {
   dumpSessions, compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
-  indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, indexContexts, codexChildIds, mergeIndexes,
+  indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLive, indexLeaves, indexVendors, indexContexts, codexChildIds, orphanChildIds, mergeIndexes,
 };

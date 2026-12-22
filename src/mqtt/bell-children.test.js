@@ -5,7 +5,7 @@ import { BELL_HEADER } from '../claude-wt/bell-children-helpers.js';
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
 const CHROME = 'C:\\chrome.exe';
 
-function setup({ windows = [], sessions = {}, children = [], registry = [], enabled = true, codexChildren } = {}) {
+function setup({ windows = [], sessions = {}, children = [], registry = [], enabled = true, codexChildren, orphans } = {}) {
   let clock = 1_000_000_000;
   const writes = [];
   const removed = [];
@@ -25,6 +25,7 @@ function setup({ windows = [], sessions = {}, children = [], registry = [], enab
       .map(w => ({ id: w.id, sessionId: world.sessions[w.id] }))),
     claudeWtHeadIds: vi.fn(() => world.children),
     ...(codexChildren ? { claudeWtCodexChildIds: vi.fn(() => new Set(codexChildren)) } : {}),
+    ...(orphans ? { claudeWtOrphanChildIds: vi.fn(() => new Set(orphans)) } : {}),
   };
   const svc = startBellChildren({
     winMan,
@@ -179,5 +180,21 @@ describe('startBellChildren: codex-дети', () => {
     const before = setup({ windows, sessions, children: ['k', 'spawn-x'] });
     const after = setup({ windows, sessions, children: ['k', 'spawn-x'], codexChildren: [] });
     expect(after.last()).toBe(before.last());
+  });
+});
+
+describe('startBellChildren: осиротевшие дети (родитель не жив)', () => {
+  const windows = [{ id: 1, title: '✳ kid' }, { id: 2, title: '✳ orphan' }, { id: 3, title: 'codex-orphan' }];
+  const sessions = { 1: 'k', 2: 'o', 3: 'x' };
+
+  it('окна осиротевших, в том числе codex, в файл не попадают и звенят', () => {
+    const t = setup({ windows, sessions, children: ['k', 'o'], codexChildren: ['x'], orphans: ['o', 'x'] });
+    expect(t.last()).toBe(`${BELL_HEADER} 1000000\nkid\n`);
+  });
+
+  it('свежая запись реестра остаётся ребёнком', () => {
+    const registry = [{ sessionId: 'o', headId: 'h', windowId: 2, at: 1_000_000_000 }];
+    const t = setup({ windows, sessions, children: ['k', 'o'], orphans: ['o'], registry });
+    expect(t.last()).toBe(`${BELL_HEADER} 1000000\nkid\norphan\n`);
   });
 });
