@@ -202,6 +202,18 @@ describe('fancyMonitorAt', () => {
     expect(mons.getMonitorByPoint).toHaveBeenCalledWith(point);
   });
 
+  // После деления каждого на свой масштаб прямоугольники соседей налезают.
+  it('разный масштаб: монитор 150 % справа не принимается за левый', () => {
+    mons.getSortedMonitors.mockReturnValue([
+      { monitor: 'A', dpi: 96, 'left-coordinate': 0, 'top-coordinate': 0, 'work-area-width': 2560, 'work-area-height': 1560 },
+      { monitor: 'B', dpi: 144, 'left-coordinate': 2560, 'top-coordinate': 0, 'work-area-width': 1920, 'work-area-height': 1140 },
+    ]);
+    const right = { bounds: { x: 2560, y: 0, width: 1920, height: 1200 }, getScaleFactor: () => 1.5 };
+    mons.getWindowsMonitors.mockReturnValue([live(0, 0, 2560, 1600), right]);
+    mons.getMonitorByPoint.mockReturnValue(right);
+    expect(fancyMonitorAt({ x: 3000, y: 10 })).toBe(2);
+  });
+
   it('точка вне мониторов — null', () => {
     mons.getMonitorByPoint.mockReturnValue(undefined);
     expect(fancyMonitorAt({ x: 99999, y: 0 })).toBeNull();

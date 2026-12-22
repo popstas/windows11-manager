@@ -143,6 +143,27 @@ function resumeHarness({ cfg = {}, deps = {} } = {}) {
   };
 }
 
+// Заголовков-тёзок много (`home`): окно, уже открытое к моменту запуска, — не
+// новое, и ставить его в зону или фокусировать нельзя.
+describe('focusSpawnedWindow и открытая тёзка', () => {
+  const titled = (id, title) => ({ id, getTitle: () => title });
+
+  it('тёзка, открытая раньше, пропускается; берётся появившееся окно', async () => {
+    const windows = [titled(11, 'home')];
+    const placed = [];
+    const focused = [];
+    expect(await focusSpawnedWindow('home', {
+      listWindows: () => windows,
+      wait: async (ms) => { if (ms === 250) windows.unshift(titled(12, 'other'), titled(33, 'home')); },
+      place: async (w) => { placed.push(w.id); return null; },
+      focus: async (id) => { focused.push(id); return true; },
+      waitMs: 15000, pollMs: 250, settleMs: 0,
+    })).toBe(true);
+    expect(placed).toEqual([33]);
+    expect(focused).toEqual([33]);
+  });
+});
+
 describe('resumeClaudeSession', () => {
   // features.localSource: у местной сессии каталог — путь Windows, а шаблон
   // запуска ведёт по ssh на pc-virt, где её нет.

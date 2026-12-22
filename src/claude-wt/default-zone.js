@@ -42,6 +42,7 @@ async function placeInDefaultZone(win, cursor, { raise = true } = {}, deps = {})
     let zone = zones[0];
     if (cursor) {
       const monitor = d.monitorAt(cursor);
+      if (monitor === null) console.warn(`[claude-wt] default zone: no FancyZones monitor at ${cursor.x},${cursor.y}`);
       zone = zones.find(z => z.monitor === monitor);
     }
     if (!zone) return false;

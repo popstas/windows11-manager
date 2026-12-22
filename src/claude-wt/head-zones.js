@@ -133,7 +133,10 @@ function fancyMonitorAt(point) {
   const mon = getMonitorByPoint(point);
   if (!mon) return null;
   const rect = toWindowSpace(mon.bounds ?? mon.getBounds?.(), mon.getScaleFactor?.() ?? 1);
-  return monitorOfRect(rect, connectedMonitors([]));
+  // После деления на свой масштаб соседние мониторы налезают друг на друга,
+  // поэтому из накрывающих центр берётся ближний по левому верхнему углу.
+  const gap = m => Math.abs(m.rect.x - rect?.x) + Math.abs(m.rect.y - rect?.y);
+  return monitorOfRect(rect, (connectedMonitors([]) ?? []).sort((a, b) => gap(a) - gap(b)));
 }
 
 /**

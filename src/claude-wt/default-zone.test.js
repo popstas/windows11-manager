@@ -45,6 +45,12 @@ describe('placeInDefaultZone', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('монитор под курсором не узнан — warn, а не тишина', async () => {
+    const d = deps({ monitorAt: vi.fn(() => null) });
+    expect(await placeInDefaultZone(win, cursor, {}, d)).toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[claude-wt\] default zone: .*100,100/));
+  });
+
   it('без курсора — первая зона списка', async () => {
     const d = deps();
     expect(await placeInDefaultZone(win, null, {}, d)).toBe(true);

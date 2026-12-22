@@ -31,13 +31,24 @@ function terminalWindows() {
  * Open WT window whose decoration-stripped title equals `title`.
  * Covers the gap before the ccfzf dump catches up and the daemon binds a slot.
  */
-function findOpenTerminalByTitle(title) {
+function findOpenTerminalByTitle(title, { list = terminalWindows, skip } = {}) {
   const want = stripTitleDecoration(title);
   if (!want) return null;
-  for (const w of terminalWindows()) {
-    if (stripTitleDecoration(w.getTitle()) === want) return w;
+  for (const w of list()) {
+    if (!skip?.has(w.id) && stripTitleDecoration(w.getTitle()) === want) return w;
   }
   return null;
+}
+
+/**
+ * Искатель окна только что запущенной сессии. Тёзки, открытые к этому мигу, —
+ * не оно: его зовут сразу после spawn, когда `claude` своё окно ещё не назвал, а
+ * без отсева в зону уезжало бы уже стоящее окно (`home` таких много).
+ */
+function spawnedWindowFinder(title, list = terminalWindows) {
+  const want = stripTitleDecoration(title);
+  const old = new Set(list().filter(w => stripTitleDecoration(w.getTitle()) === want).map(w => w.id));
+  return t => findOpenTerminalByTitle(t, { list, skip: old });
 }
 
 // Окно ждём дольше, чем кажется нужным: `wt.exe` рисуется за полсекунды, но
@@ -200,7 +211,8 @@ async function placeSpawnedWindow(win, title, mark = noTiming, cursor = null, de
  */
 async function focusSpawnedWindow(title, deps = {}) {
   const {
-    findWindow = findOpenTerminalByTitle,
+    // Умолчание считается здесь же, до первого ожидания: снимок тёзок.
+    findWindow = spawnedWindowFinder(title, deps.listWindows),
     focus = focusTerminalWindow,
     wait = sleep,
     now = Date.now,
