@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readAsked, readDialog, readAnswer } from './asked.js';
+import { readAsked, readDialog, readAnswer, readAnswers } from './asked.js';
 
 describe('readAsked', () => {
   let dir;
@@ -193,5 +193,43 @@ describe('чтение мимо кеша SMB', () => {
       'read s.dialog.json', 'r+ s.dialog.json',
       'read s.answer.json', 'r+ s.answer.json',
     ]);
+  });
+});
+
+describe('readAnswers', () => {
+  let dir;
+  const file = () => path.join(dir, 's.answers.json');
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'answers-')); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const ask = { id: 'q1', at: 10, kind: 'questions', questions: [{ n: 1, text: 'Да?', options: { a: 'Да', b: 'Нет' } }] };
+  const marked = { id: 'm1', at: 20, kind: 'marked', text: 'итог' };
+
+  it('пункты по порядку файла', () => {
+    fs.writeFileSync(file(), JSON.stringify({ items: [ask, marked] }));
+    expect(readAnswers(dir, 's')).toEqual([ask, marked]);
+  });
+
+  it('любой сбой — пусто', () => {
+    expect(readAnswers(dir, 's')).toEqual([]);
+    expect(readAnswers('', 's')).toEqual([]);
+    // id приходит из запроса: за каталог состояний он не выводит.
+    fs.writeFileSync(file(), JSON.stringify({ items: [marked] }));
+    expect(readAnswers(path.join(dir, 'sub'), '../s')).toEqual([]);
+    fs.rmSync(file());
+    for (const raw of ['{', '[]', '{"items":{}}', 'null']) {
+      fs.writeFileSync(file(), raw);
+      expect(readAnswers(dir, 's')).toEqual([]);
+    }
+  });
+
+  it('кривые пункты отброшены', () => {
+    const bad = [
+      null, { ...marked, id: '' }, { ...marked, id: 'live' }, { ...marked, at: '20' }, { ...marked, text: '' },
+      { ...marked, kind: 'other' }, { ...ask, questions: [] }, { ...ask, questions: [{ n: '1', options: { a: 'x' } }] },
+      { ...ask, questions: [{ n: 1, options: {} }] },
+    ];
+    fs.writeFileSync(file(), JSON.stringify({ items: [...bad, marked] }));
+    expect(readAnswers(dir, 's')).toEqual([marked]);
   });
 });

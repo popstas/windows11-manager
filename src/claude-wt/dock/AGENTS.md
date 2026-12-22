@@ -1,6 +1,6 @@
 # claude-wt: доска StreamDock
 
-Часть правил claude-wt, общее — `src/claude-wt/AGENTS.md`. Кнопки ответов и `/claude-wt/session-answers` — `docs/rules/dock-answers.md`.
+Часть правил claude-wt, общее — `src/claude-wt/AGENTS.md`. Кнопки ответов и `/claude-wt/session-answers` — `docs/rules/dock-answers.md` (там же история значимых ответов, `answers-history.js`).
 
 **Доска StreamDock висит на том же слушателе.** `GET /claude-wt/slot/<n>.svg`
 отдаёт картинку кнопки 128×128 (`src/claude-wt/dock/`), `POST

@@ -106,7 +106,8 @@ const ANSWER_MORE = `${ANSWERS}/more`;
 /**
  * Ответы из пикера по sessionId (ccfzf-picker, режим ответов,
  * dock/session-answers.js): `GET ?id=` — кадр сессии (без id — самой давней
- * ждущей), `POST /press` с телом `{id, version, picks, notes?}` — ответ.
+ * ждущей), `POST /press` с телом `{id, version, picks, notes?, entry?}` — ответ.
+ * `entry` — пункт истории ответов (`dock/answers-history.js`) или `live`.
  * `includeSeen=1` в query и `includeSeen: true` в теле добавляют в ждущие уже
  * просмотренные; другие значения — как без флага. `hwnd=N` у GET без `id` —
  * сначала сессия этого окна; не целое положительное — как без него. Печатают в
@@ -280,6 +281,7 @@ async function handleSessionAnswers(req, res, sessionAnswers, log) {
       const hwnd = Number(query.get('hwnd'));
       json(200, await sessionAnswers.frame(query.get('id') || undefined, {
         includeSeen: query.get('includeSeen') === '1',
+        entry: query.get('entry') || undefined,
         hwnd: Number.isSafeInteger(hwnd) && hwnd > 0 ? hwnd : undefined,
       }));
       return;

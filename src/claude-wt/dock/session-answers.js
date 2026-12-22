@@ -19,8 +19,16 @@
  * метка ответа видна (`hasMark`), поле ввода пустое, диалог тот же
  * (`sameDialog`). Проверка «активно другое окно» — только у доски.
  *
- * Версия кадра своя, не доски: на сессию хранится содержимое и версия, новая —
- * только когда сменилось содержимое (время и список ждущих не в счёт). Под
+ * История значимых ответов (`answers-history.js`): есть `<id>.answers.json` —
+ * вместо живого кадра отдаётся пункт `entry` (без него — последний открытый), в
+ * кадре `history` и `entry`, нет файла — `history: null`. Пункт `questions` —
+ * кадр `choices`, `marked` — `review`; отвечать нельзя — `readOnly` и `reason`.
+ * Нажатие пункта метку на экране не ищет (`inspectItem`): пункт открыт
+ * (`humanAt`) и самый новый с вопросами, сессия `idle`/`review`, то же окно, не
+ * тёзка, поле пустое.
+ *
+ * Версия кадра своя, не доски: на пару сессия + `entry` хранится содержимое и версия, новая —
+ * только когда сменилось содержимое (время, `history` и список ждущих не в счёт). Под
  * версией лежит снимок того, на что отвечают: `choices.id` или вопрос диалога
  * и его экран. Нажатие принимается только по текущей версии своей сессии и
  * сразу её гасит, синхронно, до первого `await`: одна версия — одно нажатие.
@@ -68,7 +76,11 @@ import { isWeztermPath } from '../taskbar-helpers.js';
 import { stripTitleDecoration } from '../title-helpers.js';
 import { pickPane, dialogOptions, scrolledDialog, ASK_HEADER } from '../wezterm-screen.js';
 import { inputBox, sameInput, hasMark } from '../vendor-screen.js';
-import { readAsked as readAskedFile, readDialog as readDialogFile, readAnswer as readAnswerFile } from '../asked.js';
+import {
+  readAsked as readAskedFile, readDialog as readDialogFile, readAnswer as readAnswerFile, readAnswers as readAnswersFile,
+} from '../asked.js';
+import { createProgressReader } from '../progress.js';
+import { historyOf } from './answers-history.js';
 import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash } from './answer-checks.js';
 import { readyWaits, waitingSessions } from './waiting.js';
 import { createReplyGuard } from './reply-guard.js';
@@ -89,6 +101,9 @@ const DIALOG_STEP_MS = 100;
 const MAX_SESSIONS = 100;
 
 const isText = (v) => typeof v === 'string';
+const NAMESAKE = 'у сессии есть тёзка, окно не однозначно';
+const versionKey = (id, entry) => `${id}\n${entry}`;
+const STATE_REASONS = { active: 'агент работает', question: 'открыт диалог в окне сессии' };
 
 // `notes` — свободный текст пикера, едет в чужой терминал вставкой: ESC
 // (`\x1b[201~` закрыл бы вставку, хвост пошёл бы клавишами) и прочие
@@ -117,6 +132,7 @@ function badPressBody(body, { kind = null } = {}) {
   if (!body || typeof body !== 'object') return 'тело не объект';
   if (!isText(body.id) || !body.id) return 'нет id';
   if (!isText(body.version) || !body.version) return 'нет version';
+  if (body.entry !== undefined && (!isText(body.entry) || !body.entry)) return 'entry не строка';
   if (body.notes !== undefined) {
     if (!isText(body.notes)) return 'notes не строка';
     if (body.notes.length > NOTES_MAX) return `notes длиннее ${NOTES_MAX} символов`;
@@ -169,6 +185,25 @@ const askable = (s) => s.agentAsks === true
   || ((s.agentState === 'active' || s.agentState === 'question') && s.agentQuestionOpen === true)
   || s.agentState === 'review' || s.agentState === 'idle';
 const isReady = (state) => state === 'review' || state === 'idle';
+/** Почему по состоянию сессии пункту истории не ответить; `null` — можно. */
+const notReady = (state) => (isReady(state) ? null : STATE_REASONS[state] ?? 'сессия не ждёт ответа');
+
+/** Пункт истории в том виде, в каком его видят `remember` и `press`. */
+function itemSeen(base, item, hwnd) {
+  const common = { base, item, hwnd };
+  if (item.kind === 'marked') {
+    return {
+      ...common, kind: 'review', text: item.text, textFrom: 'answer',
+      ask: { kind: 'review', identity: `entry:${item.id}`, vendor: 'claude' },
+    };
+  }
+  const choices = { id: item.id, questions: item.questions.map((q) => ({ n: q.n, options: Object.keys(q.options) })) };
+  return {
+    ...common, kind: 'choices', questions: questionsOf(choices, item),
+    ...(isText(item.message) && item.message ? { message: item.message } : {}),
+    ask: { kind: 'choices', identity: `choices:${item.id}`, choices, vendor: 'claude' },
+  };
+}
 
 /** Вопросы кадра: номера и буквы — из `choices`, тексты — из asked.json, если они строки. */
 function questionsOf(choices, asked) {
@@ -290,10 +325,11 @@ function askOf(found, { ready = false } = {}) {
 function createSessionAnswers({
   winMan, wezterm, log = () => {}, childIds = () => new Set(), dimmedIds = () => new Set(),
   now = Date.now, randomId = randomUUID, sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }),
-  readAsked = readAskedFile, readDialog = readDialogFile, readAnswer = readAnswerFile,
+  readAsked = readAskedFile, readDialog = readDialogFile, readAnswer = readAnswerFile, readAnswers = readAnswersFile,
+  readProgress = ((reader) => (dir, id, opts) => reader.read(dir, id, opts))(createProgressReader()),
   replyGuard = createReplyGuard(),
 }) {
-  // sessionId ('' — кадр «никто не ждёт») → { content, version, snap, frame }.
+  // versionKey(sessionId, entry) ('' — кадр «никто не ждёт») → { content, version, seen }.
   const versions = new Map();
   // sessionId → когда модулем отправлен ответ: ждущие его пропускают.
   const repliedAt = new Map();
@@ -302,6 +338,9 @@ function createSessionAnswers({
   const strictAnsweredIds = new Map();
   const uncertainIds = new Map();
   const answeredDialog = new Map();
+  // sessionId → `at` самого нового пункта истории на момент отправки ответа:
+  // такие пункты отвечены, пока хук не сдвинул `humanAt`. Часы pc-virt, не свои.
+  const closedUpTo = new Map();
   let busy = false;
   // Номер сборки кадра и последний записанный на сессию: медленная старая
   // сборка не перебивает версию новой.
@@ -344,6 +383,29 @@ function createSessionAnswers({
     } catch {
       return 'окна не сверены, окно не однозначно';
     }
+  }
+
+  const hasNamesake = (r, rows) => Boolean(r) && rows.some((o) => o.id !== r.id && o.open !== false && o.windowId
+    && (o.title ?? o.label) === (r.title ?? r.label));
+  const humanAtOf = (id, progress) => Math.max(progress?.humanAt || 0, (closedUpTo.get(id) ?? -1) + 1);
+
+  /** Панель сессии и её экран: `{ ctx }` или `{ reason, detail }`. */
+  async function readScreen(win, hwnd, found) {
+    const pid = win.processId;
+    const list = await wezterm.list(pid);
+    if (!list.ok) return { reason: 'экран не прочитан', detail: list.reason };
+    const picked = pickPane(list.out, [found.title]);
+    if (picked.error) return { reason: 'в окне не та панель или их несколько', detail: picked.error };
+    const shown = await wezterm.getText(pid, picked.pane);
+    if (!shown.ok) return { reason: 'экран не прочитан', detail: shown.reason };
+    return { ctx: { pid, pane: picked.pane, hwnd, winTitle: win.getTitle(), raw: shown.out, vendor: vendorOf(found.vendor).id, title: found.title } };
+  }
+
+  /** Почему в это поле не напечатать: его нет или оно не пустое; `null` — можно. */
+  function boxReason(ctx) {
+    const box = inputBox(ctx.raw, ctx.vendor);
+    if (box === null) return 'на экране нет поля ввода';
+    return box === '' ? null : 'поле ввода не пустое';
   }
 
   const inWezterm = (s) => {
@@ -406,8 +468,7 @@ function createSessionAnswers({
     if (ask.kind !== 'dialog' && answeredIds.get(id) === ask.identity) return none('ответ отправлен', { ask });
     // Окно тёзки сопоставлено по тому же заголовку: варианты сверяет метка
     // ответа на экране, а у диалога и готовой сверить нечем.
-    const sameTitle = (o) => o.id !== id && o.open !== false && o.windowId && (o.title ?? o.label) === (r.title ?? r.label);
-    if (ask.kind !== 'choices' && rows.some(sameTitle)) return none('у сессии есть тёзка, окно не однозначно', { ask });
+    if (ask.kind !== 'choices' && hasNamesake(r, rows)) return none(NAMESAKE, { ask });
     // Бюджет опроса: кадр готовой экран не читает, только нажатие.
     if (ask.kind === 'review' && !press) return { base, kind: 'review', ask, hwnd: r.windowId, summary: found.summary ?? '' };
     // Тёзку строки не видно: два окна с одним заголовком индекс сводит к одной
@@ -416,20 +477,13 @@ function createSessionAnswers({
     const ambiguous = ask.kind === 'review' && press ? twinWindow(r.windowId, win.getTitle()) : null;
     if (ambiguous) return none(ambiguous, { ask });
 
-    const pid = win.processId;
-    const list = await wezterm.list(pid);
-    if (!list.ok) return none('экран не прочитан', { ask, detail: list.reason });
-    const picked = pickPane(list.out, [found.title]);
-    if (picked.error) return none('в окне не та панель или их несколько', { ask, detail: picked.error });
-    const shown = await wezterm.getText(pid, picked.pane);
-    if (!shown.ok) return none('экран не прочитан', { ask, detail: shown.reason });
-    const ctx = { pid, pane: picked.pane, hwnd: r.windowId, winTitle: win.getTitle(), raw: shown.out, vendor: vendorOf(found.vendor).id, title: found.title };
+    const { ctx, reason, detail } = await readScreen(win, r.windowId, found);
+    if (!ctx) return none(reason, { ask, detail });
 
     if (ask.kind === 'choices' || ask.kind === 'review') {
       if (ask.kind === 'choices' && !hasMark(ctx.raw, found.choices.marks, ctx.vendor)) return none('на экране не видно этого ответа', { ask, ctx });
-      const box = inputBox(ctx.raw, ctx.vendor);
-      if (box === null) return none('на экране нет поля ввода', { ask, ctx });
-      if (box !== '') return none('поле ввода не пустое', { ask, ctx });
+      const box = boxReason(ctx);
+      if (box) return none(box, { ask, ctx });
       if (ask.kind === 'review') return { base, kind: 'review', ask, ctx, hwnd: r.windowId, summary: found.summary ?? '' };
       const asked = readAsked(winMan.getClaudeWtConfig().progressDir, id, found.choices.id, found);
       return {
@@ -475,6 +529,35 @@ function createSessionAnswers({
     };
   }
 
+  /**
+   * Живой кадр или пункт истории вместо него (`historyOf`), с полями `entry` и
+   * `history`; пунктов нет — `history: null`. Экран для пункта не читается.
+   */
+  function withHistory(rows, live, entry) {
+    const { id } = live.base;
+    const dir = winMan.getClaudeWtConfig().progressDir;
+    const items = readAnswers(dir, id);
+    if (!items.length) return { ...live, entry: 'live', history: null };
+    const progress = readProgress(dir, id);
+    const state = live.base.state || progress?.state || '';
+    const r = rows.find((s) => s.id === id);
+    const windowReason = live.windowFail ? (live.twin ? 'в окне другая сессия' : live.reason) : null;
+    const view = historyOf(items, {
+      entry,
+      humanAt: humanAtOf(id, progress),
+      live: {
+        kind: live.kind, askKind: live.ask?.kind, state, text: live.text, at: live.base.at,
+        choicesId: live.ask?.kind === 'choices' ? live.ask.choices.id : null,
+        blocked: windowReason ?? (hasNamesake(r, rows) ? NAMESAKE : notReady(state)),
+      },
+    });
+    if (!view.item) return { ...live, entry: 'live', history: view.history };
+    return {
+      ...itemSeen(live.base, view.item, r?.windowId), entry: view.entry, history: view.history,
+      ...(view.readOnly ? { readOnly: true, reason: view.reason } : {}),
+    };
+  }
+
   /** Кадр по контракту и запись версии: новая, только если содержимое сменилось. */
   function remember(key, seen, waiting, seq) {
     const body = {
@@ -482,17 +565,21 @@ function createSessionAnswers({
       ...(seen.reason ? { reason: seen.reason } : {}),
       ...(seen.questions ? { questions: seen.questions } : {}),
       ...(seen.kind === 'review' ? { text: seen.text, textFrom: seen.textFrom } : {}),
-      ...(seen.kind === 'choices' || seen.kind === 'review' ? { notesOk: true } : {}),
+      ...((seen.kind === 'choices' || seen.kind === 'review') && !seen.readOnly ? { notesOk: true } : {}),
+      ...(seen.readOnly ? { readOnly: true } : {}),
       ...(seen.textMissing ? { textMissing: true } : {}),
       ...(seen.message ? { message: seen.message } : {}),
       ...(seen.dialog ? { dialog: seen.dialog } : {}),
     };
     // У готовой `state` не в счёт: `review` → `idle` по `attention` — тот же ответ, та же версия.
-    const keyed = seen.kind === 'review' ? { ...body, state: null } : body;
+    // У пункта истории — тоже. `entry` и `history` не содержимое: `entry` уже в ключе.
+    const keyed = seen.kind === 'review' || seen.item ? { ...body, state: null } : body;
+    const history = seen.history === undefined ? {}
+      : seen.history ? { entry: seen.entry, history: seen.history } : { history: null };
     const content = JSON.stringify([keyed, seen.ask?.identity ?? null, seen.screen ? dialogSig(seen.screen) : null, seen.toolUseId ?? null]);
     const known = versions.get(key);
     const { id, name, state, kind, ...rest } = body;
-    const out = (version) => ({ version, id, name, state, at: seen.base.at, kind, ...rest, waiting });
+    const out = (version) => ({ version, id, name, state, at: seen.base.at, kind, ...rest, ...history, waiting });
     if (seq < (publishedSeq.get(key) ?? 0)) {
       // Пока эта сборка читала экран, записали более новую: её версию не
       // трогаем. Устаревший кадр получает версию, которую нажатие не примет.
@@ -509,7 +596,7 @@ function createSessionAnswers({
     return out(entry.version);
   }
 
-  async function frame(id, { fresh = false, includeSeen = false, hwnd } = {}) {
+  async function frame(id, { fresh = false, includeSeen = false, hwnd, entry } = {}) {
     const seq = ++frameSeq;
     const rows = readRows();
     const seen = new Map();
@@ -518,14 +605,19 @@ function createSessionAnswers({
       if (fresh || !seen.has(sid)) seen.set(sid, await inspect(sid, rows, { fresh }));
       return seen.get(sid);
     };
+    const show = async (sid) => withHistory(rows, withText(await look(sid)), id ? entry : undefined);
     // Окно хоткея пикера: его сессия идёт первой, если ей есть что отвечать.
     const front = !id && hwnd ? rows.find((s) => Number(s.windowId) === hwnd) : null;
-    const active = Boolean(front) && (await look(front.id)).kind !== 'none';
-    const target = active ? front.id : id || waiting[0]?.id;
-    if (!target) {
-      return remember('', { base: { id: null, name: '', state: '', at: 0 }, kind: 'none', reason: 'никто не ждёт' }, waiting, seq);
+    let shown = front ? await show(front.id) : null;
+    const active = Boolean(shown) && shown.kind !== 'none';
+    if (!active) {
+      const target = id || waiting[0]?.id;
+      if (!target) {
+        return remember('', { base: { id: null, name: '', state: '', at: 0 }, kind: 'none', reason: 'никто не ждёт' }, waiting, seq);
+      }
+      shown = await show(target);
     }
-    const out = remember(target, withText(await look(target)), waiting, seq);
+    const out = remember(versionKey(shown.base.id, shown.entry), shown, waiting, seq);
     // `active` — не содержимое кадра: тот же кадр по id не меняет версию.
     return active ? { ...out, active: true } : out;
   }
@@ -566,31 +658,34 @@ function createSessionAnswers({
   }
 
   /** Кадр в ответе нажатия: мимо кешей и с тем же `includeSeen`, что в запросе. */
-  const after = (id, includeSeen) => frame(id, { fresh: true, includeSeen });
-  const stale = async (id, includeSeen) => ({ status: 409, body: { error: 'stale', frame: await after(id, includeSeen) } });
-  const refused = async (id, reason, includeSeen) => ({ status: 200, body: { result: 'refused', reason, frame: await after(id, includeSeen) } });
+  const after = (id, includeSeen, entry) => frame(id, { fresh: true, includeSeen, entry });
+  const stale = async (id, includeSeen, entry) => ({ status: 409, body: { error: 'stale', frame: await after(id, includeSeen, entry) } });
+  const refused = async (id, reason, includeSeen, entry) => ({
+    status: 200, body: { result: 'refused', reason, frame: await after(id, includeSeen, entry) },
+  });
 
   async function press(body) {
-    const bad = badPressBody(body, { kind: versions.get(body?.id)?.seen?.kind ?? null });
+    const bad = badPressBody(body, { kind: versions.get(versionKey(body?.id, body?.entry ?? 'live'))?.seen?.kind ?? null });
     if (bad) return { status: 400, body: { error: bad } };
-    const { id, version, picks } = body;
+    const { id, version, picks, entry = 'live' } = body;
     const includeSeen = body.includeSeen === true;
-    const entry = versions.get(id);
-    if (!entry || entry.version !== version) return stale(id, includeSeen);
-    const { seen } = entry;
-    if (seen.kind === 'none') return refused(id, seen.reason, includeSeen);
+    const key = versionKey(id, entry);
+    const known = versions.get(key);
+    if (!known || known.version !== version) return stale(id, includeSeen, entry);
+    const { seen } = known;
+    if (seen.kind === 'none') return refused(id, seen.reason, includeSeen, entry);
     // Сырое поле: notes из одних невидимых у диалога — тоже 400.
     if (seen.kind === 'dialog' && body.notes) return { status: 400, body: { error: 'notes только у вопросов с вариантами' } };
     const picked = pickedFrom(seen, picks, notesOf(body));
     if (picked.error) return { status: 400, body: { error: picked.error } };
     if (busy) {
       note(`${seen.base.name} (${id}): ответ ${picked.label} — отказ, идёт другая отправка`, 'warn');
-      return refused(id, 'идёт другая отправка', includeSeen);
+      return refused(id, 'идёт другая отправка', includeSeen, entry);
     }
     const ticket = isStrictVendor(seen.ask.vendor) ? replyGuard.start(id, guardTurnIdOf(seen.ask)) : null;
-    if (isStrictVendor(seen.ask.vendor) && !ticket) return refused(id, 'ответ уже отправляется или отправлен', includeSeen);
+    if (isStrictVendor(seen.ask.vendor) && !ticket) return refused(id, 'ответ уже отправляется или отправлен', includeSeen, entry);
     // Синхронно, до первого `await`: версия сгорает, второе нажатие по ней — 409.
-    versions.delete(id);
+    versions.delete(key);
     busy = true;
     const deadline = now() + PRESS_BUDGET_MS;
     let result;
@@ -607,13 +702,52 @@ function createSessionAnswers({
     const level = result.result === 'sent' ? 'info' : result.result === 'unclear' ? 'error' : 'warn';
     const tail = result.reason ? `: ${result.reason}${result.detail ? ` (${result.detail})` : ''}` : '';
     note(`${seen.base.name} (${id}): ${seen.kind === 'dialog' ? 'пункт диалога' : 'ответ'} ${picked.label} — ${result.result}${tail}`, level);
-    if (result.result === 'stale') return stale(id, includeSeen);
+    if (result.result === 'stale') return stale(id, includeSeen, entry);
     const out = { result: result.result, ...(result.reason ? { reason: result.reason } : {}) };
-    return { status: 200, body: { ...out, frame: await after(id, includeSeen) } };
+    // Отправленный пункт закрыт: дальше — выбор по умолчанию.
+    return { status: 200, body: { ...out, frame: await after(id, includeSeen, result.result === 'sent' ? undefined : entry) } };
   }
 
-  /** Проверить кадр заново и напечатать. `{ result: sent|refused|unclear|stale, reason?, detail? }`. */
-  async function type(id, seen, picked, deadline) {
+  /** Пункт истории перед печатью, по свежим файлам: `null` — отвечать можно, иначе `stale` или `refused`. */
+  function itemCheck(id, found, seen) {
+    const dir = winMan.getClaudeWtConfig().progressDir;
+    const progress = readProgress(dir, id, { fresh: true });
+    if (!progress) return { result: 'refused', reason: 'состояние сессии не прочитано' };
+    const view = historyOf(readAnswers(dir, id), {
+      entry: seen.item.id,
+      humanAt: humanAtOf(id, progress),
+      live: { kind: 'none', choicesId: found.choices?.id ?? null, state: found.state, blocked: notReady(found.state) },
+    });
+    if (view.item?.id !== seen.item.id || view.closed) return { result: 'stale' };
+    return view.reason ? { result: 'refused', reason: view.reason } : null;
+  }
+
+  /**
+   * Окно, пункт и поле ввода перед печатью ответа на пункт истории: `{ ctx }`
+   * или результат отказа. Метку на экране не ищем: сообщение могло уйти с него.
+   */
+  async function inspectItem(id, rows, seen) {
+    const refuse = (reason, detail) => ({ result: 'refused', reason, ...(detail ? { detail } : {}) });
+    const r = rows.find((s) => s.id === id);
+    const win = r?.windowId ? winMan.getWindowById(r.windowId) : null;
+    if (!win) return refuse('окна нет');
+    if (!isWeztermPath(win.path)) return refuse('не WezTerm');
+    if (r.windowId !== seen.hwnd) return refuse('окно сессии сменилось');
+    const found = winMan.claudeWtWindowChoices({ id: r.windowId, title: win.getTitle() }, { fresh: true });
+    if (found?.sessionId !== id) return refuse(found ? 'в окне другая сессия' : 'окна нет');
+    const no = itemCheck(id, found, seen);
+    if (no) return no;
+    const twin = hasNamesake(r, rows) ? NAMESAKE : twinWindow(r.windowId, win.getTitle());
+    if (twin) return refuse(twin);
+    const { ctx, reason, detail } = await readScreen(win, r.windowId, found);
+    if (!ctx) return refuse(reason, detail);
+    const box = boxReason(ctx);
+    // `ask` — живой: напечатанное отвечает и на него.
+    return box ? refuse(box) : { ctx, ask: askOf(found, { ready: true }) };
+  }
+
+  /** Живой кадр заново, мимо кешей: он же или результат отказа. */
+  async function inspectLive(id, seen) {
     const now1 = await inspect(id, readRows(), { fresh: true, press: true });
     if (now1.windowFail) return { result: 'refused', reason: now1.twin ? 'в окне другая сессия' : now1.reason };
     if (now1.ask?.identity !== seen.ask.identity) return { result: 'stale' };
@@ -626,6 +760,13 @@ function createSessionAnswers({
       && ['hwnd', 'pid', 'pane', 'vendor'].some((key) => now1.ctx?.[key] !== seen.ctx[key])) {
       return { result: 'refused', reason: `адресат кадра ${vendorOf(seen.ask.vendor).name} сменился` };
     }
+    return now1;
+  }
+
+  /** Проверить кадр заново и напечатать. `{ result: sent|refused|unclear|stale, reason?, detail? }`. */
+  async function type(id, seen, picked, deadline) {
+    const now1 = seen.item ? await inspectItem(id, readRows(), seen) : await inspectLive(id, seen);
+    if (now1.result) return now1;
     const { pid, pane } = now1.ctx;
     if (seen.kind === 'dialog') {
       // Прокрученный — целиком: видимый кусок и вкладка файла; целый — как раньше, и ещё с файлом.
@@ -655,7 +796,7 @@ function createSessionAnswers({
     if (live) return live;
     const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: true }));
     if (!sent.ok) return unsent(sent);
-    const landed = await textLanded(now1.ctx, picked.text, deadline, now1.ask.choices?.marks);
+    const landed = await textLanded(now1.ctx, picked.text, deadline, now1.ask?.choices?.marks);
     if (!landed.ok) return { result: 'unclear', reason: isStrictVendor(now1.ctx.vendor)
       ? `ответ не подтверждён, Enter не нажат: ${landed.reason}` : 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
@@ -668,7 +809,12 @@ function createSessionAnswers({
     // Enter ушёл: этот вопрос больше не печатается, даже если отправка не
     // подтвердится, — иначе вторая вставка легла бы поверх первой.
     repliedAt.set(id, now());
-    answeredIds.set(id, seen.ask.identity);
+    answeredIds.set(id, now1.ask.identity ?? seen.ask.identity);
+    const lastItem = readAnswers(winMan.getClaudeWtConfig().progressDir, id).at(-1);
+    if (lastItem) {
+      closedUpTo.set(id, lastItem.at);
+      trim(closedUpTo);
+    }
     if (isStrictVendor(now1.ctx.vendor)) {
       strictAnsweredIds.set(id, seen.ask.identity);
       trim(strictAnsweredIds);
@@ -693,6 +839,7 @@ function createSessionAnswers({
     const found = winMan.claudeWtWindowChoices({ id: ctx.hwnd, title: win.getTitle() }, { fresh: true });
     if (found?.sessionId !== id) return { result: 'refused', reason: 'в окне другая сессия' };
     if (vendorOf(found.vendor).id !== ctx.vendor) return { result: 'refused', reason: 'агент в окне сменился' };
+    if (seen.item) return itemCheck(id, found, seen);
     if (askOf(found, { ready: true }).identity !== seen.ask.identity) return { result: 'stale' };
     // Сводку саму по себе не сверяем: на `attention` хук пересчитывает её, и
     // недописанный на stop ответ сменил бы её при том же тексте файла.

@@ -679,6 +679,13 @@ describe('ответы пикера: /claude-wt/session-answers', () => {
     expect(sessionAnswers.frame.mock.calls[0]).toEqual([undefined, { includeSeen: true, hwnd: 222 }]);
   });
 
+  it('GET entry доходит до модуля', async () => {
+    const { base } = await listen();
+    await fetch(`${base}?id=s1&entry=9f`);
+    await fetch(`${base}?id=s1&entry=`);
+    expect(sessionAnswers.frame.mock.calls.map(([, opts]) => opts.entry)).toEqual(['9f', undefined]);
+  });
+
   it('POST /press — includeSeen из тела доходит до модуля', async () => {
     const { base } = await listen();
     await post(`${base}/press`, { ...PICKS, includeSeen: true });
