@@ -86,7 +86,9 @@ function startBellChildren({
     // `claudeWtHeadIds` не трогаем.
     const codex = typeof winMan.claudeWtCodexChildIds === 'function' ? winMan.claudeWtCodexChildIds() : [];
     const children = new Set([...winMan.claudeWtHeadIds(childrenDirFor(cfg)), ...codex]);
-    return bellChildKeys({ windows, sessions, children, registry, now: t });
+    // Родитель не жив — его ребёнок звенит как обычная сессия.
+    const orphans = typeof winMan.claudeWtOrphanChildIds === 'function' ? winMan.claudeWtOrphanChildIds() : [];
+    return bellChildKeys({ windows, sessions, children, registry, now: t, orphans });
   }
 
   function tick() {

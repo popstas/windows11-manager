@@ -8,7 +8,8 @@
  * стороне ssh (session-spawn и head adopt) и свежие записи местного реестра —
  * новый ребёнок виден до того, как его запись доедет по SMB.
  *
- * Жив ли head, не проверяется: запись о ребёнке остаётся и после него.
+ * Ребёнок, чей родитель не жив (`claudeWtOrphanChildIds`), здесь не ребёнок:
+ * он горит и виден как обычная сессия. Запись в `children` остаётся.
  *
  * Каталог сетевой, в нём сотни файлов, а снимок слотов строится раз в 3 с,
  * поэтому список берётся не чаще раза в CHILD_IDS_REFRESH_MS. В службе это
@@ -37,6 +38,7 @@ function createChildIds({
 }) {
   let dirIds = new Set();
   let codexIds = new Set();
+  let orphanIds = new Set();
   let readAt = -Infinity;
   const reported = new Set();
 
@@ -57,6 +59,10 @@ function createChildIds({
     return typeof winMan.claudeWtCodexChildIds === 'function' ? winMan.claudeWtCodexChildIds() : new Set();
   }
 
+  function readOrphanIds() {
+    return typeof winMan.claudeWtOrphanChildIds === 'function' ? winMan.claudeWtOrphanChildIds() : new Set();
+  }
+
   function readDirIds() {
     const dir = childrenDirFor(winMan.getClaudeWtConfig());
     if (!dir) return new Set();
@@ -72,8 +78,9 @@ function createChildIds({
       readAt = t;
       dirIds = attempt(readDirIds, dirIds);
       codexIds = attempt(readCodexIds, codexIds);
+      orphanIds = attempt(readOrphanIds, orphanIds);
     }
-    return childSessionIds([...dirIds, ...codexIds], attempt(readRegistry, []), t);
+    return childSessionIds([...dirIds, ...codexIds], attempt(readRegistry, []), t, orphanIds);
   };
 }
 

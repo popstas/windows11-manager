@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, indexContexts, hasHookStamp,
-  mergeIndexes, codexChildIds, dumpSessions,
+  indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLive, indexLeaves, indexVendors, indexContexts, hasHookStamp,
+  mergeIndexes, codexChildIds, orphanChildIds, dumpSessions,
 } from './sessions-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
 import { fileOps, netReads, runSync } from './net-reads.js';
@@ -18,7 +18,7 @@ const observedLocalPaths = new WeakMap();
 /** Пустые индексы дампа; новый индекс дописывается сюда и в `dumpRules`. */
 const emptyIndexes = () => ({
   bellMailCandidates: new Map(), bellMailReadable: false,
-  index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, leaves: {}, vendors: {}, contexts: {}, cacheAts: {},
+  index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, live: {}, leaves: {}, vendors: {}, contexts: {}, cacheAts: {},
 });
 const EMPTY = Object.freeze(emptyIndexes());
 let lastWarnedAt = 0;
@@ -217,7 +217,7 @@ function* dumpRules(cache, {
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump), deploys: indexDeploys(dump),
-      owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), leaves: indexLeaves(dump),
+      owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), live: indexLive(dump), leaves: indexLeaves(dump),
       bellMailCandidates, bellMailReadable,
       vendors: indexVendors(dump), contexts: indexContexts(dump), cacheAts: indexCacheAts(dump),
       usesHookStamps: dumpNeedsHookStamps(dump),
@@ -332,6 +332,15 @@ function loadCodexChildIdsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
 }
 
 /**
+ * Id осиротевших детей из всех источников (`orphanChildIds`): родитель не жив,
+ * и в тихих режимах такой ребёнок горит и звенит как обычная сессия.
+ */
+function loadOrphanChildIdsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
+  const all = loadAll(cfg, nowMs, false, home);
+  return orphanChildIds(mergeField(all, 'live'), mergeField(all, 'heads'));
+}
+
+/**
  * Всё, что нужно списку сессий (`claudeWtSessions`): индекс заголовков, фоновые
  * агенты, сессии с фоновой командой, захваты выкатки, дерево head-сессий, проекты-владельцы
  * worktree, метки кеша промпта и вендоры (codex) с их состоянием из дампа. Тоже за один проход.
@@ -372,5 +381,5 @@ function loadProjectOwnersFor(cfg, nowMs = Date.now(), home = os.homedir()) {
 export {
   loadSessionIndex, loadShellSessions, invalidateSessionIndex,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
-  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor, loadCodexChildIdsFor,
+  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor, loadCodexChildIdsFor, loadOrphanChildIdsFor,
 };

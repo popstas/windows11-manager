@@ -28,7 +28,7 @@ import {
   loadSessionIndex, loadShellSessions, invalidateSessionIndex,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
   loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor,
-  loadCodexChildIdsFor,
+  loadCodexChildIdsFor, loadOrphanChildIdsFor,
 } from './sessions.js';
 
 // loadSessionIndex keeps its cache at module scope, keyed by path. Every test
@@ -693,5 +693,51 @@ describe('loadCodexChildIdsFor', () => {
     ] }, T0);
     const cfg = { sessionsFile: p, progressDir: '', features: { localSource: true } };
     expect(loadCodexChildIdsFor(cfg, 1, dir)).toEqual(new Set(['x-kid', 'x-local']));
+  });
+});
+
+describe('loadOrphanChildIdsFor', () => {
+  const row = (id, extra = {}) => ({ id, title: id, cwd: '/p', ...extra });
+  const orphans = (sessions, local) => {
+    const p = freshPath();
+    writeDump(p, { sessions }, T0);
+    if (local) writeDump(localDumpPath(dir), { sessions: local }, T0);
+    return loadOrphanChildIdsFor({ sessionsFile: p, progressDir: '', features: { localSource: Boolean(local) } }, 1, dir);
+  };
+
+  it('родитель не жив или его строки нет — ребёнок осиротел', () => {
+    expect(orphans([
+      row('dead', { live: false }), row('a', { live: true, headId: 'dead' }),
+      row('x', { live: true, vendor: 'codex', headId: 'gone' }),
+    ])).toEqual(new Set(['a', 'x']));
+  });
+
+  it('родитель жив — нет; ребёнок без headId — нет', () => {
+    expect(orphans([
+      row('h', { live: true }), row('a', { live: true, headId: 'h' }), row('free', { live: true }),
+    ])).toEqual(new Set());
+  });
+
+  it('смотрит только прямого родителя', () => {
+    expect(orphans([
+      row('g', { live: false }), row('h', { live: true, headId: 'g' }), row('a', { live: true, headId: 'h' }),
+    ])).toEqual(new Set(['h']));
+  });
+
+  it('данных нет (дамп без live, пустой, не прочитан) — прежнее поведение', () => {
+    expect(orphans([row('h'), row('a', { headId: 'h' }), row('b', { headId: 'gone' })])).toEqual(new Set());
+    expect(orphans([])).toEqual(new Set());
+    expect(loadOrphanChildIdsFor({ sessionsFile: path.join(dir, 'no-such.json'), progressDir: '' }, 1, dir)).toEqual(new Set());
+  });
+
+  it('строка родителя без live в дампе, где live есть у других, — не осиротил', () => {
+    expect(orphans([row('h'), row('a', { live: true, headId: 'h' })])).toEqual(new Set());
+  });
+
+  it('родитель из местного дампа тоже считается', () => {
+    expect(orphans(
+      [row('a', { live: true, headId: 'r' }), row('r', { live: true })],
+      [row('l', { live: true }), row('b', { live: true, headId: 'l' })],
+    )).toEqual(new Set());
   });
 });

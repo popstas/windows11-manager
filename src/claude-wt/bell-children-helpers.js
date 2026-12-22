@@ -94,9 +94,14 @@ const isRegistryEntry = e => e && typeof e === 'object'
 
 const freshEntry = (e, nowMs) => isRegistryEntry(e) && nowMs - e.at <= REGISTRY_HWND_TTL_MS;
 
-/** Дети этой машины по sessionId: каталог `children` на стороне ssh и свежие записи местного реестра. */
-function childSessionIds(childrenDirIds, registry, nowMs) {
+/**
+ * Дети этой машины по sessionId: каталог `children` на стороне ssh и свежие
+ * записи местного реестра. `orphans` (родитель не жив) вычитаются до реестра:
+ * свежий ребёнок остаётся ребёнком, пока его и родителя не догнал дамп.
+ */
+function childSessionIds(childrenDirIds, registry, nowMs, orphans) {
   const out = new Set(childrenDirIds ?? []);
+  for (const id of orphans ?? []) out.delete(id);
   for (const e of Array.isArray(registry) ? registry : []) if (freshEntry(e, nowMs)) out.add(e.sessionId);
   return out;
 }
@@ -110,13 +115,13 @@ function childSessionIds(childrenDirIds, registry, nowMs) {
  * Ключ попадает в список, только если все окна с этим ключом — дети: тёзка-head
  * или окно без привязки иначе замолчали бы вместе с ребёнком.
  */
-function bellChildKeys({ windows, sessions, children, registry, now }) {
+function bellChildKeys({ windows, sessions, children, registry, now, orphans }) {
   const sessionOf = new Map();
   for (const s of sessions ?? []) if (s?.sessionId && !sessionOf.has(s.id)) sessionOf.set(s.id, s.sessionId);
   for (const e of Array.isArray(registry) ? registry : []) {
     if (freshEntry(e, now) && !sessionOf.has(e.windowId)) sessionOf.set(e.windowId, e.sessionId);
   }
-  const kids = childSessionIds(children, registry, now);
+  const kids = childSessionIds(children, registry, now, orphans);
   return keysOnlyOf(windows, (w) => {
     const sid = sessionOf.get(w.id);
     return Boolean(sid && kids.has(sid));
