@@ -123,6 +123,9 @@ const INVISIBLE = /[\u00ad\u034f\u115f\u1160\u180b-\u180f\u200b\u200c\u200e\u200
 // (проба 09.12). Невидимый префикс Claude Code вырезает, поэтому — 400.
 const COMMAND_START = /^\s*[!/]/u;
 
+// Ввод, кончающийся на `@путь`, держит открытой подсказку файлов: первый Enter принял бы её, а не отправил.
+const closeAtPath = (text) => (/(?<!\S)@\S+$/u.test(text) ? `${text} ` : text);
+
 /** `notes` тела в том виде, в каком печатается: `\r\n` и `\r` → `\n`, без невидимых; нет поля — `''`. */
 const notesOf = (body) => (isText(body?.notes) ? body.notes.replace(/\r\n?/g, '\n').replace(INVISIBLE, '') : '');
 
@@ -639,7 +642,7 @@ function createSessionAnswers({
   function pickedFrom(seen, picks, notes) {
     if (seen.kind === 'review') {
       if (picks.length) return { error: 'у готовой сессии только notes' };
-      return { text: notes, label: `текст (${notes.length} симв.)` };
+      return { text: closeAtPath(notes), label: `текст (${notes.length} симв.)` };
     }
     if (seen.kind === 'choices') {
       if (picks.some((p) => p.option !== undefined)) return { error: 'у вопросов с вариантами нужны {n, letter}' };
@@ -652,7 +655,7 @@ function createSessionAnswers({
       }
       const line = [...picks].sort((a, b) => a.n - b.n).map(({ n, letter }) => `${n}${letter}`).join(' ');
       const label = JSON.stringify(line) + (notes ? ` + аннотации (${notes.length} симв.)` : '');
-      return { text: [line, notes].filter(Boolean).join('\n\n'), label };
+      return { text: closeAtPath([line, notes].filter(Boolean).join('\n\n')), label };
     }
     if (picks.length !== 1 || picks[0].option === undefined) return { error: 'у диалога нужен ровно один {option}' };
     const { option } = picks[0];
