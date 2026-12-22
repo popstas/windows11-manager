@@ -88,6 +88,31 @@ function normalizeHeadZones(raw) {
   return { zones, problems };
 }
 
+/**
+ * `claudeWt.defaultZones`: по одной зоне на монитор, туда встаёт новое окно
+ * сессии. Разбор поэлементный, как у `headZones`; форма пары — как у `tileZones`.
+ */
+function normalizeDefaultZones(raw) {
+  const zones = [];
+  const problems = [];
+  if (raw === undefined || raw === null) return { zones, problems };
+  if (!Array.isArray(raw)) {
+    problems.push('claudeWt.defaultZones: ожидается список «{ monitor, position }»');
+    return { zones, problems };
+  }
+  raw.forEach((item, i) => {
+    const { monitor, position } = item ?? {};
+    if (!isPositiveInt(monitor) || !isPositiveInt(position)) {
+      problems.push(`claudeWt.defaultZones[${i}]: ожидается { monitor, position }, целые от 1`);
+    } else if (zones.some(z => z.monitor === monitor)) {
+      problems.push(`claudeWt.defaultZones[${i}]: у монитора ${monitor} зона уже есть — запись пропущена`);
+    } else {
+      zones.push({ monitor, position });
+    }
+  });
+  return { zones, problems };
+}
+
 /** Как ставить ребёнка без явной зоны. Всё незнакомое — `stack`, умолчание. */
 function normalizeChildPlacement(raw) {
   const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
@@ -391,6 +416,7 @@ export {
   MAX_SLOTS,
   NO_LOCATION,
   zoneKey,
+  normalizeDefaultZones,
   normalizeHeadZones,
   normalizeChildPlacement,
   editorMonitorRect,

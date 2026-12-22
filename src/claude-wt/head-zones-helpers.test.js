@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  normalizeHeadZones,
+  normalizeDefaultZones, normalizeHeadZones,
   normalizeChildPlacement,
   zoneKey,
   NO_LOCATION,
@@ -407,3 +407,23 @@ describe('zonesCovered', () => {
 });
 
 function R31() { return { x: 2036, y: 0, width: 1096, height: 1168 }; }
+
+describe('normalizeDefaultZones', () => {
+  it('пусто и список пар', () => {
+    expect(normalizeDefaultZones(undefined)).toEqual({ zones: [], problems: [] });
+    expect(normalizeDefaultZones([{ monitor: 1, position: 1 }, { monitor: 2, position: 3 }]).zones)
+      .toEqual([{ monitor: 1, position: 1 }, { monitor: 2, position: 3 }]);
+  });
+
+  it('не список, не пара, ноль - выброшены с причиной', () => {
+    expect(normalizeDefaultZones({ 1: 1 })).toMatchObject({ zones: [], problems: [expect.stringContaining('claudeWt.defaultZones')] });
+    expect(normalizeDefaultZones([{ monitor: 0, position: 1 }]).problems).toHaveLength(1);
+    expect(normalizeDefaultZones([null, { monitor: '1', position: 1 }]).problems).toHaveLength(2);
+  });
+
+  it('второй раз тот же монитор: первая запись остаётся', () => {
+    const dup = normalizeDefaultZones([{ monitor: 1, position: 1 }, { monitor: 1, position: 2 }]);
+    expect(dup.zones).toEqual([{ monitor: 1, position: 1 }]);
+    expect(dup.problems).toHaveLength(1);
+  });
+});

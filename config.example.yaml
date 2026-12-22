@@ -405,6 +405,15 @@ claudeWt:
   #   - { monitor: 1, position: 7 }
   #   - { monitor: 1, position: 8 }
   #   - { monitor: 1, position: 9 }
+  # Зона нового окна сессии, по одной на монитор (номера — как у tileZones).
+  # Окно встаёт в зону активного монитора (где курсор пикера), без курсора — в
+  # первую зону списка; у монитора нет зоны — по центру экрана, как раньше.
+  # Не для детей head и coord, явной зоны, Ctrl в пикере, фона и возврата
+  # закрытой сессии. Ключа нет — всё как раньше.
+  # defaultZones:
+  #   - { monitor: 1, position: 1 }
+  #   - { monitor: 2, position: 3 }
+  #   - { monitor: 3, position: 1 }
   # Основные зоны каждого монитора для окон head-сессии и её детей
   # (POST /claude-wt/session-new с headId, claude-place group). Номер монитора —
   # номер FancyZones в нумерации кода, как у tileZones и rule.fancyZones

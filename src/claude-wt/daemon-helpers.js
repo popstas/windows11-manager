@@ -3,7 +3,7 @@
 import { normalizeProjects, normalizeBadges, normalizeVendorBadges, normalizeCommands } from './project-helpers.js';
 import { upsertSlot } from './state-helpers.js';
 import { normalizeTerminals } from './terminal-helpers.js';
-import { normalizeHeadZones, normalizeChildPlacement } from './head-zones-helpers.js';
+import { normalizeDefaultZones, normalizeHeadZones, normalizeChildPlacement } from './head-zones-helpers.js';
 import { normalizeChildCwdRoot } from './session-new-helpers.js';
 import { normalizeDockMenu } from './dock/menu.js';
 import { STALE_HOURS, COMPACT_STALE_MINUTES, staleHoursOf, compactStaleMinutesOf } from './dashboard/dimmed.js';
@@ -87,6 +87,9 @@ const CLAUDE_WT_DEFAULTS = {
   // FancyZones (нумерация кода, как у tileZones) → пара зон. Пусто — окна
   // детей ставятся как раньше (курсор или слот).
   headZones: {},
+  // Зона нового окна сессии, по одной на монитор: `[{monitor, position}]`,
+  // нумерация как у tileZones. Пусто — окно ставится как раньше (default-zone.js).
+  defaultZones: [],
   // Как ставить ребёнка head без явной зоны: stack | free | deck.
   childPlacement: 'stack',
   // Корень каталогов детей head на стороне ssh (pc-virt): ребёнок head может
@@ -208,7 +211,10 @@ function mergeClaudeWtConfig(raw) {
  */
 function headZonesFrom(cfg) {
   const { zones, problems } = normalizeHeadZones(cfg.headZones);
+  const defaults = normalizeDefaultZones(cfg.defaultZones);
   return {
+    defaultZones: defaults.zones,
+    defaultZonesProblems: defaults.problems,
     headZones: zones,
     headZonesProblems: problems,
     childPlacement: normalizeChildPlacement(cfg.childPlacement),
