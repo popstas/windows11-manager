@@ -467,7 +467,8 @@ claudeWt:
   # by appending `-- "$(printf %s {promptB64} | base64 --decode)"` inside its
   # `$SHELL -ic '…'` script. {promptB64} is the prompt in base64 (at most
   # 8192 bytes of UTF-8) — no quotes, `;` or `$` reach the command line.
-  # Set it only when launchNew has no such script.
+  # Set it only when launchNew has no such script. It cannot carry a model: with
+  # it set, a `terminal-prompt` that names a `model` is refused.
   # launchPrompt:
   #   args: [...same as launchNew, with {promptB64}...]
   # New codex in a folder ("Open in codex" in ccfzf-picker): POST

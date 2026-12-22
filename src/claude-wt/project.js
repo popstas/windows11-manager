@@ -461,8 +461,9 @@ async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, miss
  * промпт в claude. Искать открытую сессию с промптом бессмысленно — промпт
  * просили отдать новой, — поэтому вызывающий ставит `reuseOpen: false`.
  *
- * `model` — модель новой сессии (просьба `terminal-new`, разбор — `modelFromRequest`):
- * команда берётся из `modelLaunch`, `--model` встаёт внутрь скрипта `launchNew`.
+ * `model` — модель новой сессии (просьбы `terminal-new` и `terminal-prompt`, разбор —
+ * `modelFromRequest`): команда берётся из `modelLaunch`, `--model` встаёт внутрь
+ * скрипта `launchNew`; с промптом обе части собирает `promptLaunch`.
  *
  * `background` — скрытый запуск (окно ввода задачи): `markBackground(sessionId,
  * name)` ставит отметку до spawn, окно сворачивается без фокуса; курсор и слот
@@ -538,13 +539,14 @@ async function openClaudeProject({
   // Шаблона под промпт нет — отказ вслух, а не сессия без промпта: человек
   // написал текст и ждёт, что агент его получит.
   // С моделью — то же: отказ вслух, а не сессия на модели по умолчанию.
-  // Промпт главнее: `promptB64` вместе с `model` не приходит.
-  const launchNew = promptB64 ? promptLaunch(cfg) : model ? modelLaunch(cfg, model) : cfg.launchNew;
+  const launchNew = promptB64 ? promptLaunch(cfg, model) : model ? modelLaunch(cfg, model) : cfg.launchNew;
   if (!launchNew) {
     return {
       ok: false,
       reason: promptB64
-        ? "claudeWt.launchNew has no $SHELL -ic '… claude …' script to carry a prompt; set claudeWt.launchPrompt"
+        ? model
+          ? `model ${model} with a prompt needs claudeWt.launchNew with a $SHELL -ic '… claude …' script and no claudeWt.launchPrompt`
+          : "claudeWt.launchNew has no $SHELL -ic '… claude …' script to carry a prompt; set claudeWt.launchPrompt"
         : "claudeWt.launchNew has no $SHELL -ic '… claude …' script to carry the model",
     };
   }
