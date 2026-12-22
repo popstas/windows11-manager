@@ -152,7 +152,7 @@ export function createAutosaver({
 
 /**
  * Какие хранилища писать: изменившиеся, по порядку `settings` (tray store),
- * `tileZones`, `headZones`, `claudeConfig` (YAML). Изменившееся, но не
+ * `tileZones`, `defaultZones`, `headZones`, `claudeConfig` (YAML). Изменившееся, но не
  * загрузившееся при открытии окна хранилище не пишется никогда — пустое поле
  * стёрло бы в нём то, что там есть, — и возвращается в `blocked`, чтобы окно
  * сказало об этом. Зоны сравниваются по `normalizeLines`: лишний перевод
@@ -162,6 +162,7 @@ export function buildSaveJobs(state) {
   const stores = [
     ['settings', !sameJson(state.settings, state.settingsSaved), state.settingsLoadFailed],
     ['tileZones', normalizeLines(state.tileZones) !== normalizeLines(state.tileZonesSaved), state.tileZonesLoadFailed],
+    ['defaultZones', normalizeLines(state.defaultZones) !== normalizeLines(state.defaultZonesSaved), state.defaultZonesLoadFailed],
     ['headZones', normalizeLines(state.headZones) !== normalizeLines(state.headZonesSaved), state.headZonesLoadFailed],
     ['claudeConfig', Object.keys(state.claudePatch ?? {}).length > 0, state.claudeConfigLoadFailed],
   ];

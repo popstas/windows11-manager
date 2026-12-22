@@ -249,6 +249,9 @@ describe('buildSaveJobs', () => {
     tileZones: '1,6\n1,7',
     tileZonesSaved: '1,6\n1,7',
     tileZonesLoadFailed: false,
+    defaultZones: '1,1',
+    defaultZonesSaved: '1,1',
+    defaultZonesLoadFailed: false,
     headZones: '1: 3,4',
     headZonesSaved: '1: 3,4',
     headZonesLoadFailed: false,
@@ -268,6 +271,14 @@ describe('buildSaveJobs', () => {
   it('изменённые зоны пишутся в порядке хранилищ', () =>
     expect(buildSaveJobs({ ...base(), tileZones: '1,6', headZones: '2: 5,6', settings: { mqtt_host: 'b', mqtt_port: 1883 }, claudePatch: { 'claudeWt.interval': 2000 } }))
       .toEqual({ jobs: ['settings', 'tileZones', 'headZones', 'claudeConfig'], blocked: [] }));
+
+  it('изменённые default zones пишутся между tile и head', () =>
+    expect(buildSaveJobs({ ...base(), tileZones: '1,6', defaultZones: '2,3', headZones: '2: 5,6' }).jobs)
+      .toEqual(['tileZones', 'defaultZones', 'headZones']));
+
+  it('default zones не загрузились — пустое поле не стирает ключ', () =>
+    expect(buildSaveJobs({ ...base(), defaultZones: '', defaultZonesLoadFailed: true }))
+      .toEqual({ jobs: [], blocked: ['defaultZones'] }));
 
   it('YAML не загрузился — правка не пишется, а помечается', () =>
     expect(buildSaveJobs({ ...base(), claudePatch: { 'claudeWt.cacheRedMin': 25 }, claudeConfigLoadFailed: true }))

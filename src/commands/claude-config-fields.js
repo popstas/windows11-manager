@@ -11,8 +11,9 @@
  * `terminals`, `terminalExecutables`, `launch`, `launchNew`, `launchInbox`,
  * `restore`, `snapshots`) формой не выражаются без отдельного редактора и
  * остаются в YAML, в том числе `inboxes` (telegram, почта и прочие
- * входящие); `tileZones` и `headZones` — у каждого своё текстовое поле и своя
- * команда (`tile-zones-commands.js`, `head-zones-commands.js`).
+ * входящие); `tileZones`, `defaultZones` и `headZones` — у каждого своё
+ * текстовое поле и своя команда (`tile-zones-commands.js`,
+ * `default-zones-commands.js`, `head-zones-commands.js`).
  *
  * Умолчания продублированы здесь не как источник правды, а как подпись поля:
  * работают они в `CLAUDE_WT_DEFAULTS` (`src/claude-wt/daemon-helpers.js`) и в

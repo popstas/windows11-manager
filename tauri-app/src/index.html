@@ -26,7 +26,7 @@
       <button type="button" class="tab" data-tab="cw-daemon">Daemon</button>
       <button type="button" class="tab" data-tab="cw-terminal">Terminal &amp; files</button>
       <button type="button" class="tab" data-tab="cw-icons">Window icons</button>
-      <button type="button" class="tab" data-tab="cw-heads">Head &amp; children</button>
+      <button type="button" class="tab" data-tab="cw-placement">Placement</button>
       <button type="button" class="tab" data-tab="cw-dashboard">Dashboard &amp; board</button>
       <button type="button" class="tab" data-tab="cw-voice">Voice</button>
       <button type="button" class="tab" data-tab="cw-ha">Home Assistant</button>
@@ -222,13 +222,6 @@
 
       <div class="field checkbox">
         <label>
-          <input type="checkbox" id="cfg_claude_wt_desktop" data-cfg="claudeWt.desktop" data-cfg-default="true" data-cfg-type="boolean">
-          claudeWt.desktop — return the window to its virtual desktop too
-        </label>
-      </div>
-
-      <div class="field checkbox">
-        <label>
           <input type="checkbox" id="cfg_claude_wt_debug" data-cfg="claudeWt.debug" data-cfg-default="false" data-cfg-type="boolean">
           claudeWt.debug — log terminal titles that matched no session
         </label>
@@ -332,13 +325,26 @@
       </div>
     </section>
 
-    <section data-tab="cw-heads" data-title="Head &amp; children">
+    <section data-tab="cw-placement" data-title="Placement">
       <p class="tab-note">Fields below live in the node YAML config, not in the tray store. Empty = key removed, the default (shown as placeholder) applies. Only fields you change are written.</p>
+
+      <div class="field">
+        <label for="default_zones">Default zones for new windows (one "monitor,position" pair per line, one per monitor)</label>
+        <textarea id="default_zones" rows="3" placeholder="1,1&#10;2,3&#10;3,1"></textarea>
+        <small>A new session window opens in the zone of the active monitor (the one with the mouse pointer), or in the first zone when the pointer is unknown. A monitor without a zone: centered, as before. Not for head children, Ctrl+Enter in the picker or reopened sessions. The active monitor comes from the picker: Settings → Window popup → "Open sessions on active display". Lives in the node config (claudeWt.defaultZones), saved separately and only when changed. Empty = off.</small>
+      </div>
 
       <div class="field">
         <label for="tile_zones">Claude tile zones (one "monitor,position" pair per line)</label>
         <textarea id="tile_zones" rows="4" placeholder="1,6&#10;1,7&#10;1,8&#10;1,9"></textarea>
         <small>FancyZones zones for "Place Claude: tile", in window order. Lives in the node config (claudeWt.tileZones), not in this store — saved separately from the rest of this form. Empty = tile its own grid.</small>
+      </div>
+
+      <div class="field checkbox">
+        <label>
+          <input type="checkbox" id="cfg_claude_wt_desktop" data-cfg="claudeWt.desktop" data-cfg-default="true" data-cfg-type="boolean">
+          claudeWt.desktop — return the window to its virtual desktop too
+        </label>
       </div>
 
       <h3 class="group">Head session children</h3>
