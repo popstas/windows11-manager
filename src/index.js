@@ -318,6 +318,28 @@ async function start() {
     });
 
   claudeWt
+    .command('default-zones <action> [text]')
+    .description('read/write claudeWt.defaultZones в живом конфиге: get | set <text>')
+    .action(async (action, text) => {
+      const mod = await import('./commands/default-zones-commands.js');
+      try {
+        if (action === 'get') {
+          console.log(mod.readDefaultZonesText());
+        } else if (action === 'set') {
+          const zones = mod.writeDefaultZonesText(text ?? '');
+          console.log(`[claude-wt] defaultZones сохранены: ${zones.length} зон(ы)`);
+        } else {
+          console.error(`unknown action: ${action} (ожидается get или set)`);
+          process.exit(1);
+        }
+      } catch (e) {
+        console.error(e.message);
+        process.exit(1);
+      }
+      process.exit(0);
+    });
+
+  claudeWt
     .command('head-zones <action> [text]')
     .description('read/write claudeWt.headZones в живом конфиге: get | set <text>')
     .action(async (action, text) => {

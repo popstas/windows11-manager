@@ -54,6 +54,8 @@ describe('mergeClaudeWtConfig', () => {
       terminals: TERMINAL_DEFAULTS,
       terminalExecutables: TERMINAL_EXECUTABLES,
       headZonesProblems: [],
+      defaultZones: [],
+      defaultZonesProblems: [],
     };
     expect(mergeClaudeWtConfig(undefined)).toEqual(expected);
     expect(mergeClaudeWtConfig(null)).toEqual(expected);

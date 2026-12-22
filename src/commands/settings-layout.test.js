@@ -6,7 +6,7 @@ import fs from 'node:fs';
 // секцию, найдётся поиском, но не там, где его ищут глазами.
 describe('окно настроек: вкладки слева', () => {
   const html = fs.readFileSync(new URL('../../tauri-app/src/index.html', import.meta.url), 'utf8');
-  const TABS = ['general', 'hotkeys', 'mqtt', 'cw-daemon', 'cw-terminal', 'cw-icons', 'cw-heads', 'cw-dashboard', 'cw-voice', 'cw-ha', 'log'];
+  const TABS = ['general', 'hotkeys', 'mqtt', 'cw-daemon', 'cw-terminal', 'cw-icons', 'cw-placement', 'cw-dashboard', 'cw-voice', 'cw-ha', 'log'];
 
   const buttons = [...html.matchAll(/<button\b[^>]*class="tab[^"]*"[^>]*data-tab="([^"]+)"/g)].map((m) => m[1]);
   const sections = [...html.matchAll(/<section\b[^>]*data-tab="([^"]+)"/g)].map((m) => m[1]);
@@ -41,8 +41,11 @@ describe('окно настроек: вкладки слева', () => {
 
   it.each([
     ['cw-dashboard', 'data-cfg="claudeWt.cacheRedMin"'],
-    ['cw-heads', 'id="tile_zones"'],
-    ['cw-heads', 'id="head_zones"'],
+    ['cw-placement', 'id="default_zones"'],
+    ['cw-placement', 'id="tile_zones"'],
+    ['cw-placement', 'id="head_zones"'],
+    ['cw-placement', 'data-cfg="claudeWt.desktop"'],
+    ['cw-placement', 'data-cfg="claudeWt.childPlacement"'],
     ['cw-daemon', 'id="inbox_pause"'],
     ['cw-daemon', 'id="claude_wt_enabled"'],
     ['cw-ha', 'data-cfg="homeassistant.slots"'],
@@ -50,6 +53,11 @@ describe('окно настроек: вкладки слева', () => {
     ['cw-terminal', 'data-cfg="claudeWt.terminal"'],
     ['cw-voice', 'data-cfg="claudeWt.say.enabled"'],
   ])('в секции %s лежит %s', (id, needle) => expect(sectionHtml(id)).toContain(needle));
+
+  it('Default zones выше Tile zones', () => {
+    const tab = sectionHtml('cw-placement');
+    expect(tab.indexOf('id="default_zones"')).toBeLessThan(tab.indexOf('id="tile_zones"'));
+  });
 
   it('есть поле поиска', () => expect(html).toContain('id="settings-search"'));
 });

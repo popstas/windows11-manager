@@ -27,3 +27,28 @@ describe('placeSpawnedWindow: подъём окна', () => {
     expect(placeWindowByConfig).toHaveBeenCalledWith(expect.objectContaining({ window: 9 }), { isBulk: true });
   });
 });
+
+describe('placeSpawnedWindow: зона по умолчанию', () => {
+  beforeEach(() => placeWindowByConfig.mockClear());
+
+  it('зона главнее курсора и слота; стол не назначен', async () => {
+    const placeDefault = vi.fn(async () => true);
+    const res = await placeSpawnedWindow(win, 'task-a', () => 0, cursor, { monitorAt, raise: false, defaultZone: true, placeDefault });
+    expect(res).toBeNull();
+    expect(placeDefault).toHaveBeenCalledWith(win, cursor, { raise: false });
+    expect(placeWindowByConfig).not.toHaveBeenCalled();
+  });
+
+  it('зона не применилась — прежняя дорога', async () => {
+    const placeDefault = vi.fn(async () => false);
+    await placeSpawnedWindow(win, 'task-a', () => 0, cursor, { monitorAt, defaultZone: true, placeDefault });
+    expect(placeWindowByConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it('без defaultZone зону не спрашивают', async () => {
+    const placeDefault = vi.fn(async () => true);
+    await placeSpawnedWindow(win, 'task-a', () => 0, cursor, { monitorAt, placeDefault });
+    expect(placeDefault).not.toHaveBeenCalled();
+    expect(placeWindowByConfig).toHaveBeenCalledTimes(1);
+  });
+});

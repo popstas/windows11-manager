@@ -26,6 +26,10 @@ let settingsSaved = null;
 let tileZonesLoadFailed = true;
 let tileZonesSaved = '';
 
+// defaultZones — та же история, что у tileZones: свои вызовы и свой флаг.
+let defaultZonesLoadFailed = true;
+let defaultZonesSaved = '';
+
 // headZones — та же история, что у tileZones (YAML node-части, свои вызовы
 // get_head_zones/save_head_zones, тот же флаг неудачного чтения). Как и все
 // хранилища, сохраняется только изменённым: иначе любое сохранение
@@ -281,12 +285,13 @@ async function loadSettings() {
   // try: последовательный await get_tile_zones() между заполнением полей
   // держал остальную форму (включая mqtt_*) пустой на время своего запроса, и
   // сабмит в этот момент сохранил бы пустые настройки MQTT.
-  const [settingsResult, tileZonesResult, versionResult, claudeConfigResult, headZonesResult] = await Promise.allSettled([
+  const [settingsResult, tileZonesResult, versionResult, claudeConfigResult, headZonesResult, defaultZonesResult] = await Promise.allSettled([
     invoke('get_settings'),
     invoke('get_tile_zones'),
     invoke('get_app_version'),
     invoke('get_claude_config'),
     invoke('get_head_zones'),
+    invoke('get_default_zones'),
   ]);
 
   if (settingsResult.status === 'fulfilled') {
@@ -338,6 +343,16 @@ async function loadSettings() {
     // Не в console.error и молчок: человек должен увидеть в самом окне,
     // почему поле пустое и почему сабмит его не тронет.
     showLoadWarning(`Tile zones failed to load (${tileZonesResult.reason}) — the field will not be saved until you reopen this window`);
+  }
+
+  if (defaultZonesResult.status === 'fulfilled') {
+    defaultZonesLoadFailed = false;
+    defaultZonesSaved = defaultZonesResult.value;
+    document.getElementById('default_zones').value = defaultZonesResult.value;
+  } else {
+    defaultZonesLoadFailed = true;
+    console.error('Failed to load default zones:', defaultZonesResult.reason);
+    showLoadWarning(`Default zones failed to load (${defaultZonesResult.reason}) — the field will not be saved until you reopen this window`);
   }
 
   if (headZonesResult.status === 'fulfilled') {
@@ -420,6 +435,7 @@ const STORE_LABELS = {
   settings: 'Settings',
   tileZones: 'Tile zones',
   headZones: 'Head zones',
+  defaultZones: 'Default zones',
   claudeConfig: 'Claude config',
 };
 
@@ -441,6 +457,7 @@ async function saveChanged() {
   const settings = collectSettings();
   const tileZones = document.getElementById('tile_zones').value;
   const headZones = document.getElementById('head_zones').value;
+  const defaultZones = document.getElementById('default_zones').value;
   const claudePatch = collectClaudeConfigPatch();
   const projectIcons = collectProjectIconsPatch();
   if (Object.keys(projectIcons).length) claudePatch.projectIcons = projectIcons;
@@ -448,6 +465,7 @@ async function saveChanged() {
   const { jobs, blocked } = buildSaveJobs({
     settings, settingsSaved, settingsLoadFailed,
     tileZones, tileZonesSaved, tileZonesLoadFailed,
+    defaultZones, defaultZonesSaved, defaultZonesLoadFailed,
     headZones, headZonesSaved, headZonesLoadFailed,
     claudePatch, claudeConfigLoadFailed,
   });
@@ -466,6 +484,9 @@ async function saveChanged() {
         // номером и содержимым — это и есть текст ошибки в статусе.
         await invoke('save_tile_zones', { text: tileZones });
         tileZonesSaved = tileZones;
+      } else if (job === 'defaultZones') {
+        await invoke('save_default_zones', { text: defaultZones });
+        defaultZonesSaved = defaultZones;
       } else if (job === 'headZones') {
         await invoke('save_head_zones', { text: headZones });
         headZonesSaved = headZones;

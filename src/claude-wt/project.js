@@ -19,6 +19,7 @@ import { chooseTerminal } from './terminal-helpers.js';
 import { waitForNewWindow } from './restore.js';
 import { minimizeNewWindow } from './background-window.js';
 import { cursorRule, placeByCursor } from './cursor-place.js';
+import { placeInDefaultZone } from './default-zone.js';
 import { focusTerminalWindow } from './focus-terminal.js';
 import { startTiming, noTiming } from './timing.js';
 
@@ -30,13 +31,24 @@ function terminalWindows() {
  * Open WT window whose decoration-stripped title equals `title`.
  * Covers the gap before the ccfzf dump catches up and the daemon binds a slot.
  */
-function findOpenTerminalByTitle(title) {
+function findOpenTerminalByTitle(title, { list = terminalWindows, skip } = {}) {
   const want = stripTitleDecoration(title);
   if (!want) return null;
-  for (const w of terminalWindows()) {
-    if (stripTitleDecoration(w.getTitle()) === want) return w;
+  for (const w of list()) {
+    if (!skip?.has(w.id) && stripTitleDecoration(w.getTitle()) === want) return w;
   }
   return null;
+}
+
+/**
+ * Искатель окна только что запущенной сессии. Тёзки, открытые к этому мигу, —
+ * не оно: его зовут сразу после spawn, когда `claude` своё окно ещё не назвал, а
+ * без отсева в зону уезжало бы уже стоящее окно (`home` таких много).
+ */
+function spawnedWindowFinder(title, list = terminalWindows) {
+  const want = stripTitleDecoration(title);
+  const old = new Set(list().filter(w => stripTitleDecoration(w.getTitle()) === want).map(w => w.id));
+  return t => findOpenTerminalByTitle(t, { list, skip: old });
 }
 
 // Окно ждём дольше, чем кажется нужным: `wt.exe` рисуется за полсекунды, но
@@ -108,6 +120,9 @@ const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
  * открылось». Поставленное заранее окно демон на своём тике уже не двигает:
  * `placeWindow()` пропускает то, что и так стоит на месте.
  *
+ * `defaultZone` — окно новое: зона по умолчанию (`default-zone.js`) главнее и
+ * курсора, и слота, а не применилась — дорога ниже.
+ *
  * Отказ здесь ничего не отменяет: слота может не быть вовсе (сессия с этим
  * именем открывается впервые), состояние может не прочитаться — окно всё
  * равно откроется и получит фокус, просто там, куда его поставил терминал.
@@ -131,7 +146,12 @@ async function placeSpawnedWindow(win, title, mark = noTiming, cursor = null, de
   // `raise: false` — поставить, не поднимая: `placeWindow()` без `isBulk`
   // делает окну `bringToTop()`, а это тот же вызов, которым отдают фокус.
   // Так ставится ребёнок head-сессии на откате, когда плана зон нет.
-  const { raise = true, monitorAt = getMonitorByPoint } = deps;
+  const { raise = true, monitorAt = getMonitorByPoint, defaultZone = false, placeDefault = placeInDefaultZone } = deps;
+  // Раньше чтения слота: он ходит на сетевой диск, а спрашивать там нечего.
+  if (defaultZone && await placeDefault(win, cursor, { raise })) {
+    mark('place');
+    return null;
+  }
   const place = deps.place ?? (raise ? placeWindowByConfig : rule => placeWindowByConfig(rule, { isBulk: true }));
   let slot = null;
   try {
@@ -191,7 +211,8 @@ async function placeSpawnedWindow(win, title, mark = noTiming, cursor = null, de
  */
 async function focusSpawnedWindow(title, deps = {}) {
   const {
-    findWindow = findOpenTerminalByTitle,
+    // Умолчание считается здесь же, до первого ожидания: снимок тёзок.
+    findWindow = spawnedWindowFinder(title, deps.listWindows),
     focus = focusTerminalWindow,
     wait = sleep,
     now = Date.now,
@@ -222,7 +243,7 @@ async function focusSpawnedWindow(title, deps = {}) {
   // `raise` уходит и в постановку: `placeSpawnedWindow` без него ставит окно
   // через `placeWindow()` с `bringToTop()`, а это тот же вызов, что отдаёт
   // фокус, — окно в фоне всплывало бы поверх (решение Стаса 04.12).
-  const placed = await place(w, title, mark, cursor, { raise });
+  const placed = await place(w, title, mark, cursor, { raise, defaultZone: true });
   // `raise: false` — окно в фоне: место как у всех, но ни фокуса, ни
   // переключения стола, ни подъёма при постановке. Так открываются входящие из
   // Telegram — окно приходит само, без просьбы человека, и выдёргивать его из
@@ -268,6 +289,9 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
     mark = noTiming,
     cursor = null,
     placeAt = placeAtCursor,
+    // `true` ставит тот, кто открыл новую сессию; возврат старой — без зоны.
+    defaultZone = false,
+    placeDefault = placeInDefaultZone,
   } = deps;
   const win = await waitForWindow(knownIds, waitMs);
   if (!win) {
@@ -282,7 +306,8 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
   // ssh) — и поиск сходил бы на сетевой диск за списком сессий ради
   // заведомого промаха. Слота у такой сессии и не бывает: эта машина видит
   // её впервые.
-  if (cursor) await placeAt(win, cursor);
+  const zoned = defaultZone && await placeDefault(win, cursor);
+  if (!zoned && cursor) await placeAt(win, cursor);
   return focus(win.id, mark);
 }
 
@@ -351,7 +376,7 @@ async function resumeClaudeSession({ id, cwd = '', terminal, cursor = null } = {
  * Запустить терминал и хвостом поднять его новое окно. Не запустился —
  * отказ `{ok: false, action: 'spawn'}`, иначе `null`.
  */
-function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, mark, cursor, deps, what }) {
+function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, mark, cursor, deps, what, defaultZone = false }) {
   // Список окон снимается до запуска: после него новое окно уже не отличить.
   const known = new Set(listWindows().map(w => w.id));
   mark('windows-list');
@@ -364,7 +389,7 @@ function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, ma
   // Хвостом, как у `openClaudeProject`, и `.catch()` по той же причине:
   // необработанное отклонение роняет процесс, в котором живут экспорт в Home
   // Assistant и сторож демона.
-  focusNew(known, { ...deps, mark, cursor }).catch((e) => {
+  focusNew(known, { ...deps, mark, cursor, defaultZone }).catch((e) => {
     console.error(`[claude-wt] failed to focus ${what}: ${e.message}`);
   });
   return null;
@@ -433,7 +458,7 @@ async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, miss
     return { ok: false, reason: 'claudeWt: no terminal named by the request or the config' };
   }
   const failed = spawnAndFollow({
-    command, args, listWindows, spawnProcess, focusNew, mark, cursor, deps, what: `${action} in ${dir}`,
+    command, args, listWindows, spawnProcess, focusNew, mark, cursor, deps, what: `${action} in ${dir}`, defaultZone: true,
   });
   return failed ?? { ok: true, action };
 }
@@ -608,7 +633,7 @@ async function openClaudeProject({
   const tail = background
     ? minimizeNew(known, { prevActive }).then(hwnd => hwnd && hidden?.attach(hwnd))
     : cursor
-      ? focusNew(known, { ...deps, mark, cursor })
+      ? focusNew(known, { ...deps, mark, cursor, defaultZone: true })
       : focusByTitle(sessionName, { mark });
   tail.catch((e) => {
     console.error(`[claude-wt] failed to focus ${sessionName}: ${e.message}`);

@@ -19,7 +19,7 @@ const ZONES = {
 };
 
 const fancy = { fancyZonesToPos: vi.fn(), getFancyZoneInfo: vi.fn(), fancyZoneFrameBottom: vi.fn() };
-const mons = { getSortedMonitors: vi.fn(), getWindowsMonitors: vi.fn() };
+const mons = { getSortedMonitors: vi.fn(), getWindowsMonitors: vi.fn(), getMonitorByPoint: vi.fn() };
 vi.mock('../fancyzones.js', () => ({
   fancyZonesToPos: (...a) => fancy.fancyZonesToPos(...a),
   getFancyZoneInfo: (...a) => fancy.getFancyZoneInfo(...a),
@@ -28,9 +28,10 @@ vi.mock('../fancyzones.js', () => ({
 vi.mock('../monitors.js', () => ({
   getSortedMonitors: (...a) => mons.getSortedMonitors(...a),
   getWindowsMonitors: (...a) => mons.getWindowsMonitors(...a),
+  getMonitorByPoint: (...a) => mons.getMonitorByPoint(...a),
 }));
 
-const { resolveHeadLayout, resetHeadLayoutCache, resolveZone, HEAD_LAYOUT_TTL_MS } = await import('./head-zones.js');
+const { resolveHeadLayout, resetHeadLayoutCache, resolveZone, fancyMonitorAt, HEAD_LAYOUT_TTL_MS } = await import('./head-zones.js');
 
 const HZ = { 1: [3, 4], 2: [1, 2], 3: [1, 4] };
 
@@ -189,5 +190,32 @@ describe('resolveZone', () => {
     expect(resolveZone({ monitor: 1, position: 3 }).error).toMatch(/ENOENT/);
     mons.getSortedMonitors.mockImplementation(() => { throw new Error('editor-parameters'); });
     expect(resolveZone({ monitor: 1, position: 3 }).error).toMatch(/monitors could not be read/);
+  });
+});
+
+describe('fancyMonitorAt', () => {
+  it('номер FancyZones монитора под точкой; границы монитора переводятся в пространство окон', () => {
+    // Живой монитор в мониторных пикселях с масштабом 1.25 — это третий из EDITOR.
+    mons.getMonitorByPoint.mockReturnValue({ bounds: { x: 2400, y: 0, width: 2400, height: 1450 }, getScaleFactor: () => 1.25 });
+    const point = { x: 2500, y: 10 };
+    expect(fancyMonitorAt(point)).toBe(3);
+    expect(mons.getMonitorByPoint).toHaveBeenCalledWith(point);
+  });
+
+  // После деления каждого на свой масштаб прямоугольники соседей налезают.
+  it('разный масштаб: монитор 150 % справа не принимается за левый', () => {
+    mons.getSortedMonitors.mockReturnValue([
+      { monitor: 'A', dpi: 96, 'left-coordinate': 0, 'top-coordinate': 0, 'work-area-width': 2560, 'work-area-height': 1560 },
+      { monitor: 'B', dpi: 144, 'left-coordinate': 2560, 'top-coordinate': 0, 'work-area-width': 1920, 'work-area-height': 1140 },
+    ]);
+    const right = { bounds: { x: 2560, y: 0, width: 1920, height: 1200 }, getScaleFactor: () => 1.5 };
+    mons.getWindowsMonitors.mockReturnValue([live(0, 0, 2560, 1600), right]);
+    mons.getMonitorByPoint.mockReturnValue(right);
+    expect(fancyMonitorAt({ x: 3000, y: 10 })).toBe(2);
+  });
+
+  it('точка вне мониторов — null', () => {
+    mons.getMonitorByPoint.mockReturnValue(undefined);
+    expect(fancyMonitorAt({ x: 99999, y: 0 })).toBeNull();
   });
 });
