@@ -19,9 +19,9 @@
  * popstas-pc уже вырос до 316 МБ на одном повторяющемся отказе.
  */
 import { fancyZonesToPos, getFancyZoneInfo, fancyZoneFrameBottom } from '../fancyzones.js';
-import { getSortedMonitors, getWindowsMonitors } from '../monitors.js';
+import { getSortedMonitors, getWindowsMonitors, getMonitorByPoint } from '../monitors.js';
 import { toWindowSpace } from '../claude-layout-helpers.js';
-import { editorMonitorRect, zoneKey } from './head-zones-helpers.js';
+import { editorMonitorRect, monitorOfRect, zoneKey } from './head-zones-helpers.js';
 
 const HEAD_LAYOUT_TTL_MS = 60_000;
 
@@ -125,6 +125,18 @@ function resolveHeadLayout({ headZones, problems: configProblems = [], log, nowM
 }
 
 /**
+ * Номер FancyZones (нумерация кода) монитора под точкой курсора, или null.
+ * Точку в пространство окон не переводим: ищется живой монитор по ней как есть,
+ * а переводятся уже его границы (docs/rules/fancyzones-dpi.md).
+ */
+function fancyMonitorAt(point) {
+  const mon = getMonitorByPoint(point);
+  if (!mon) return null;
+  const rect = toWindowSpace(mon.bounds ?? mon.getBounds?.(), mon.getScaleFactor?.() ?? 1);
+  return monitorOfRect(rect, connectedMonitors([]));
+}
+
+/**
  * Одна зона FancyZones `{monitor, position}` в прямоугольник пространства окон
  * — для переноса уже открытого окна (`claude-place` с `mode: "zone"`).
  *
@@ -167,4 +179,4 @@ function resolveZone({ monitor, position }) {
   return { rect };
 }
 
-export { HEAD_LAYOUT_TTL_MS, resolveHeadLayout, resetHeadLayoutCache, resolveZone };
+export { HEAD_LAYOUT_TTL_MS, resolveHeadLayout, resetHeadLayoutCache, resolveZone, fancyMonitorAt };

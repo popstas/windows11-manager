@@ -215,7 +215,7 @@ async function openNewSession(body, deps = {}) {
   let tail;
   if (background) tail = minimizeNew(known, { prevActive }).then(hwnd => hwnd && hidden?.attach(hwnd));
   else if (childPlan) tail = focusByTitle(vars.name, { mark, cursor, place, raise: false });
-  else if (cursor) tail = focusNew(known, { ...deps, mark, cursor });
+  else if (cursor) tail = focusNew(known, { ...deps, mark, cursor, defaultZone: true });
   else tail = focusByTitle(vars.name, { mark });
   Promise.resolve(tail).catch((e) => {
     console.error(`[claude-wt] failed to focus ${vars.name}: ${e.message}`);

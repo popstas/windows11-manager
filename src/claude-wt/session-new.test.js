@@ -60,7 +60,8 @@ describe('openNewSession', () => {
 
   it('with a cursor the window is caught by hwnd, not by title', async () => {
     const { focusByTitle, focusNew } = await run({ ...BODY, cursor: { x: 10, y: 20 } });
-    expect(focusNew).toHaveBeenCalled();
+    // Без head и зоны это новое окно — ему положена зона по умолчанию.
+    expect(focusNew).toHaveBeenCalledWith(expect.any(Set), expect.objectContaining({ defaultZone: true }));
     expect(focusByTitle).not.toHaveBeenCalled();
   });
 

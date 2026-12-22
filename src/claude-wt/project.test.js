@@ -89,7 +89,7 @@ describe('focusSpawnedWindow', () => {
     h.deps.place = (w, title, mark, cursor, opts) => { seen.push(opts); return Promise.resolve(null); };
     await focusSpawnedWindow('skill-do', { ...h.deps, raise: false });
     await focusSpawnedWindow('skill-do', h.deps);
-    expect(seen).toEqual([{ raise: false }, { raise: true }]);
+    expect(seen).toEqual([{ raise: false, defaultZone: true }, { raise: true, defaultZone: true }]);
   });
 
   it('place с focus: true — фокус со столом из ответа', async () => {
@@ -393,6 +393,67 @@ describe('focusNewTerminalWindow и курсор', () => {
       focus: async (id) => { calls.push(`focus:${id}`); return true; },
     }));
     expect(calls).toEqual(['focus:33']);
+  });
+
+  it('defaultZone: зона раньше курсора и до фокуса', async () => {
+    const calls = [];
+    await focusNewTerminalWindow([], deps({
+      defaultZone: true,
+      cursor: { x: 2000, y: 100 },
+      placeDefault: async (win, cursor) => { calls.push(`zone:${win.id}:${cursor.x}`); return true; },
+      placeAt: async () => { calls.push('place'); return true; },
+      focus: async (id) => { calls.push(`focus:${id}`); return true; },
+    }));
+    expect(calls).toEqual(['zone:33:2000', 'focus:33']);
+  });
+
+  it('зона не применилась — постановка по курсору как раньше; без defaultZone зону не спрашивают', async () => {
+    const calls = [];
+    const extra = {
+      cursor: { x: 1, y: 2 },
+      placeDefault: async () => { calls.push('zone'); return false; },
+      placeAt: async () => { calls.push('place'); return true; },
+    };
+    await focusNewTerminalWindow([], deps({ ...extra, defaultZone: true }));
+    await focusNewTerminalWindow([], deps(extra));
+    expect(calls).toEqual(['zone', 'place', 'place']);
+  });
+});
+
+describe('зона по умолчанию: кто её просит', () => {
+  const cursor = { x: 5, y: 6 };
+  const spies = () => ({ placeDefault: vi.fn(async () => true), placeAt: vi.fn(async () => true) });
+
+  it('openClaudeProject с курсором', async () => {
+    const seen = [];
+    await openClaudeProject({ cwd: '/p/site', name: 'site-2', reuseOpen: false, cursor }, {
+      cfg: { launchNew: { args: ['ssh', 'h', 'claude -n {name}'] }, projects: [] },
+      spawnProcess: () => ({ unref: () => {} }),
+      listWindows: () => [],
+      focusNew: async (known, opts) => { seen.push(opts.defaultZone); return true; },
+    });
+    expect(seen).toEqual([true]);
+  });
+
+  it.each([
+    ['openAgentInDir', deps => openAgentInDir('codex', { cwd: '/p/x', cursor }, deps)],
+    ['openShellInDir', deps => openShellInDir({ cwd: '/p/x', cursor }, deps)],
+  ])('%s', async (_, open) => {
+    const s = spies();
+    const h = resumeHarness({ deps: s });
+    await open(h.deps);
+    await vi.waitFor(() => expect(h.focused).toEqual([33]));
+    expect(s.placeDefault).toHaveBeenCalledWith({ id: 33 }, cursor);
+    expect(s.placeAt).not.toHaveBeenCalled();
+  });
+
+  it('resumeClaudeSession не просит: возврат сессии ставится по курсору, как раньше', async () => {
+    const s = spies();
+    const h = resumeHarness({ deps: s });
+    await resumeClaudeSession({ id: 'abc', cursor }, h.deps);
+    await vi.waitFor(() => expect(h.focused).toEqual([33]));
+    expect(s.placeDefault).not.toHaveBeenCalled();
+    expect(s.placeAt).toHaveBeenCalledWith({ id: 33 }, cursor);
   });
 });
 
