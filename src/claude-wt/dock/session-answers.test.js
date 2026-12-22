@@ -1165,6 +1165,80 @@ describe('badPressBody: notes', () => {
   });
 });
 
+describe('createSessionAnswers: команды с / (allowCommands)', () => {
+  const press = async (t, notes, over = { allowCommands: true }) => {
+    const { version } = await t.answers.frame('s1');
+    return t.answers.press({ id: 's1', version, picks: [], notes, ...over });
+  };
+
+  it('без флага и со строкой вместо булева — 400 с именем настройки, ничего не напечатано', async () => {
+    for (const over of [{}, { allowCommands: 'true' }, { allowCommands: 1 }]) {
+      const t = setup();
+      const res = await press(t, '/context', over);
+      expect(res.status, JSON.stringify(over)).toBe(400);
+      expect(res.body.error).toContain('"Allow replies starting with /"');
+      expect(t.sent).toEqual([]);
+    }
+  });
+
+  it('`!` с флагом — 400 всегда', async () => {
+    for (const notes of ['!ls', '  !rm x', '\u200b!ls']) {
+      expect(badPressBody({ id: 's', version: 'v', picks: [], notes, allowCommands: true }), JSON.stringify(notes))
+        .toMatch(/shell command/u);
+    }
+  });
+
+  it('команда без аргументов — одной вставкой и Enter, sent', async () => {
+    const t = setup();
+    expect((await press(t, '/context')).body.result).toBe('sent');
+    expect(t.sent).toEqual([[42, '/context', true], [42, '\r', false]]);
+  });
+
+  it.each([
+    ['одна строка', '/goal доделать', '/goal доделать'],
+    ['перевод строки после имени', '/goal\nдоделать', '/goal доделать'],
+  ])('с аргументами (%s): имя клавишами, остальное вставкой, sent', async (_name, notes, box) => {
+    const t = setup();
+    const typed = [];
+    t.world.pasteShows = (text) => { typed.push(text); return `/goal ${text}`; };
+    expect((await press(t, notes)).body.result).toBe('sent');
+    expect(t.sent).toEqual([[42, '/goal ', false], [42, typed[0], true], [42, '\r', false]]);
+    expect(`/goal ${typed[0]}`).toBe(box);
+  });
+
+  it('длинные аргументы: за именем плашка — sent; без имени перед плашкой — unclear', async () => {
+    for (const [shows, result] of [['/goal [Pasted text #1 +3 lines]', 'sent'], ['[Pasted text #1 +3 lines]', 'unclear']]) {
+      const t = setup();
+      t.world.pasteShows = () => shows;
+      expect((await press(t, '/goal a\nb\nc\nd')).body.result, shows).toBe(result);
+    }
+  });
+
+  it('вопрос после команды не считается отвеченным, после обычного ответа — считается', async () => {
+    for (const [notes, kind] of [['/context', 'choices'], ['ответ', 'none']]) {
+      const t = setup();
+      await press(t, notes);
+      expect((await t.answers.frame('s1')).kind, notes).toBe(kind);
+    }
+  });
+
+  it('picks и notes с / — обычный ответ: имя клавишами не набирается', async () => {
+    const t = setup();
+    await press(t, '/context x', { allowCommands: true, picks: [{ n: 1, letter: 'a' }] });
+    expect(t.sent).toEqual([[42, '1a\n\n/context x', true], [42, '\r', false]]);
+  });
+
+  it.each(['codex', 'agy'])('%s: команда — 400 с английским отказом, ничего не напечатано', async (vendor) => {
+    const t = setup();
+    Object.assign(t.world.found.alpha, { vendor, source: vendor === 'codex' ? 'codex-choices' : vendor, turnId: 'c1' });
+    t.world.screens[42] = (vendor === 'codex' ? codexScreen : agyScreen)('', LINE);
+    const res = await press(t, '/compact');
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/^Replies starting with \/ are not supported for (Codex|Antigravity) yet/u);
+    expect(t.sent).toEqual([]);
+  });
+});
+
 describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
   const FRUIT = 'Какой фрукт выбрать для теста?';
   const fruitTab = (over = {}) => ({
@@ -1766,7 +1840,7 @@ describe('createSessionAnswers: review', () => {
     const { version } = await answers.frame('s3');
     expect((await answers.press({ id: 's3', version, picks: [{ n: 1, letter: 'a' }], notes: 'ок' })).status).toBe(400);
     const command = await answers.press({ id: 's3', version, picks: [], notes: '/clear' });
-    expect(command).toEqual({ status: 400, body: { error: 'Reply starts with ! or /: Claude Code would run it as a command. Rephrase it.' } });
+    expect(command).toEqual({ status: 400, body: { error: 'Reply starts with /: Claude Code would run it as a command. Turn on "Allow replies starting with /" in the picker settings (Answers), or rephrase it.' } });
     expect((await answers.press({ id: 's3', version, picks: [], notes: '  !ls' })).body.error).toMatch(/^Reply starts/);
     expect((await answers.press({ id: 's3', version, picks: [], notes: 'ок' })).body.result).toBe('sent');
     expect(sent).toHaveLength(2);

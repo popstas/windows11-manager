@@ -43,7 +43,9 @@
  * собирает модуль из `n` и букв кадра. Свободный текст — только `notes`
  * (аннотации пикера, 09.12): после строки пустая строка и `notes`, при пустых
  * `picks` — одна `notes`; в кадрах `choices` и `review` за это говорит
- * `notesOk: true`. У `review` — только `notes`, `picks: []`; перед печатью —
+ * `notesOk: true`. Одна `notes` с `/` в начале — команда: проходит только с
+ * `allowCommands: true` в теле (настройка пикера) и только у Claude Code, с `!`
+ * — никогда. Отправленная команда вопрос отвеченным не помечает. У `review` — только `notes`, `picks: []`; перед печатью —
  * окно этой сессии, не тёзка, пустое поле, и сессия всё ещё `idle`/`review`
  * с тем же `turnAt`, иначе 409.
  * После Enter текст должен уйти из поля, иначе `unclear`. Неясная
@@ -120,8 +122,13 @@ const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u;
 // eslint-disable-next-line no-misleading-character-class -- символы по одному, не сочетания
 const INVISIBLE = /[\u00ad\u034f\u115f\u1160\u180b-\u180f\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\u3164\ufeff\uffa0]/gu;
 // Сообщение с `!` в начале переводит поле в shell-режим, `/команда` — выполняется
-// (проба 09.12). Невидимый префикс Claude Code вырезает, поэтому — 400.
+// (проба 09.12). Невидимый префикс Claude Code вырезает, поэтому — 400. `/`
+// пропускает `allowCommands: true` (настройка пикера), `!` — никогда.
 const COMMAND_START = /^\s*[!/]/u;
+const SLASH_START = /^\s*\//u;
+// Команду из свёрнутой вставки Claude Code отдаёт агенту обычным текстом (проба
+// 2.1.356, 22.12): имя набирается клавишами, аргументы — вставкой.
+const COMMAND_HEAD = /^(\/[\p{L}\p{N}_:.-]+)\s+(\S[\s\S]*)$/u;
 
 // Ввод, кончающийся на `@путь`, держит открытой подсказку файлов: первый Enter принял бы её, а не отправил.
 const closeAtPath = (text) => (/(?<!\S)@\S+$/u.test(text) ? `${text} ` : text);
@@ -145,9 +152,12 @@ function badPressBody(body, { kind = null } = {}) {
   }
   const notes = notesOf(body);
   if (!Array.isArray(body.picks) || (!body.picks.length && !notes.trim())) return 'picks не непустой массив и notes пустая';
-  if (!body.picks.length && COMMAND_START.test(notes)) {
-    if (kind === 'review') return 'Reply starts with ! or /: Claude Code would run it as a command. Rephrase it.';
-    return 'Annotation starts with ! or /: Claude Code would run it as a command. Pick an option too, or rephrase.';
+  const slash = SLASH_START.test(notes);
+  if (!body.picks.length && COMMAND_START.test(notes) && !(slash && body.allowCommands === true)) {
+    const why = slash
+      ? 'starts with /: Claude Code would run it as a command. Turn on "Allow replies starting with /" in the picker settings (Answers)'
+      : 'starts with !: Claude Code would run it as a shell command';
+    return kind === 'review' ? `Reply ${why}, or rephrase it.` : `Annotation ${why}, pick an option too, or rephrase.`;
   }
   const pick = (p) => p && typeof p === 'object'
     && ((Number.isInteger(p.n) && isText(p.letter) && p.option === undefined)
@@ -171,10 +181,11 @@ const COLLAPSE_CHARS = 700;
  * свёрнутой вставки с его числом строк, если такой текст сворачивается.
  * Чужой текст рядом с плашкой — нет.
  */
-function landedAs(box, text, vendor = 'claude') {
-  if (sameInput(box, text, vendor)) return true;
-  if (isStrictVendor(vendor)) return false;
-  const m = PASTED.exec(box);
+function landedAs(box, text, vendor = 'claude', head = '') {
+  if (sameInput(box, head + text, vendor)) return true;
+  if (isStrictVendor(vendor) || !box.startsWith(head)) return false;
+  // `head` — набранное имя команды: плашка стоит за ним, `text` — только вставка.
+  const m = PASTED.exec(box.slice(head.length));
   if (!m) return false;
   const lines = (text.match(/\n/g) ?? []).length;
   if (lines < COLLAPSE_LINES && text.length <= COLLAPSE_CHARS) return false;
@@ -684,6 +695,12 @@ function createSessionAnswers({
     if (seen.kind === 'dialog' && body.notes) return { status: 400, body: { error: 'notes только у вопросов с вариантами' } };
     const picked = pickedFrom(seen, picks, notesOf(body));
     if (picked.error) return { status: 400, body: { error: picked.error } };
+    const command = !picks.length && SLASH_START.test(picked.text);
+    if (command && isStrictVendor(seen.ask.vendor)) {
+      // Меню команд и поле ввода Codex и agy не проверены: лучше отказ, чем `unclear` с черновиком в поле.
+      const error = `Replies starting with / are not supported for ${vendorOf(seen.ask.vendor).name} yet. Type it in the session window.`;
+      return { status: 400, body: { error } };
+    }
     if (busy) {
       note(`${seen.base.name} (${id}): ответ ${picked.label} — отказ, идёт другая отправка`, 'warn');
       return refused(id, 'идёт другая отправка', includeSeen, entry);
@@ -696,7 +713,7 @@ function createSessionAnswers({
     const deadline = now() + PRESS_BUDGET_MS;
     let result;
     try {
-      result = await type(id, seen, picked, deadline);
+      result = await type(id, seen, command ? { ...picked, text: picked.text.trimStart(), command } : picked, deadline);
     } finally {
       busy = false;
       replyGuard.finish(ticket, result?.result ?? 'unclear', true);
@@ -804,9 +821,18 @@ function createSessionAnswers({
     // state.json, и от этой проверки до `send` — ни одного `await`.
     const live = recheck(id, now1.ctx, seen);
     if (live) return live;
-    const sent = await settle(wezterm.send(pid, pane, picked.text, { paste: true }));
-    if (!sent.ok) return unsent(sent);
-    const landed = await textLanded(now1.ctx, picked.text, deadline, now1.ask?.choices?.marks);
+    const parts = picked.command ? COMMAND_HEAD.exec(picked.text) : null;
+    const head = parts ? `${parts[1]} ` : '';
+    const text = parts ? parts[2] : picked.text;
+    if (head) {
+      const typed = await settle(wezterm.send(pid, pane, head, { paste: false }));
+      if (!typed.ok) return unsent(typed);
+    }
+    const sent = await settle(wezterm.send(pid, pane, text, { paste: true }));
+    if (!sent.ok) {
+      return head ? { result: 'unclear', reason: 'в поле ввода только имя команды: посмотрите на окно сессии', detail: sent.reason } : unsent(sent);
+    }
+    const landed = await textLanded(now1.ctx, text, deadline, now1.ask?.choices?.marks, head);
     if (!landed.ok) return { result: 'unclear', reason: isStrictVendor(now1.ctx.vendor)
       ? `ответ не подтверждён, Enter не нажат: ${landed.reason}` : 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
@@ -817,13 +843,17 @@ function createSessionAnswers({
     const enter = await settle(wezterm.send(pid, pane, '\r', { paste: false }));
     if (!enter.ok) return { result: 'unclear', reason: 'ответ в поле ввода, Enter мог не дойти', detail: enter.reason };
     // Enter ушёл: этот вопрос больше не печатается, даже если отправка не
-    // подтвердится, — иначе вторая вставка легла бы поверх первой.
+    // подтвердится, — иначе вторая вставка легла бы поверх первой. Кроме команды:
+    // локальная (`/context`, `/model`) хода не начинает, и пометка держала бы
+    // «ответ отправлен» до следующего хода.
     repliedAt.set(id, now());
-    answeredIds.set(id, now1.ask.identity ?? seen.ask.identity);
-    const lastItem = readAnswers(winMan.getClaudeWtConfig().progressDir, id).at(-1);
-    if (lastItem) {
-      closedUpTo.set(id, lastItem.at);
-      trim(closedUpTo);
+    if (!picked.command) {
+      answeredIds.set(id, now1.ask.identity ?? seen.ask.identity);
+      const lastItem = readAnswers(winMan.getClaudeWtConfig().progressDir, id).at(-1);
+      if (lastItem) {
+        closedUpTo.set(id, lastItem.at);
+        trim(closedUpTo);
+      }
     }
     if (isStrictVendor(now1.ctx.vendor)) {
       strictAnsweredIds.set(id, seen.ask.identity);
@@ -870,7 +900,7 @@ function createSessionAnswers({
     return !picked.error && picked.pane === ctx.pane;
   }
 
-  async function textLanded(ctx, text, deadline, marks) {
+  async function textLanded(ctx, text, deadline, marks, head = '') {
     const until = Math.min(now() + WAIT_MS, deadline);
     for (;;) {
       if (isStrictVendor(ctx.vendor) && !await samePane(ctx)) return { ok: false, reason: 'панель сессии сменилась' };
@@ -883,7 +913,7 @@ function createSessionAnswers({
           ? `поле ${vendorOf(ctx.vendor).name} не проверяется или вставка свёрнута` : 'на экране нет поля ввода',
       };
       if (isStrictVendor(ctx.vendor) && marks && !hasMark(shown.out, marks, ctx.vendor)) return { ok: false, reason: 'на экране не видно этого ответа' };
-      if (landedAs(box, text, ctx.vendor)) return { ok: true };
+      if (landedAs(box, text, ctx.vendor, head)) return { ok: true };
       if (now() >= until) return { ok: false, reason: 'в поле ввода не тот текст' };
       await sleep(WAIT_STEP_MS);
     }
