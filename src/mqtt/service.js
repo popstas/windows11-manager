@@ -157,6 +157,8 @@ function startService({
     winMan, wezterm: createWezterm(), log, replyGuard,
     childIds,
     dimmedIds: () => taskbarHide.dimmedSessions(),
+    // Роутер отказ не бросает, а пишет в лог сама команда.
+    markSeen: (id) => router.dispatch('claude-session-seen', { id }),
   });
   // Дашборд агентов в браузере (GET /claude-wt/dashboard). От блока
   // `streamdock` не зависит: страница нужна и без доски.

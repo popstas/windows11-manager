@@ -622,6 +622,20 @@ describe('createSessionAnswers: нажатие', () => {
     expect(sent).toEqual([]);
   });
 
+  it('отправленный ответ ставит сессии «просмотрено», отказ — нет', async () => {
+    const markSeen = vi.fn(async () => {});
+    const { answers, world } = setup({ markSeen });
+    const picks = [{ n: 1, letter: 'a' }];
+    world.screens[42] = choicesScreen('чужой текст');
+    const busyBox = await answers.press({ id: 's1', version: (await answers.frame('s1')).version, picks });
+    expect(busyBox.body.result).toBe('refused');
+    expect(markSeen).not.toHaveBeenCalled();
+    world.screens[42] = choicesScreen('');
+    const res = await answers.press({ id: 's1', version: (await answers.frame('s1')).version, picks });
+    expect(res.body.result).toBe('sent');
+    expect(markSeen.mock.calls).toEqual([['s1']]);
+  });
+
   it('пары, которых нет в кадре, — 400, версия не сгорает', async () => {
     const { answers, sent } = setup();
     const { version } = await answers.frame('s1');
@@ -648,7 +662,8 @@ describe('createSessionAnswers: нажатие', () => {
   });
 
   it('AskUserQuestion с двумя вопросами: после цифры на первом — кадр dialog со вторым, не «ответ отправлен»', async () => {
-    const { answers, world, sent } = setup();
+    const markSeen = vi.fn(async () => {});
+    const { answers, world, sent } = setup({ markSeen });
     // Хук держит в state.json текст первого вопроса, пока вызов не закрыт.
     world.found.alpha = {
       sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: 'Какой фрукт выбрать для теста?',
@@ -664,10 +679,13 @@ describe('createSessionAnswers: нажатие', () => {
       kind: 'dialog',
       dialog: { question: 'Какой цвет кнопки?', options: [{ n: 1, text: 'Красный' }, { n: 2, text: 'Синий' }, { n: 3, text: 'Белый' }] },
     });
+    // Второй вопрос ещё ждёт: «просмотрено» — только после последнего.
+    expect(markSeen).not.toHaveBeenCalled();
     // Второй вопрос отвечается по версии из ответа.
     world.onSend = () => { world.onSend = null; world.screens[42] = choicesScreen(''); };
     const next = await answers.press({ id: 's1', version: res.body.frame.version, picks: [{ option: 2 }] });
     expect(next.body.result).toBe('sent');
+    expect(markSeen.mock.calls).toEqual([['s1']]);
     expect(sent).toEqual([[42, '1', false], [42, '2', false]]);
   });
 

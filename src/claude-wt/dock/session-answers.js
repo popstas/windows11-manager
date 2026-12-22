@@ -328,6 +328,7 @@ function createSessionAnswers({
   readAsked = readAskedFile, readDialog = readDialogFile, readAnswer = readAnswerFile, readAnswers = readAnswersFile,
   readProgress = ((reader) => (dir, id, opts) => reader.read(dir, id, opts))(createProgressReader()),
   replyGuard = createReplyGuard(),
+  markSeen = async () => {},
 }) {
   // versionKey(sessionId, entry) ('' — кадр «никто не ждёт») → { content, version, seen }.
   const versions = new Map();
@@ -705,7 +706,11 @@ function createSessionAnswers({
     if (result.result === 'stale') return stale(id, includeSeen, entry);
     const out = { result: result.result, ...(result.reason ? { reason: result.reason } : {}) };
     // Отправленный пункт закрыт: дальше — выбор по умолчанию.
-    return { status: 200, body: { ...out, frame: await after(id, includeSeen, result.result === 'sent' ? undefined : entry) } };
+    const next = await after(id, includeSeen, result.result === 'sent' ? undefined : entry);
+    // Ответил — значит видел: иначе «непросмотрено» хоткея ответов висело бы, пока окно не выйдет вперёд.
+    // `dialog` — следующая вкладка AskUserQuestion, она ещё ждёт ответа.
+    if (result.result === 'sent' && next.kind !== 'dialog') await markSeen(id);
+    return { status: 200, body: { ...out, frame: next } };
   }
 
   /** Пункт истории перед печатью, по свежим файлам: `null` — отвечать можно, иначе `stale` или `refused`. */
