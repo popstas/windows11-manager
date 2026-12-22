@@ -28,7 +28,7 @@ const PR_URL_RE = /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pul
 
 // Вопросы последнего ответа агента (`choices`, контракт с хуком ccfzf).
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
-const MAX_QUESTION = 99;
+const MAX_QUESTION = 999;
 const MAX_MARKS = 60;
 const MARK_RE = /^[\p{L}\p{N}]{20,40}$/u;
 

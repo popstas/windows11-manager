@@ -108,6 +108,19 @@ function setup(deps = {}) {
   return { world, sent, logs, winMan, wezterm, answers };
 }
 
+describe('трёхзначные номера вопросов', () => {
+  it('печатает 100a 101b по порядку номеров', async () => {
+    const { answers, world, sent } = setup();
+    const questions = [100, 101].map((n) => ({ n, options: ['a', 'b'] }));
+    world.found.alpha.choices = { id: 'c1', questions, marks: [MARK] };
+    world.asked.c1 = { questions: questions.map(({ n }) => ({ n, text: 'Да?', options: { a: 'Да', b: 'Нет' }, recommended: null })) };
+    const { version } = await answers.frame('s1');
+    const picks = [{ n: 101, letter: 'b' }, { n: 100, letter: 'a' }];
+    expect((await answers.press({ id: 's1', version, picks })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, '100a 101b', true], [42, '\r', false]]);
+  });
+});
+
 describe('Codex Answer delivery', () => {
   function codexSetup() {
     const ctx = setup();
