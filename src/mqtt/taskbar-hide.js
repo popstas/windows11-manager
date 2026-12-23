@@ -9,7 +9,8 @@
  *
  * Отметка `background` — сессия, которую человек не видит: кнопка спрятана, пока
  * окно свёрнуто и нет сигнала (вопрос, ошибка API, свой итог; мигание кеша не в
- * счёт). Новый ход её не снимает. У отметки запуска (есть `name`) окно берётся
+ * счёт), а отложенная в пикере (snooze) — и при развёрнутом окне. Новый ход её
+ * не снимает. У отметки запуска (есть `name`) окно берётся
  * по hwnd, пока заголовок не назвал сессию; за BACKGROUND_START_MS без
  * состояния агента (ssh, вопрос о доверии каталогу) кнопка возвращается с
  * уведомлением.
@@ -95,6 +96,7 @@ function returnTerminalTabs(winMan) {
 
 function startTaskbarHide({
   winMan, log, store, onShown = () => {}, isBlinking = () => false, wokenAt = () => 0, childIds = () => new Set(),
+  snoozedIds = () => new Set(),
   notify = () => {},
   intervalMs = TASKBAR_HIDE_INTERVAL_MS, ttlMs = TASKBAR_HIDE_TTL_MS, rehideMs = TASKBAR_REHIDE_MS,
   now = () => Date.now(), setIntervalFn = setInterval, clearIntervalFn = clearInterval,
@@ -404,7 +406,7 @@ function startTaskbarHide({
         return hasSignal(agentOf.get(id), { background, child }) || (!background && blinkingSessions.has(id));
       };
       const wanted = wantedHidden({
-        sessions, set: current, explicitOf: id => store.get(id), signalOf,
+        sessions, set: current, explicitOf: id => store.get(id), signalOf, snoozed: snoozedIds(),
         minimizedOf: id => isMinimized(terminalWindows.windowOf(id)?.getBounds()),
       });
       holdMinimized(wanted, sessions, termIds);

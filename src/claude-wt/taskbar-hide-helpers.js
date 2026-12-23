@@ -53,13 +53,18 @@ function nextExplicit(entry, agentState) {
   return entry.sawIdle ? null : entry;
 }
 
-/** Набор hwnd окон, кнопки которых должны быть спрятаны. `background` прячет только свёрнутое. */
-function wantedHidden({ sessions, set, explicitOf, signalOf, minimizedOf = () => true }) {
+/**
+ * Набор hwnd окон, кнопки которых должны быть спрятаны. `background` прячет
+ * свёрнутое, а развёрнутое — только отложенное (`snoozed`) из набора пикера:
+ * в наборе есть и просто старые сессии, их развёрнутое окно кнопку сохраняет.
+ */
+function wantedHidden({ sessions, set, explicitOf, signalOf, minimizedOf = () => true, snoozed = new Set() }) {
   const out = new Set();
   for (const { id, sessionId } of sessions) {
     if (signalOf(sessionId)) continue;
     const mode = explicitOf(sessionId)?.mode;
-    if (mode === 'hide' || (mode === 'background' && minimizedOf(id)) || (!mode && set.has(sessionId))) out.add(id);
+    const background = mode === 'background' && (minimizedOf(id) || (set.has(sessionId) && snoozed.has(sessionId)));
+    if (mode === 'hide' || background || (!mode && set.has(sessionId))) out.add(id);
   }
   return out;
 }
