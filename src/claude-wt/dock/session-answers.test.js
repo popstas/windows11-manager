@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createSessionAnswers, badPressBody, REPLY_HOLD_MS } from './session-answers.js';
+import { startHttpServer } from '../../http-server.js';
 import { readAnswer as readAnswerFile } from '../asked.js';
 import { ANSWERED, NEWER } from './answers-history.js';
 import { codexScreen, codexStatusScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
@@ -1857,6 +1858,23 @@ describe('createSessionAnswers: review', () => {
     expect((await answers.press({ id: 's3', version, picks: [], notes: '  !ls' })).body.error).toMatch(/^Reply starts/);
     expect((await answers.press({ id: 's3', version, picks: [], notes: 'ок' })).body.result).toBe('sent');
     expect(sent).toHaveLength(2);
+  });
+
+  it('по http отказ на / у готовой не предлагает выбрать вариант: вариантов нет', async () => {
+    const { answers, sent } = reviewSetup();
+    const server = startHttpServer({ router: {}, port: 0, log: () => {}, sessionAnswers: answers });
+    await new Promise((resolve) => server.once('listening', resolve));
+    try {
+      const url = `http://127.0.0.1:${server.address().port}/claude-wt/session-answers/press`;
+      const { version } = await answers.frame('s3');
+      const press = async (v) => (await fetch(url, {
+        method: 'POST', body: JSON.stringify({ id: 's3', version: v, picks: [], notes: '/clear' }),
+      })).json();
+      expect((await press(version)).error).toMatch(/^Reply starts with \/.*, or rephrase it\.$/);
+      // Кадра этой сессии служба не помнит (перезапуск) — вариантов тоже не обещаем.
+      expect(badPressBody({ id: 'x', version: 'v', picks: [], notes: '/clear' })).toMatch(/^Reply /);
+      expect(sent).toEqual([]);
+    } finally { server.close(); }
   });
 
   it('кадр dialog не изменился: те же поля, без text и notesOk', async () => {

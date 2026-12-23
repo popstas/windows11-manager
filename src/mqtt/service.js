@@ -208,6 +208,8 @@ function startService({
     isBlinking: (id) => taskbar.isBlinking(id),
     // Страховка на случай устаревшего набора от пикера после пробуждения snooze.
     wokenAt: (id) => taskbar.wokenAt(id),
+    // Отложенную пикером скрытую сессию прячем и при развёрнутом окне.
+    snoozedIds: () => taskbar.snoozedIds(),
   });
 
   // Входящие (Telegram, почта): брокер не нужен и им. Заводится всегда, а включается

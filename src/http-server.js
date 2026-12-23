@@ -15,7 +15,6 @@ import { DROPPED } from './commands/press-throttle.js';
 import { redactBody } from './log-redact.js';
 import { MAX_WAIT_MS, WAIT_HEADER } from './claude-wt/dock/answers-wait.js';
 import { SLOTS_WAIT_HEADER } from './claude-wt/dock/slots.js';
-import { badPressBody } from './claude-wt/dock/session-answers.js';
 import { MAX_SAY_BODY_BYTES } from './claude-wt/say-helpers.js';
 import { openNewVendors, newCommandName, newRoute } from './claude-wt/vendors.js';
 
@@ -294,11 +293,7 @@ async function handleSessionAnswers(req, res, sessionAnswers, log) {
         json(e.code === 'TOO_LARGE' ? 413 : 400, { error: e.code === 'TOO_LARGE' ? 'тело слишком большое' : 'тело не JSON' });
         return;
       }
-      const bad = badPressBody(body);
-      if (bad) {
-        json(400, { error: bad });
-        return;
-      }
+      // Тело проверяет сам press(): только он знает вид кадра, а от него зависит причина отказа.
       const { status, body: out } = await sessionAnswers.press(body);
       json(status, out);
       return;

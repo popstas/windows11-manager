@@ -43,6 +43,7 @@ function setup({
     tray: 100,
     blinking: new Set(),
     woken: {},
+    snoozed: new Set(),
     boundsOf: [],
   };
   const winMan = {
@@ -93,6 +94,7 @@ function setup({
     onShown: ids => shown.push(ids),
     isBlinking: id => world.blinking.has(id),
     wokenAt: id => world.woken[id] ?? 0,
+    snoozedIds: () => world.snoozed,
     childIds: () => new Set(children),
     notify: m => notes.push(m),
     now: () => clock,
@@ -846,6 +848,23 @@ describe('отметка background', () => {
     t.reset();
     t.svc.tick();
     expect(t.calls).toEqual([['delete', 1]]);
+  });
+
+  it('отложенная (snooze) уходит с панели и при развёрнутом окне; погашенная без snooze — нет', () => {
+    const t = setup({ sessions: { 1: A }, agents: { 1: { state: 'idle' } } });
+    t.store.set(A, 'background');
+    t.svc.setSet({ sessions: [A] });
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([]);
+    t.world.snoozed.add(A);
+    t.svc.tick();
+    expect(t.calls).toEqual([['delete', 1]]);
+    expect(t.svc.dimmedSessions()).toEqual(new Set([A]));
+    t.world.snoozed.clear();
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([['add', 1]]);
   });
 
   it('мигание кеша не возвращает, вопрос возвращает, после active снова спрятана', () => {
