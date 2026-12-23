@@ -138,7 +138,8 @@ const notesOf = (body) => (isText(body?.notes) ? body.notes.replace(/\r\n?/g, '\
 
 /**
  * Тело `press` не того вида — причина для 400, иначе `null`. Сверка с кадром — в `press`.
- * `kind` — вид кадра этой версии, если он известен: у `review` выбрать вариант нечем.
+ * `kind` — вид кадра этой версии, если он известен: выбрать вариант предлагается
+ * только у `choices`, у остальных вариантов нет.
  */
 function badPressBody(body, { kind = null } = {}) {
   if (!body || typeof body !== 'object') return 'тело не объект';
@@ -157,7 +158,7 @@ function badPressBody(body, { kind = null } = {}) {
     const why = slash
       ? 'starts with /: Claude Code would run it as a command. Turn on "Allow replies starting with /" in the picker settings (Answers)'
       : 'starts with !: Claude Code would run it as a shell command';
-    return kind === 'review' ? `Reply ${why}, or rephrase it.` : `Annotation ${why}, pick an option too, or rephrase.`;
+    return kind === 'choices' ? `Annotation ${why}, pick an option too, or rephrase.` : `Reply ${why}, or rephrase it.`;
   }
   const pick = (p) => p && typeof p === 'object'
     && ((Number.isInteger(p.n) && isText(p.letter) && p.option === undefined)

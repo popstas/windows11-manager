@@ -719,13 +719,11 @@ describe('ответы пикера: /claude-wt/session-answers', () => {
     expect(res.status).toBe(413);
   });
 
-  it('POST /press с кривым телом — 400, модуль не вызван', async () => {
+  it('POST /press не-JSON — 400, модуль не вызван (вид тела проверяет press)', async () => {
     const { base } = await listen();
-    for (const body of ['{не json', { id: 's1', picks: [{ n: 1, letter: 'a' }] }, { id: 's1', version: 'v1', picks: 'x' }, { id: 's1', version: 'v1', picks: [] }]) {
-      const res = await post(`${base}/press`, body);
-      expect(res.status, JSON.stringify(body)).toBe(400);
-      expect((await res.json()).error).toEqual(expect.any(String));
-    }
+    const res = await post(`${base}/press`, '{не json');
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toEqual(expect.any(String));
     expect(sessionAnswers.press).not.toHaveBeenCalled();
   });
 
