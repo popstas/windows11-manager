@@ -2300,7 +2300,6 @@ describe('createSessionAnswers: ответ работающей сессии', (
     ['idle', (w) => { w.found.alpha = { ...w.found.alpha, state: 'idle' }; }],
     ['review', (w) => { w.found.alpha = { ...w.found.alpha, state: 'review' }; }],
     ['вопросы', (w) => { w.found.alpha = { ...w.found.alpha, state: 'review', choices: choices('c9') }; }],
-    ['следующий ход', (w) => { w.found.alpha.turnAt = 600; }],
     ['новое значимое сообщение', (w) => { w.items = { s1: [marked('m2', 170)] }; }],
   ])('кадр работающей, к нажатию %s — 409, ничего не напечатано', async (_name, change) => {
     const ctx = busySetup();
@@ -2309,6 +2308,67 @@ describe('createSessionAnswers: ответ работающей сессии', (
     const res = await say(ctx, version);
     expect(res.status).toBe(409);
     expect(ctx.sent).toEqual([]);
+  });
+
+  // Claude Code забрал из очереди прошлое сообщение посреди хода: `turnAt` сдвинулся.
+  it('кадр работающей: turnAt сдвинулся — версия та же, sent', async () => {
+    const ctx = busySetup();
+    const { version } = await ctx.answers.frame('s1');
+    ctx.world.found.alpha.turnAt = 600;
+    expect((await ctx.answers.frame('s1')).version).toBe(version);
+    expect((await say(ctx, version)).body).toMatchObject({ result: 'sent', queued: true });
+    expect(ctx.sent).toEqual(typed('привет'));
+  });
+
+  it('кадр работающей: turnAt сдвинулся во время вставки — Enter нажат', async () => {
+    const ctx = busySetup();
+    const { version } = await ctx.answers.frame('s1');
+    ctx.world.onSend = (text) => { if (text !== '\r') ctx.world.found.alpha.turnAt = 600; };
+    expect((await say(ctx, version)).body).toMatchObject({ result: 'sent', queued: true });
+    expect(ctx.sent).toEqual(typed('привет'));
+  });
+
+  it('кадр работающей: новый пункт истории — новая версия, по старой 409', async () => {
+    const ctx = busySetup();
+    const { version } = await ctx.answers.frame('s1');
+    ctx.world.items = { s1: [marked('m2', 170)] };
+    expect((await ctx.answers.frame('s1')).version).not.toBe(version);
+    expect((await say(ctx, version)).status).toBe(409);
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it('unclear в занятую сессию не запирает следующие отправки', async () => {
+    const ctx = busySetup();
+    ctx.world.lands = false;
+    const res = await say(ctx, (await ctx.answers.frame('s1')).version);
+    expect(res.body.result).toBe('unclear');
+    ctx.world.lands = true;
+    ctx.world.screens[42] = choicesScreen('');
+    expect((await say(ctx, res.body.frame.version)).body.result).toBe('sent');
+  });
+
+  // Диалог разрешения открылся после вставки, state.json ещё `active`.
+  const dialogOnEnter = (ctx) => {
+    ctx.world.onSend = (text) => {
+      if (text === '\r') { ctx.world.enterKept = true; ctx.world.screens[42] = DIALOG; }
+    };
+  };
+
+  it('в очередь: после Enter поля ввода нет — unclear, не sent', async () => {
+    const ctx = busySetup();
+    const { version } = await ctx.answers.frame('s1');
+    dialogOnEnter(ctx);
+    const res = await say(ctx, version);
+    expect(res.body.result).toBe('unclear');
+    expect(res.body.reason).toMatch(/посмотрите на окно сессии/u);
+    expect(res.body).not.toHaveProperty('queued');
+  });
+
+  it('без работы поле ввода после Enter пропало — sent, как раньше', async () => {
+    const ctx = setup();
+    const { version } = await ctx.answers.frame('s1');
+    dialogOnEnter(ctx);
+    expect((await ctx.answers.press({ id: 's1', version, picks })).body.result).toBe('sent');
   });
 
   it.each([

@@ -52,10 +52,10 @@
  *
  * Посреди хода Claude Code (кадр снят при работе или работа началась после него)
  * метку не ищем, проверки — как у пункта истории: окно, не тёзка, пустое поле.
- * Выборы — только если вопросы всё ещё последние и без ответа, кадр готовой и
- * кадр работающей — пока не сменился ход (`turnAt`) и нет нового пункта истории.
- * Ответ такой отправки несёт `queued: true`. Отправка с кадра работающей
- * вопросы отвеченными не помечает.
+ * Выборы — только если вопросы всё ещё последние и без ответа, кадр работающей —
+ * пока нет нового пункта истории, кадр готовой — ещё и пока не сменился `turnAt`.
+ * Ответ такой отправки несёт `queued: true`; поле ввода после Enter пропало —
+ * `unclear`. Отправка с кадра работающей вопросы отвеченными не помечает.
  * После Enter текст должен уйти из поля, иначе `unclear`. Неясная
  * отправка не повторяется (`unclear`). Отправка одна за раз: вторая во время
  * печати — `refused`, «идёт другая отправка», без ожидания.
@@ -91,7 +91,7 @@ import {
   readAsked as readAskedFile, readDialog as readDialogFile, readAnswer as readAnswerFile, readAnswers as readAnswersFile,
 } from '../asked.js';
 import { createProgressReader } from '../progress.js';
-import { historyOf } from './answers-history.js';
+import { historyOf, NEWER } from './answers-history.js';
 import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash } from './answer-checks.js';
 import { readyWaits, waitingSessions } from './waiting.js';
 import { createReplyGuard } from './reply-guard.js';
@@ -343,9 +343,10 @@ function askOf(found, { ready = false } = {}) {
     if (!question) return { reason: 'диалог разрешения не поддерживается' };
     return { kind: 'dialog', identity: `dialog:${question}`, question };
   }
-  const turnAt = turnAtOf(found);
-  if (isBusy(found)) return { kind: 'busy', identity: `busy:${turnAt}`, turnAt, ...turn };
+  // Без `turnAt`: его двигает и доставка из очереди посреди хода.
+  if (isBusy(found)) return { kind: 'busy', identity: 'busy', ...turn };
   if (ready && isReady(found.state)) {
+    const turnAt = turnAtOf(found);
     return { kind: 'review', identity: `review:${turn.turnId || turnAt}`, turnAt, ...turn };
   }
   return { reason: found.state === 'active' ? 'агент работает' : 'нет вопросов' };
@@ -631,7 +632,11 @@ function createSessionAnswers({
     const keyed = seen.kind === 'review' || seen.item ? { ...body, state: null } : body;
     const history = seen.history === undefined ? {}
       : seen.history ? { entry: seen.entry, history: seen.history } : { history: null };
-    const content = JSON.stringify([keyed, seen.ask?.identity ?? null, seen.screen ? dialogSig(seen.screen) : null, seen.toolUseId ?? null]);
+    // У кадра работающей пункт истории — единственное, что говорит о новом сообщении.
+    const busyItem = seen.ask?.kind === 'busy' ? seen.lastItem ?? null : null;
+    const content = JSON.stringify([
+      keyed, seen.ask?.identity ?? null, seen.screen ? dialogSig(seen.screen) : null, seen.toolUseId ?? null, busyItem,
+    ]);
     const known = versions.get(key);
     const { id, name, state, kind, ...rest } = body;
     const out = (version) => ({ version, id, name, state, at: seen.base.at, kind, ...rest, ...history, waiting });
@@ -792,7 +797,7 @@ function createSessionAnswers({
     if (view.item?.id !== entry || view.closed) return { result: 'stale' };
     if (!view.reason) return null;
     // Посреди хода на старые вопросы не отвечают вовсе: у агента есть новее.
-    return busy ? { result: 'stale' } : { result: 'refused', reason: view.reason };
+    return busy && view.reason === NEWER ? { result: 'stale' } : { result: 'refused', reason: view.reason };
   }
 
   /**
@@ -807,9 +812,12 @@ function createSessionAnswers({
       return itemCheck(id, found, seen.item?.id ?? seen.ask.choices.id) ?? { busy };
     }
     if (busy) {
-      // `turnAt` двигает промпт человека; сообщение хода без него видно по истории.
+      // Кадр работающей держит только история: `turnAt` посреди хода двигает и
+      // доставка из очереди, и письмо другой сессии. У готовой он значит, что
+      // после неё уже прислали промпт.
       const last = readAnswers(winMan.getClaudeWtConfig().progressDir, id).at(-1)?.id;
-      return turnAtOf(found) === seen.ask.turnAt && last === seen.lastItem ? { busy } : { result: 'stale' };
+      const same = (seen.ask.kind === 'busy' || turnAtOf(found) === seen.ask.turnAt) && last === seen.lastItem;
+      return same ? { busy } : { result: 'stale' };
     }
     if (seen.ask.kind === 'busy') {
       return awaitsDialog(found) ? { result: 'refused', reason: STATE_REASONS.question } : { result: 'stale' };
@@ -940,7 +948,7 @@ function createSessionAnswers({
     }
     trim(answeredIds);
     trim(repliedAt);
-    const left = await textLeft(now1.ctx, deadline);
+    const left = await textLeft(now1.ctx, deadline, queued);
     if (!left.ok) return { result: 'unclear', reason: 'Enter нажат, а поле ввода не опустело: посмотрите на окно сессии', detail: left.reason };
     return { result: 'sent', ...(queued ? { queued } : {}) };
   }
@@ -998,9 +1006,10 @@ function createSessionAnswers({
    * `{ ok, reason? }`. Поле пустое или его нет (агент уже открыл диалог) —
    * отправлено. Экран не прочитан, в поле текст (Claude Code вырезал невидимое
    * и ждёт второго Enter, или кто-то правит черновик) или срок вышел —
-   * не подтверждено.
+   * не подтверждено. В очередь (`queued`) поле остаётся на месте: пропало —
+   * Enter мог уйти в диалог разрешения, не подтверждено.
    */
-  async function textLeft(ctx, deadline) {
+  async function textLeft(ctx, deadline, queued) {
     if (now() >= deadline) return { ok: false, reason: 'срок нажатия вышел до проверки' };
     const until = Math.min(now() + LEFT_WAIT_MS, deadline);
     for (;;) {
@@ -1008,8 +1017,8 @@ function createSessionAnswers({
       const shown = await wezterm.getText(ctx.pid, ctx.pane);
       if (!shown.ok) return { ok: false, reason: shown.reason };
       const box = inputBox(shown.out, ctx.vendor);
-      if (box === '' || (box === null && !isStrictVendor(ctx.vendor))) return { ok: true };
-      if (now() >= until) return { ok: false, reason: 'в поле ввода текст' };
+      if (box === '' || (box === null && !queued && !isStrictVendor(ctx.vendor))) return { ok: true };
+      if (now() >= until) return { ok: false, reason: box === null ? 'поле ввода пропало' : 'в поле ввода текст' };
       await sleep(WAIT_STEP_MS);
     }
   }
