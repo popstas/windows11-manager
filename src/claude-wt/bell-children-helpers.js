@@ -40,12 +40,17 @@ const BELL_QUIET_HEADER = '# wezterm-bell-quiet';
 const BELL_CHILDREN_TTL_S = 300;
 const BELL_HEARTBEAT_MS = 60_000;
 /**
- * Свежая запись местного реестра детей: ей верится, пока каталог детей не
- * доехал по SMB и демон не привязал окно. Дольше запись не берётся вовсе:
- * hwnd Windows переиспользует, а ребёнка могли снять (`head adopt` убирает
- * файл из каталога) — реестр же живёт неделю. Дальше источник один — каталог.
+ * Сколько hwnd записи местного реестра привязывает окно к сессии, пока этого не
+ * сделал демон. Дольше нельзя: Windows переиспользует хэндлы.
  */
 const REGISTRY_HWND_TTL_MS = 10 * 60_000;
+/**
+ * Сколько запись реестра сама делает сессию ребёнком — пока каталог детей не
+ * доехал по SMB. Минута: ребёнка могли отвязать (файл из каталога убран, а
+ * реестр живёт неделю), и 10 минут отвязанный опросчик superhead не попадал в
+ * Answer. Дальше источник один — каталог.
+ */
+const REGISTRY_CHILD_TTL_MS = 60_000;
 
 /**
  * Глифы статуса в начале заголовка, [от, до] включительно: средняя точка
@@ -102,7 +107,9 @@ const freshEntry = (e, nowMs) => isRegistryEntry(e) && nowMs - e.at <= REGISTRY_
 function childSessionIds(childrenDirIds, registry, nowMs, orphans) {
   const out = new Set(childrenDirIds ?? []);
   for (const id of orphans ?? []) out.delete(id);
-  for (const e of Array.isArray(registry) ? registry : []) if (freshEntry(e, nowMs)) out.add(e.sessionId);
+  for (const e of Array.isArray(registry) ? registry : []) {
+    if (isRegistryEntry(e) && nowMs - e.at <= REGISTRY_CHILD_TTL_MS) out.add(e.sessionId);
+  }
   return out;
 }
 
