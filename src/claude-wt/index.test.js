@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 let dir;
 let windowsFile;
+const openWindows = vi.hoisted(() => new Map());
 
 vi.mock('../config.js', () => ({
   getConfig: () => ({
@@ -17,6 +18,9 @@ vi.mock('../config.js', () => ({
     },
   }),
 }));
+
+// Окна на экране: служба спрашивает их, только когда слота у сессии нет.
+vi.mock('./view.js', () => ({ openSessionMap: () => openWindows }));
 
 // Повтор переименования настоящий (число попыток, коды), без пауз между
 // попытками: на отказе saveState иначе ждал бы по 200 мс настоящего времени.
@@ -119,6 +123,18 @@ describe('отметки из службы: просьба демону в фа�
     const [req] = requests();
     expect(req).toMatchObject({ focusedAt: res.focusedAt, unreadAt: 0 });
     expect(req.ids.sort()).toEqual(['aaa', 'bbb']);
+  });
+
+  it('открытое окно без слота — отметка принята', async () => {
+    const mod = await import('./index.js');
+    writeSlots({ aaa: { titles: ['work'], bounds } });
+    openWindows.set('hidden', 7);
+    try {
+      expect(mod.markSessionSeen('hidden')).toMatchObject({ ok: true, requested: true, ids: ['hidden'] });
+      expect(requests()[0].ids).toEqual(['hidden']);
+    } finally {
+      openWindows.clear();
+    }
   });
 
   it('неизвестная сессия — отказ, просьбы нет', async () => {

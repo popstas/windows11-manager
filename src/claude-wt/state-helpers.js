@@ -2,9 +2,11 @@
 
 const STATE_VERSION = 1;
 const MAX_TITLES = 10;
+// Отметки без слота: старше — мусор давно закрытых сессий.
+const MARKS_KEEP_SEC = 7 * 24 * 3600;
 
 function emptyState() {
-  return { version: STATE_VERSION, slots: {}, lastLayout: [], updated: 0 };
+  return { version: STATE_VERSION, slots: {}, marks: {}, lastLayout: [], updated: 0 };
 }
 
 /** Newest first, no duplicates, bounded — a session renamed all day must not grow the file. */
@@ -41,7 +43,7 @@ function upsertSlot(slot, { title, cwd, bounds, desktop, focusedAt, unreadAt, no
   };
 }
 
-function normalizeState(raw) {
+function normalizeState(raw, nowMs = Date.now()) {
   if (!raw || typeof raw !== 'object' || raw.version !== STATE_VERSION) return emptyState();
   const slots = {};
   for (const [id, slot] of Object.entries(raw.slots ?? {})) {
@@ -59,11 +61,22 @@ function normalizeState(raw) {
       lastSeen: Number.isFinite(slot.lastSeen) ? slot.lastSeen : 0,
     };
   }
+  // `{focusedAt, unreadAt}` открытых окон без слота (`applyPendingUnread`).
+  // Чистка только по возрасту: при старте демона окна ещё не привязаны, и
+  // чистка по открытым окнам стёрла бы живые отметки.
+  const marks = {};
+  for (const [id, mark] of Object.entries(raw.marks ?? {})) {
+    const { focusedAt, unreadAt } = mark ?? {};
+    if (!Number.isFinite(focusedAt) || !Number.isFinite(unreadAt)) continue;
+    if (Math.max(focusedAt, unreadAt) < nowMs / 1000 - MARKS_KEEP_SEC) continue;
+    marks[id] = { focusedAt, unreadAt };
+  }
   const lastLayout = (Array.isArray(raw.lastLayout) ? raw.lastLayout : [])
     .filter(id => typeof id === 'string' && slots[id]);
   return {
     version: STATE_VERSION,
     slots,
+    marks,
     lastLayout,
     updated: Number.isFinite(raw.updated) ? raw.updated : 0,
   };

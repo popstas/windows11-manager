@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest
 // сколько раз она ходит за файлами. На машине они лежат на сетевом диске, и
 // каждое обращение держит службу. Окна, мониторы и слоты — заглушки.
 const cfg = vi.hoisted(() => ({ enabled: true, statePath: 's' }));
-const extra = vi.hoisted(() => ({ windows: [], background: new Set() }));
+const extra = vi.hoisted(() => ({ windows: [], background: new Set(), marks: {} }));
 vi.mock('../windows.js', () => ({
   getWindows: () => [
     ...['asking', 'building', 'forked'].map((title, i) => ({ id: i + 1, getTitle: () => `✳ ${title}` })),
@@ -17,14 +17,16 @@ vi.mock('../windows.js', () => ({
 vi.mock('./taskbar-hide-store.js', () => ({ backgroundIds: () => extra.background }));
 vi.mock('../monitors.js', () => ({ getMons: () => [] }));
 vi.mock('./index.js', () => ({ getClaudeWtConfig: () => cfg, isTerminalWindow: () => true }));
-vi.mock('./state.js', () => ({ readState: () => ({ slots: { ask: {}, build: {}, fork: {} } }) }));
+vi.mock('./state.js', () => ({ readState: () => ({ slots: { ask: {}, build: {}, fork: {} }, marks: extra.marks }) }));
 
-const { claudeWtSessions } = await import('./view.js');
+const { claudeWtSessions, claudeWtWindowSessions } = await import('./view.js');
+const { waitingSessions } = await import('./dock/waiting.js');
 
 const CHOICES = { id: 'c1', questions: [{ n: 1, options: ['a', 'b'] }], marks: ['придуманнаястрокаответа'] };
 
 let dir;
 let dumpPath;
+let turnAt;
 
 beforeAll(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-wt-view-'));
@@ -32,6 +34,7 @@ beforeAll(() => {
   cfg.sessionsFile = dumpPath;
   cfg.progressDir = dir;
   const updated = Math.floor(Date.now() / 1000);
+  turnAt = updated;
   const session = (id, title, over = {}) => ({ id, title, cwd: `/x/${id}`, live: true, mtime: 1, activityAt: updated, ...over });
   fs.writeFileSync(dumpPath, JSON.stringify({
     sessions: [
@@ -42,6 +45,7 @@ beforeAll(() => {
       session('fork', 'forked', { agent: { contextPct: 8, contextTokens: 84520, compactPct: 21, compactAt: updated } }),
       session('bg', 'forked', { kind: 'background', parent: 'fork' }),
       session('born', 'newborn'),
+      session('hush', 'hushed'),
     ],
   }));
   const record = (id, over) => fs.writeFileSync(
@@ -51,6 +55,8 @@ beforeAll(() => {
   record('build', { state: 'active', event: 'tool-done' });
   record('fork', { updated: updated - 10, contextPct: 25, contextTokens: 245270, compactPct: 61 });
   record('bg', { choices: CHOICES });
+  record('born', {});
+  record('hush', { quiet: true, loudAt: updated - 100 });
 });
 
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -151,5 +157,36 @@ describe('claudeWtSessions — окно, свёрнутое с рождения'
     extra.windows = minimized();
     extra.background = new Set(['born']);
     expect(born()).toMatchObject({ open: true, minimized: false });
+  });
+});
+
+describe('claudeWtSessions — отметки скрытой сессии без слота', () => {
+  const minimized = (id, title) => ({ id, getTitle: () => title, getBounds: () => ({ x: -32000, y: -32000 }) });
+  const waiting = () => waitingSessions(claudeWtSessions({ openOnly: true, oneOff: true }).sessions).map((w) => w.id);
+  afterEach(() => { extra.windows = []; extra.marks = {}; });
+
+  it('seen убирает из ждущих, новая запись агента возвращает, unread возвращает', () => {
+    extra.windows = [minimized(9, 'newborn')];
+    expect(waiting()).toContain('born');
+    extra.marks = { born: { focusedAt: turnAt, unreadAt: 0 } };
+    expect(waiting()).not.toContain('born');
+    // Отметка старее записи хука — ход после неё.
+    extra.marks = { born: { focusedAt: turnAt - 1, unreadAt: 0 } };
+    expect(waiting()).toContain('born');
+    extra.marks = { born: { focusedAt: turnAt - 1, unreadAt: turnAt + 5 } };
+    expect(waiting()).toContain('born');
+  });
+
+  it('тихий ход после seen не возвращает', () => {
+    extra.windows = [minimized(10, 'hushed')];
+    extra.marks = { hush: { focusedAt: turnAt - 50, unreadAt: 0 } };
+    expect(waiting()).not.toContain('hush');
+  });
+
+  it('службам окон отметка видна; хоткею проекта (brief) — нет', () => {
+    extra.windows = [minimized(9, 'newborn')];
+    extra.marks = { born: { focusedAt: 100, unreadAt: 200 } };
+    expect(claudeWtWindowSessions([{ id: 9, title: 'newborn' }])[0]).toMatchObject({ focusedAt: 100, unreadAt: 200 });
+    expect(claudeWtSessions({ brief: true }).sessions.find((s) => s.id === 'born').focusedAt).toBe(0);
   });
 });

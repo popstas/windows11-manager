@@ -46,6 +46,8 @@ import {
 import { loadProgress, withVendorAgents } from './progress.js';
 import { backgroundIds } from './taskbar-hide-store.js';
 import { activeAgent } from './view-helpers.js';
+// Цикл с view.js безвреден: обе стороны зовут друг друга только из функций.
+import { openSessionMap } from './view.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import { snapshotTick, resetSnapshotter, currentSnapshots } from './snapshotter.js';
 import { resolveHeadLayout } from './head-zones.js';
@@ -395,12 +397,12 @@ async function claudeWtTick(tickGen = null) {
   // потерялись бы: nextState.slots их не видел, а строкой ниже он целиком
   // становится новым liveState. Наложить нужно до fingerprint — иначе на диск
   // снова уедет состояние без пометки.
-  nextState.slots = applyPendingUnread(nextState.slots, pendingUnread);
+  liveState = applyPendingUnread(nextState, pendingUnread);
   pendingUnread = {};
-  liveState = nextState;
-  const fingerprint = layoutFingerprint(nextState);
-  if (fingerprint !== lastWritten && saveState(cfg.statePath, nextState)) lastWritten = fingerprint;
-  publishWindows(cfg, nextWindows, nextState.slots);
+  const fingerprint = layoutFingerprint(liveState);
+  if (fingerprint !== lastWritten && saveState(cfg.statePath, liveState)) lastWritten = fingerprint;
+  // Отметки сессий без слота едут в файл окон тем же видом, что и слоты.
+  publishWindows(cfg, nextWindows, { ...liveState.marks, ...liveState.slots });
 }
 
 /**
@@ -452,10 +454,8 @@ function takeUnreadRequests(statePath) {
   const { marks, ids, lastAt } = freshUnreadRequests(raw, unreadAppliedAt);
   unreadAppliedAt = lastAt;
   if (!ids.length) return;
-  for (const id of ids) {
-    if (liveState.slots[id]) liveState.slots[id] = upsertSlot(liveState.slots[id], marks[id]);
-    pendingUnread[id] = marks[id];
-  }
+  Object.assign(pendingUnread, marks);
+  liveState = applyPendingUnread(liveState, marks);
   // Возвратный фокус гасится только у «непросмотрено»: после «просмотрено»
   // переход на окно и есть просмотр.
   const unread = ids.filter(id => marks[id].unreadAt > 0);
@@ -720,21 +720,23 @@ function markSession(id, kind) {
   // следующей его записи. Тогда — просьба ему в файле, см. takeUnreadRequests.
   if (intervalId === null) return requestMark(cfg, id, kind);
   if (!liveState) liveState = readState(cfg.statePath);
-  if (!liveState.slots[id]) return { ok: false, reason: `unknown session ${id}` };
+  // Без слота метится только открытое окно; демон знает его по прошлому тику.
+  if (!liveState.slots[id] && !prevWindows.some(w => w.sessionId === id)) {
+    return { ok: false, reason: `unknown session ${id}` };
+  }
 
   const mark = markFor(cfg, id, kind);
   // Без записи хука сессия и так не «прочитана»: гасить нечего.
   if (!mark) return { ok: false, reason: 'no agent record yet' };
 
   const ids = sameTitleSessionIds(liveState.slots, id);
-  for (const sid of ids) {
-    liveState.slots[sid] = upsertSlot(liveState.slots[sid], mark);
-    // Тик, который окажется в полёте прямо сейчас, унесёт свою собственную копию
-    // слотов мимо этой правки — см. комментарий у pendingUnread. Дублируем
-    // пометку сюда, чтобы claudeWtTick() наложил её поверх nextState перед тем,
-    // как тот станет новым liveState.
-    pendingUnread[sid] = mark;
-  }
+  const marked = Object.fromEntries(ids.map(sid => [sid, mark]));
+  // Тик, который окажется в полёте прямо сейчас, унесёт свою собственную копию
+  // слотов мимо этой правки — см. комментарий у pendingUnread. Дублируем
+  // пометку сюда, чтобы claudeWtTick() наложил её поверх nextState перед тем,
+  // как тот станет новым liveState.
+  Object.assign(pendingUnread, marked);
+  liveState = applyPendingUnread(liveState, marked);
   if (kind === 'unread') focusMarks = suppressFocus(focusMarks, ids, Date.now());
   // Не записалось — пометка уже в liveState, а `lastWritten` прежний: тик
   // увидит разницу отпечатков и запишет сам.
@@ -771,7 +773,10 @@ function agentUpdatedFor(cfg, id) {
  */
 function requestMark(cfg, id, kind) {
   const state = readState(cfg.statePath);
-  if (!state.slots[id]) return { ok: false, reason: `unknown session ${id}` };
+  // getWindows() (~30 мс) — только по просьбе человека о сессии без слота.
+  if (!state.slots[id] && !openSessionMap(loadSessionIndexFor(cfg), state).has(id)) {
+    return { ok: false, reason: `unknown session ${id}` };
+  }
   const mark = markFor(cfg, id, kind);
   if (!mark) return { ok: false, reason: 'no agent record yet' };
   const file = unreadSidecarPath(cfg.statePath);

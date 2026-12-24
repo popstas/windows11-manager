@@ -24,6 +24,7 @@ describe('writeState / readState round-trip', () => {
       slots: {
         s1: { titles: ['a'], cwd: '/p', bounds: { x: 0, y: 0, width: 10, height: 10 }, desktop: 1, focusedAt: 0, unreadAt: 0, lastSeen: 5 },
       },
+      marks: {},
       lastLayout: ['s1'],
       updated: 5,
     };
@@ -42,6 +43,7 @@ describe('writeState atomicity', () => {
   const original = {
     version: 1,
     slots: { s1: { titles: ['a'], cwd: '/p', bounds: { x: 1, y: 2, width: 30, height: 40 }, desktop: 1, focusedAt: 0, unreadAt: 0, lastSeen: 5 } },
+    marks: {},
     lastLayout: ['s1'],
     updated: 5,
   };
