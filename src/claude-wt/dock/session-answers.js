@@ -369,15 +369,19 @@ function createSessionAnswers({
   const held = (id) => now() - (repliedAt.get(id) ?? -Infinity) < REPLY_HOLD_MS;
   const trim = (map) => { while (map.size > MAX_SESSIONS) map.delete(map.keys().next().value); };
 
+  function rowsOrThrow(opts) {
+    const res = winMan.claudeWtSessions(opts);
+    if (!res?.ok) throw new Error(res?.reason ?? 'нет ответа');
+    return res.sessions ?? [];
+  }
+
   function readRows() {
     try {
-      const res = winMan.claudeWtSessions({ openOnly: true, oneOff: true });
-      if (res?.ok) return res.sessions ?? [];
-      note(`список сессий не прочитан — ${res?.reason ?? 'нет ответа'}`, 'warn');
+      return rowsOrThrow({ openOnly: true, oneOff: true });
     } catch (e) {
       note(`список сессий не прочитан — ${e.message}`, 'warn');
+      return [];
     }
-    return [];
   }
 
   /**
@@ -432,6 +436,26 @@ function createSessionAnswers({
   };
 
   /**
+   * Общее у ждущих кадра и значка трея, без экрана: правила доски
+   * (`waitingSessions`), есть что отвечать, только что не отвечена, окно WezTerm.
+   */
+  function* candidates(rows, includeSeen) {
+    const byId = new Map(rows.map((s) => [s.id, s]));
+    for (const w of waitingSessions(rows, childIds(), dimmedIds(), { includeSeen })) {
+      const s = byId.get(w.id);
+      if (askable(s) && !held(w.id) && inWezterm(s)) yield { w, s };
+    }
+  }
+
+  /**
+   * Ждущие для значка трея пикера, опрос раз в 5 с: ни кадра, ни экрана, список
+   * через кеш службы (без `oneOff`). Отказ чтения — исключение, а не пустой список.
+   */
+  function waiting() {
+    return Array.from(candidates(rowsOrThrow({ openOnly: true }), false), ({ w }) => ({ id: w.id, name: w.label }));
+  }
+
+  /**
    * Ждущие, на которых можно ответить: правила доски (`waitingSessions`),
    * вопрос с вариантами или диалог с текстом, окно WezTerm. У диалога экран
    * читается тут же (только у них и только по запросу): multiSelect и прочие
@@ -441,11 +465,8 @@ function createSessionAnswers({
    * цели кадра (`withText`).
    */
   async function waitingOf(rows, seen, includeSeen) {
-    const byId = new Map(rows.map((s) => [s.id, s]));
     const out = [];
-    for (const w of waitingSessions(rows, childIds(), dimmedIds(), { includeSeen })) {
-      const s = byId.get(w.id);
-      if (!askable(s) || held(w.id) || !inWezterm(s)) continue;
+    for (const { w, s } of candidates(rows, includeSeen)) {
       if (s.agentAsks !== true || uncertainIds.has(w.id) || strictAnsweredIds.has(w.id) || replyGuard.hasSession(w.id)) {
         const inspected = await inspect(w.id, rows);
         seen.set(w.id, inspected);
@@ -960,7 +981,7 @@ function createSessionAnswers({
     }
   }
 
-  return { frame, press };
+  return { frame, press, waiting };
 }
 
 export { createSessionAnswers, badPressBody, landedAs, REPLY_HOLD_MS };

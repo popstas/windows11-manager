@@ -105,7 +105,8 @@ const ANSWER_MORE = `${ANSWERS}/more`;
 /**
  * Ответы из пикера по sessionId (ccfzf-picker, режим ответов,
  * dock/session-answers.js): `GET ?id=` — кадр сессии (без id — самой давней
- * ждущей), `POST /press` с телом `{id, version, picks, notes?, entry?}` — ответ.
+ * ждущей), `POST /press` с телом `{id, version, picks, notes?, entry?}` — ответ,
+ * `GET /waiting` — только список ждущих для значка трея пикера.
  * `entry` — пункт истории ответов (`dock/answers-history.js`) или `live`.
  * `includeSeen=1` в query и `includeSeen: true` в теле добавляют в ждущие уже
  * просмотренные; другие значения — как без флага. `hwnd=N` у GET без `id` —
@@ -115,6 +116,7 @@ const ANSWER_MORE = `${ANSWERS}/more`;
  */
 const SESSION_ANSWERS = '/claude-wt/session-answers';
 const SESSION_ANSWERS_PRESS = `${SESSION_ANSWERS}/press`;
+const SESSION_ANSWERS_WAITING = `${SESSION_ANSWERS}/waiting`;
 // Тело нажатия — id, версия, пары `{n, letter}` и `notes` до 8000 UTF-16:
 // с запасом на 6 байт на символ (`\uXXXX` у ASCII-кодировщика) и конверт.
 const SESSION_ANSWERS_BODY_LIMIT = 64 * 1024;
@@ -283,6 +285,10 @@ async function handleSessionAnswers(req, res, sessionAnswers, log) {
         entry: query.get('entry') || undefined,
         hwnd: Number.isSafeInteger(hwnd) && hwnd > 0 ? hwnd : undefined,
       }));
+      return;
+    }
+    if (req.method === 'GET' && url === SESSION_ANSWERS_WAITING) {
+      json(200, { waiting: sessionAnswers.waiting() });
       return;
     }
     if (req.method === 'POST' && url === SESSION_ANSWERS_PRESS) {
