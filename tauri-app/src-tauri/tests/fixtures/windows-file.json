@@ -9,7 +9,7 @@
       "lastSeen": 1000,
       "focusedAt": 900,
       "app": "WindowsTerminal",
-      "minimized": false,
+      "minimized": false, "background": false,
       "monitor": 1,
       "zone": 3,
       "slot": 1
@@ -20,7 +20,7 @@
       "lastSeen": 1010,
       "focusedAt": 0,
       "app": "WezTerm",
-      "minimized": false,
+      "minimized": false, "background": false,
       "monitor": null,
       "zone": null,
       "slot": null
