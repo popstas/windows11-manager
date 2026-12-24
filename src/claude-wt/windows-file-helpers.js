@@ -89,6 +89,10 @@ function buildWindowsFile({
       // погасил бы строку. Раскладку это не задевает — `claude-place` смотрит
       // настоящие границы окна.
       minimized: !background.has(id) && isMinimized(w),
+      // Окно в фоне: отметка стоит и окно правда свёрнуто. Поднятое из фона
+      // отметку сохраняет, но в фоне не стоит: пикер по этому полю меняет
+      // «To background» на «From background».
+      background: background.has(id) && isMinimized(w),
       // Где стоит окно: монитор FancyZones (нумерация кода, как у headZones),
       // основная зона и место в ней (1–3). Читают head на pc-virt
       // (session-find) и пикер — окон у них нет. Свёрнутое окно нигде не
@@ -226,7 +230,7 @@ function windowsFingerprint(windows, snapshots, projects, headIcon = '') {
     // печаталась бы до сердцебиения в сокет прежнего.
     // `unreadAt` — по той же причине, что и `focusedAt`: «непросмотрено» иначе
     // доезжало бы до пикера только сердцебиением.
-    .map(([id, w]) => `${id}\u0000${w.desktop}\u0000${w.title}\u0000${w.focusedAt}\u0000${w.unreadAt ?? 0}\u0000${w.minimized}`
+    .map(([id, w]) => `${id}\u0000${w.desktop}\u0000${w.title}\u0000${w.focusedAt}\u0000${w.unreadAt ?? 0}\u0000${w.minimized}\u0000${w.background}`
       + `\u0000${w.monitor}\u0000${w.zone}\u0000${w.slot}\u0000${w.icon ?? ''}\u0000${w.pid ?? 0}`)
     .sort()
     .join('\u0001');

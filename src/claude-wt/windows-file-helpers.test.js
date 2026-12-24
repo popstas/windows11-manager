@@ -39,7 +39,7 @@ describe('buildWindowsFile', () => {
     // гашёная строка у открытого окна дороже, чем негашёная у свёрнутого.
     expect(out.windows.aaa).toEqual({
       title: 'ccfzf-picker', desktop: 2, lastSeen: 1700, focusedAt: 1650, unreadAt: 1680,
-      app: 'WindowsTerminal.exe', pid: 0, icon: '', minimized: false,
+      app: 'WindowsTerminal.exe', pid: 0, icon: '', minimized: false, background: false,
       monitor: null, zone: null, slot: null,
     });
   });
@@ -121,7 +121,7 @@ describe('buildWindowsFile', () => {
       windows: [{ title: 'fresh', sessionId: 'zzz' }], slots: {}, host: 'pc', pid: 1, nowMs: 0,
     });
     expect(out.windows.zzz).toEqual({
-      title: 'fresh', desktop: null, lastSeen: 0, focusedAt: 0, unreadAt: 0, app: '', pid: 0, icon: '', minimized: false,
+      title: 'fresh', desktop: null, lastSeen: 0, focusedAt: 0, unreadAt: 0, app: '', pid: 0, icon: '', minimized: false, background: false,
       monitor: null, zone: null, slot: null,
     });
   });
@@ -721,5 +721,19 @@ describe('buildWindowsFile: скрытая сессия', () => {
     });
     expect(file.windows.hidden).toMatchObject({ minimized: false, desktop: null, monitor: null });
     expect(file.windows.plain.minimized).toBe(true);
+    expect(file.windows.hidden.background).toBe(true);
+    expect(file.windows.plain.background).toBe(false);
+  });
+
+  it('поднятое из фона окно с отметкой в фоне не называется, смена видна отпечатку', () => {
+    const build = x => buildWindowsFile({
+      windows: [{ id: 1, sessionId: 'hidden', title: 'hidden', bounds: { x, y: 0, width: 800, height: 600 } }],
+      slots: {}, host: 'nb', pid: 1, nowMs: 0, background: new Set(['hidden']),
+    }).windows;
+    const raised = build(0);
+    expect(raised.hidden.background).toBe(false);
+    // `minimized` у скрытой сессии не меняется, поэтому без поля в отпечатке
+    // смена ждала бы сердцебиения.
+    expect(windowsFingerprint(build(-32000))).not.toBe(windowsFingerprint(raised));
   });
 });
