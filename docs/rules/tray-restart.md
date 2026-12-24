@@ -19,4 +19,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\projects\js\windows11-man
 - Значок снимается `Shell_NotifyIconW(NIM_DELETE)` из чужого процесса того же рабочего стола. tray-icon держит значок на скрытом окне класса `tray_icon_app`, uID - маленький счётчик крейта (у трёх приложений сейчас 2), скрипт перебирает 0..256.
 - ssh попадает в session 0 без рабочего стола. Скрипт ставит разовую задачу планировщика с интерактивным входом, та только снимает значки; гасит и ждёт вызвавший. Нет ответа за 15 с - `taskkill` без снятия.
 - Задача запускает `conhost.exe --headless powershell.exe`. `powershell -WindowStyle Hidden` из задачи открывает окно Windows Terminal и забирает фокус.
+- Конец процесса - только когда он пропал из `Get-Process`. `Wait-Process` и `HasExited` отвечают «готово» раньше, и exe ещё занят: на nb в 60 убийствах из 60 (после пропажи из списка - ни разу, задержка до 67 мс).
 - `Shell_NotifyIconGetRect` не признак «значок есть»: бывает пуст при живом значке.

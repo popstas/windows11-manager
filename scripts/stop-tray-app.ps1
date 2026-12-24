@@ -102,7 +102,12 @@ try {
 } catch { "tray icon not removed: $_" }
 
 taskkill /F /IM "$name.exe"  # no /T: it would take down terminals started by the app
-Wait-Process -Id $procs.Id -Timeout $TimeoutSec -ErrorAction SilentlyContinue
-if (Get-Process -Id $procs.Id -ErrorAction SilentlyContinue) { "$name is still running"; exit 1 }
+# Not Wait-Process or HasExited: both say "done" while the dying process is still
+# listed and its exe is still locked. Gone from the list means the file is free.
+$end = (Get-Date).AddSeconds($TimeoutSec)
+while (Get-Process -Id $procs.Id -ErrorAction SilentlyContinue) {
+  if ((Get-Date) -gt $end) { "$name is still running"; exit 1 }
+  Start-Sleep -Milliseconds 50
+}
 "$name stopped"
 exit 0

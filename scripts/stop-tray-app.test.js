@@ -14,4 +14,10 @@ describe('stop-tray-app.ps1', () => {
     expect(kill).toHaveLength(1);
     expect(kill[0].split('#')[0]).not.toMatch(/\/T\b/);
   });
+
+  it('ждёт, пока процесс пропадёт из списка: после Wait-Process exe ещё занят', () => {
+    const code = read('stop-tray-app.ps1').split('\n').map((line) => line.split('#')[0]).join('\n');
+    expect(code).toContain('while (Get-Process -Id $procs.Id');
+    expect(code).not.toMatch(/Wait-Process|HasExited/);
+  });
 });
