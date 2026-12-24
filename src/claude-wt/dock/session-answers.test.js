@@ -1851,16 +1851,17 @@ describe('createSessionAnswers: review', () => {
     expect(sent).toHaveLength(2);
   });
 
+  // Конец нового хода — другое сообщение; идущий ход — ответ встаёт в очередь.
   it.each([
-    ['новый ход (turnAt)', { turnAt: 600 }],
-    ['агент работает уже новым ходом', { state: 'active', turnAt: 600 }],
-  ])('сменилось до печати — 409, ничего не напечатано: %s', async (_name, over) => {
+    ['новый ход кончился', { turnAt: 600 }, 409, []],
+    ['агент работает уже новым ходом', { state: 'active', turnAt: 600 }, 200, [[44, 'ок', true], [44, '\r', false]]],
+  ])('сменилось до печати: %s', async (_name, over, status, typed) => {
     const { answers, world, sent } = reviewSetup();
     const { version } = await answers.frame('s3');
     world.fresh.gamma = { ...world.found.gamma, ...over };
     const res = await answers.press({ id: 's3', version, picks: [], notes: 'ок' });
-    expect(res.status).toBe(409);
-    expect(sent).toEqual([]);
+    expect(res.status).toBe(status);
+    expect(sent).toEqual(typed);
   });
 
   it('поле ввода не пустое — refused, ничего не напечатано', async () => {
@@ -2285,13 +2286,37 @@ describe('createSessionAnswers: ответ работающей сессии', (
     expect(await ctx.answers.frame('s1', { entry: 'live' })).toMatchObject({ kind: 'review' });
   });
 
-  it.each([
-    ['ход новый', (w) => { w.found.alpha.turnAt = 600; }],
-    ['новое значимое сообщение', (w) => { w.items.s1 = [marked('m2', 170)]; }],
-  ])('кадр готовой при работе, %s — 409, ничего не напечатано', async (_name, change) => {
+  // `turnAt` двигают и письма других сессий: снятый до работы кадр он не закрывает.
+  it('кадр готовой при работе, ход уже новый — в очередь', async () => {
     const ctx = await before([], { choices: null });
-    work(ctx.world);
-    change(ctx.world);
+    work(ctx.world, { turnAt: 600 });
+    const res = await ctx.press({ picks: [], notes: 'дальше' });
+    expect(res.body).toMatchObject({ result: 'sent', queued: true });
+    expect(ctx.sent).toEqual(typed('дальше'));
+  });
+
+  it('кадр готовой: работа с новым ходом началась во время вставки — Enter нажат', async () => {
+    const ctx = await before([], { choices: null });
+    ctx.world.onSend = (text) => { if (text !== '\r') Object.assign(ctx.world.found.alpha, { state: 'active', turnAt: 600 }); };
+    const res = await ctx.press({ picks: [], notes: 'дальше' });
+    expect(res.body).toMatchObject({ result: 'sent', queued: true });
+    expect(ctx.sent).toEqual(typed('дальше'));
+  });
+
+  it('кадр готовой при работе: двойной Enter печатает один раз', async () => {
+    const ctx = await before([], { choices: null });
+    work(ctx.world, { turnAt: 600 });
+    const body = { picks: [], notes: 'дальше' };
+    const [a, b] = await Promise.all([ctx.press(body), ctx.press(body)]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect((await ctx.press(body)).status).toBe(409);
+    expect(ctx.sent).toEqual(typed('дальше'));
+  });
+
+  it('кадр готовой при работе, новое значимое сообщение — 409, ничего не напечатано', async () => {
+    const ctx = await before([], { choices: null });
+    work(ctx.world, { turnAt: 600 });
+    ctx.world.items.s1 = [marked('m2', 170)];
     expect((await ctx.press({ picks: [], notes: 'дальше' })).status).toBe(409);
     expect(ctx.sent).toEqual([]);
   });
