@@ -312,7 +312,7 @@ function desktopOnlyActions({ prevWindows = [], nextWindows = [], slots = {}, ac
  * written for and put a file write on every tick.
  */
 function layoutFingerprint(state) {
-  return JSON.stringify({ slots: state?.slots ?? {}, lastLayout: state?.lastLayout ?? [] });
+  return JSON.stringify({ slots: state?.slots ?? {}, marks: state?.marks ?? {}, lastLayout: state?.lastLayout ?? [] });
 }
 
 /**
@@ -479,28 +479,32 @@ function applyFocusSuppression({ marks = {}, ids = [], nowMs }) {
 }
 
 /**
- * Наложить отложенные пометки на слоты, которые тик уносит в liveState.
+ * Наложить пометки на состояние: → новое состояние.
  *
- * Пометка, пришедшая посреди тика, иначе потерялась бы: она правит прежнюю
- * карту слотов, а тик заменяет её целиком своей — see markSessionUnread() и
- * claudeWtTick() в index.js. Id, которых в этой карте уже нет (сессия успела
- * пропасть из состояния), тихо пропускаются — метить нечего.
+ * Пометка, пришедшая посреди тика, иначе потерялась бы: она правит прежнее
+ * состояние, а тик заменяет его целиком своим — see markSession() и
+ * claudeWtTick() в index.js. У сессии без слота (окно свёрнуто с рождения)
+ * пометка ложится в `marks`; когда слот заводится, отметка переезжает в него
+ * здесь же, а свежая пометка ложится поверх.
  *
  * Пометка — пара `{focusedAt, unreadAt}` (см. sessionMark): «непросмотрено»
  * откатывает `focusedAt` и ставит `unreadAt`, «просмотрено» ставит
  * `focusedAt` и снимает `unreadAt`. Ложатся обе половины разом — по
  * отдельности одна перебила бы смысл другой.
  */
-function applyPendingUnread(slots, pending) {
-  const ids = Object.keys(pending ?? {});
-  if (!ids.length) return slots;
-  const next = { ...slots };
-  for (const id of ids) {
-    if (!next[id]) continue;
-    const { focusedAt, unreadAt } = pending[id] ?? {};
-    next[id] = upsertSlot(next[id], { focusedAt, unreadAt });
+function applyPendingUnread(state, pending = {}) {
+  const slots = { ...state.slots };
+  const marks = { ...state.marks };
+  for (const [id, { focusedAt, unreadAt }] of Object.entries(marks)) {
+    if (!slots[id]) continue;
+    slots[id] = upsertSlot(slots[id], { focusedAt: Math.max(focusedAt, slots[id].focusedAt ?? 0), unreadAt });
+    delete marks[id];
   }
-  return next;
+  for (const [id, { focusedAt, unreadAt }] of Object.entries(pending)) {
+    if (slots[id]) slots[id] = upsertSlot(slots[id], { focusedAt, unreadAt });
+    else marks[id] = { focusedAt, unreadAt };
+  }
+  return { ...state, slots, marks };
 }
 
 /**

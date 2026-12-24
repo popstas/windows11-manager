@@ -67,11 +67,12 @@ const cacheSpent = new Map();
  * Открытые сессии без слота — в форме слота. Окно, свёрнутое с рождения
  * (скрытый запуск), слота не имеет, пока его не развернут, а без строки в списке
  * такой сессии нет ни на доске, ни в HA, и `claude-focus` её не знает.
+ * `marks` — их отметки `focusedAt`/`unreadAt` из состояния.
  */
-function slotlessOpen(openMap, index, slots) {
+function slotlessOpen(openMap, index, slots, marks) {
   const out = {};
   for (const [title, hit] of Object.entries(index ?? {})) {
-    if (openMap.has(hit.id) && !slots[hit.id]) out[hit.id] = { titles: [title], cwd: hit.cwd ?? '' };
+    if (openMap.has(hit.id) && !slots[hit.id]) out[hit.id] = { titles: [title], cwd: hit.cwd ?? '', ...marks?.[hit.id] };
   }
   return out;
 }
@@ -118,7 +119,9 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   mark('sessions:openMap');
   // Скрытая сессия свёрнутой читателям не называется (`backgroundIds`).
   if (minimized.size) for (const id of backgroundIds()) minimized.delete(id);
-  const slots = { ...state.slots, ...slotlessOpen(openMap, index, state.slots) };
+  // `brief` отметок не берёт: по `focusedAt` хоткей проекта выбирает сессию, и
+  // «просмотрено» у скрытой увело бы его от видимого окна.
+  const slots = { ...state.slots, ...slotlessOpen(openMap, index, state.slots, brief ? {} : state.marks) };
   // Прогресс и мета читаются только здесь — то есть пока открыт пикер. Каталог
   // лежит на сетевом диске, и в тике демона им не место.
   const slotIds = Object.keys(slots);
@@ -190,7 +193,7 @@ function windowSessions(windows, onBellMailTitles, bellWindows = windows) {
     const title = stripTitleDecoration(w.title);
     const hit = resolveSession(title, index, state.slots);
     if (!hit) continue;
-    const slot = state.slots[hit.id];
+    const slot = state.slots[hit.id] ?? state.marks?.[hit.id];
     out.push({
       id: w.id, sessionId: hit.id, cwd: hit.cwd || slot?.cwd || '', projectCwd: owners[hit.id] ?? '',
       focusedAt: slot?.focusedAt ?? 0, unreadAt: slot?.unreadAt ?? 0, title,

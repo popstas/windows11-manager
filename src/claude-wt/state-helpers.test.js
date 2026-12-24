@@ -50,6 +50,28 @@ describe('normalizeState', () => {
     expect(normalizeState('nope')).toEqual(emptyState());
   });
 
+  it('отметки без слота переживают JSON; битые и старше 7 дней отброшены', () => {
+    const now = 1_800_000_000_000;
+    const sec = now / 1000;
+    const week = 7 * 24 * 3600;
+    const marks = {
+      seen: { focusedAt: sec, unreadAt: 0 },
+      unread: { focusedAt: sec - 2 * week, unreadAt: sec - week },
+      old: { focusedAt: sec - week - 1, unreadAt: 0 },
+      half: { focusedAt: sec },
+      bad: null,
+    };
+    const state = normalizeState(JSON.parse(JSON.stringify({ ...emptyState(), marks, lastLayout: ['seen'] })), now);
+    expect(state.marks).toEqual({ seen: marks.seen, unread: marks.unread });
+    // Отметка — не слот: restore и снимки такую сессию не берут.
+    expect(state.slots).toEqual({});
+    expect(state.lastLayout).toEqual([]);
+  });
+
+  it('файл прежнего вида читается с пустыми отметками', () => {
+    expect(normalizeState({ version: 1, slots: {}, lastLayout: [], updated: 3 }).marks).toEqual({});
+  });
+
   it('drops slots without bounds or titles but keeps the rest', () => {
     const state = normalizeState({
       version: 1,
