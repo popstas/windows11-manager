@@ -17,6 +17,9 @@ const MARK = 'Придуманныйответпровыборцветакноп
 const DIALOG = fs.readFileSync(new URL('../fixtures/dialog-single.txt', import.meta.url), 'utf8');
 const MULTI = fs.readFileSync(new URL('../fixtures/dialog-multiselect.txt', import.meta.url), 'utf8');
 const MULTI_SCROLLED = fs.readFileSync(new URL('../fixtures/dialog-multiselect-scrolled.txt', import.meta.url), 'utf8');
+// `get-text --escapes`, nb, Claude Code 2.1.358: сообщение в очереди, в пустом поле бледная подсказка.
+const QUEUED = fs.readFileSync(new URL('../fixtures/claude-queued.txt', import.meta.url), 'utf8');
+const QUEUE_HINT = '\x1b[0;2mPress up to edit queued messages';
 const choicesScreen = (box, line = LINE) => [`● ${line}`, '', `${RULE} demo ─`, `❯\u00a0${box}`, RULE, '  status', ''].join('\n');
 
 const choices = (id = 'c1') => ({
@@ -489,7 +492,7 @@ describe('createSessionAnswers: кадр', () => {
   it('работает, нет вопросов, окна нет, не WezTerm, в окне другая сессия', async () => {
     const { answers, world } = setup();
     world.found.alpha = { ...world.found.alpha, state: 'active', choices: null };
-    expect((await answers.frame('s1')).reason).toBe('агент работает');
+    expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'агент работает', notesOk: true });
     world.found.alpha = { ...world.found.alpha, state: 'idle' };
     world.rows[0].agentState = 'idle'; // idle без уведомления — не готовая (кадр review)
     expect((await answers.frame('s1')).reason).toBe('нет вопросов');
@@ -672,7 +675,7 @@ describe('createSessionAnswers: нажатие', () => {
     const res = await answers.press({ id: 's1', version, picks: [{ option: 2 }] });
     expect(res.body.result).toBe('sent');
     expect(sent).toEqual([[42, '2', false]]);
-    expect(res.body.frame).toMatchObject({ kind: 'none', reason: 'агент работает' });
+    expect(res.body.frame).toMatchObject({ kind: 'none', reason: 'агент работает', notesOk: true });
   });
 
   it('AskUserQuestion с двумя вопросами: после цифры на первом — кадр dialog со вторым, не «ответ отправлен»', async () => {
@@ -1136,10 +1139,10 @@ describe('createSessionAnswers: notes', () => {
     expect(t.sent.map(([, x]) => x)).toEqual(['1a', '\r']);
   });
 
-  it('кадр choices несёт notesOk: true, dialog и none — нет', async () => {
+  it('кадр choices несёт notesOk: true, dialog и прочие none — нет', async () => {
     const t = setup();
     expect((await t.answers.frame('s1')).notesOk).toBe(true);
-    t.world.found.beta = { ...t.world.found.beta, state: 'active', choices: null };
+    t.world.found.beta = { ...t.world.found.beta, state: 'question', choices: null };
     expect((await t.answers.frame('s2')).notesOk).toBeUndefined();
   });
 
@@ -1850,7 +1853,7 @@ describe('createSessionAnswers: review', () => {
 
   it.each([
     ['новый ход (turnAt)', { turnAt: 600 }],
-    ['агент работает', { state: 'active' }],
+    ['агент работает уже новым ходом', { state: 'active', turnAt: 600 }],
   ])('сменилось до печати — 409, ничего не напечатано: %s', async (_name, over) => {
     const { answers, world, sent } = reviewSetup();
     const { version } = await answers.frame('s3');
@@ -2026,7 +2029,7 @@ describe('createSessionAnswers: история ответов', () => {
     ['непустое поле', (w) => { w.screens[42] = choicesScreen('черновик'); }, 'поле ввода не пустое'],
     ['чужое hwnd', (w) => { w.windows[11] = { ...w.windows[10], processId: 42 }; w.rows[0].windowId = 11; }, 'окно сессии сменилось'],
     ['тёзка', (w) => { w.windows[30] = { path: WEZ, processId: 44, title: 'alpha' }; }, 'у сессии есть тёзка, окно не однозначно'],
-    ['работает', (w) => { w.found.alpha.state = 'active'; }, 'агент работает'],
+    ['диалог', (w) => { Object.assign(w.found.alpha, { state: 'active', question: true }); }, 'открыт диалог в окне сессии'],
   ])('press пункта, %s — refused', async (_name, before, reason) => {
     const ctx = historySetup();
     const res = await pressItem(ctx, { before });
@@ -2114,5 +2117,228 @@ describe('createSessionAnswers: история ответов', () => {
     delete ctx.world.windows[10];
     expect(await ctx.answers.frame('s1', { entry: 'q0' }))
       .toMatchObject({ kind: 'choices', entry: 'q0', readOnly: true, reason: 'окна нет' });
+  });
+});
+
+// Claude Code посреди хода сам ставит отправленный с Enter промпт в очередь.
+describe('createSessionAnswers: ответ работающей сессии', () => {
+  const questions = (id, at) => ({ id, at, kind: 'questions', message: 'Текст над вопросами', ...ASKED.c1 });
+  const marked = (id, at) => ({ id, at, kind: 'marked', text: 'Итог задачи' });
+  const picks = [{ n: 1, letter: 'a' }, { n: 2, letter: 'b' }];
+  // Ход идёт: вопросов в state.json нет, на экране метки прошлого ответа нет.
+  const work = (world, over = {}) => {
+    world.found.alpha = { ...world.found.alpha, state: 'active', choices: null, turnAt: 500, ...over };
+    world.screens[42] = choicesScreen('', 'Работаю над задачей.');
+  };
+  const busySetup = (deps) => {
+    const ctx = setup(deps);
+    work(ctx.world);
+    return ctx;
+  };
+  const say = (ctx, version, notes = 'привет', over = {}) => (
+    ctx.answers.press({ id: 's1', version, picks: [], notes, ...over }));
+  const typed = (text) => [[42, text, true], [42, '\r', false]];
+
+  it('кадр работающей Claude Code — none с notesOk, экран не читается', async () => {
+    const { answers, wezterm } = busySetup();
+    const frame = await answers.frame('s1');
+    expect(frame).toMatchObject({ kind: 'none', reason: 'агент работает', notesOk: true });
+    expect(wezterm.getText).not.toHaveBeenCalledWith(42, expect.anything());
+  });
+
+  it.each([['codex', 'codex-choices'], ['agy', 'agy']])('у %s при работе отказ без notesOk', async (vendor, source) => {
+    const ctx = setup();
+    work(ctx.world, { vendor, source, turnId: 't1' });
+    const frame = await ctx.answers.frame('s1');
+    expect(frame).toMatchObject({ kind: 'none', reason: 'агент работает' });
+    expect(frame).not.toHaveProperty('notesOk');
+    expect((await say(ctx, frame.version)).body.result).toBe('refused');
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it('notes печатаются с Enter, queued; сразу второе сообщение тоже уходит', async () => {
+    const ctx = busySetup();
+    const res = await say(ctx, (await ctx.answers.frame('s1')).version);
+    expect(res.body).toMatchObject({ result: 'sent', queued: true });
+    expect(res.body.frame).toMatchObject({ kind: 'none', reason: 'агент работает', notesOk: true });
+    const second = await say(ctx, res.body.frame.version, 'и ещё');
+    expect(second.body).toMatchObject({ result: 'sent', queued: true });
+    expect(ctx.sent).toEqual([...typed('привет'), ...typed('и ещё')]);
+  });
+
+  it('бледная подсказка очереди в поле — пустое поле', async () => {
+    const ctx = busySetup();
+    expect(QUEUED).toContain(QUEUE_HINT);
+    ctx.world.screen = (text) => (text ? QUEUED.replace(QUEUE_HINT, `\x1b[0m${text}`) : QUEUED);
+    ctx.world.screens[42] = QUEUED;
+    expect((await say(ctx, (await ctx.answers.frame('s1')).version)).body).toMatchObject({ result: 'sent', queued: true });
+    // Те же слова не бледным — чужой черновик.
+    ctx.world.screens[42] = QUEUED.replace(QUEUE_HINT, '\x1b[0mPress up to edit queued messages');
+    const res = await say(ctx, (await ctx.answers.frame('s1')).version);
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'поле ввода не пустое' });
+    expect(ctx.sent).toEqual(typed('привет'));
+  });
+
+  it('picks на кадре работающей — 400, ничего не напечатано', async () => {
+    const ctx = busySetup();
+    const res = await say(ctx, (await ctx.answers.frame('s1')).version, 'привет', { picks });
+    expect(res.status).toBe(400);
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it('без работы queued нет', async () => {
+    const { answers } = setup();
+    const res = await answers.press({ id: 's1', version: (await answers.frame('s1')).version, picks });
+    expect(res.body.result).toBe('sent');
+    expect(res.body).not.toHaveProperty('queued');
+  });
+
+  it('отправка с кадра работающей не помечает вопросы и пункты отвеченными', async () => {
+    const ctx = setup();
+    const { answers, world } = ctx;
+    world.items = { s1: [questions('c1', 150)] };
+    world.progress = { s1: { humanAt: 100 } };
+    const before = world.found.alpha;
+    work(world);
+    expect((await say(ctx, (await answers.frame('s1')).version)).body.result).toBe('sent');
+    world.found.alpha = before;
+    world.screens[42] = choicesScreen('');
+    const frame = await answers.frame('s1');
+    expect(frame.kind).toBe('choices');
+    expect(frame).not.toHaveProperty('readOnly');
+  });
+
+  // Кадр снят до работы; к нажатию агент уже занят.
+  const before = async (items, over = {}, entry) => {
+    const ctx = setup({ readAnswer: () => 'Жду ответа.' });
+    const { world } = ctx;
+    Object.assign(world.found.alpha, { turnAt: 500, ...over });
+    world.items = { s1: items };
+    world.progress = { s1: { humanAt: 100 } };
+    const frame = await ctx.answers.frame('s1', entry ? { entry } : {});
+    const press = (body) => ctx.answers.press({ id: 's1', version: frame.version, ...(entry ? { entry } : {}), ...body });
+    return { ...ctx, frame, press };
+  };
+
+  it('кадр choices, вопросы последние и без ответа: 1a 2b и notes в очередь, пункт отвечен', async () => {
+    const ctx = await before([questions('c1', 150)]);
+    expect(ctx.frame.kind).toBe('choices');
+    work(ctx.world);
+    const res = await ctx.press({ picks, notes: 'ещё' });
+    expect(res.body).toMatchObject({ result: 'sent', queued: true });
+    expect(ctx.sent).toEqual(typed('1a 2b\n\nещё'));
+    expect(await ctx.answers.frame('s1', { entry: 'c1' })).toMatchObject({ readOnly: true, reason: ANSWERED });
+  });
+
+  it('пункт истории, снятый до работы: 1a 2b в очередь', async () => {
+    const ctx = await before([questions('q0', 150)], { choices: null }, 'q0');
+    work(ctx.world);
+    const res = await ctx.press({ picks });
+    expect(res.body).toMatchObject({ result: 'sent', queued: true });
+    expect(ctx.sent).toEqual(typed('1a 2b'));
+    expect(await ctx.answers.frame('s1', { entry: 'q0' })).toMatchObject({ readOnly: true, reason: ANSWERED });
+  });
+
+  it('пункт истории, открытый во время работы, отвечается', async () => {
+    const ctx = busySetup();
+    ctx.world.items = { s1: [questions('q0', 150)] };
+    ctx.world.progress = { s1: { humanAt: 100 } };
+    const frame = await ctx.answers.frame('s1', { entry: 'q0' });
+    expect(frame).toMatchObject({ kind: 'choices', entry: 'q0', notesOk: true });
+    expect(frame).not.toHaveProperty('readOnly');
+    const res = await ctx.answers.press({ id: 's1', entry: 'q0', version: frame.version, picks });
+    expect(res.body).toMatchObject({ result: 'sent', queued: true });
+  });
+
+  it.each([
+    ['humanAt позже пункта', (w) => { w.progress.s1.humanAt = 160; }],
+    ['есть вопросы новее', (w) => { w.items.s1 = [questions('c1', 150), questions('q1', 160)]; }],
+    ['пункта с этим choices.id нет', (w) => { w.items.s1 = [questions('q9', 150)]; }],
+    ['в state.json чужие вопросы', (w) => { w.found.alpha.choices = choices('c9'); }],
+  ])('кадр choices при работе, %s — 409, ничего не напечатано', async (_name, change) => {
+    const ctx = await before([questions('c1', 150)]);
+    work(ctx.world);
+    change(ctx.world);
+    expect((await ctx.press({ picks })).status).toBe(409);
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it.each([
+    ['готовой', [], undefined],
+    ['пункта-итога', [marked('m1', 150)], 'm1'],
+  ])('кадр %s, снятый до работы: notes в очередь', async (_name, items, entry) => {
+    const ctx = await before(items, { choices: null }, entry);
+    expect(ctx.frame.kind).toBe('review');
+    work(ctx.world);
+    const res = await ctx.press({ picks: [], notes: 'дальше' });
+    expect(res.body).toMatchObject({ result: 'sent', queued: true });
+    expect(ctx.sent).toEqual(typed('дальше'));
+  });
+
+  it('ответ готовой в очередь не закрывает следующий конец того же хода', async () => {
+    const ctx = await before([], { choices: null });
+    const review = ctx.world.found.alpha;
+    work(ctx.world);
+    expect((await ctx.press({ picks: [], notes: 'дальше' })).body.result).toBe('sent');
+    ctx.world.found.alpha = review;
+    ctx.world.time += REPLY_HOLD_MS;
+    expect(await ctx.answers.frame('s1', { entry: 'live' })).toMatchObject({ kind: 'review' });
+  });
+
+  it.each([
+    ['ход новый', (w) => { w.found.alpha.turnAt = 600; }],
+    ['новое значимое сообщение', (w) => { w.items.s1 = [marked('m2', 170)]; }],
+  ])('кадр готовой при работе, %s — 409, ничего не напечатано', async (_name, change) => {
+    const ctx = await before([], { choices: null });
+    work(ctx.world);
+    change(ctx.world);
+    expect((await ctx.press({ picks: [], notes: 'дальше' })).status).toBe(409);
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it.each([
+    ['idle', (w) => { w.found.alpha = { ...w.found.alpha, state: 'idle' }; }],
+    ['review', (w) => { w.found.alpha = { ...w.found.alpha, state: 'review' }; }],
+    ['вопросы', (w) => { w.found.alpha = { ...w.found.alpha, state: 'review', choices: choices('c9') }; }],
+    ['следующий ход', (w) => { w.found.alpha.turnAt = 600; }],
+    ['новое значимое сообщение', (w) => { w.items = { s1: [marked('m2', 170)] }; }],
+  ])('кадр работающей, к нажатию %s — 409, ничего не напечатано', async (_name, change) => {
+    const ctx = busySetup();
+    const { version } = await ctx.answers.frame('s1');
+    change(ctx.world);
+    const res = await say(ctx, version);
+    expect(res.status).toBe(409);
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it.each([
+    ['поле ввода не пустое', (w) => { w.screens[42] = choicesScreen('черновик'); }],
+    ['у сессии есть тёзка, окно не однозначно', (w) => { w.windows[30] = { path: WEZ, processId: 44, title: 'alpha' }; }],
+    ['окно сессии сменилось', (w) => { w.windows[11] = { ...w.windows[10] }; w.rows[0].windowId = 11; }],
+    ['открыт диалог в окне сессии', (w) => { Object.assign(w.found.alpha, { question: true, questionText: 'Какой фрукт?' }); }],
+    ['открыт диалог в окне сессии', (w) => { Object.assign(w.found.alpha, { state: 'question' }); }],
+  ])('кадр работающей: %s — refused, ничего не напечатано', async (reason, change) => {
+    const ctx = busySetup();
+    const { version } = await ctx.answers.frame('s1');
+    change(ctx.world);
+    const res = await say(ctx, version);
+    expect(res.body).toMatchObject({ result: 'refused', reason });
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it('работа началась между вставкой и Enter — Enter нажат, queued', async () => {
+    const ctx = await before([questions('c1', 150)]);
+    ctx.world.onSend = (text) => { if (text !== '\r') Object.assign(ctx.world.found.alpha, { state: 'active', choices: null }); };
+    const res = await ctx.press({ picks });
+    expect(res.body).toMatchObject({ result: 'sent', queued: true });
+    expect(ctx.sent).toEqual(typed('1a 2b'));
+  });
+
+  it('ход кончился между вставкой и Enter — Enter не нажат', async () => {
+    const ctx = busySetup();
+    const { version } = await ctx.answers.frame('s1');
+    ctx.world.onSend = () => { ctx.world.found.alpha = { ...ctx.world.found.alpha, state: 'review' }; };
+    expect((await say(ctx, version)).body.result).toBe('unclear');
+    expect(ctx.sent).toEqual([[42, 'привет', true]]);
   });
 });
