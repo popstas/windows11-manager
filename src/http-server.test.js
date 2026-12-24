@@ -628,6 +628,7 @@ describe('ответы пикера: /claude-wt/session-answers', () => {
     sessionAnswers = {
       frame: vi.fn(async () => FRAME),
       press: vi.fn(async () => ({ status: 200, body: { result: 'sent', frame: FRAME } })),
+      waiting: vi.fn(() => [{ id: 's1', name: 'alpha' }]),
     };
     dispatch = vi.fn(async () => ({ ok: true }));
     servers = [];
@@ -656,6 +657,18 @@ describe('ответы пикера: /claude-wt/session-answers', () => {
     expect(res.status).toBe(200);
     const off = { includeSeen: false };
     expect(sessionAnswers.frame.mock.calls).toEqual([[undefined, off], ['s1', off]]);
+  });
+
+  it('GET /waiting — только список, кадр не строится; список не прочитан — 500', async () => {
+    const { base } = await listen();
+    let res = await fetch(`${base}/waiting`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ waiting: [{ id: 's1', name: 'alpha' }] });
+    expect(sessionAnswers.frame).not.toHaveBeenCalled();
+    sessionAnswers.waiting.mockImplementationOnce(() => { throw new Error('boom'); });
+    res = await fetch(`${base}/waiting`);
+    expect(res.status).toBe(500);
+    expect((await res.json()).waiting).toBeUndefined();
   });
 
   it('GET includeSeen=1 включает флаг, другие значения — нет', async () => {
@@ -741,12 +754,13 @@ describe('ответы пикера: /claude-wt/session-answers', () => {
     server.emit('request', { method, url, headers: { host: '127.0.0.1:9722' }, socket: { remoteAddress } }, res);
   });
 
-  it.each([['GET', ''], ['GET', '?id=s1'], ['POST', '/press'], ['GET', '/x']])('%s %s не с loopback или с чужим Host — 403, модуль не вызван', async (method, path) => {
+  it.each([['GET', ''], ['GET', '?id=s1'], ['POST', '/press'], ['GET', '/waiting'], ['GET', '/x']])('%s %s не с loopback или с чужим Host — 403, модуль не вызван', async (method, path) => {
     const { server, base } = await listen();
     expect(await withHost(`${base}${path}`, method, 'evil.test')).toBe(403);
     expect(await fromAddress(server, method, `/claude-wt/session-answers${path}`, '192.168.1.5')).toBe(403);
     expect(sessionAnswers.frame).not.toHaveBeenCalled();
     expect(sessionAnswers.press).not.toHaveBeenCalled();
+    expect(sessionAnswers.waiting).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
   });
 

@@ -1562,6 +1562,34 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
 });
 
 // Кадр review (ADR 0004): готовая сессия без вопросов, текст из answer.json.
+describe('createSessionAnswers: waiting (значок трея)', () => {
+  it('самая давняя первой, без просмотренных; список из кеша службы, ни кадра, ни экрана', () => {
+    const { answers, world, winMan, wezterm } = setup();
+    world.rows.push(row('s3', 'gamma', 30, { agentSeen: true, lastActivity: 50 }));
+    world.windows[30] = { path: WEZ, processId: 44, title: 'gamma' };
+    expect(answers.waiting()).toEqual([{ id: 's2', name: 'beta' }, { id: 's1', name: 'alpha' }]);
+    expect(winMan.claudeWtSessions.mock.calls).toEqual([[{ openOnly: true }]]);
+    expect(winMan.claudeWtWindowChoices).not.toHaveBeenCalled();
+    expect(wezterm.list).not.toHaveBeenCalled();
+    expect(wezterm.getText).not.toHaveBeenCalled();
+  });
+
+  it('без окна не WezTerm и только что отвеченной', async () => {
+    const { answers, world } = setup();
+    const { version } = await answers.frame('s1');
+    await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    expect(answers.waiting()).toEqual([{ id: 's2', name: 'beta' }]);
+    world.windows[20].path = 'C:\\Windows\\explorer.exe';
+    expect(answers.waiting()).toEqual([]);
+  });
+
+  it('список не прочитан — исключение, а не пустой список', () => {
+    const { answers, winMan } = setup();
+    winMan.claudeWtSessions.mockReturnValueOnce({ ok: false, reason: 'нет statePath' });
+    expect(() => answers.waiting()).toThrow('нет statePath');
+  });
+});
+
 describe('createSessionAnswers: review', () => {
   const ids = (frame) => frame.waiting.map((w) => w.id);
   const FULL = 'Внёс обе правки.\n\n| файл | что |\n|---|---|\n| a.md | правка |';
