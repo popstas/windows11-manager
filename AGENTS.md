@@ -91,5 +91,6 @@ This repository contains a Node.js tool for managing window placement on Windows
 | правки живого конфига на nb, ключей верхнего уровня | `docs/rules/live-config.md` |
 | окна, которое переносит «кто-то», второго издателя слотов | `docs/rules/daemon-pitfalls.md` |
 | релизов и их заголовков | `docs/rules/releases.md` |
+| выкатки без окон, перезапуска приложения с треем, «старой иконки» | `docs/rules/tray-restart.md` |
 | первого запуска, примеров | `docs/rules/getting-started.md` |
 | решений по области | `docs/adr/` |
