@@ -12,7 +12,6 @@ param(
   [string]$ResultFile  # set by the script itself: only remove the icons, inside the desktop session
 )
 $name = $Exe -replace '\.exe$', ''
-. "$PSScriptRoot\desktop-task.ps1"
 
 # NIM_DELETE works from any process of the same desktop. tray-icon keeps each icon
 # on a hidden "tray_icon_app" window with a small counter as uID, hence the range.
@@ -61,8 +60,36 @@ public static class W11mTray {
 
 if ($ResultFile) {
   $out = try { Remove-TrayIcons } catch { "tray icon not removed: $_" }
-  Write-Result $ResultFile $out
+  # Written aside and renamed, so the waiting side never reads half a file.
+  Set-Content "$ResultFile.tmp" $out
+  Move-Item -Force "$ResultFile.tmp" $ResultFile
   exit 0
+}
+
+# An ssh logon lands in session 0, which has no desktop: a one-off task with an
+# interactive logon gets there, and "conhost --headless" keeps it windowless.
+function Remove-TrayIconsByTask {
+  $ErrorActionPreference = 'Stop'
+  $task = "w11m-stop-tray-$name-$PID"
+  $result = Join-Path $env:TEMP "$task.txt"
+  try {
+    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Exe $name -ResultFile `"$result`""
+    $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
+    # Defaults would not start the task on battery, which a laptop often is.
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+    Start-ScheduledTask -TaskName $task
+    $end = (Get-Date).AddSeconds($TimeoutSec)
+    while (-not (Test-Path $result)) {
+      if ((Get-Date) -gt $end) { throw "the desktop task did not answer in $TimeoutSec s" }
+      Start-Sleep -Milliseconds 200
+    }
+    Get-Content $result
+  } finally {
+    Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item $result, "$result.tmp" -ErrorAction SilentlyContinue
+  }
 }
 
 $procs = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
@@ -71,7 +98,7 @@ if (-not $procs) { "$name is not running"; exit 0 }
 # The icon is cosmetic: whatever fails here, the process is still killed below.
 try {
   if ((Get-Process -Id $PID).SessionId -ne 0) { Remove-TrayIcons }
-  else { Invoke-DesktopScript "w11m-stop-tray-$name" $PSCommandPath "-Exe $name" $TimeoutSec }
+  else { Remove-TrayIconsByTask }
 } catch { "tray icon not removed: $_" }
 
 taskkill /F /IM "$name.exe"  # no /T: it would take down terminals started by the app

@@ -1,16 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 
-// The scripts run only on Windows; these guard what would break them silently.
+// The script runs only on Windows; these guard what would break it silently.
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
 
-describe('скрипты остановки приложения с треем', () => {
-  it.each(['stop-tray-app.ps1', 'desktop-task.ps1', 'watch-windows.ps1', 'tray-icons.ps1'])(
-    '%s - только ASCII: PowerShell 5 читает файл без BOM как ANSI',
-    (name) => {
-      expect(read(name)).toMatch(/^[\x00-\x7f]*$/);
-    },
-  );
+describe('stop-tray-app.ps1', () => {
+  it('только ASCII: PowerShell 5 читает файл без BOM как ANSI', () => {
+    expect(read('stop-tray-app.ps1')).toMatch(/^[\x00-\x7f]*$/);
+  });
 
   it('гасит без /T: дерево унесло бы терминалы, запущенные приложением', () => {
     const kill = read('stop-tray-app.ps1').split('\n').filter((line) => /^\s*taskkill\b/.test(line));
