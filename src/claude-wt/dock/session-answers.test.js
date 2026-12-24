@@ -1588,6 +1588,17 @@ describe('createSessionAnswers: waiting (значок трея)', () => {
     winMan.claudeWtSessions.mockReturnValueOnce({ ok: false, reason: 'нет statePath' });
     expect(() => answers.waiting()).toThrow('нет statePath');
   });
+
+  it('показ кадра читает список через кеш службы, нажатие и кадр его ответа — мимо', async () => {
+    const { answers, winMan } = setup();
+    const { version } = await answers.frame('s1');
+    expect(winMan.claudeWtSessions.mock.calls).toEqual([[{ openOnly: true }]]);
+    winMan.claudeWtSessions.mockClear();
+    await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
+    const calls = winMan.claudeWtSessions.mock.calls;
+    expect(calls.length).toBeGreaterThan(1);
+    for (const [opts] of calls) expect(opts).toEqual({ openOnly: true, oneOff: true });
+  });
 });
 
 describe('createSessionAnswers: review', () => {

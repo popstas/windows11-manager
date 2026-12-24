@@ -375,9 +375,11 @@ function createSessionAnswers({
     return res.sessions ?? [];
   }
 
-  function readRows() {
+  // Показ кадра берёт список из кеша службы: чтение мимо него вешало кадр на
+  // сетевом диске. `fresh` — нажатие и кадр его ответа, они читают заново.
+  function readRows({ fresh = false } = {}) {
     try {
-      return rowsOrThrow({ openOnly: true, oneOff: true });
+      return rowsOrThrow({ openOnly: true, ...(fresh ? { oneOff: true } : {}) });
     } catch (e) {
       note(`список сессий не прочитан — ${e.message}`, 'warn');
       return [];
@@ -637,7 +639,7 @@ function createSessionAnswers({
 
   async function frame(id, { fresh = false, includeSeen = false, hwnd, entry } = {}) {
     const seq = ++frameSeq;
-    const rows = readRows();
+    const rows = readRows({ fresh });
     const seen = new Map();
     const waiting = await waitingOf(rows, seen, includeSeen);
     const look = async (sid) => {
@@ -797,7 +799,7 @@ function createSessionAnswers({
 
   /** Живой кадр заново, мимо кешей: он же или результат отказа. */
   async function inspectLive(id, seen) {
-    const now1 = await inspect(id, readRows(), { fresh: true, press: true });
+    const now1 = await inspect(id, readRows({ fresh: true }), { fresh: true, press: true });
     if (now1.windowFail) return { result: 'refused', reason: now1.twin ? 'в окне другая сессия' : now1.reason };
     if (now1.ask?.identity !== seen.ask.identity) return { result: 'stale' };
     if (now1.kind !== seen.kind) return { result: 'refused', reason: now1.reason, detail: now1.detail };
@@ -814,7 +816,7 @@ function createSessionAnswers({
 
   /** Проверить кадр заново и напечатать. `{ result: sent|refused|unclear|stale, reason?, detail? }`. */
   async function type(id, seen, picked, deadline) {
-    const now1 = seen.item ? await inspectItem(id, readRows(), seen) : await inspectLive(id, seen);
+    const now1 = seen.item ? await inspectItem(id, readRows({ fresh: true }), seen) : await inspectLive(id, seen);
     if (now1.result) return now1;
     const { pid, pane } = now1.ctx;
     if (seen.kind === 'dialog') {
