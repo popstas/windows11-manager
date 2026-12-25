@@ -94,9 +94,10 @@ fn next_step(code: Option<i32>, is_retry: bool, elapsed: Duration, has_retry: bo
 /// клавиша, `None` — не ответ, ждать дальше.
 #[cfg(any(windows, test))]
 fn key_answer(key_down: bool, unit: u16, vk: u16) -> Option<bool> {
-    // Без символа: PgUp..стрелки, Insert, Delete и F1..F12 — на них node тоже
+    // Без символа: Clear, PgUp..стрелки, Insert, Delete и F1..F12 — на них node тоже
     // закрывал. Одиночные Shift, Ctrl, Alt, Win и PrintScreen — не ответ.
-    let pressed = key_down && (unit != 0 || matches!(vk, 0x21..=0x28 | 0x2D | 0x2E | 0x70..=0x7B));
+    let pressed =
+        key_down && (unit != 0 || matches!(vk, 0x0C | 0x21..=0x28 | 0x2D | 0x2E | 0x70..=0x7B));
     pressed.then(|| unit == u16::from(b'\r') || unit == u16::from(b'\n'))
 }
 
@@ -429,8 +430,8 @@ mod tests {
 
     #[test]
     fn keys_without_a_character_close_like_in_node() {
-        // PgUp, стрелка, Delete, F1, F12.
-        for vk in [0x21, 0x26, 0x2E, 0x70, 0x7B] {
+        // Clear, PgUp, стрелка, Insert, Delete, F1, F12.
+        for vk in [0x0C, 0x21, 0x26, 0x2D, 0x2E, 0x70, 0x7B] {
             assert_eq!(key_answer(true, 0, vk), Some(false), "{vk:#x}");
         }
     }
