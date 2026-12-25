@@ -90,9 +90,14 @@ fn next_step(code: Option<i32>, is_retry: bool, elapsed: Duration, has_retry: bo
     }
 }
 
+/// Что значит нажатие в вопросе: `Some(true)` — Enter, `Some(false)` — другая
+/// клавиша, `None` — не ответ, ждать дальше.
 #[cfg(any(windows, test))]
-fn is_enter_key(unit: u16) -> bool {
-    unit == u16::from(b'\r') || unit == u16::from(b'\n')
+fn key_answer(key_down: bool, unit: u16, vk: u16) -> Option<bool> {
+    // Без символа: PgUp..Delete и F1..F12 — на них node тоже закрывал, а
+    // одиночные Shift, Ctrl, Alt, Win ответом не считаются.
+    let pressed = key_down && (unit != 0 || matches!(vk, 0x21..=0x2E | 0x70..=0x7B));
+    pressed.then(|| unit == u16::from(b'\r') || unit == u16::from(b'\n'))
 }
 
 #[cfg(windows)]
@@ -106,19 +111,34 @@ mod console {
     const ENABLE_PROCESSED_OUTPUT: u32 = 0x1;
     const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x4;
     const CTRL_BREAK_EVENT: u32 = 1;
+    const KEY_EVENT: u16 = 1;
+
+    /// `INPUT_RECORD` с веткой `KEY_EVENT_RECORD`; прочие ветки не читаются.
+    #[repr(C)]
+    #[derive(Default)]
+    struct InputRecord {
+        event_type: u16,
+        key_down: i32,
+        repeat: u16,
+        vk: u16,
+        scan: u16,
+        unit: u16,
+        control: u32,
+    }
+    const _: () = assert!(std::mem::size_of::<InputRecord>() == 20);
 
     #[link(name = "kernel32")]
     extern "system" {
         fn GetStdHandle(which: u32) -> Handle;
         fn GetConsoleMode(handle: Handle, mode: *mut u32) -> i32;
         fn SetConsoleMode(handle: Handle, mode: u32) -> i32;
-        fn ReadConsoleW(
+        fn ReadConsoleInputW(
             handle: Handle,
-            buffer: *mut u16,
+            buffer: *mut InputRecord,
             length: u32,
             read: *mut u32,
-            control: *mut c_void,
         ) -> i32;
+        fn FlushConsoleInputBuffer(handle: Handle) -> i32;
         fn SetConsoleCtrlHandler(
             handler: Option<unsafe extern "system" fn(u32) -> i32>,
             add: i32,
@@ -154,21 +174,37 @@ mod console {
     }
 
     /// Дождаться клавиши; `true` — Enter. Не консоль — `false`.
+    ///
+    /// Записями ввода, как libuv в node, а не `ReadConsoleW`: тот молча
+    /// глотает Esc и клавиши без символа.
     pub fn read_enter() -> bool {
-        // SAFETY: буфер и счётчик — локальные, длина буфера — один символ.
+        // SAFETY: запись и счётчик — локальные, длина буфера — одна запись.
         unsafe {
             let input = GetStdHandle(STD_INPUT_HANDLE);
             let mut mode = 0;
             if GetConsoleMode(input, &mut mode) == 0 {
                 return false;
             }
-            // Режим 0, без ENABLE_VIRTUAL_TERMINAL_INPUT: иначе отчёты мыши и
-            // фокуса от оборванной сессии сойдут за клавишу и закроют окно.
+            // Режим 0, без ENABLE_VIRTUAL_TERMINAL_INPUT, и сброс очереди: иначе
+            // отчёты мыши и фокуса от оборванной сессии сойдут за клавишу и
+            // закроют окно.
             SetConsoleMode(input, 0);
-            let (mut key, mut read) = (0u16, 0u32);
-            let ok = ReadConsoleW(input, &mut key, 1, &mut read, std::ptr::null_mut());
+            FlushConsoleInputBuffer(input);
+            let enter = loop {
+                let (mut record, mut read) = (InputRecord::default(), 0u32);
+                if ReadConsoleInputW(input, &mut record, 1, &mut read) == 0 || read != 1 {
+                    break false;
+                }
+                if record.event_type != KEY_EVENT {
+                    continue;
+                }
+                let answer = super::key_answer(record.key_down != 0, record.unit, record.vk);
+                if let Some(enter) = answer {
+                    break enter;
+                }
+            };
             SetConsoleMode(input, mode);
-            ok != 0 && read == 1 && super::is_enter_key(key)
+            enter
         }
     }
 }
@@ -384,10 +420,27 @@ mod tests {
     #[test]
     fn enter_is_cr_or_lf_only() {
         for key in ['\r', '\n'] {
-            assert!(is_enter_key(key as u16));
+            assert_eq!(key_answer(true, key as u16, 0x0D), Some(true));
         }
         for key in ['\x03', 'q', ' ', '\x1b'] {
-            assert!(!is_enter_key(key as u16));
+            assert_eq!(key_answer(true, key as u16, 0x51), Some(false), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn keys_without_a_character_close_like_in_node() {
+        // PgUp, стрелка, Delete, F1, F12.
+        for vk in [0x21, 0x26, 0x2E, 0x70, 0x7B] {
+            assert_eq!(key_answer(true, 0, vk), Some(false), "{vk:#x}");
+        }
+    }
+
+    #[test]
+    fn releases_and_modifiers_are_not_an_answer() {
+        assert_eq!(key_answer(false, u16::from(b'\r'), 0x0D), None);
+        // Shift, Ctrl, Alt, CapsLock, Win.
+        for vk in [0x10, 0x11, 0x12, 0x14, 0x5B] {
+            assert_eq!(key_answer(true, 0, vk), None, "{vk:#x}");
         }
     }
 }
