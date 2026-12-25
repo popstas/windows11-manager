@@ -94,9 +94,9 @@ fn next_step(code: Option<i32>, is_retry: bool, elapsed: Duration, has_retry: bo
 /// клавиша, `None` — не ответ, ждать дальше.
 #[cfg(any(windows, test))]
 fn key_answer(key_down: bool, unit: u16, vk: u16) -> Option<bool> {
-    // Без символа: PgUp..Delete и F1..F12 — на них node тоже закрывал, а
-    // одиночные Shift, Ctrl, Alt, Win ответом не считаются.
-    let pressed = key_down && (unit != 0 || matches!(vk, 0x21..=0x2E | 0x70..=0x7B));
+    // Без символа: PgUp..стрелки, Insert, Delete и F1..F12 — на них node тоже
+    // закрывал. Одиночные Shift, Ctrl, Alt, Win и PrintScreen — не ответ.
+    let pressed = key_down && (unit != 0 || matches!(vk, 0x21..=0x28 | 0x2D | 0x2E | 0x70..=0x7B));
     pressed.then(|| unit == u16::from(b'\r') || unit == u16::from(b'\n'))
 }
 
@@ -438,8 +438,8 @@ mod tests {
     #[test]
     fn releases_and_modifiers_are_not_an_answer() {
         assert_eq!(key_answer(false, u16::from(b'\r'), 0x0D), None);
-        // Shift, Ctrl, Alt, CapsLock, Win.
-        for vk in [0x10, 0x11, 0x12, 0x14, 0x5B] {
+        // Shift, Ctrl, Alt, CapsLock, Win, Select, Print, Execute, PrintScreen.
+        for vk in [0x10, 0x11, 0x12, 0x14, 0x5B, 0x29, 0x2A, 0x2B, 0x2C] {
             assert_eq!(key_answer(true, 0, vk), None, "{vk:#x}");
         }
     }
