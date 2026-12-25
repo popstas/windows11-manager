@@ -684,27 +684,47 @@ describe('applyPendingUnread', () => {
     alpha: { titles: ['work'], cwd: '/a', bounds: null, desktop: null, focusedAt: 100, lastSeen: 5 },
     beta: { titles: ['other'], cwd: '/b', bounds: null, desktop: null, focusedAt: 200, lastSeen: 9 },
   };
+  const state = { slots, marks: {}, lastLayout: ['alpha'] };
 
   it('«просмотрено» снимает unreadAt нулём, а не оставляет прежний', () => {
-    const marked = { ...slots, alpha: { ...slots.alpha, unreadAt: 77 } };
+    const marked = { ...state, slots: { ...slots, alpha: { ...slots.alpha, unreadAt: 77 } } };
     const next = applyPendingUnread(marked, { alpha: { focusedAt: 300, unreadAt: 0 } });
-    expect(next.alpha.focusedAt).toBe(300);
-    expect(next.alpha.unreadAt).toBe(0);
+    expect(next.slots.alpha.focusedAt).toBe(300);
+    expect(next.slots.alpha.unreadAt).toBe(0);
   });
 
-  it('ignores an id that fell out of the slots the tick is about to keep', () => {
-    const next = applyPendingUnread(slots, { gamma: { focusedAt: 1, unreadAt: 2 } });
-    expect(next).toEqual(slots);
+  it('пометка сессии без слота ложится в marks, слот не заводится', () => {
+    const next = applyPendingUnread(state, { gamma: { focusedAt: 1, unreadAt: 2 } });
+    expect(next.slots).toEqual(slots);
+    expect(next.marks).toEqual({ gamma: { focusedAt: 1, unreadAt: 2 } });
+    expect(next.lastLayout).toEqual(['alpha']);
   });
 
-  it('returns the same slots when nothing is pending', () => {
-    expect(applyPendingUnread(slots, {})).toBe(slots);
+  it('слот завёлся — отметка переезжает в него и уходит из marks', () => {
+    const next = applyPendingUnread({ ...state, marks: { alpha: { focusedAt: 40, unreadAt: 150 } } });
+    expect(next.slots.alpha).toMatchObject({ focusedAt: 100, unreadAt: 150 });
+    expect(next.marks).toEqual({});
+    const later = applyPendingUnread({ ...state, marks: { alpha: { focusedAt: 500, unreadAt: 0 } } });
+    expect(later.slots.alpha.focusedAt).toBe(500);
+  });
+
+  it('свежая пометка сильнее переезжающей отметки', () => {
+    const next = applyPendingUnread(
+      { ...state, marks: { alpha: { focusedAt: 40, unreadAt: 150 } } },
+      { alpha: { focusedAt: 300, unreadAt: 0 } },
+    );
+    expect(next.slots.alpha).toMatchObject({ focusedAt: 300, unreadAt: 0 });
   });
 
   it('leaves the rest of the slot and neighbouring slots untouched', () => {
-    const next = applyPendingUnread(slots, { alpha: { focusedAt: 42, unreadAt: 50 } });
-    expect(next.alpha).toEqual({ ...slots.alpha, focusedAt: 42, unreadAt: 50 });
-    expect(next.beta).toBe(slots.beta);
+    const next = applyPendingUnread(state, { alpha: { focusedAt: 42, unreadAt: 50 } });
+    expect(next.slots.alpha).toEqual({ ...slots.alpha, focusedAt: 42, unreadAt: 50 });
+    expect(next.slots.beta).toBe(slots.beta);
+  });
+
+  it('отметка меняет отпечаток — иначе она не дойдёт до диска', () => {
+    const next = applyPendingUnread(state, { gamma: { focusedAt: 1, unreadAt: 2 } });
+    expect(layoutFingerprint(next)).not.toBe(layoutFingerprint(state));
   });
 });
 

@@ -54,7 +54,7 @@ describe('createChildIds', () => {
   it('старой записи местного реестра не верит: ребёнка могли отпустить', () => {
     const { t, state, childIds } = setup();
     state.registry = [{ sessionId: 'old', headId: 'head', windowId: 1, at: t.now }];
-    t.now += 10 * MIN + 1;
+    t.now += MIN + 1;
     expect(childIds()).toEqual(new Set());
   });
 

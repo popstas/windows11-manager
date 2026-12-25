@@ -69,15 +69,22 @@ describe('childSessionIds', () => {
     expect([...ids].sort()).toEqual(['a', 'b', 'c']);
   });
 
-  it('старая (дольше 10 минут), битая и без head запись реестра — не ребёнок', () => {
+  it('старая (дольше минуты), битая и без head запись реестра — не ребёнок', () => {
     // Ребёнка могли снять из каталога (head adopt), а реестр живёт неделю.
     const ids = childSessionIds(new Set(), [
-      { sessionId: 'old', headId: 'h', windowId: 1, at: now - 11 * 60_000 },
+      { sessionId: 'old', headId: 'h', windowId: 1, at: now - 60_001 },
       { sessionId: 'nohead', windowId: 2, at: now - 1000 },
       { sessionId: 'x' },
       null,
     ], now);
     expect([...ids]).toEqual([]);
+  });
+
+  it('реестру верят минуту, каталогу — при любом возрасте записи', () => {
+    const entry = [{ sessionId: 'c', headId: 'h', windowId: 1, at: now - 60_000 }];
+    expect(childSessionIds([], entry, now).has('c')).toBe(true);
+    expect(childSessionIds([], entry, now + 1).has('c')).toBe(false);
+    expect(childSessionIds(['c'], entry, now + 3600_000).has('c')).toBe(true);
   });
 });
 
@@ -171,6 +178,15 @@ describe('bellChildKeys', () => {
       now,
     });
     expect(keys).toEqual([]);
+  });
+
+  it('через 5 минут hwnd реестра ещё привязывает окно, а ребёнок — только по каталогу', () => {
+    const args = {
+      windows: [win(7, 'kid')], sessions: [], now,
+      registry: [{ sessionId: 'f', headId: 'h', windowId: 7, at: now - 5 * 60_000 }],
+    };
+    expect(bellChildKeys({ ...args, children: new Set(['f']) })).toEqual(['kid']);
+    expect(bellChildKeys({ ...args, children: new Set() })).toEqual([]);
   });
 
   it('ключи без повторов и по порядку', () => {
