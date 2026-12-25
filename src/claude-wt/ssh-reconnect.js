@@ -10,6 +10,9 @@
  * WezTerm закрывает панель (`exit_behavior = CloseOnCleanExit`). Правила
  * выбора — `nextStep()` в reconnect-helpers.js.
  *
+ * Это откат: пока есть `data/bin/ssh-reconnect.exe`, окна берут его. Правила
+ * продублированы в `ssh-reconnect/src/main.rs`, менять вместе.
+ *
  * Собирает эту командную строку `planWtLaunch()` (project-helpers.js) для
  * терминала с `reconnect: true` в реестре `claudeWt.terminals`.
  *
