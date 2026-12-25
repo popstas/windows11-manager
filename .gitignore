@@ -10,6 +10,7 @@ config.cjs
 /config.js
 dist/
 tauri-app/src-tauri/target/
+ssh-reconnect/target/
 tauri-app/src-tauri/gen/schemas/windows-schema.json
 /data/
 *.log

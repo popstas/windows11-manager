@@ -1,16 +1,23 @@
-/** Pure helpers for opening a Claude project by cwd. No I/O. */
+/** Pure helpers for opening a Claude project by cwd. No I/O beyond the injectable `exists`. */
 
+import { existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { applyWtProfile } from './wt-profile-helpers.js';
 import { encodeArgv } from './reconnect-helpers.js';
 import { vendorOf } from './vendors.js';
 
+const WRAPPER_EXE = fileURLToPath(new URL('../../data/bin/ssh-reconnect.exe', import.meta.url));
+const WRAPPER_JS = fileURLToPath(new URL('./ssh-reconnect.js', import.meta.url));
+
 /**
- * Обёртка переподключения (`ssh-reconnect.js`) и чем её запускать: тем же
- * node, что собирает команду, — на машине он один, и PATH окна терминала
- * тогда ни при чём.
+ * Обёртка переподключения: `ssh-reconnect.exe` (крейт `ssh-reconnect/`, копию
+ * в `data/bin/` кладёт выкатка), а без него `ssh-reconnect.js` тем же node,
+ * что собирает команду, — PATH окна терминала тогда ни при чём. Спрашивается
+ * на каждый запуск окна: exe мог исчезнуть после старта службы.
  */
-const RECONNECT_WRAPPER = [process.execPath, fileURLToPath(new URL('./ssh-reconnect.js', import.meta.url))];
+function reconnectWrapper(exists = existsSync) {
+  return exists(WRAPPER_EXE) ? [WRAPPER_EXE] : [process.execPath, WRAPPER_JS];
+}
 
 /** Last path segment of a Linux cwd; used as `claude -n` display name. */
 function basenameOfCwd(cwd) {
@@ -327,7 +334,7 @@ const PLACEHOLDER = /\{(id|cwd|name|file|script|sessionId|promptFile|permissionM
  *
  * `retry` — блок шаблона для переподключения (у зовущих — `claudeWt.launch`,
  * `ccfzf --session {id} --kiosk`). У терминала с `reconnect: true` хвост
- * тогда уходит обёртке `ssh-reconnect.js` вместе с командой повтора, где
+ * тогда уходит обёртке переподключения (`reconnectWrapper`) вместе с командой повтора, где
  * `{id}` — id этой сессии. Повтор только по id: исходная команда при повторе
  * завела бы пустую тёзку (`claude -n`) или снова отдала первый промпт
  * (`launchSession`). Поэтому обёртки нет, если id неизвестен или шаблон его не
@@ -390,7 +397,7 @@ function planWtLaunch({ launch, vars = {}, profile, terminal, retry }) {
     const again = retryTail.map(arg => substitute(String(arg).replaceAll('{id}', retryId)));
     return {
       command: terminal.command,
-      args: [...head, ...RECONNECT_WRAPPER, '--retry', encodeArgv(again), '--', ...body],
+      args: [...head, ...reconnectWrapper(), '--retry', encodeArgv(again), '--', ...body],
     };
   }
   return { command: terminal.command, args: [...head, ...body] };
@@ -643,5 +650,5 @@ export {
   profileForTerminal,
   planWtLaunch,
   planLaunchNew,
-  RECONNECT_WRAPPER,
+  reconnectWrapper,
 };

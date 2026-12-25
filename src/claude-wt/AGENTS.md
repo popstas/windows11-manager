@@ -148,7 +148,11 @@ head 22.11; до него seen состояние демона не трогал
 завершившейся панели, поэтому у терминала с `reconnect: true` в реестре
 `claudeWt.terminals` (встроенный wezterm — да, wt — нет: у него свой Enter)
 `planWtLaunch` ставит перед ssh-хвостом обёртку
-`src/claude-wt/ssh-reconnect.js` (тем же `process.execPath`). ssh вышел с
+(`reconnectWrapper`): `data/bin/ssh-reconnect.exe` — крейт `ssh-reconnect/`,
+ради ~48 МБ commit на окно вместо node (решение Стаса 25.12), — а когда exe
+нет, `src/claude-wt/ssh-reconnect.js` тем же `process.execPath`. Правила у них
+продублированы, менять вместе; запускается копия из `data/bin/`, а не
+`target/release/`, чтобы открытые окна не держали файл сборки. ssh вышел с
 255 / -1 (снаружи 4294967295) — окно пишет «Соединение потеряно. Enter —
 переподключиться»; Enter — команда повтора, любая другая клавиша — выход с 0,
 и панель закрывается. Код 0 закрывает как раньше; 129 / 130 / 143 (сессию
@@ -163,7 +167,8 @@ head 22.11; до него seen состояние демона не трогал
 `launchInbox` id не передаёт и остаётся без переподключения. Повтор, упавший
 быстрее 15 с (обрыв до первого запроса — транскрипта нет, `ccfzf` ответил
 «not found»), предлагает исходную команду. Повтор едет обёртке одним
-аргументом base64(JSON argv), правила — `nextStep()` в `reconnect-helpers.js`.
+аргументом base64(JSON argv), правила — `nextStep()` в `reconnect-helpers.js` и
+`next_step()` в `ssh-reconnect/src/main.rs`.
 Пикеру (`publishedTerminal`) обёртка не отдаётся: его местные запуски — откат.
 
 

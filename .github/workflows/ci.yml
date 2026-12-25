@@ -50,11 +50,15 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          # типы cfg(windows) крейта ssh-reconnect; линкер для clippy не нужен
+          targets: x86_64-pc-windows-msvc
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: tauri-app/src-tauri
+          workspaces: |
+            tauri-app/src-tauri
+            ssh-reconnect
 
       - name: Install Node dependencies
         run: |
@@ -69,3 +73,12 @@ jobs:
 
       - name: Test
         run: cd tauri-app/src-tauri && cargo test
+
+      - name: Clippy (ssh-reconnect)
+        run: cd ssh-reconnect && cargo clippy -- -D warnings
+
+      - name: Clippy (ssh-reconnect, Windows)
+        run: cd ssh-reconnect && cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+
+      - name: Test (ssh-reconnect)
+        run: cd ssh-reconnect && cargo test

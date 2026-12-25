@@ -388,7 +388,8 @@ claudeWt:
     wt: { command: wt.exe, args: ['-w', '-1'], profileArgs: ['-p', '{profile}'] }
     # reconnect: true — после обрыва ssh окно пишет «Соединение потеряно. Enter —
     # переподключиться» и по Enter возвращается в ту же сессию шаблоном launch
-    # (по id). Обёртка — src/claude-wt/ssh-reconnect.js. Без id (шаблон его не
+    # (по id). Обёртка — data/bin/ssh-reconnect.exe (крейт ssh-reconnect/), без
+    # него src/claude-wt/ssh-reconnect.js на node. Без id (шаблон его не
     # передаёт, как launchInbox) окно открывается без неё. У wt свой Enter.
     wezterm: { command: wezterm-gui.exe, args: ['start', '--'], reconnect: true }
   # Чьи окна считать окнами терминала. Пусто — WindowsTerminal.exe и

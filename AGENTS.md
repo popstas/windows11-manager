@@ -34,6 +34,7 @@ This repository contains a Node.js tool for managing window placement on Windows
 - **vendor/** -- patched copy of [node-window-manager](https://github.com/sentialx/node-window-manager) used by the project.
 - **VirtualDesktop11.exe** -- third party utility required for switching desktops and pinning windows. Only works on Windows.
 - **skills/** -- agent skills shipped as a plugin for Claude Code and Codex (`setup`, `project-add`). Manifests are `.claude-plugin/` and `.codex-plugin/`; their version is written by `scripts/sync-tauri-version.js` on `npm version`, never by hand. `.claude/skills` is not tracked any more: inside the repo the skills resolve through the installed plugin or a per-machine link.
+- **ssh-reconnect/** -- standalone Rust crate (no tauri): the reconnect wrapper around ssh in WezTerm windows. The manager runs the copy in `data/bin/`, falling back to `src/claude-wt/ssh-reconnect.js`; the rules are duplicated in both, change them together.
 - **tauri-app/** -- Tauri v2 system tray app that wraps the CLI (place windows, store, restore, autoplacer, MQTT). Runs node commands via the `tauri-plugin-shell` shell plugin. All tray menu logic is in `tauri-app/src-tauri/src/lib.rs`.
 
 ## Architecture
@@ -67,7 +68,7 @@ This repository contains a Node.js tool for managing window placement on Windows
 - Тело `claude-session-open` - с ccfzf-picker: новое поле выкатывают сначала здесь, потом в пикере.
 - Новый агент — запись в `src/claude-wt/vendors.js`; `id` = `vendor` ccfzf, маршрут `/claude-wt/<id>-new`, топик `claude-<id>-new` и флаг `ccfzf --<id>-new` выводятся из него — менять вместе с таблицами ccfzf и ccfzf-picker.
 - Новая команда, маршрут `/claude-wt/…` или топик - в файле `docs/rules/` по своей теме, в той же PR; работает для всех агентов из `vendors.js` (Claude, Codex, `agy`) или явно отказывает.
-- CI: `eslint src/`, `vitest run`, `cargo clippy -- -D warnings`, `cargo test`.
+- CI: `eslint src/`, `vitest run`, `cargo clippy -- -D warnings`, `cargo test` (cargo - в `tauri-app/src-tauri` и `ssh-reconnect`).
 
 ## Как работать
 

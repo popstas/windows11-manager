@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { join } from 'path';
+import { fileURLToPath } from 'url';
 import {
   isConnectionLost,
   encodeArgv,
@@ -9,7 +11,7 @@ import {
   isEnterKey,
   RETRY_QUICK_MS,
 } from './reconnect-helpers.js';
-import { planWtLaunch, planLaunchNew, RECONNECT_WRAPPER } from './project-helpers.js';
+import { planWtLaunch, planLaunchNew, reconnectWrapper } from './project-helpers.js';
 import { TERMINAL_DEFAULTS, normalizeTerminals } from './terminal-helpers.js';
 
 describe('isConnectionLost', () => {
@@ -112,6 +114,20 @@ describe('реестр: reconnect', () => {
   });
 });
 
+describe('reconnectWrapper', () => {
+  const here = name => fileURLToPath(new URL(name, import.meta.url));
+
+  it('exe на месте — он один, без node', () => {
+    const wrapper = reconnectWrapper(() => true);
+    expect(wrapper).toEqual([here('../../data/bin/ssh-reconnect.exe')]);
+    expect(wrapper[0].endsWith(join('data', 'bin', 'ssh-reconnect.exe'))).toBe(true);
+  });
+
+  it('exe нет — прежний node со скриптом', () => {
+    expect(reconnectWrapper(() => false)).toEqual([process.execPath, here('./ssh-reconnect.js')]);
+  });
+});
+
 describe('planWtLaunch: обёртка переподключения', () => {
   const launch = { args: ['ssh', '-t', 'h', "printf '{profileB64}' && ccfzf --session {id} --kiosk"] };
   const wez = TERMINAL_DEFAULTS.wezterm;
@@ -121,10 +137,12 @@ describe('planWtLaunch: обёртка переподключения', () => {
     const tail = ['ssh', '-t', 'h', "printf 'aG9tZQ==' && ccfzf --session s1 --kiosk"];
     expect(out.command).toBe('wezterm-gui.exe');
     expect(out.args.slice(0, 2)).toEqual(['start', '--']);
-    expect(out.args.slice(2, 4)).toEqual(RECONNECT_WRAPPER);
-    expect(out.args[4]).toBe('--retry');
-    expect(decodeArgv(out.args[5])).toEqual(tail);
-    expect(out.args.slice(6)).toEqual(['--', ...tail]);
+    const wrapper = reconnectWrapper();
+    const at = 2 + wrapper.length;
+    expect(out.args.slice(2, at)).toEqual(wrapper);
+    expect(out.args[at]).toBe('--retry');
+    expect(decodeArgv(out.args[at + 1])).toEqual(tail);
+    expect(out.args.slice(at + 2)).toEqual(['--', ...tail]);
   });
 
   it('launchNew с {sessionId}: исходная — claude -n, повтор — ccfzf --session по тому же id', () => {
