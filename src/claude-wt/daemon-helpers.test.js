@@ -335,6 +335,13 @@ describe('layoutFingerprint', () => {
     expect(layoutFingerprint(state)).toBe(layoutFingerprint({ ...state, updated: 999 }));
   });
 
+  it('ход lastSeen внутри минуты не меняет, через минуту и смена фокуса — меняют', () => {
+    const at = (lastSeen, focusedAt = 0) => layoutFingerprint({ ...state, slots: { a1: { titles: ['x'], lastSeen, focusedAt } } });
+    expect(at(600)).toBe(at(659));
+    expect(at(600)).not.toBe(at(660));
+    expect(at(600)).not.toBe(at(600, 1));
+  });
+
   it('changes when a slot changes', () => {
     expect(layoutFingerprint(state)).not.toBe(
       layoutFingerprint({ ...state, slots: { a1: { titles: ['y'] } } }));

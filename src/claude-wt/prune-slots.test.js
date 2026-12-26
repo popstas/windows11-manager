@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const world = vi.hoisted(() => ({ statePath: '', windows: [], index: {} }));
+const world = vi.hoisted(() => ({ statePath: '', windows: [], index: {}, active: 0 }));
 
 vi.mock('../config.js', () => ({
   getConfig: () => ({
@@ -15,7 +15,7 @@ vi.mock('../config.js', () => ({
 vi.mock('../windows.js', () => ({
   getVisibleWindowIds: () => world.windows.map((w) => w.id),
   getWindowById: (id) => world.windows.find((w) => w.id === id),
-  getActiveWindowId: () => 0,
+  getActiveWindowId: () => world.active,
   focusWindowById: () => false,
   getLastInputAt: () => null,
   getWindows: () => world.windows,
@@ -37,7 +37,8 @@ const slot = (title, lastSeen) => ({
   titles: [title], cwd: '/p', bounds, desktop: null, focusedAt: 0, unreadAt: 0, lastSeen,
 });
 const win = (id, title, rect = bounds) => ({
-  id, path: 'C:/x/WindowsTerminal.exe', processId: id, getTitle: () => title, getBounds: () => rect,
+  id, path: 'C:/x/WindowsTerminal.exe', processId: id, rect, getTitle: () => title,
+  getBounds() { return this.rect; },
 });
 const MINIMIZED = { x: -32000, y: -32000, width: 160, height: 28 };
 
@@ -64,6 +65,7 @@ beforeEach(() => {
   }));
   world.windows = [win(1, '✳ mini', MINIMIZED), win(2, 'new-name')];
   world.index = { 'new-name': { id: 'renamed', cwd: '/p' } };
+  world.active = 0;
   vi.useFakeTimers({ now: START });
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
@@ -95,5 +97,49 @@ describe('чистка старых слотов в демоне', () => {
     await tick();
     // Окна закрыты, lastSeen у них не обновлялся — слоты уходят.
     expect(ids()).toEqual(['fresh']);
+  });
+});
+
+describe('запись состояния демоном', () => {
+  // Каждый тик ставит свой `updated`, поэтому новое значение в файле — новая запись.
+  const writesOver = async (ticks) => {
+    const seen = new Set([saved().updated]);
+    for (let i = 0; i < ticks; i++) {
+      await tick();
+      seen.add(saved().updated);
+    }
+    return seen.size - 1;
+  };
+  const settle = async () => {
+    world.windows = [win(1, 'fresh')];
+    startClaudeWt({ skipCrashCheck: true });
+    for (let i = 0; i < 5; i++) await tick();
+  };
+
+  it('минута тиков без изменений окон — не больше двух записей', async () => {
+    await settle();
+    expect(await writesOver(60)).toBeLessThanOrEqual(2);
+  });
+
+  it('отставание lastSeen на диске — не больше минуты', async () => {
+    await settle();
+    for (let i = 0; i < 150; i++) await tick();
+    expect(Date.now() / 1000 - saved().slots.fresh.lastSeen).toBeLessThanOrEqual(60);
+  });
+
+  it('смена места пишется тем же тиком', async () => {
+    await settle();
+    const moved = { x: 100, y: 50, width: 800, height: 600 };
+    // Объект окна демон держит по hwnd: двигается он сам, а не замена.
+    world.windows[0].rect = moved;
+    await tick();
+    expect(saved().slots.fresh.bounds).toEqual(moved);
+  });
+
+  it('фокус пишется тем же тиком', async () => {
+    await settle();
+    world.active = 1;
+    await tick();
+    expect(saved().slots.fresh.focusedAt).toBe(Date.now() / 1000);
   });
 });

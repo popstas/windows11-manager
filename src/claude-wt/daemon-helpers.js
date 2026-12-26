@@ -312,13 +312,22 @@ function desktopOnlyActions({ prevWindows = [], nextWindows = [], slots = {}, ac
   return out;
 }
 
+const LAST_SEEN_STEP_SEC = 60;
+
 /**
  * What the state file is actually for, minus the clock. `updated` ticks every
  * second, so comparing whole states would defeat the write deduplication it was
  * written for and put a file write on every tick.
+ *
+ * `lastSeen` — тоже часы: у открытого окна он растёт каждый тик. В отпечатке он
+ * округлён до LAST_SEEN_STEP_SEC, так что на диске отстаёт не больше этого; в
+ * памяти демона и в файле окон он точный. Всё остальное пишется тем же тиком.
  */
 function layoutFingerprint(state) {
-  return JSON.stringify({ slots: state?.slots ?? {}, marks: state?.marks ?? {}, lastLayout: state?.lastLayout ?? [] });
+  return JSON.stringify(
+    { slots: state?.slots ?? {}, marks: state?.marks ?? {}, lastLayout: state?.lastLayout ?? [] },
+    (key, value) => (key === 'lastSeen' ? Math.floor(value / LAST_SEEN_STEP_SEC) : value),
+  );
 }
 
 /**
