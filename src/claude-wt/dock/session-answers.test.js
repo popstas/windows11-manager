@@ -7,7 +7,7 @@ import { startHttpServer } from '../../http-server.js';
 import { readAnswer as readAnswerFile } from '../asked.js';
 import { ANSWERED, NEWER } from './answers-history.js';
 import { closedUnread } from './closed-answers.js';
-import { createResumeAnswer, stateAbsent } from './resume-answer.js';
+import { createResumeAnswer } from './resume-answer.js';
 import { codexScreen, codexStatusScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
 import { agyScreen, scrolledAgyScreen } from '../fixtures/agy-screen.fixture.js';
 
@@ -2739,7 +2739,7 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       makeResume: ({ winMan, world }) => {
         world.dump = { c1: { cwd: '/p/demo', title: 'demo-c1', vendor: '', live: false } };
         world.progress = { c1: { humanAt: 100, updated: 450 } };
-        winMan.claudeWtDumpSession = (id) => world.dump[id] ?? null;
+        winMan.claudeWtDumpSession = (id, { fresh = false } = {}) => (fresh && world.freshDump?.[id]) || world.dump[id] || null;
         winMan.resumeClaudeSession = vi.fn(async (opts) => {
           launches.push(opts);
           return result;
@@ -2909,6 +2909,22 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       expect(launches).toEqual([]);
     });
 
+    it('дамп к нажатию читается заново: процесс уже жив — refused', async () => {
+      const { answers, world, launches, send } = closedResume();
+      const frame = await answers.frame('c1');
+      world.freshDump = { c1: { ...world.dump.c1, live: true } };
+      expect((await send(frame)).body).toMatchObject({ result: 'refused', reason: ALIVE });
+      expect(launches).toEqual([]);
+    });
+
+    it('команда с `/` на кадре без вопросов уходит сообщением, а не падает', async () => {
+      const { answers, world, text, send } = closedResume();
+      world.items = {};
+      const res = await send(await answers.frame('c1'), { picks: [], notes: '/compact', allowCommands: true });
+      expect(res.body).toMatchObject({ result: 'sent' });
+      expect(text()).toBe('/compact');
+    });
+
     it.each([
       ['открыли заново', (world) => {
         world.rows.push(row('c1', 'demo-c1', 30));
@@ -2953,36 +2969,5 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       open();
       expect((await pending).body.result).toBe('sent');
     });
-  });
-});
-
-describe('ответ закрытой сессии без state.json', () => {
-  it.each([['файла нет — подтверждение любой humanAt', true, 'sent'], ['файл есть, но не читается — refused', false, 'refused']])(
-    '%s', async (_name, absent, result) => {
-      let state = null;
-      const resume = createResumeAnswer({
-        winMan: {
-          getClaudeWtConfig: () => ({ progressDir: 'p' }),
-          claudeWtDumpSession: () => ({ cwd: '/p', title: 't', vendor: '', live: false }),
-          resumeClaudeSession: async () => ({ ok: true }),
-        },
-        readProgress: () => state,
-        absent: () => absent,
-        sleep: async () => { state = { humanAt: 5 }; },
-      });
-      expect((await resume.send('c1', 'привет')).result).toBe(result);
-    },
-  );
-
-  it('stateAbsent: ENOENT при живом каталоге — да; нет каталога или файл есть — нет', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-state-'));
-    try {
-      expect(stateAbsent(dir, 'x')).toBe(true);
-      fs.writeFileSync(path.join(dir, 'x.state.json'), '{}');
-      expect(stateAbsent(dir, 'x')).toBe(false);
-      expect(stateAbsent(path.join(dir, 'нет'), 'x')).toBe(false);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
   });
 });

@@ -356,9 +356,9 @@ function claudeWtOrphanChildIds() {
 }
 
 /** Строка дампов по id (`loadDumpSessionFor`) для ответа закрытой сессии; выключен claude-wt — `null`. */
-function claudeWtDumpSession(id) {
+function claudeWtDumpSession(id, opts) {
   const cfg = getClaudeWtConfig();
-  return cfg.enabled ? loadDumpSessionFor(cfg, id) : null;
+  return cfg.enabled ? loadDumpSessionFor(cfg, id, opts) : null;
 }
 
 /**

@@ -65,11 +65,12 @@ const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function claudeCommands({
   winMan, log, notify, slots, now = () => Date.now(), sleep = defaultSleep, setProjectType = defaultSetProjectType,
   marks = null,
-}) {
   // id сессии → до какого момента новое открытие её не запускает. Infinity —
   // открытие ещё идёт. Ключ — настоящий id после поиска по имени, чтобы имя и
-  // uuid одной сессии делили одну защиту.
-  const opening = new Map();
+  // uuid одной сессии делили одну защиту. Общая с ответом закрытой сессии из
+  // Answer (dock/resume-answer.js) — отсюда параметр.
+  opening = new Map(),
+}) {
 
   /** Запустить открытие `key`, если такое же не идёт и не шло только что. */
   async function guardOpen(key, run) {

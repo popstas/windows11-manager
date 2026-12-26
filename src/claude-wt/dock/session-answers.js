@@ -834,7 +834,7 @@ function createSessionAnswers({
     const picked = pickedFrom(seen, picks, notesOf(body));
     if (picked.error) return { status: 400, body: { error: picked.error } };
     const command = !picks.length && SLASH_START.test(picked.text);
-    if (command && isStrictVendor(seen.ask.vendor)) {
+    if (command && isStrictVendor(seen.ask?.vendor)) {
       // Меню команд и поле ввода Codex и agy не проверены: лучше отказ, чем `unclear` с черновиком в поле.
       const error = `Replies starting with / are not supported for ${vendorOf(seen.ask.vendor).name} yet. Type it in the session window.`;
       return { status: 400, body: { error } };

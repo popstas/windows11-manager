@@ -762,9 +762,9 @@ describe('loadDumpSessionFor', () => {
     try {
       const sessionsFile = path.join(dir, 's.json');
       fs.writeFileSync(sessionsFile, JSON.stringify({ sessions: [{ id: 'a', cwd: '/p', title: 't', live: false }] }));
-      expect(loadDumpSessionFor({ sessionsFile }, 'a', 1000)).toEqual({ cwd: '/p', title: 't', vendor: '', live: false });
+      expect(loadDumpSessionFor({ sessionsFile }, 'a', { nowMs: 1000 })).toEqual({ cwd: '/p', title: 't', vendor: '', live: false });
       fs.rmSync(sessionsFile);
-      expect(loadDumpSessionFor({ sessionsFile }, 'a', 2000)).toBeNull();
+      expect(loadDumpSessionFor({ sessionsFile }, 'a', { nowMs: 2000 })).toBeNull();
     } finally {
       invalidateSessionIndex();
       fs.rmSync(dir, { recursive: true, force: true });

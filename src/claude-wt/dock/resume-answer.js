@@ -5,7 +5,7 @@
  * Кадр и нажатие — в session-answers.js.
  *
  * Отметки идущих запусков — в памяти службы: пока запуск идёт (до 60 с), второго
- * окна нет. Обе величины `humanAt` — с часов pc-virt, свои не сравниваются.
+ * окна нет; `opening` — та же защита, что у `claude-session-open`, в обе стороны. Обе величины `humanAt` — с часов pc-virt, свои не сравниваются.
  * `state.json` опрашивается только пока идёт запуск.
  */
 import fs from 'node:fs';
@@ -40,9 +40,9 @@ function stateAbsent(dir, id) {
 function createResumeAnswer({
   winMan, markBackground, now = Date.now, sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }),
   readProgress = ((reader) => (dir, id, opts) => reader.read(dir, id, opts))(createProgressReader()),
-  absent = stateAbsent,
+  absent = stateAbsent, opening = new Map(),
 }) {
-  // sessionId → { at, before, sent }
+  // sessionId → { at, before, sent, keys }
   const launches = new Map();
   const dir = () => winMan.getClaudeWtConfig().progressDir;
   const read = (id) => readProgress(dir(), id, { fresh: true });
@@ -51,9 +51,11 @@ function createResumeAnswer({
     return launches.get(id);
   };
 
+  const release = (keys) => keys.forEach((key) => opening.delete(key));
+
   /** Строка дампа, если сессию можно поднять: Claude, не местная, процесс точно не жив. */
-  function target(id) {
-    const s = winMan.claudeWtDumpSession?.(id);
+  function target(id, opts) {
+    const s = winMan.claudeWtDumpSession?.(id, opts);
     return s && s.live === false && vendorOf(s.vendor).id === 'claude' && !isLocalCwd(s.cwd) ? s : null;
   }
 
@@ -64,6 +66,7 @@ function createResumeAnswer({
     launch.sent ||= (read(id)?.humanAt ?? 0) > launch.before;
     if (launch.sent && open) {
       launches.delete(id);
+      release(launch.keys);
       return null;
     }
     return launch.sent ? DELIVERED : STARTING;
@@ -76,8 +79,12 @@ function createResumeAnswer({
   async function send(id, text, { since = 0 } = {}) {
     const refuse = (reason) => ({ result: 'refused', reason });
     if (running(id)) return refuse(STARTING);
-    const session = target(id);
+    // Мимо кеша: кадр мог быть снят до того, как процесс запустился.
+    const session = target(id, { fresh: true });
     if (!session) return refuse(MAYBE_ALIVE);
+    // session-open зовёт сессию и по имени (tasks.md), поэтому ключей два.
+    const keys = [id, session.title].filter(Boolean);
+    if (keys.some((key) => opening.get(key) > now())) return refuse(STARTING);
     const { promptB64 } = promptFromRequest(text);
     if (!promptB64) return refuse(TOO_LONG);
     const state = read(id);
@@ -86,8 +93,9 @@ function createResumeAnswer({
     const before = state?.humanAt ?? 0;
     if (before > since) return { result: 'stale' };
     // От `running` до отметки нет `await`: второе нажатие её уже видит.
-    const launch = { at: now(), before, sent: false };
+    const launch = { at: now(), before, sent: false, keys };
     launches.set(id, launch);
+    for (const key of keys) opening.set(key, launch.at + LAUNCH_HOLD_MS);
     let res;
     try {
       res = await winMan.resumeClaudeSession({
@@ -100,6 +108,7 @@ function createResumeAnswer({
     }
     if (!res?.ok) {
       launches.delete(id);
+      release(keys);
       return refuse(`${NOT_STARTED}: ${res?.reason}`);
     }
     const until = now() + CONFIRM_MS;

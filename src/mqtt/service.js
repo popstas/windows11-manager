@@ -163,11 +163,13 @@ function startService({
   // Итоги самозакрытых сессий в той же очереди; «прочитано» — по
   // `claude-session-seen`, его ставит и сам роутер.
   const closedAnswers = createClosedAnswers({ winMan, log, childIds });
+  // Одна защита от второго окна на session-open и на Send по закрытой сессии.
+  const opening = new Map();
   const sessionAnswers = createSessionAnswers({
     winMan: listWinMan, wezterm: createWezterm(), log, replyGuard,
     childIds, closed: closedAnswers,
     // Отметки скрытого запуска заводятся ниже, вместе с прятанием кнопок, отсюда замыкание.
-    resume: createResumeAnswer({ winMan, markBackground: (...args) => markBackground(...args) }),
+    resume: createResumeAnswer({ winMan, opening, markBackground: (...args) => markBackground(...args) }),
     dimmedIds: () => taskbarHide.dimmedSessions(),
     // Роутер отказ не бросает, а пишет в лог сама команда.
     markSeen: (id) => router.dispatch('claude-session-seen', { id }),
@@ -247,6 +249,7 @@ function startService({
     say: { queue: sayQueue },
     bellMail,
     closedAnswers,
+    opening,
   }));
 
   // Брокер этим троим не нужен, и ждать подключения они не должны: расстановка

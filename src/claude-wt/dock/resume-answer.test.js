@@ -1,0 +1,88 @@
+import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createResumeAnswer, stateAbsent } from './resume-answer.js';
+import { claudeCommands } from '../../commands/claude-commands.js';
+
+const ID = '11111111-2222-3333-4444-555555555555';
+
+describe('второй копии нет: Send из Answer и claude-session-open', () => {
+  function setup({ resume = async () => ({ ok: true, action: 'resume' }), sleep } = {}) {
+    const opening = new Map();
+    const resumeClaudeSession = vi.fn(resume);
+    const winMan = {
+      getClaudeWtConfig: () => ({ progressDir: 'p' }),
+      claudeWtDumpSession: () => ({ cwd: '/p', title: 'demo', vendor: '', live: false }),
+      claudeWtSessions: () => ({ ok: true, sessions: [] }),
+      resumeClaudeSession,
+    };
+    let time = 1_000_000;
+    let humanAt = 0;
+    const answer = createResumeAnswer({
+      winMan, opening, now: () => time, readProgress: () => ({ humanAt }),
+      sleep: sleep ?? (async (ms) => { time += ms; humanAt = 2; }),
+    });
+    const commands = claudeCommands({ winMan, opening, log: () => {}, notify: () => {}, slots: () => [], now: () => time });
+    const open = (id = ID) => commands['claude-session-open']({ action: 'terminal', id });
+    return { answer, open, resumeClaudeSession };
+  }
+
+  it.each([['по id', ID], ['по имени', 'demo']])('идёт подъём из Answer — session-open %s отвечает pending', async (_name, key) => {
+    // Ожидание не кончается: запуск всё время теста идёт.
+    const t = setup({ sleep: () => new Promise(() => {}) });
+    void t.answer.send(ID, 'привет');
+    await vi.waitFor(() => expect(t.resumeClaudeSession).toHaveBeenCalledTimes(1));
+    expect(await t.open(key)).toEqual({ action: 'pending' });
+    expect(t.resumeClaudeSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('идёт или только что прошло открытие через session-open — Send не запускает второй раз', async () => {
+    let done;
+    const t = setup({ resume: () => new Promise((r) => { done = r; }) });
+    const opened = t.open();
+    expect(await t.answer.send(ID, 'привет')).toEqual({ result: 'refused', reason: 'сессия запускается' });
+    done({ ok: true, action: 'resume' });
+    await opened;
+    expect(await t.answer.send(ID, 'привет')).toEqual({ result: 'refused', reason: 'сессия запускается' });
+    expect(t.resumeClaudeSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('неудавшийся подъём защиту снимает: session-open открывает сразу', async () => {
+    const resume = vi.fn().mockResolvedValueOnce({ ok: false, reason: 'ENOENT' }).mockResolvedValue({ ok: true, action: 'resume' });
+    const t = setup({ resume });
+    expect((await t.answer.send(ID, 'привет')).result).toBe('refused');
+    expect(await t.open()).toEqual({ action: 'resume' });
+  });
+});
+
+describe('ответ закрытой сессии без state.json', () => {
+  it.each([['файла нет — подтверждение любой humanAt', true, 'sent'], ['файл есть, но не читается — refused', false, 'refused']])(
+    '%s', async (_name, absent, result) => {
+      let state = null;
+      const resume = createResumeAnswer({
+        winMan: {
+          getClaudeWtConfig: () => ({ progressDir: 'p' }),
+          claudeWtDumpSession: () => ({ cwd: '/p', title: 't', vendor: '', live: false }),
+          resumeClaudeSession: async () => ({ ok: true }),
+        },
+        readProgress: () => state,
+        absent: () => absent,
+        sleep: async () => { state = { humanAt: 5 }; },
+      });
+      expect((await resume.send('c1', 'привет')).result).toBe(result);
+    },
+  );
+
+  it('stateAbsent: ENOENT при живом каталоге — да; нет каталога или файл есть — нет', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-state-'));
+    try {
+      expect(stateAbsent(dir, 'x')).toBe(true);
+      fs.writeFileSync(path.join(dir, 'x.state.json'), '{}');
+      expect(stateAbsent(dir, 'x')).toBe(false);
+      expect(stateAbsent(path.join(dir, 'нет'), 'x')).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
