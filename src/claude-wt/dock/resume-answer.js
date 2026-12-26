@@ -91,7 +91,9 @@ function createResumeAnswer({
     let res;
     try {
       res = await winMan.resumeClaudeSession({
-        id, cwd: session.cwd, name: session.title || id, promptB64, background: true, markBackground,
+        id, cwd: session.cwd, name: session.title || id, promptB64, background: true,
+        // У сессии уже есть state.json: стартом отметка сочтёт только новее этого.
+        markBackground: markBackground && ((sid, name) => markBackground(sid, name, { since: state?.updated })),
       });
     } catch (e) {
       res = { ok: false, reason: e.message };

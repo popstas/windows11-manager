@@ -2738,7 +2738,7 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       markSeen,
       makeResume: ({ winMan, world }) => {
         world.dump = { c1: { cwd: '/p/demo', title: 'demo-c1', vendor: '', live: false } };
-        world.progress = { c1: { humanAt: 100 } };
+        world.progress = { c1: { humanAt: 100, updated: 450 } };
         winMan.claudeWtDumpSession = (id) => world.dump[id] ?? null;
         winMan.resumeClaudeSession = vi.fn(async (opts) => {
           launches.push(opts);
@@ -2752,7 +2752,10 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
             await world.gate;
             world.time += ms;
             pauses += 1;
-            if (pauses === answersAfter) world.progress.c1 = { humanAt: 600 };
+            if (pauses === answersAfter) {
+              world.progress.c1 = { humanAt: 600 };
+              world.onConfirm?.();
+            }
           },
           readProgress: (dir, id) => world.progress[id] ?? null,
         });
@@ -2833,11 +2836,23 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       const started = world.time;
       const res = await send(await answers.frame('c1'), { notes: 'и ещё "это" $HOME' });
       expect(res.body).toMatchObject({ result: 'sent', resumed: true, frame: { kind: 'none', reason: 'ответ отправлен' } });
-      expect(launches).toEqual([expect.objectContaining({ id: 'c1', cwd: '/p/demo', name: 'demo-c1', background: true, markBackground })]);
+      expect(launches).toEqual([expect.objectContaining({ id: 'c1', cwd: '/p/demo', name: 'demo-c1', background: true })]);
+      // Отметке — прежнее `updated`: старый state.json не сойдёт за старт.
+      launches[0].markBackground('c1', 'demo-c1');
+      expect(markBackground).toHaveBeenCalledWith('c1', 'demo-c1', { since: 450 });
       expect(text()).toBe('1a 2b\n\nи ещё "это" $HOME');
       expect(world.time - started).toBe(1500);
       expect(markSeen).toHaveBeenCalledWith('c1');
       expect(sent).toEqual([]);
+    });
+
+    it('новые вопросы, пришедшие за время ожидания, не считаются отвеченными', async () => {
+      const { answers, world, send } = closedResume({ self: false });
+      const frame = await answers.frame('c1');
+      world.onConfirm = () => world.items.c1.push(q('h3', 700));
+      expect((await send(frame)).body.result).toBe('sent');
+      world.time += 60_000;
+      expect(await answers.frame('c1')).toMatchObject({ kind: 'choices', entry: 'h3', resumable: true });
     });
 
     it('unclear через 25 с без подтверждения; кадр — «сессия запускается», не просмотрено', async () => {

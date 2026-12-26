@@ -668,9 +668,10 @@ function createSessionAnswers({
     const progress = readProgress(dir, id);
     // У самозакрытой страницы `live` нет: отвеченные вопросы отсекаются здесь.
     if (seen.closed && seen.kind === 'choices' && seen.item.at < humanAtOf(id, progress)) return seen;
+    const last = readAnswers(dir, id).at(-1);
     return {
       ...seen, readOnly: undefined, reason: undefined, resumable: true, notesOk: true,
-      humanAt: progress?.humanAt || 0, lastItem: readAnswers(dir, id).at(-1)?.id ?? null,
+      humanAt: progress?.humanAt || 0, lastItem: last?.id ?? null, lastAt: last?.at,
     };
   }
 
@@ -900,13 +901,11 @@ function createSessionAnswers({
     const tail = result.reason ? `: ${result.reason}` : '';
     note(`${seen.base.name} (${id}): ответ ${picked.label} закрытой сессии — ${result.result}${tail}`, level);
     if (result.result === 'stale') return stale(id, includeSeen, entry);
-    if (result.result === 'sent') {
+    if (result.result === 'sent' && seen.lastAt !== undefined) {
       // Кеш чтения мог ещё не увидеть новый `humanAt`: отвеченное закрыто и так.
-      const last = readAnswers(winMan.getClaudeWtConfig().progressDir, id).at(-1);
-      if (last) {
-        closedUpTo.set(id, last.at);
-        trim(closedUpTo);
-      }
+      // Только пункт, на который отвечали: за ожидание мог прийти новый.
+      closedUpTo.set(id, seen.lastAt);
+      trim(closedUpTo);
     }
     const next = await after(id, includeSeen, result.result === 'sent' ? undefined : entry);
     if (result.result === 'sent') await markSeen(id);
