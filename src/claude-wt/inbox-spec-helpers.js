@@ -25,10 +25,7 @@
 // Управляющие: C0, DEL и C1 (0x00-0x1f, 0x7f-0x9f). У общего hasControlChar
 // только C0, а команда на той стороне отказала бы и остальным уже после того,
 // как менеджер записал файл открытым.
-const hasControlChar = v => [...String(v)].some((ch) => {
-  const c = ch.charCodeAt(0);
-  return c < 0x20 || (c >= 0x7f && c <= 0x9f);
-});
+const hasControlChar = v => /\p{Cc}/u.test(String(v));
 
 
 const INBOX_SPEC_VERSION = 1;
@@ -36,7 +33,7 @@ const DEFAULT_PROCESSED_DIR = 'processed';
 const DEFAULT_DUPLICATES_DIR = 'duplicates';
 const DEFAULT_INBOX_LOG = '~/log/inbox.log';
 
-// Те же символы, что UNSAFE_NAME в telegram-inbox-helpers.js: в base64 их нет,
+// В base64 их нет,
 // но имя потом попадает в `claude -n` и в строку лога на той стороне.
 const UNSAFE = /[;"'`$\\]/;
 
@@ -74,7 +71,7 @@ function isFileDir(v) {
 
 /** Лог: абсолютный путь или `~/…`, без управляющих символов. */
 function isLogPath(v) {
-  return typeof v === 'string' && (v.startsWith('/') || v.startsWith('~/')) && !hasControlChar(v) && !/["'`$\\;]/.test(v);
+  return typeof v === 'string' && (v.startsWith('/') || v.startsWith('~/')) && !hasControlChar(v) && !UNSAFE.test(v);
 }
 
 /**
@@ -113,6 +110,7 @@ function decodeInboxSpec(b64) {
 
 export {
   hasControlChar,
+  UNSAFE as UNSAFE_NAME,
   INBOX_SPEC_VERSION,
   DEFAULT_PROCESSED_DIR,
   DEFAULT_DUPLICATES_DIR,

@@ -237,10 +237,7 @@ function cacheWarnDue(warn, warnSec, nowSec, agent) {
  * теряет — поэтому служба запоминает «да» для пары (id, cacheAt) сама.
  */
 function newTurnSince(cacheAt, agent) {
-  if (!agent) return false;
-  if (agent.agentState === 'active') return true;
-  const updated = Number(agent.agentUpdated) || 0;
-  return agent.agentState !== 'idle' && updated > (Number(cacheAt) || 0) + NEW_TURN_MARGIN_SEC;
+  return agent?.agentState === 'active' || newTurnToRemember(cacheAt, agent);
 }
 
 /**

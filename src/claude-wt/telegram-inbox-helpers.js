@@ -15,6 +15,7 @@
  */
 import {
   hasControlChar,
+  UNSAFE_NAME,
   DEFAULT_DUPLICATES_DIR,
   DEFAULT_INBOX_LOG,
   DEFAULT_PROCESSED_DIR,
@@ -31,7 +32,6 @@ const STATE_VERSION = 1;
 // позиционные аргументы в launchNew), `$` и обратная кавычка раскрылись бы на
 // той стороне, `\` Windows разбирает в командной строке по-своему.
 // Управляющие символы — отдельной проверкой: в регулярке их не любит линтер.
-const UNSAFE_NAME = /[;"'`$\\]/;
 
 /**
  * Почему файл не открывается — или `null`, если открывается.
@@ -169,22 +169,18 @@ function uniqueSessionName(name, used = new Set()) {
   return `${name}-${n}`;
 }
 
-/** Отметки повтора (файл → когда) — только у файлов, которые ещё помнятся. */
+/** Пары `map` с годным значением — только у файлов, которые ещё помнятся. */
+const keepKnown = (map, processed, ok) => Object.fromEntries(Object.entries(map ?? {})
+  .filter(([file, value]) => Object.hasOwn(processed, file) && ok(value)));
+
+/** Отметки повтора (файл → когда). */
 function keepRetriedOf(retried = {}, processed = {}) {
-  const out = {};
-  for (const [file, at] of Object.entries(retried ?? {})) {
-    if (Object.hasOwn(processed, file) && Number.isFinite(at)) out[file] = at;
-  }
-  return out;
+  return keepKnown(retried, processed, Number.isFinite);
 }
 
-/** Выданные имена сессий — только у файлов, которые ещё помнятся. */
+/** Выданные имена сессий. */
 function keepSessionsOf(sessions = {}, processed = {}) {
-  const out = {};
-  for (const [file, name] of Object.entries(sessions ?? {})) {
-    if (Object.hasOwn(processed, file) && typeof name === 'string') out[file] = name;
-  }
-  return out;
+  return keepKnown(sessions, processed, (name) => typeof name === 'string');
 }
 
 /** Путь файла относительно `cwd` той стороны: `files/incoming-telegram/<имя>.md`. */
@@ -432,10 +428,9 @@ function parseInboxState(text) {
       }
     }
     const raw = data && typeof data.sessions === 'object' && data.sessions ? data.sessions : {};
-    const retried = data && typeof data.retried === 'object' && data.retried ? data.retried : {};
     const state = { processed, sessions: keepSessionsOf(raw, processed) };
     // Ключа `retried` у состояния без повторов нет — как у файла прежней версии.
-    const kept = keepRetriedOf(retried, processed);
+    const kept = keepRetriedOf(data?.retried, processed);
     if (Object.keys(kept).length) state.retried = kept;
     return state;
   } catch {

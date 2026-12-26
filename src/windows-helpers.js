@@ -49,4 +49,14 @@ function isMinimized(bounds, minimizedX = MINIMIZED_X) {
   return Number.isFinite(bounds?.x) && bounds.x < minimizedX;
 }
 
-export { matchRules, isWindowExcluded, isMinimized, MINIMIZED_X };
+/** Bounds живого окна; `null` — окна нет, оно свёрнуто или уже не читается. */
+function boundsOf(w) {
+  try {
+    const b = w?.getBounds?.();
+    return b && !isMinimized(b) ? b : null;
+  } catch {
+    return null; // процесс окна умер между перечислением и этой строкой
+  }
+}
+
+export { matchRules, isWindowExcluded, isMinimized, boundsOf, MINIMIZED_X };

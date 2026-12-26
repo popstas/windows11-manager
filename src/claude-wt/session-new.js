@@ -223,4 +223,4 @@ async function openNewSession(body, deps = {}) {
   return { ok: true, action: 'spawn', sessionId: vars.sessionId, name: vars.name };
 }
 
-export { openNewSession, restoreFocus, putUnderHead };
+export { openNewSession, restoreFocus };

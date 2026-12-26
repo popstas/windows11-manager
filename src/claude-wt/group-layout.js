@@ -27,7 +27,7 @@ import { placeWindow } from '../placement.js';
 import { virtualDesktop } from '../virtual-desktop.js';
 import { getClaudeWtConfig } from './index.js';
 import { resolveHeadLayout } from './head-zones.js';
-import { isMinimized } from '../windows-helpers.js';
+import { boundsOf } from '../windows-helpers.js';
 import { pickFocusTarget } from '../claude-layout-helpers.js';
 import { locateWindow, pickGroup, groupMembers, groupPlan, isCoordName } from './head-zones-helpers.js';
 
@@ -43,15 +43,6 @@ const DEFAULT_DEPS = {
 };
 
 const TAG = 'claude-place group';
-
-function boundsOf(w) {
-  try {
-    const b = w?.getBounds?.();
-    return b && !isMinimized(b) ? b : null;
-  } catch {
-    return null;
-  }
-}
 
 async function currentDesktop(d, activeId) {
   if (!activeId) return null;
@@ -107,24 +98,17 @@ async function arrangeGroup({ groups, selected, log = () => {} }, deps = {}) {
   const anchorSession = anchorId ? open.find(s => s.id === anchorId) : null;
   const anchorRect = anchorSession ? boundsOf(d.getWindow(anchorSession.windowId)) : null;
   const headMonitor = locateWindow(headRect, layout).monitor;
-  let monitor = headMonitor;
-  let rects = null;
-  if (anchorRect) {
-    const anchorMonitor = locateWindow(anchorRect, layout).monitor;
-    rects = pairRects(layout, cfg.headZones, anchorMonitor);
-    if (rects) {
-      monitor = anchorMonitor;
-      if (anchorMonitor !== headMonitor) {
-        log(`${TAG}: монитор окна ${anchorSession.title ?? anchorId} (${anchorMonitor}), не head (${headMonitor ?? '?'})`);
-      }
-    }
+  const anchorMonitor = anchorRect ? locateWindow(anchorRect, layout).monitor : null;
+  const anchorRects = anchorRect ? pairRects(layout, cfg.headZones, anchorMonitor) : null;
+  if (anchorRects && anchorMonitor !== headMonitor) {
+    log(`${TAG}: монитор окна ${anchorSession.title ?? anchorId} (${anchorMonitor}), не head (${headMonitor ?? '?'})`);
   }
-  if (!rects) rects = pairRects(layout, cfg.headZones, headMonitor);
+  let rects = anchorRects ?? pairRects(layout, cfg.headZones, headMonitor);
   if (!rects) {
     const fallback = Object.keys(cfg.headZones).map(Number).sort((a, b) => a - b)
       .find(m => pairRects(layout, cfg.headZones, m));
     if (fallback === undefined) return { ok: false, reason: 'ни у одного монитора headZones нет обеих зон' };
-    log(`${TAG}: монитор head (${monitor ?? '?'}) не в claudeWt.headZones — раскладываю на мониторе ${fallback}`, 'warn');
+    log(`${TAG}: монитор head (${headMonitor ?? '?'}) не в claudeWt.headZones — раскладываю на мониторе ${fallback}`, 'warn');
     rects = pairRects(layout, cfg.headZones, fallback);
   }
 

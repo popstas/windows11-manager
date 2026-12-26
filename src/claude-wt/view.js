@@ -34,18 +34,14 @@ import { resolveBellMailTitles } from './bell-mail-helpers.js';
  * `getBounds()` — только у победивших окон, по одному на открытую сессию.
  */
 function openSessionMap(sessionIndex, state, minimized = null) {
-  const map = new Map();
   const wins = new Map();
   for (const w of getWindows().filter(isTerminalWindow)) {
     const resolved = resolveSession(stripTitleDecoration(w.getTitle()), sessionIndex, state.slots);
     if (!resolved) continue;
     // Same title on two windows: keep the larger hwnd (newest). Ties in the
     // dump no longer block — resolveSession already picked a best id.
-    const prev = map.get(resolved.id);
-    if (prev === undefined || w.id > prev) {
-      map.set(resolved.id, w.id);
-      wins.set(resolved.id, w);
-    }
+    const prev = wins.get(resolved.id);
+    if (!prev || w.id > prev.id) wins.set(resolved.id, w);
   }
   if (minimized) {
     for (const [id, w] of wins) {
@@ -54,7 +50,7 @@ function openSessionMap(sessionIndex, state, minimized = null) {
       if (isMinimized(bounds)) minimized.add(id);
     }
   }
-  return map;
+  return new Map([...wins].map(([id, w]) => [id, w.id]));
 }
 
 /**

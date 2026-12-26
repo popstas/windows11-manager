@@ -55,13 +55,9 @@ function createChildIds({
   // Codex-дети — из дампа (строки `vendor: "codex"` с `headId`): их файлы в
   // каталоге названы spawn-id, а окно codex привязано к agentId. Читаются
   // вместе с каталогом и с тем же правилом сбоя: остаётся прежний список.
-  function readCodexIds() {
-    return typeof winMan.claudeWtCodexChildIds === 'function' ? winMan.claudeWtCodexChildIds() : new Set();
-  }
-
-  function readOrphanIds() {
-    return typeof winMan.claudeWtOrphanChildIds === 'function' ? winMan.claudeWtOrphanChildIds() : new Set();
-  }
+  const readDumpIds = (method) => () => (typeof winMan[method] === 'function' ? winMan[method]() : new Set());
+  const readCodexIds = readDumpIds('claudeWtCodexChildIds');
+  const readOrphanIds = readDumpIds('claudeWtOrphanChildIds');
 
   function readDirIds() {
     const dir = childrenDirFor(winMan.getClaudeWtConfig());
