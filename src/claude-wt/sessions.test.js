@@ -216,7 +216,7 @@ describe('loadSessionIndex', () => {
     const p = freshPath();
     writeDump(p, dumpWith('ccfzf'), T0);
     expect(loadSessionIndex(p)).toEqual({
-      ccfzf: { id: 's0', cwd: '/p0', title: 'ccfzf', ambiguous: false },
+      ccfzf: { id: 's0', cwd: '/p0', title: 'ccfzf', live: true, ambiguous: false },
     });
   });
 
@@ -238,7 +238,7 @@ describe('loadSessionIndex', () => {
     loadSessionIndex(p);
     writeDump(p, dumpWith('home'), T1);
     const index = loadSessionIndex(p);
-    expect(index.home).toEqual({ id: 's0', cwd: '/p0', title: 'home', ambiguous: false });
+    expect(index.home).toEqual({ id: 's0', cwd: '/p0', title: 'home', live: true, ambiguous: false });
     expect(index.ccfzf).toBeUndefined();
   });
 
@@ -254,7 +254,7 @@ describe('loadSessionIndex', () => {
     writeDump(p, dumpWith('home'), T0);
     expect(loadSessionIndex(p, '', base + 1000).home).toBeUndefined();
     expect(loadSessionIndex(p, '', base + 20000).home)
-      .toEqual({ id: 's0', cwd: '/p0', title: 'home', ambiguous: false });
+      .toEqual({ id: 's0', cwd: '/p0', title: 'home', live: true, ambiguous: false });
   });
 
   it('invalidateSessionIndex forces a re-read even within the age window', () => {
@@ -265,7 +265,7 @@ describe('loadSessionIndex', () => {
     writeDump(p, dumpWith('home'), T0);
     invalidateSessionIndex();
     expect(loadSessionIndex(p, '', base + 1000).home)
-      .toEqual({ id: 's0', cwd: '/p0', title: 'home', ambiguous: false });
+      .toEqual({ id: 's0', cwd: '/p0', title: 'home', live: true, ambiguous: false });
   });
 
   it('yields an empty index for a path that does not exist', () => {
@@ -316,7 +316,7 @@ describe('loadSessionIndex', () => {
     expect(loadSessionIndex(p, '', base + 1000).home)
       .toBeUndefined();
     expect(loadSessionIndex(p, '', base + 1000, true).home)
-      .toEqual({ id: 's0', cwd: '/p0', title: 'home', ambiguous: false });
+      .toEqual({ id: 's0', cwd: '/p0', title: 'home', live: true, ambiguous: false });
   });
 });
 
@@ -433,7 +433,7 @@ describe('loadSessionIndex и отметка каталога состояний
     writeDump(p, withStamps('home'), T1);
     const index = loadSessionIndex(p, '/progress');
     expect(progressStamp).not.toHaveBeenCalled();
-    expect(index.home).toEqual({ id: 's0', cwd: '/p0', title: 'home', ambiguous: false });
+    expect(index.home).toEqual({ id: 's0', cwd: '/p0', title: 'home', live: true, ambiguous: false });
     expect(index.ccfzf).toBeUndefined();
   });
 
@@ -456,7 +456,7 @@ describe('loadSessionIndex и отметка каталога состояний
     writeDump(p, withStamps('home'), T0);
     expect(loadSessionIndex(p, '/progress', base + 1000).home).toBeUndefined();
     expect(loadSessionIndex(p, '/progress', base + 20000).home)
-      .toEqual({ id: 's0', cwd: '/p0', title: 'home', ambiguous: false });
+      .toEqual({ id: 's0', cwd: '/p0', title: 'home', live: true, ambiguous: false });
     expect(progressStamp).not.toHaveBeenCalled();
   });
 
@@ -471,7 +471,7 @@ describe('loadSessionIndex и отметка каталога состояний
     // Сброс кэша забывает и usesHookStamps: следующее чтение снова «не знает»
     // и опять спрашивает сеть — ровно как первое чтение нового пути.
     expect(loadSessionIndex(p, '/progress', base + 1000).home)
-      .toEqual({ id: 's0', cwd: '/p0', title: 'home', ambiguous: false });
+      .toEqual({ id: 's0', cwd: '/p0', title: 'home', live: true, ambiguous: false });
     expect(progressStamp).toHaveBeenCalled();
   });
 });
@@ -674,7 +674,7 @@ describe('codex-строки дампа', () => {
     const cfg = { sessionsFile: p, progressDir: '' };
     const index = loadSessionIndexFor(cfg, 1, false, dir);
     expect(index['bus-smoke-codex']).toMatchObject({ id: 'x1', cwd: '/p/a', title: 'bus-smoke-codex' });
-    expect(index['claude-a']).toEqual({ id: 'c1', cwd: '/p/a', title: 'claude-a', ambiguous: false });
+    expect(index['claude-a']).toEqual({ id: 'c1', cwd: '/p/a', title: 'claude-a', live: true, ambiguous: false });
   });
 
   it('вендоры из того же прохода: только codex, agent с updated из activityAt', () => {

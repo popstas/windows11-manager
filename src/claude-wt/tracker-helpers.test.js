@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { trackTitle, titleWinnerIds, resolveSession, isMinimized } from './tracker-helpers.js';
+import { indexSessions } from './sessions-helpers.js';
 import { isMinimized as isMinimizedBounds } from '../windows-helpers.js';
 
 const win = (over = {}) => ({ id: 1, title: 'ccfzf', bounds: { x: 0, y: 0, width: 800, height: 600 }, ...over });
@@ -98,6 +99,9 @@ const bounds = (x, y) => ({ x, y, width: 800, height: 600 });
 const index = { ccfzf: { id: 'a1', cwd: '/p', title: 'ccfzf', ambiguous: false } };
 
 // Прогоняет тики, пока заголовок не станет стабильным, и отдаёт последний результат.
+// Индекс, в котором дамп называет ту же сессию живой: окно с пометкой принимает только такую.
+const liveIndex = { ccfzf: { ...index.ccfzf, live: true } };
+
 function run(ticks, { state = emptyState(), sessionIndex = index, options, monitors, noAutoplace } = {}) {
   let prevWindows = [];
   let out = { nextWindows: [], actions: [], bindings: [], nextState: state };
@@ -132,7 +136,7 @@ describe('step', () => {
     const state = { ...emptyState(), slots: { a1: upsertSlot(undefined, { title: 'ccfzf', bounds: bounds(500, 500), desktop: 2, now: 1 }) } };
     const shell = [{ id: 1, title: 'popstas@pc-virt: ~', bounds: bounds(0, 0) }];
     const session = [{ id: 1, title: 'ccfzf', bounds: bounds(3000, 100) }];
-    const out = run([shell, shell, session, session], { state, noAutoplace: new Set([1]) });
+    const out = run([shell, shell, session, session], { state, sessionIndex: liveIndex, noAutoplace: new Set([1]) });
     expect(out.actions).toEqual([]);
   });
 
@@ -142,7 +146,7 @@ describe('step', () => {
     const state = { ...emptyState(), slots: { a1: upsertSlot(undefined, { title: 'ccfzf', bounds: bounds(500, 500), desktop: 2, now: 1 }) } };
     const shell = [{ id: 1, title: 'popstas@pc-virt: ~', bounds: bounds(0, 0) }];
     const session = [{ id: 1, title: 'ccfzf', bounds: bounds(3000, 100) }];
-    const out = run([shell, shell, session, session], { state, noAutoplace: new Set([1]) });
+    const out = run([shell, shell, session, session], { state, sessionIndex: liveIndex, noAutoplace: new Set([1]) });
     expect(out.nextState.slots.a1.bounds).toEqual(bounds(3000, 100));
   });
 
@@ -160,7 +164,7 @@ describe('step', () => {
     const state = { ...emptyState(), slots: { a1: upsertSlot(undefined, { title: 'ccfzf', bounds: bounds(500, 500), desktop: 2, now: 1 }) } };
     const shell = [{ id: 1, title: 'popstas@pc-virt: ~', bounds: bounds(0, 0) }];
     const session = [{ id: 1, title: 'ccfzf', bounds: bounds(-32000, -32000) }];
-    const out = run([shell, shell, session, session], { state, noAutoplace: new Set([1]) });
+    const out = run([shell, shell, session, session], { state, sessionIndex: liveIndex, noAutoplace: new Set([1]) });
     expect(out.actions).toEqual([]);
     expect(out.nextState.slots.a1.bounds).toEqual(bounds(500, 500));
   });
@@ -394,6 +398,93 @@ describe('step late session resolution', () => {
     });
     expect(out.nextState.slots.c3.bounds).toEqual(bounds(30, 40));
     expect(out.bindings).toEqual([{ windowId: 2, sessionId: 'c3' }]);
+  });
+});
+
+// Дамп называет и закрытые сессии: пока новой в нём нет, под её заголовком стоит закрытая тёзка.
+describe('step new window named like a closed session', () => {
+  const zone = bounds(10, 20);
+  const home = bounds(500, 500);
+  const shell = [{ id: 1, title: 'popstas@pc-virt: ~', bounds: zone }];
+  const named = [{ id: 1, title: 'home', bounds: zone }];
+  const dumped = (id, live, mtime) => indexSessions({ sessions: [{ id, title: 'home', live, mtime, cwd: '/p' }] });
+  const closed = dumped('old', false, 1);
+  const own = dumped('new', true, 2);
+  const marked = new Set([1]);
+  const oldSlot = () => ({
+    ...emptyState(),
+    slots: { old: upsertSlot(undefined, { title: 'home', bounds: home, desktop: 2, now: 1 }) },
+  });
+  // Тик: окна, индекс и пометки (после минуты их уже нет).
+  function play(ticks, out = { nextWindows: [], nextState: oldSlot() }) {
+    for (const [windows, sessionIndex, noAutoplace] of ticks) {
+      out = step({ prevWindows: out.nextWindows, windows, sessionIndex, state: out.nextState, now: 1000, noAutoplace });
+    }
+    return out;
+  }
+
+  it.each([['the dump', closed], ['slot history', {}]])(
+    'keeps the closed namesake slot when %s is all that knows the title, also after the mark expires', (_, idx) => {
+      const out = play([[shell, idx, marked], [shell, idx, marked], [named, idx, marked], [named, idx, marked], [named, idx], [named, idx]]);
+      expect(out.actions).toEqual([]);
+      expect(out.nextWindows[0].sessionId).toBe(null);
+      expect(out.nextState.slots.old.bounds).toEqual(home);
+    },
+  );
+
+  it('binds its own session once the dump names it live, and the closed one returns to its place', () => {
+    let out = play([[named, closed, marked], [named, closed, marked], [named, closed], [named, own]]);
+    expect(out.nextWindows[0].sessionId).toBe('new');
+    expect(out.nextState.slots.new.bounds).toEqual(zone);
+    expect(out.nextState.slots.old.bounds).toEqual(home);
+    expect(out.actions).toEqual([]);
+
+    const resumed = [{ id: 2, title: 'home', bounds: bounds(0, 0) }];
+    const back = dumped('old', true, 3);
+    out = play([[resumed, back], [resumed, back]], out);
+    expect(out.actions).toEqual([{ windowId: 2, bounds: home, desktop: 2 }]);
+    expect(out.nextState.slots.old.bounds).toEqual(home);
+  });
+
+  it('rewrites a returned session slot with the chosen place once live, without moving the window', () => {
+    const back = dumped('old', true, 3);
+    const out = play([[named, closed, marked], [named, closed, marked], [named, back]]);
+    expect(out.actions).toEqual([]);
+    expect(out.nextState.slots.old.bounds).toEqual(zone);
+  });
+
+  // Стол помеченного окна: не навязывается запомненный и перечитывается в слот.
+  it.each([
+    ['a mark that arrives on the binding tick', [[named, {}], [named, own, marked]]],
+    ['a late binding', [[named, closed, marked], [named, closed, marked], [named, dumped('old', true, 3)]]],
+    ['a binding on the title change', [[named, dumped('old', true, 3), marked], [named, dumped('old', true, 3), marked]]],
+  ])('keeps the window on its desktop and reads it again after %s', (_, ticks) => {
+    const out = play(ticks);
+    const { sessionId } = out.nextWindows[0];
+    expect(out.nextWindows[0].byHand).toBe(true);
+    expect(out.bindings).toEqual([{ windowId: 1, sessionId }]);
+  });
+
+  it('forgets the mark together with the closed window', () => {
+    const out = play([[named, closed, marked], [named, closed, marked], [[], closed], [named, closed], [named, closed]]);
+    expect(out.actions).toEqual([{ windowId: 1, bounds: home, desktop: 2 }]);
+  });
+
+  it('keeps the namesake slot after a daemon restart while the mark is alive', () => {
+    const before = play([[named, closed, marked], [named, closed, marked]]);
+    const out = play([[named, closed, marked], [named, closed, marked]], { nextWindows: [], nextState: before.nextState });
+    expect(out.actions).toEqual([]);
+    expect(out.nextState.slots.old.bounds).toEqual(home);
+  });
+
+  it('keeps a minimized marked window off the namesake and binds it to its own session', () => {
+    const away = [{ id: 1, title: 'home', bounds: bounds(-32000, -32000) }];
+    let out = play([[away, closed, marked], [away, closed, marked], [away, closed]]);
+    expect(out.nextWindows[0].sessionId).toBe(null);
+    out = play([[away, own]], out);
+    expect(out.nextWindows[0].sessionId).toBe('new');
+    expect(Object.keys(out.nextState.slots)).toEqual(['old']);
+    expect(out.nextState.slots.old.bounds).toEqual(home);
   });
 });
 

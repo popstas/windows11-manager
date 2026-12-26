@@ -10,7 +10,7 @@ const session = (over = {}) => ({
 describe('indexSessions', () => {
   it('indexes sessions by title', () => {
     const index = indexSessions({ sessions: [session()] });
-    expect(index.ccfzf).toEqual({ id: 'a1', cwd: '/home/popstas/p', title: 'ccfzf', ambiguous: false });
+    expect(index.ccfzf).toEqual({ id: 'a1', cwd: '/home/popstas/p', title: 'ccfzf', live: false, ambiguous: false });
   });
 
   it('prefers a live session over a dead one with the same title', () => {
@@ -398,7 +398,7 @@ describe('codex в дампе', () => {
   ])('окно «%s» привязывается к строке codex', (windowTitle) => {
     const index = indexSessions({ sessions: [session(), codex()] });
     expect(stripTitleDecoration(windowTitle)).toBe('bus-smoke-codex');
-    expect(resolveSession(stripTitleDecoration(windowTitle), index, {})).toEqual({ id: 'x1', cwd: '/p/a', ambiguous: false });
+    expect(resolveSession(stripTitleDecoration(windowTitle), index, {})).toEqual({ id: 'x1', cwd: '/p/a', live: true, ambiguous: false });
   });
 
   it('имена вида <суть>-codex и codex-* stripTitleDecoration не трогает', () => {
@@ -441,7 +441,7 @@ describe('codex в дампе', () => {
     const claude = [session(), session({ id: 'b2', title: 'other' })];
     expect(indexSessions({ sessions: [...claude, codex()] })).toEqual({
       ...indexSessions({ sessions: claude }),
-      'bus-smoke-codex': { id: 'x1', cwd: '/p/a', title: 'bus-smoke-codex', ambiguous: false },
+      'bus-smoke-codex': { id: 'x1', cwd: '/p/a', title: 'bus-smoke-codex', live: true, ambiguous: false },
     });
   });
 });
