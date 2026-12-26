@@ -5,6 +5,7 @@ import {
   indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLive, indexLeaves, indexVendors, indexContexts, hasHookStamp,
   mergeIndexes, codexChildIds, orphanChildIds, dumpSessions,
 } from './sessions-helpers.js';
+import { stripTitleDecoration } from './title-helpers.js';
 import { progressStamp, activityAt, activityProbe } from './progress.js';
 import { fileOps, netReads, runSync } from './net-reads.js';
 import { indexBellMailCandidates, mergeBellMailCandidates } from './bell-mail-helpers.js';
@@ -18,7 +19,7 @@ const observedLocalPaths = new WeakMap();
 /** Пустые индексы дампа; новый индекс дописывается сюда и в `dumpRules`. */
 const emptyIndexes = () => ({
   bellMailCandidates: new Map(), bellMailReadable: false,
-  index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, live: {}, leaves: {}, vendors: {}, contexts: {}, cacheAts: {},
+  index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, live: {}, leaves: {}, vendors: {}, contexts: {}, cacheAts: {}, liveTitles: [],
 });
 const EMPTY = Object.freeze(emptyIndexes());
 let lastWarnedAt = 0;
@@ -176,6 +177,16 @@ function loadDump(filePath, progressDir = '', nowMs = Date.now(), wanted = false
   return next;
 }
 
+/**
+ * Заголовки живых сессий дампа - до выбора одной сессии на заголовок: в индексе
+ * живую может перекрыть мёртвая тёзка (свежее по хуку или из другого дампа).
+ */
+function liveTitlesOf(dump) {
+  return dumpSessions(dump)
+    .filter(s => s?.live === true && s.title && s.kind !== 'background')
+    .map(s => stripTitleDecoration(s.title));
+}
+
 /** Правила чтения дампа (`net-reads.js`); что при какой ошибке — у `loadDump`. */
 function* dumpRules(cache, {
   filePath, progressDir, nowMs, wanted = false, quietMissing = false, observed, aheadMs = 0,
@@ -220,6 +231,7 @@ function* dumpRules(cache, {
       owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), live: indexLive(dump), leaves: indexLeaves(dump),
       bellMailCandidates, bellMailReadable,
       vendors: indexVendors(dump), contexts: indexContexts(dump), cacheAts: indexCacheAts(dump),
+      liveTitles: liveTitlesOf(dump),
       usesHookStamps: dumpNeedsHookStamps(dump),
     };
   } catch (e) {
@@ -342,10 +354,7 @@ function loadOrphanChildIdsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
 
 /** Заголовки живых сессий всех источников - имена, занятые для новой. */
 function loadLiveTitlesFor(cfg, nowMs = Date.now(), home = os.homedir()) {
-  const all = loadAll(cfg, nowMs, false, home);
-  const live = mergeField(all, 'live');
-  const titles = Object.entries(mergeField(all, 'index')).filter(([, s]) => live[s.id] === true);
-  return new Set(titles.map(([title]) => title));
+  return new Set(loadAll(cfg, nowMs, false, home).flatMap(a => a.dump.liveTitles ?? []));
 }
 
 /**
