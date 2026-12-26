@@ -75,6 +75,9 @@ const BACKGROUND_START_MS = 60 * 1000;
 
 // Отметка запуска, под которой агент ещё не подал состояния.
 const unstarted = e => e?.mode === 'background' && Boolean(e.name) && !e.started;
+// У возобновлённой сессии уже лежит state.json прошлой жизни (`since` отметки):
+// ни стартом, ни сигналом он не считается.
+const previousLife = (e, a) => unstarted(e) && a.agentUpdated <= e.since;
 
 /**
  * addTab всем видимым окнам терминалов в обход службы — для CLI, когда служба
@@ -307,8 +310,7 @@ function startTaskbarHide({
     for (const a of agents) {
       if (!a.agentState) continue;
       const e = store.get(a.sessionId);
-      // У возобновлённой сессии уже лежит state.json прошлой жизни (`since` отметки).
-      if (unstarted(e) && !(a.agentUpdated <= e.since)) store.patch(a.sessionId, { started: true, failed: false });
+      if (unstarted(e) && !previousLife(e, a)) store.patch(a.sessionId, { started: true, failed: false });
       if (e?.mode !== 'hide') continue;
       const setAt = store.setAtOf?.(a.sessionId);
       const stale = Number.isFinite(setAt) && !((a.agentUpdated ?? 0) * 1000 > setAt)
@@ -391,7 +393,7 @@ function startTaskbarHide({
       const agents = candidates.size ? winMan.claudeWtWindowAgents(windows.filter(w => candidates.has(w.id))) : [];
       advanceExplicit(agents);
       watchStart();
-      const agentOf = new Map(agents.map(a => [a.sessionId, a]));
+      const agentOf = new Map(agents.filter(a => !previousLife(store.get(a.sessionId), a)).map(a => [a.sessionId, a]));
       // Мигание кеша (taskbar.js) — тоже сигнал: скрытый пикер узнал бы о нём
       // только через минуты бэкоффа, а мигать спрятанной кнопкой некуда.
       // Сеть не трогается — это память соседнего модуля.

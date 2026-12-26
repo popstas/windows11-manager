@@ -881,7 +881,14 @@ function createSessionAnswers({
 
   /** Окно и сообщение всё те же — поднять сессию и отдать ей ответ; иначе `stale` или `refused`. */
   async function reopen(id, seen, text) {
-    const live = await inspect(id, readRows({ fresh: true }), { fresh: true });
+    // Не `readRows`: пустой список при отказе чтения сошёл бы за «окна нет».
+    let rows;
+    try {
+      rows = rowsOrThrow({ openOnly: true, oneOff: true });
+    } catch (e) {
+      return { result: 'refused', reason: 'состояние сессии не прочитано', detail: e.message };
+    }
+    const live = await inspect(id, rows, { fresh: true });
     // Окно у сессии уже есть: открыли заново.
     if (!live.windowFail) return { result: 'stale' };
     if (live.twin) return { result: 'refused', reason: 'в окне другая сессия' };
@@ -899,7 +906,7 @@ function createSessionAnswers({
     trim(spent);
     const result = await reopen(id, seen, picked.text);
     const level = result.result === 'sent' ? 'info' : result.result === 'unclear' ? 'error' : 'warn';
-    const tail = result.reason ? `: ${result.reason}` : '';
+    const tail = result.reason ? `: ${result.reason}${result.detail ? ` (${result.detail})` : ''}` : '';
     note(`${seen.base.name} (${id}): ответ ${picked.label} закрытой сессии — ${result.result}${tail}`, level);
     if (result.result === 'stale') return stale(id, includeSeen, entry);
     if (result.result === 'sent' && seen.lastAt !== undefined) {
@@ -910,7 +917,8 @@ function createSessionAnswers({
     }
     const next = await after(id, includeSeen, result.result === 'sent' ? undefined : entry);
     if (result.result === 'sent') await markSeen(id);
-    return { status: 200, body: { ...result, frame: next } };
+    // `detail` — только в лог.
+    return { status: 200, body: { ...result, detail: undefined, frame: next } };
   }
 
   /** Пункт истории `entry` перед печатью, по свежим файлам: `null` — отвечать можно, иначе `stale` или `refused`. */

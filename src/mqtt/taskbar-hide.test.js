@@ -1045,6 +1045,18 @@ describe('скрытый запуск', () => {
     expect(createTaskbarHideStore({ file: t.file }).get(A)).toMatchObject({ since: 999 });
   });
 
+  it('непросмотренный итог прошлой жизни не возвращает кнопку возобновляемой сессии', () => {
+    const t = setup({ windows: minimized(), sessions: { 1: A }, agents: { 1: { state: 'review', updated: 999 } } });
+    t.store.set(A, 'background');
+    t.store.patch(A, { name: 'task-a', since: 999, hwnd: 1 });
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([['delete', 1]]);
+    t.world.agents[1] = { state: 'review', updated: 1005 };
+    t.svc.tick();
+    expect(last(t)).toBe('add');
+  });
+
   it('состояние новее прежнего — старт', () => {
     expect(resumed(1000).notes).toEqual([]);
   });

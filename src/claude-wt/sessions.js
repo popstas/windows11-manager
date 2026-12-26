@@ -356,10 +356,12 @@ function loadOrphanChildIdsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
  * Строка дампов по id (`indexRows`) с `live` (`indexLive`: `undefined` — не знаем);
  * нет сессии — `null`. Недоступный дамп не в счёт: по старому `live: false`
  * поднимать нечего, сессия могла уже запуститься. `fresh` — перечитать мимо кеша
- * (перед самим запуском).
+ * (перед самим запуском); дамп, не открывшийся на `r+`, тогда тоже не в счёт —
+ * клиент SMB мог отдать старое содержимое.
  */
 function loadDumpSessionFor(cfg, id, { fresh = false, nowMs = Date.now(), home = os.homedir() } = {}) {
-  const all = loadAll(cfg, nowMs, fresh, home).filter(a => a.dump.bellMailReachable !== false);
+  const all = loadAll(cfg, nowMs, fresh, home)
+    .filter(a => a.dump.bellMailReachable !== false && (!fresh || a.dump.bellMailReadable));
   const row = mergeField(all, 'rows')[id];
   return row ? { ...row, live: mergeField(all, 'live')[id] } : null;
 }

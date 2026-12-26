@@ -757,6 +757,20 @@ describe('loadOrphanChildIdsFor', () => {
 });
 
 describe('loadDumpSessionFor', () => {
+  // Без `r+` кеш клиента SMB может отдать старое содержимое: для запуска это «не знаем».
+  it.skipIf(process.getuid?.() === 0)('перед запуском дамп, не открывшийся мимо кеша, не в счёт', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-rows-'));
+    try {
+      const sessionsFile = path.join(dir, 's.json');
+      fs.writeFileSync(sessionsFile, JSON.stringify({ sessions: [{ id: 'a', live: false }] }), { mode: 0o444 });
+      expect(loadDumpSessionFor({ sessionsFile }, 'a')).toMatchObject({ live: false });
+      expect(loadDumpSessionFor({ sessionsFile }, 'a', { fresh: true })).toBeNull();
+    } finally {
+      invalidateSessionIndex();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('дамп перестал читаться — `live: false` из кеша не в счёт', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-rows-'));
     try {

@@ -2929,6 +2929,14 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       expect(launches).toEqual([]);
     });
 
+    it('список сессий к нажатию не прочитан — refused: окно могло уже открыться', async () => {
+      const { answers, winMan, launches, send } = closedResume();
+      const frame = await answers.frame('c1');
+      winMan.claudeWtSessions.mockReturnValue({ ok: false, reason: 'boom' });
+      expect((await send(frame)).body).toMatchObject({ result: 'refused', reason: 'состояние сессии не прочитано' });
+      expect(launches).toEqual([]);
+    });
+
     it('команда с `/` на кадре без вопросов уходит сообщением, а не падает', async () => {
       const { answers, world, text, send } = closedResume();
       world.items = {};
