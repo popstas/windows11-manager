@@ -40,6 +40,7 @@ import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
 import { createAnswersWait } from '../claude-wt/dock/answers-wait.js';
 import { createSessionAnswers } from '../claude-wt/dock/session-answers.js';
+import { createResumeAnswer } from '../claude-wt/dock/resume-answer.js';
 import { createClosedAnswers } from '../claude-wt/dock/closed-answers.js';
 import { createReplyGuard } from '../claude-wt/dock/reply-guard.js';
 import { createWinInput } from '../claude-wt/dock/win-input.js';
@@ -165,6 +166,8 @@ function startService({
   const sessionAnswers = createSessionAnswers({
     winMan: listWinMan, wezterm: createWezterm(), log, replyGuard,
     childIds, closed: closedAnswers,
+    // Отметки скрытого запуска заводятся ниже, вместе с прятанием кнопок, отсюда замыкание.
+    resume: createResumeAnswer({ winMan, markBackground: (id, name) => markBackground(id, name) }),
     dimmedIds: () => taskbarHide.dimmedSessions(),
     // Роутер отказ не бросает, а пишет в лог сама команда.
     markSeen: (id) => router.dispatch('claude-session-seen', { id }),

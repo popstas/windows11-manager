@@ -307,9 +307,12 @@ function startTaskbarHide({
     for (const a of agents) {
       if (!a.agentState) continue;
       const e = store.get(a.sessionId);
-      if (unstarted(e)) store.patch(a.sessionId, { started: true, failed: false });
-      if (e?.mode !== 'hide') continue;
       const setAt = store.setAtOf?.(a.sessionId);
+      // У возобновлённой сессии уже лежит state.json прошлой жизни: старт — только
+      // состояние новее отметки (5 с на расхождение часов с pc-virt).
+      const old = (a.agentUpdated ?? 0) * 1000 <= setAt - 5000;
+      if (unstarted(e) && !old) store.patch(a.sessionId, { started: true, failed: false });
+      if (e?.mode !== 'hide') continue;
       const stale = Number.isFinite(setAt) && !((a.agentUpdated ?? 0) * 1000 > setAt)
         && now() - setAt < TASKBAR_STALE_GRACE_MS;
       if (a.agentState !== 'active' && stale) continue;

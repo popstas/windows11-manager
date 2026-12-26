@@ -1025,6 +1025,26 @@ describe('скрытый запуск', () => {
     expect(t.store.get(A)).toBeUndefined();
   });
 
+  // У возобновлённой сессии уже лежит state.json прошлой жизни.
+  it('старое состояние возобновлённой сессии — не старт: через 60 с кнопка и уведомление', () => {
+    const t = setup({ windows: minimized(), sessions: { 1: A }, agents: { 1: { state: 'idle', updated: 900 } } });
+    t.advance(1_000_000);
+    launch(t, 1);
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    expect(t.notes).toEqual([DID_NOT_START]);
+    expect(last(t)).toBe('add');
+  });
+
+  it('состояние после постановки отметки — старт, и с отставшими часами pc-virt', () => {
+    const t = setup({ windows: minimized(), sessions: { 1: A }, agents: { 1: { state: 'active', updated: 998 } } });
+    t.advance(1_000_000);
+    launch(t, 1);
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    expect(t.notes).toEqual([]);
+  });
+
   it('пометки запуска переживают перечитывание файла', () => {
     const t = setup({ windows: minimized() });
     launch(t, 1);
