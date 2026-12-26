@@ -295,71 +295,36 @@ async function start() {
     process.exit(0);
   });
 
-  claudeWt
-    .command('tile-zones <action> [text]')
-    .description('read/write claudeWt.tileZones в живом конфиге: get | set <text>')
-    .action(async (action, text) => {
-      const mod = await import('./commands/tile-zones-commands.js');
-      try {
-        if (action === 'get') {
-          console.log(mod.readTileZonesText());
-        } else if (action === 'set') {
-          const zones = mod.writeTileZonesText(text ?? '');
-          console.log(`[claude-wt] tileZones сохранены: ${zones.length} зон(ы)`);
-        } else {
-          console.error(`unknown action: ${action} (ожидается get или set)`);
+  // `<name> get|set <text>` — текстовое поле зон из окна настроек.
+  function zonesCommand(name, key, load, read, write, summary = zones => `${zones.length} зон(ы)`) {
+    claudeWt
+      .command(`${name} <action> [text]`)
+      .description(`read/write claudeWt.${key} в живом конфиге: get | set <text>`)
+      .action(async (action, text) => {
+        const mod = await load();
+        try {
+          if (action === 'get') {
+            console.log(mod[read]());
+          } else if (action === 'set') {
+            const zones = mod[write](text ?? '');
+            console.log(`[claude-wt] ${key} сохранены: ${summary(zones)}`);
+          } else {
+            console.error(`unknown action: ${action} (ожидается get или set)`);
+            process.exit(1);
+          }
+        } catch (e) {
+          console.error(e.message);
           process.exit(1);
         }
-      } catch (e) {
-        console.error(e.message);
-        process.exit(1);
-      }
-      process.exit(0);
-    });
-
-  claudeWt
-    .command('default-zones <action> [text]')
-    .description('read/write claudeWt.defaultZones в живом конфиге: get | set <text>')
-    .action(async (action, text) => {
-      const mod = await import('./commands/default-zones-commands.js');
-      try {
-        if (action === 'get') {
-          console.log(mod.readDefaultZonesText());
-        } else if (action === 'set') {
-          const zones = mod.writeDefaultZonesText(text ?? '');
-          console.log(`[claude-wt] defaultZones сохранены: ${zones.length} зон(ы)`);
-        } else {
-          console.error(`unknown action: ${action} (ожидается get или set)`);
-          process.exit(1);
-        }
-      } catch (e) {
-        console.error(e.message);
-        process.exit(1);
-      }
-      process.exit(0);
-    });
-
-  claudeWt
-    .command('head-zones <action> [text]')
-    .description('read/write claudeWt.headZones в живом конфиге: get | set <text>')
-    .action(async (action, text) => {
-      const mod = await import('./commands/head-zones-commands.js');
-      try {
-        if (action === 'get') {
-          console.log(mod.readHeadZonesText());
-        } else if (action === 'set') {
-          const zones = mod.writeHeadZonesText(text ?? '');
-          console.log(`[claude-wt] headZones сохранены: ${Object.keys(zones).length} монитор(а)`);
-        } else {
-          console.error(`unknown action: ${action} (ожидается get или set)`);
-          process.exit(1);
-        }
-      } catch (e) {
-        console.error(e.message);
-        process.exit(1);
-      }
-      process.exit(0);
-    });
+        process.exit(0);
+      });
+  }
+  zonesCommand('tile-zones', 'tileZones', () => import('./commands/tile-zones-commands.js'),
+    'readTileZonesText', 'writeTileZonesText');
+  zonesCommand('default-zones', 'defaultZones', () => import('./commands/default-zones-commands.js'),
+    'readDefaultZonesText', 'writeDefaultZonesText');
+  zonesCommand('head-zones', 'headZones', () => import('./commands/head-zones-commands.js'),
+    'readHeadZonesText', 'writeHeadZonesText', zones => `${Object.keys(zones).length} монитор(а)`);
 
   claudeWt
     .command('config <action> [json]')

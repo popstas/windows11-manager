@@ -63,4 +63,4 @@ async function suggestSessionName(text, head, deps = {}) {
   }
 }
 
-export { nameSshArgs, suggestSessionName, NAME_TIMEOUT_MS };
+export { nameSshArgs, suggestSessionName };

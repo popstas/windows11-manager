@@ -15,14 +15,19 @@ const CACHE_RED_MIN = 15;
 // Кеш живёт час: с 60 и больше каждая ждущая сессия была бы красной всегда.
 const MAX_CACHE_RED_MIN = 59;
 
+/** Число или непустая строка в 0…`max`, иначе `fallback`. */
+function boundedNumber(value, max, fallback) {
+  const isText = typeof value === 'string' && value.trim();
+  const n = typeof value === 'number' || isText ? Number(value) : NaN;
+  return n >= 0 && n <= max ? n : fallback;
+}
+
 /**
  * Порог из конфига: 0…59 минут, 0 выключает красный. Всё прочее — умолчание.
  * Пустой ключ YAML (`null`) и пустая строка — тоже: `Number` сделал бы из них 0.
  */
 function cacheRedMinOf(value) {
-  const isText = typeof value === 'string' && value.trim();
-  const n = typeof value === 'number' || isText ? Number(value) : NaN;
-  return n >= 0 && n <= MAX_CACHE_RED_MIN ? n : CACHE_RED_MIN;
+  return boundedNumber(value, MAX_CACHE_RED_MIN, CACHE_RED_MIN);
 }
 
 /** Статусы карточки, которые не краснеют: работает, закрыта, слот пуст. */
@@ -56,4 +61,4 @@ function cacheRed(session, status, nowSec, redMin) {
     && cacheWarnDue(session, cacheRedMinOf(redMin) * 60, nowSec, session?.cacheOwn);
 }
 
-export { CACHE_RED_MIN, MAX_CACHE_RED_MIN, cacheRedMinOf, ownCache, cacheRed };
+export { CACHE_RED_MIN, MAX_CACHE_RED_MIN, boundedNumber, cacheRedMinOf, ownCache, cacheRed };

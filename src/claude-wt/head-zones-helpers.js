@@ -429,7 +429,6 @@ export {
   pickStackZone,
   pickCoordZone,
   isCoordName,
-  COORD_NAME,
   freeCandidates,
   pickFreeZone,
   pickGroup,

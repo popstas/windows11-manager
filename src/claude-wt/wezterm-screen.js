@@ -302,6 +302,43 @@ function footerOk(below) {
   return status.length <= MAX_BELOW_RULE && !status.some((l) => RULE_ANY.test(l) || OPTION.test(l));
 }
 
+/** Строка с отступом глубже колонки номеров `column`: описание или перенос пункта. */
+const deeperThan = (column) => (line) => line.trim() !== '' && line.length - line.trimStart().length > column;
+
+/** Границы блока пунктов вокруг курсора: `top` — строка над блоком, `end` — первая после него. */
+function optionBlock(lines, cursor, asOption, deeper) {
+  // Вверх от курсора: пункты и их описания.
+  let top = cursor - 1;
+  while (top >= 0 && (asOption(lines[top]) || deeper(lines[top]))) top -= 1;
+  // Вниз: пункты, описания, одна линия перед пунктом.
+  let end = cursor + 1;
+  for (; end < lines.length; end++) {
+    const line = lines[end];
+    if (asOption(line) || deeper(line)) continue;
+    if (RULE_ANY.test(line) && asOption(lines[end + 1] ?? '')) continue;
+    break;
+  }
+  return { top, end };
+}
+
+/** Вопрос над блоком пунктов и строки от сплошной линии над диалогом до них. */
+function headingAbove(lines, top) {
+  let question = '';
+  let ruleAt = -1;
+  for (let i = top; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!question && line && !RULE_ANY.test(line)) question = line;
+    if (RULE_SOLID.test(lines[i])) { ruleAt = i; break; }
+  }
+  const body = lines.slice(ruleAt + 1, top + 1).map((l) => l.trim()).filter(Boolean).join('\n');
+  return { question, body };
+}
+
+// Флажки у двух и больше пунктов и строка Submit в блоке: подпись «[A] …»
+// у обычного диалога флажком не считается.
+const isMultiSelect = (options, block) => options.filter((o) => CHECKBOX.test(o.text)).length >= 2
+  && block.some((l) => SUBMIT.test(l));
+
 /** Разбор строк пункта в колонке номеров `column`: пункт `{ n, text, cursor }` и «строка описания или переноса». */
 function optionParsers(column) {
   const asOption = (line) => {
@@ -310,8 +347,7 @@ function optionParsers(column) {
     const at = m[1].length + (m[2]?.length ?? 0);
     return at === column ? { n: Number(m[3]), text: m[4].trim(), cursor: Boolean(m[2]) } : null;
   };
-  const deeper = (line) => line.trim() !== '' && line.length - line.trimStart().length > column;
-  return { asOption, deeper };
+  return { asOption, deeper: deeperThan(column) };
 }
 
 /**
@@ -348,17 +384,7 @@ function dialogOptions(screen) {
   const column = head[1].length + head[2].length;
   const { asOption, deeper } = optionParsers(column);
 
-  // Вверх от курсора: пункты и их описания.
-  let top = cursor - 1;
-  while (top >= 0 && (asOption(lines[top]) || deeper(lines[top]))) top -= 1;
-  // Вниз: пункты, описания, одна линия перед пунктом.
-  let end = cursor + 1;
-  for (; end < lines.length; end++) {
-    const line = lines[end];
-    if (asOption(line) || deeper(line)) continue;
-    if (RULE_ANY.test(line) && asOption(lines[end + 1] ?? '')) continue;
-    break;
-  }
+  const { top, end } = optionBlock(lines, cursor, asOption, deeper);
   // Пункты блока с номерами строк: по ним видно, что идёт за пунктом.
   const entries = [];
   for (let i = top + 1; i < end; i++) {
@@ -377,14 +403,9 @@ function dialogOptions(screen) {
     while (i < end && deeper(lines[i])) hints.push(lines[i++]);
     return { hints, next: lines[i] ?? '' };
   };
-  let question = '';
-  let ruleAt = -1;
-  for (let i = top; i >= 0; i--) {
-    const line = lines[i].trim();
-    if (!question && line && !RULE_ANY.test(line)) question = line;
-    if (RULE_SOLID.test(lines[i])) { ruleAt = i; break; }
-  }
-  const body = lines.slice(ruleAt + 1, top + 1).map((l) => l.trim()).filter(Boolean).join('\n').slice(0, MAX_BODY);
+  const heading = headingAbove(lines, top);
+  const { question } = heading;
+  const body = heading.body.slice(0, MAX_BODY);
 
   // В 2.1.340 у AskUserQuestion (`Ask · <header>`) пункт со своим полем —
   // последний, без линии под ним, а набранный черновик заменяет его подпись.
@@ -395,10 +416,7 @@ function dialogOptions(screen) {
     return hints.some((h) => FREE_TEXT_HINT.test(h)) || (RULE_SOLID.test(next) && entry !== entries.at(-1));
   };
   const typing = isFreeText(entries.find((e) => e.line === cursor));
-  // Флажки у двух и больше пунктов и строка Submit в блоке: подпись «[A] …»
-  // у обычного диалога флажком не считается.
-  const multi = options.filter((o) => CHECKBOX.test(o.text)).length >= 2
-    && lines.slice(top + 1, end).some((l) => SUBMIT.test(l));
+  const multi = isMultiSelect(options, lines.slice(top + 1, end));
   return { question, body, options, typing, multi };
 }
 
@@ -437,15 +455,7 @@ function scrolledDialog(screen) {
     const o = parse(line);
     return o && o.column === column ? o : null;
   };
-  const deeper = (line) => line.trim() !== '' && line.length - line.trimStart().length > column;
-  let top = cursor - 1;
-  while (top >= 0 && (asOption(lines[top]) || deeper(lines[top]))) top -= 1;
-  let end = cursor + 1;
-  for (; end < lines.length; end++) {
-    if (asOption(lines[end]) || deeper(lines[end])) continue;
-    if (RULE_ANY.test(lines[end]) && asOption(lines[end + 1] ?? '')) continue;
-    break;
-  }
+  const { top, end } = optionBlock(lines, cursor, asOption, deeperThan(column));
   // Узкое окно переносит подвал на две строки: части ищутся в склеенном.
   if (!footerOk(lines.slice(end)) || !SELECT_FOOTER.test(lines.slice(end).join(' '))) return null;
   const entries = [];
@@ -455,19 +465,11 @@ function scrolledDialog(screen) {
   }
   if (entries.length > MAX_OPTIONS || !entries.some((o) => o.mark === '↓' || o.mark === '↑')) return null;
   if (!entries.every((o, i) => i === 0 || o.n === entries[i - 1].n + 1)) return null;
-  let question = '';
-  let ruleAt = -1;
-  for (let i = top; i >= 0; i--) {
-    const line = lines[i].trim();
-    if (!question && line && !RULE_ANY.test(line)) question = line;
-    if (RULE_SOLID.test(lines[i])) { ruleAt = i; break; }
-  }
   // Без предела `MAX_BODY`: вопрос сверяется с файлом целиком, а экран сам ограничивает длину.
-  const body = lines.slice(ruleAt + 1, top + 1).map((l) => l.trim()).filter(Boolean).join('\n');
+  const { question, body } = headingAbove(lines, top);
   const options = entries.map(({ n, text }) => ({ n, text }));
   const typing = entries.some((o) => o.mark === '❯' && FREE_TEXT.test(o.text));
-  const multi = options.filter((o) => CHECKBOX.test(o.text)).length >= 2
-    && lines.slice(top + 1, end).some((l) => SUBMIT.test(l));
+  const multi = isMultiSelect(options, lines.slice(top + 1, end));
   return { scrolled: true, question, body, options, typing, multi };
 }
 

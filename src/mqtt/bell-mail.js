@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
 import { bellTitleKey } from '../claude-wt/bell-children-helpers.js';
 import { renameWithRetryAsync } from '../rename-retry.js';
-import { createBellMailOwner } from './bell-mail-owner.js';
+import { createBellMailOwner, exists } from './bell-mail-owner.js';
 
 const BELL_MAIL_FILE = '.wezterm-bell-mail';
 const PENDING_MS = 1_800_000;
@@ -357,13 +357,7 @@ function createBellMailStore({
   // Explicit release confirms only when no list or lock of any instance remains.
   async function confirmReleased() {
     for (const target of [file, file + '.lock']) {
-      try {
-        await fs.lstat(target);
-      } catch (error) {
-        if (error.code === 'ENOENT') continue;
-        throw error;
-      }
-      throw new Error(`${path.basename(target)} другого владельца на месте, очистка не подтверждена`);
+      if (await exists(target)) throw new Error(`${path.basename(target)} другого владельца на месте, очистка не подтверждена`);
     }
   }
 

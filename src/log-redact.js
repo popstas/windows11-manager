@@ -11,6 +11,9 @@
 
 const HEAD = 80;
 
+// Поля тела с текстом человека: в журнал — только начало.
+const TEXT_KEYS = ['prompt', 'text', 'nameText'];
+
 function shortPrompt(prompt, label = 'prompt') {
   const bytes = Buffer.byteLength(prompt, 'utf8');
   const head = [...prompt].slice(0, HEAD).join('');
@@ -25,15 +28,11 @@ function shortPrompt(prompt, label = 'prompt') {
  */
 function redactBody(body) {
   if (!body || typeof body !== 'object') return body;
-  const hasPrompt = typeof body.prompt === 'string';
-  const hasText = typeof body.text === 'string';
+  const texts = TEXT_KEYS.filter((key) => typeof body[key] === 'string');
   const hasAudio = typeof body.audio?.data === 'string';
-  const hasNameText = typeof body.nameText === 'string';
-  if (!hasPrompt && !hasText && !hasAudio && !hasNameText) return body;
+  if (!texts.length && !hasAudio) return body;
   const out = { ...body };
-  if (hasPrompt) out.prompt = shortPrompt(body.prompt);
-  if (hasText) out.text = shortPrompt(body.text, 'text');
-  if (hasNameText) out.nameText = shortPrompt(body.nameText, 'nameText');
+  for (const key of texts) out[key] = shortPrompt(body[key], key);
   if (hasAudio) out.audio = { ...body.audio, data: `<${body.audio.data.length} base64 chars>` };
   return out;
 }
@@ -41,7 +40,7 @@ function redactBody(body) {
 /** Сырой payload MQTT строкой для журнала: JSON с `prompt`, `text`, `nameText` или `audio` укорачивается, прочее — как пришло. */
 function redactPayload(payload) {
   const raw = Buffer.isBuffer(payload) ? payload.toString() : String(payload ?? '');
-  if (!['"prompt"', '"text"', '"audio"', '"nameText"'].some((key) => raw.includes(key))) return raw;
+  if (![...TEXT_KEYS, 'audio'].some((key) => raw.includes(`"${key}"`))) return raw;
   try {
     const parsed = JSON.parse(raw);
     const redacted = redactBody(parsed);

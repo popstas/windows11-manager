@@ -33,7 +33,7 @@ import { markNoAutoplace } from '../no-autoplace.js';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
 import { resolveHeadLayout } from './head-zones.js';
 import { readChildren, recordChild, childrenOfHead } from './child-registry.js';
-import { isMinimized } from '../windows-helpers.js';
+import { boundsOf } from '../windows-helpers.js';
 import {
   MAX_SLOTS, locateWindow, stackPlan, overlayPos, pickStackZone, freeCandidates, pickFreeZone, zoneKey,
   zonesCovered, pickCoordZone, isCoordName,
@@ -60,15 +60,6 @@ const DEFAULT_DEPS = {
   isTerminal: w => isTerminalWindow(w),
   now: () => Date.now(),
 };
-
-function boundsOf(w) {
-  try {
-    const b = w?.getBounds?.();
-    return b && !isMinimized(b) ? b : null;
-  } catch {
-    return null; // процесс окна умер между перечислением и этой строкой
-  }
-}
 
 /** Текущий стол, 1-based, по активному окну; null — не узнать. */
 async function currentDesktop(d) {

@@ -11,9 +11,8 @@ import { getConfig, resolveConfigPath } from '../config.js';
 import { normalizeDefaultZones } from '../claude-wt/head-zones-helpers.js';
 import { formatTileZonesText, parseTileZonesText } from './tile-zones-helpers.js';
 import { patchConfigScalar } from './config-scalar-patch.js';
+import { renderFlow } from './tile-zones-patch.js';
 import { writeFileAtomic } from './write-file-atomic.js';
-
-const renderFlow = zones => `[${zones.map(z => `{ monitor: ${z.monitor}, position: ${z.position} }`).join(', ')}]`;
 
 /** Текущие defaultZones в текстовой форме поля настроек. */
 function readDefaultZonesText() {

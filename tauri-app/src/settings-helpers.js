@@ -95,8 +95,6 @@ export function createAutosaver({
   delayMs,
   save,
   onError = () => {},
-  setTimer = (fn, ms) => setTimeout(fn, ms),
-  clearTimer = (id) => clearTimeout(id),
 }) {
   let timer = null;
   let queued = false;
@@ -127,7 +125,7 @@ export function createAutosaver({
 
   function cancelTimer() {
     if (timer === null) return false;
-    clearTimer(timer);
+    clearTimeout(timer);
     timer = null;
     return true;
   }
@@ -135,7 +133,7 @@ export function createAutosaver({
   return {
     schedule() {
       cancelTimer();
-      timer = setTimer(() => {
+      timer = setTimeout(() => {
         timer = null;
         kick();
       }, delayMs);

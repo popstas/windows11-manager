@@ -55,13 +55,9 @@ function createChildIds({
   // Codex-дети — из дампа (строки `vendor: "codex"` с `headId`): их файлы в
   // каталоге названы spawn-id, а окно codex привязано к agentId. Читаются
   // вместе с каталогом и с тем же правилом сбоя: остаётся прежний список.
-  function readCodexIds() {
-    return typeof winMan.claudeWtCodexChildIds === 'function' ? winMan.claudeWtCodexChildIds() : new Set();
-  }
-
-  function readOrphanIds() {
-    return typeof winMan.claudeWtOrphanChildIds === 'function' ? winMan.claudeWtOrphanChildIds() : new Set();
-  }
+  const readDumpIds = (method) => () => (typeof winMan[method] === 'function' ? winMan[method]() : new Set());
+  const readCodexIds = readDumpIds('claudeWtCodexChildIds');
+  const readOrphanIds = readDumpIds('claudeWtOrphanChildIds');
 
   function readDirIds() {
     const dir = childrenDirFor(winMan.getClaudeWtConfig());
@@ -87,8 +83,7 @@ function createChildIds({
 /**
  * Тихий ли сейчас режим звонка для детей (`off` или `no children`): два
  * локальных `existsSync` флагов в профиле, ставит их кнопка ccfzf-picker.
- * Общий источник для доски и экспорта в Home Assistant; у кнопок панели задач
- * то же самое по умолчанию в src/mqtt/taskbar.js.
+ * Общий источник для доски, экспорта в Home Assistant и кнопок панели задач.
  */
 function childrenMutedNow(home = os.homedir()) {
   return bellMutesChildren(name => fs.existsSync(path.join(home, name)));

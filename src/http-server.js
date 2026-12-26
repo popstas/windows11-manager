@@ -139,10 +139,11 @@ function cleanPath(url) {
   return String(url ?? '').split('?')[0].replace(/\/+$/, '') || '/';
 }
 
+const queryOf = (url) => new URLSearchParams(String(url ?? '').split('?').slice(1).join('?'));
+
 /** Версия из `?v=`; `undefined` — её нет. Пустая строка — версия, а не её отсутствие. */
 function pressVersion(url) {
-  const query = String(url ?? '').split('?').slice(1).join('?');
-  return new URLSearchParams(query).get('v') ?? undefined;
+  return queryOf(url).get('v') ?? undefined;
 }
 
 /** Совпал ли `If-None-Match` (список, возможно со слабыми `W/`) с версией. */
@@ -176,8 +177,7 @@ function replyFrame(req, res, version, body, extra = {}) {
  * число или не больше нуля). Верхний предел ставит `answersWait`.
  */
 function waitMs(url) {
-  const query = String(url ?? '').split('?').slice(1).join('?');
-  const raw = new URLSearchParams(query).get('wait');
+  const raw = queryOf(url).get('wait');
   const ms = raw === null || raw.trim() === '' ? 0 : Number(raw);
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
@@ -208,12 +208,14 @@ async function replyLongPoll(req, res, { frame, waiter, header, body = (f) => f 
   else replyFrame(req, res, next.version, body(next), extra);
 }
 
+const jsonReply = (res) => (status, body) => {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+};
+
 async function handleAnswers(req, res, answers, log, answersWait = null) {
   const url = cleanPath(req.url);
-  const json = (status, body) => {
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(body));
-  };
+  const json = jsonReply(res);
   if (!isLocalRequest({ remoteAddress: req.socket.remoteAddress, host: req.headers.host })) {
     json(403, { error: 'Forbidden' });
     return true;
@@ -232,7 +234,7 @@ async function handleAnswers(req, res, answers, log, answersWait = null) {
       return true;
     }
     if (req.method === 'POST' && url === ANSWER_MORE) {
-      const query = new URLSearchParams(String(req.url ?? '').split('?').slice(1).join('?'));
+      const query = queryOf(req.url);
       const raw = query.get('slot');
       const slot = raw === null ? undefined : Number(raw);
       if (slot !== undefined && !(Number.isInteger(slot) && slot >= 1)) {
@@ -252,7 +254,7 @@ async function handleAnswers(req, res, answers, log, answersWait = null) {
     // `hold=1` — удержание клавиши (≥ 500 мс): у ответа на вопрос после
     // вставки включается диктовка, команда уходит с Enter, у прочих клавиш —
     // обычное нажатие.
-    const hold = new URLSearchParams(String(req.url ?? '').split('?').slice(1).join('?')).get('hold') === '1';
+    const hold = queryOf(req.url).get('hold') === '1';
     const { status, body } = await answers.press(key, pressVersion(req.url), { hold });
     json(status, body);
     // Принятое нажатие сменило версию: висящие долгие опросы получают кадр сразу.
@@ -268,17 +270,14 @@ async function handleAnswers(req, res, answers, log, answersWait = null) {
 /** `/claude-wt/session-answers*`: доступ, кадр и нажатие. */
 async function handleSessionAnswers(req, res, sessionAnswers, log) {
   const url = cleanPath(req.url);
-  const json = (status, body) => {
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(body));
-  };
+  const json = jsonReply(res);
   if (!isLocalRequest({ remoteAddress: req.socket.remoteAddress, host: req.headers.host })) {
     json(403, { error: 'Forbidden' });
     return;
   }
   try {
     if (req.method === 'GET' && url === SESSION_ANSWERS) {
-      const query = new URLSearchParams(String(req.url ?? '').split('?').slice(1).join('?'));
+      const query = queryOf(req.url);
       const hwnd = Number(query.get('hwnd'));
       json(200, await sessionAnswers.frame(query.get('id') || undefined, {
         includeSeen: query.get('includeSeen') === '1',

@@ -121,4 +121,4 @@ function createBellMailOwner(file, { removeReleased = target => fs.rm(target, { 
   return { acquire, owns, release, releasing: () => released !== null };
 }
 
-export { createBellMailOwner };
+export { createBellMailOwner, exists };

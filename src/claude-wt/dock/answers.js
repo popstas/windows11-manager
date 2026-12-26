@@ -829,8 +829,6 @@ function createAnswers({
       refuseIf(vendorTurn(found) !== vendorTurn(target), 'пришёл новый ответ');
       refuseIf(unclearTurns.get(sessionId) === vendorTurn(target), 'предыдущая отправка неясна: проверьте поле');
       refuseIf(answeredTurns.get(sessionId) === vendorTurn(target), 'ответ уже отправлен');
-      const shared = replyGuard.state(sessionId, guardTurnIdOf(target));
-      refuseIf(shared === 'sent' || shared === 'unclear', 'ответ уже отправлен или не подтверждён');
     }
     const ok = (extra) => ({ pid, title: found.title, vendor: agent.id, marks: null, ...extra });
     const refuseIfSkillChanged = () => refuseIf(
@@ -887,18 +885,16 @@ function createAnswers({
     }
     const state = inputBoxState(raw, vendor);
     refuseIf(state === null, 'на экране нет поля ввода');
+    // Скилл при ответах: сами ответы должны быть на экране.
+    if (action.amid && marks) refuseIf(!hasMark(raw, marks, vendor), 'на экране не видно этого ответа');
     // Ответ с Enter отправит всё поле, поэтому только в пустое.
     if (sendsEnter(action)) {
-      if (action.amid && marks) refuseIf(!hasMark(raw, marks, vendor), 'на экране не видно этого ответа');
       refuseIf(state.text !== '', 'поле ввода не пустое');
       return true;
     }
     // Команда вставляется в любое поле, лишь бы оно было: диалог разрешения
     // поля не показывает.
-    if (action.kind === 'command') {
-      if (action.amid && marks) refuseIf(!hasMark(raw, marks, vendor), 'на экране не видно этого ответа');
-      return true;
-    }
+    if (action.kind === 'command') return true;
     refuseIf(action.kind === 'enter' && awaited === null && state.text === '', 'поле ввода пустое');
     refuseIf(!hasMark(raw, marks, vendor), 'на экране не видно этого ответа');
     return awaited === null || endsWithText(state.visibleText, awaited);
@@ -963,7 +959,7 @@ function createAnswers({
   /** Full strict-vendor (Codex/agy) input plus the same single pane. Unknown or
    * collapsed/scrolled input never proves either a paste or its departure after Enter. */
   async function verifyVendorInput(target, pid, pane, checked, expected, marks = false, departure = false) {
-    const vendor = checked.vendor ?? target.vendor;
+    const vendor = checked.vendor;
     const label = vendorOf(vendor).name;
     const until = Math.min(now() + WAIT_MS, target.acceptedAt + MAX_AGE_MS);
     for (;;) {
@@ -1055,8 +1051,8 @@ function createAnswers({
       const screen = await timed('get-text', readScreen);
       const readAt = now();
       repeatEnter = repeatsPaste(target, screen);
-      let rechecked = false;
-      if (!isReady(screen)) {
+      const waited = !isReady(screen);
+      if (waited) {
         try {
           do {
             refuseIf(now() - readAt >= WAIT_MS, 'в поле ввода не все ответы');
@@ -1065,12 +1061,9 @@ function createAnswers({
         } finally {
           took('wait', readAt);
         }
-        // За время ожидания мог прийти новый ответ, а агент — начать работу.
-        const live = check();
-        refuseIf(live.pid !== pid, 'процесс окна сменился');
-        rechecked = true;
       }
-      if (isStrictVendor(checked.vendor) && !rechecked) {
+      // За время ожидания мог прийти новый ответ, а агент — начать работу.
+      if (waited || isStrictVendor(checked.vendor)) {
         const live = check();
         refuseIf(live.pid !== pid, 'процесс окна сменился');
       }

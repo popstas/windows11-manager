@@ -20,7 +20,7 @@ import { buildSlots, sessionIdForSlot } from '../ha/session-slots.js';
 import { labelSessions, normalizeSort } from '../ha/session-groups.js';
 import { quietHidesButton } from '../taskbar-helpers.js';
 import { quietChildSession } from '../bell-children-helpers.js';
-import { cacheRed } from '../cache-red-helpers.js';
+import { boundedNumber, cacheRed } from '../cache-red-helpers.js';
 import { childrenMutedNow } from '../child-ids.js';
 import { slotSvg, CONTEXT_LEVELS, CONTEXT_TOKEN_LEVELS, modelLetter } from './render.js';
 import { waitingSessions } from './waiting.js';
@@ -64,13 +64,8 @@ function nonNegativeInt(value, fallback) {
  * скопировать оттуда: мусор сбрасывает только свой порог, 0 выключает ступень.
  */
 function normalizeContextLevels(raw, defaults = CONTEXT_LEVELS, max = 100) {
-  const level = (value, fallback) => {
-    const isText = typeof value === 'string' && value.trim();
-    const n = typeof value === 'number' || isText ? Number(value) : NaN;
-    return n >= 0 && n <= max ? n : fallback;
-  };
   return Object.fromEntries(Object.entries(defaults)
-    .map(([name, fallback]) => [name, level(raw?.[name], fallback)]));
+    .map(([name, fallback]) => [name, boundedNumber(raw?.[name], max, fallback)]));
 }
 
 /**
