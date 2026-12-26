@@ -89,7 +89,8 @@ function setup(deps = {}) {
       return res;
     }),
   };
-  const answers = createSessionAnswers({
+  // Новый экземпляр на том же мире — перезапуск службы.
+  const restart = () => createSessionAnswers({
     winMan, wezterm,
     log: (msg, level = 'info') => logs.push(`${level}: ${msg}`),
     now: () => world.time,
@@ -109,7 +110,7 @@ function setup(deps = {}) {
     },
     ...deps,
   });
-  return { world, sent, logs, winMan, wezterm, answers };
+  return { world, sent, logs, winMan, wezterm, answers: restart(), restart };
 }
 
 describe('трёхзначные номера вопросов', () => {
@@ -373,7 +374,7 @@ describe('createSessionAnswers: кадр', () => {
     const { answers } = setup();
     const frame = await answers.frame('s1');
     expect(frame).toEqual({
-      version: 'v1', id: 's1', name: 'alpha', state: 'review', at: 200, kind: 'choices', notesOk: true, history: null,
+      version: expect.any(String), id: 's1', name: 'alpha', state: 'review', at: 200, kind: 'choices', notesOk: true, history: null,
       questions: [
         { n: 1, text: 'Поставить обход?', options: [{ letter: 'a', text: 'Да (рекомендую)' }, { letter: 'b', text: 'Нет' }], recommended: 'a' },
         {
@@ -409,11 +410,12 @@ describe('createSessionAnswers: кадр', () => {
 
   it('message из asked.json — в кадре choices; смена только message — новая версия', async () => {
     const { answers, world } = setup();
-    expect('message' in await answers.frame('s1')).toBe(false);
+    const bare = await answers.frame('s1');
+    expect('message' in bare).toBe(false);
     world.asked = { c1: { ...ASKED.c1, message: 'Полный текст хода' } };
     const withText = await answers.frame('s1');
     expect(withText.message).toBe('Полный текст хода');
-    expect(withText.version).not.toBe('v1');
+    expect(withText.version).not.toBe(bare.version);
     expect((await answers.frame('s1')).version).toBe(withText.version);
     world.asked = { c1: { ...ASKED.c1, message: 'Другой текст' } };
     const changed = await answers.frame('s1');
@@ -537,6 +539,98 @@ describe('createSessionAnswers: кадр', () => {
     const frame = await answers.frame();
     const res = await answers.press({ id: 's1', version: frame.version, picks: [{ n: 1, letter: 'a' }] });
     expect(res.status).toBe(409);
+  });
+});
+
+describe('createSessionAnswers: версия кадра переживает перезапуск службы', () => {
+  const picks = [{ n: 1, letter: 'a' }, { n: 2, letter: 'b' }];
+  const FRUIT = 'Какой фрукт выбрать для теста?';
+  const cases = {
+    choices: [() => {}, { picks }, [[42, '1a 2b', true], [42, '\r', false]]],
+    dialog: [(world) => {
+      world.found.alpha = { sessionId: 's1', title: 'alpha', state: 'active', choices: null, question: true, questionText: FRUIT };
+      world.screens[42] = DIALOG;
+      world.onSend = () => { world.screens[42] = choicesScreen(''); };
+    }, { picks: [{ option: 2 }] }, [[42, '2', false]]],
+    review: [(world) => {
+      Object.assign(world.found.alpha, { choices: null, turnAt: 500, summary: 'Готово.' });
+      world.rows[0].agentAsks = false;
+      world.screens[42] = choicesScreen('', 'Готово.');
+    }, { picks: [], notes: 'дальше' }, [[42, 'дальше', true], [42, '\r', false]]],
+  };
+
+  it.each(Object.keys(cases))('%s: ответ по кадру прошлого экземпляра уходит', async (kind) => {
+    const { answers, restart, world, sent } = setup({ readAnswer: () => null });
+    const [prepare, body, typed] = cases[kind];
+    prepare(world);
+    const frame = await answers.frame('s1');
+    expect(frame.kind).toBe(kind);
+    const res = await restart().press({ id: 's1', version: frame.version, ...body });
+    expect(res).toMatchObject({ status: 200, body: { result: 'sent' } });
+    expect(sent).toEqual(typed);
+  });
+
+  it('вопрос сменился — 409 с новым кадром и строкой в логе без текста ответа, ничего не напечатано', async () => {
+    const { answers, restart, world, sent, logs } = setup();
+    const { version } = await answers.frame('s1');
+    world.found.alpha = { ...world.found.alpha, choices: choices('c9') };
+    world.asked.c9 = ASKED.c1;
+    const res = await restart().press({ id: 's1', version, picks, notes: 'секретная приписка' });
+    expect(res).toMatchObject({ status: 409, body: { error: 'stale', frame: { kind: 'choices' } } });
+    expect(res.body.frame.version).not.toBe(version);
+    expect(sent).toEqual([]);
+    expect(logs).toContain('warn: session-answers: alpha (s1): ответ — отказ, версия кадра устарела');
+    expect(logs.join()).not.toContain('секретная');
+  });
+
+  it('погашенная версия второй раз не принимается, хотя содержимое то же', async () => {
+    const { answers, restart, world, sent, logs } = setup();
+    const { version } = await answers.frame('s1');
+    const fresh = restart();
+    // Кадр собран при пустом поле, а к печати в нём черновик: refused, версия сгорела.
+    let reads = 0;
+    world.onGetText = () => { world.screens[42] = choicesScreen(++reads === 1 ? '' : 'черновик'); };
+    expect((await fresh.press({ id: 's1', version, picks })).body.result).toBe('refused');
+    world.onGetText = null;
+    world.screens[42] = choicesScreen('');
+    const next = await fresh.frame('s1');
+    expect(next).toMatchObject({ kind: 'choices' });
+    expect(next.version).not.toBe(version);
+    const again = await fresh.press({ id: 's1', version, picks });
+    expect(again.status).toBe(409);
+    expect(sent).toEqual([]);
+    expect(logs).toContain('warn: session-answers: alpha (s1): ответ — отказ, версия кадра уже использована');
+    expect((await fresh.press({ id: 's1', version: again.body.frame.version, picks })).body.result).toBe('sent');
+  });
+
+  it('два одновременных нажатия после перезапуска — напечатано один раз', async () => {
+    const { answers, restart, sent } = setup();
+    const { version } = await answers.frame('s1');
+    const fresh = restart();
+    const body = { id: 's1', version, picks };
+    const [a, b] = await Promise.all([fresh.press(body), fresh.press(body)]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(sent).toEqual([[42, '1a 2b', true], [42, '\r', false]]);
+  });
+
+  it('review → idle у вопросов — версия та же', async () => {
+    const { answers, world } = setup();
+    const before = await answers.frame('s1');
+    world.found.alpha = { ...world.found.alpha, state: 'idle' };
+    const after = await answers.frame('s1');
+    expect(after).toMatchObject({ state: 'idle', version: before.version });
+  });
+
+  it.each([
+    ['notes у диалога', 'dialog', { picks: [{ option: 1 }], notes: 'и ещё' }],
+    ['/команда без allowCommands', 'choices', { picks: [], notes: '/clear' }],
+    ['пара не из кадра', 'choices', { picks: [{ n: 1, letter: 'z' }] }],
+  ])('после перезапуска тело проверяется так же строго: %s — 400', async (_name, kind, body) => {
+    const { answers, restart, world, sent } = setup();
+    cases[kind][0](world);
+    const { version } = await answers.frame('s1');
+    expect((await restart().press({ id: 's1', version, ...body })).status).toBe(400);
+    expect(sent).toEqual([]);
   });
 });
 
