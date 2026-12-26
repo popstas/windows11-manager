@@ -28,11 +28,13 @@
  * (`humanAt`) и самый новый с вопросами, сессия `idle`/`review` или посреди хода
  * (`isBusy`), то же окно, не тёзка, поле пустое.
  *
- * Версия кадра своя, не доски: на пару сессия + `entry` хранится содержимое и версия, новая —
- * только когда сменилось содержимое (время, `history` и список ждущих не в счёт). Под
- * версией лежит снимок того, на что отвечают: `choices.id` или вопрос диалога
- * и его экран. Нажатие принимается только по текущей версии своей сессии и
- * сразу её гасит, синхронно, до первого `await`: одна версия — одно нажатие.
+ * Версия кадра своя, не доски: хэш содержимого вместе с парой сессия + `entry`,
+ * новая — только когда сменилось содержимое (время, `history` и список ждущих не в
+ * счёт), после перезапуска службы — та же. Под версией лежит снимок того, на что
+ * отвечают: `choices.id` или вопрос диалога и его экран. Версию, которой служба не
+ * помнит, `press` сверяет с кадром, собранным заново. Нажатие сразу гасит версию,
+ * синхронно, до первого `await` после сверки: одна версия — одно нажатие. Погашенные
+ * помнятся в памяти, то же содержимое после этого получает случайную версию.
  *
  * Нажатие (`press`) перед печатью строит кадр заново, мимо кешей:
  * - сменилось то, на что отвечают (`choices.id`, вопрос диалога; агент работает
@@ -80,7 +82,7 @@
  * Фонового опроса нет: окна, состояние и экран читаются только по запросу.
  * Показ кадра просмотром не считается и `session-seen` не шлёт.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { canAnswer, validVendorTurn } from '../progress-helpers.js';
 import { vendorOf, isStrictVendor, isTurnSource, guardTurnIdOf } from '../vendors.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
@@ -362,6 +364,8 @@ function createSessionAnswers({
 }) {
   // versionKey(sessionId, entry) ('' — кадр «никто не ждёт») → { content, version, seen }.
   const versions = new Map();
+  // Погашенные нажатием версии.
+  const spent = new Set();
   // sessionId → когда модулем отправлен ответ: ждущие его пропускают.
   const repliedAt = new Map();
   // sessionId → отвеченный identity (`choices:<id>`, `review:<turnAt>`); sessionId → { sig, at } отвеченного диалога.
@@ -629,9 +633,9 @@ function createSessionAnswers({
       ...(seen.message ? { message: seen.message } : {}),
       ...(seen.dialog ? { dialog: seen.dialog } : {}),
     };
-    // У готовой `state` не в счёт: `review` → `idle` по `attention` — тот же ответ, та же версия.
-    // У пункта истории — тоже. `entry` и `history` не содержимое: `entry` уже в ключе.
-    const keyed = seen.kind === 'review' || seen.item ? { ...body, state: null } : body;
+    // У готовой и у вопросов `state` не в счёт: `review` → `idle` по `attention` — тот же ответ, та же
+    // версия. Пункт истории — тоже один из этих двух видов. `entry` и `history` не содержимое: `entry` уже в ключе.
+    const keyed = seen.kind === 'review' || seen.kind === 'choices' ? { ...body, state: null } : body;
     const history = seen.history === undefined ? {}
       : seen.history ? { entry: seen.entry, history: seen.history } : { history: null };
     // У кадра работающей пункт истории — единственное, что говорит о новом сообщении.
@@ -651,7 +655,11 @@ function createSessionAnswers({
     publishedSeq.set(key, seq);
     trim(publishedSeq);
     versions.delete(key);
-    const entry = known?.content === content ? known : { content, version: randomId() };
+    let entry = known;
+    if (known?.content !== content) {
+      const hash = createHash('sha256').update(`${key}\n${content}`).digest('hex').slice(0, 32);
+      entry = { content, version: spent.has(hash) ? randomId() : hash };
+    }
     entry.seen = seen;
     versions.set(key, entry);
     trim(versions);
@@ -727,13 +735,24 @@ function createSessionAnswers({
   });
 
   async function press(body) {
+    // Пикер считает срок от начала нажатия: пересборка кадра в него входит.
+    const deadline = now() + PRESS_BUDGET_MS;
     const bad = badPressBody(body, { kind: versions.get(versionKey(body?.id, body?.entry ?? 'live'))?.seen?.kind ?? null });
     if (bad) return { status: 400, body: { error: bad } };
     const { id, version, picks, entry = 'live' } = body;
     const includeSeen = body.includeSeen === true;
     const key = versionKey(id, entry);
+    // Версию, которой служба не помнит (перезапуск), сверяем с кадром, собранным заново.
+    let next = null;
+    if (versions.get(key)?.version !== version && !spent.has(version)) next = await after(id, includeSeen, entry);
+    // Читаем после `await`: пока собирался кадр, версию могло погасить другое нажатие.
     const known = versions.get(key);
-    if (!known || known.version !== version) return stale(id, includeSeen, entry);
+    if (known?.version !== version) {
+      const why = spent.has(version) ? 'уже использована' : 'устарела';
+      if (!next || spent.has(next.version)) next = await after(id, includeSeen, entry);
+      note(`${next.name} (${id}): ответ — отказ, версия кадра ${why}`, 'warn');
+      return { status: 409, body: { error: 'stale', frame: next } };
+    }
     const { seen } = known;
     if (seen.kind === 'none' && !seen.notesOk) return refused(id, seen.reason, includeSeen, entry);
     // Сырое поле: notes из одних невидимых у диалога — тоже 400.
@@ -754,8 +773,9 @@ function createSessionAnswers({
     if (isStrictVendor(seen.ask.vendor) && !ticket) return refused(id, 'ответ уже отправляется или отправлен', includeSeen, entry);
     // Синхронно, до первого `await`: версия сгорает, второе нажатие по ней — 409.
     versions.delete(key);
+    spent.add(version);
+    trim(spent);
     busy = true;
-    const deadline = now() + PRESS_BUDGET_MS;
     let result;
     try {
       result = await type(id, seen, command ? { ...picked, text: picked.text.trimStart(), command } : picked, deadline);
@@ -775,7 +795,7 @@ function createSessionAnswers({
       result: result.result, ...(result.reason ? { reason: result.reason } : {}), ...(result.queued ? { queued: true } : {}),
     };
     // Отправленный пункт закрыт: дальше — выбор по умолчанию.
-    const next = await after(id, includeSeen, result.result === 'sent' ? undefined : entry);
+    next = await after(id, includeSeen, result.result === 'sent' ? undefined : entry);
     // Ответил — значит видел: иначе «непросмотрено» хоткея ответов висело бы, пока окно не выйдет вперёд.
     // `dialog` — следующая вкладка AskUserQuestion, она ещё ждёт ответа.
     if (result.result === 'sent' && next.kind !== 'dialog') await markSeen(id);
