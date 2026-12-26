@@ -340,6 +340,14 @@ function loadOrphanChildIdsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   return orphanChildIds(mergeField(all, 'live'), mergeField(all, 'heads'));
 }
 
+/** Заголовки живых сессий всех источников - имена, занятые для новой. */
+function loadLiveTitlesFor(cfg, nowMs = Date.now(), home = os.homedir()) {
+  const all = loadAll(cfg, nowMs, false, home);
+  const live = mergeField(all, 'live');
+  const titles = Object.entries(mergeField(all, 'index')).filter(([, s]) => live[s.id] === true);
+  return new Set(titles.map(([title]) => title));
+}
+
 /**
  * Всё, что нужно списку сессий (`claudeWtSessions`): индекс заголовков, фоновые
  * агенты, сессии с фоновой командой, захваты выкатки, дерево head-сессий, проекты-владельцы
@@ -381,5 +389,5 @@ function loadProjectOwnersFor(cfg, nowMs = Date.now(), home = os.homedir()) {
 export {
   loadSessionIndex, loadShellSessions, invalidateSessionIndex,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
-  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor, loadCodexChildIdsFor, loadOrphanChildIdsFor,
+  loadProjectOwnersFor, loadLiveTitlesFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor, loadCodexChildIdsFor, loadOrphanChildIdsFor,
 };

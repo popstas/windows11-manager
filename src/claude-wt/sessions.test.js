@@ -27,7 +27,7 @@ vi.mock('./progress.js', async (importOriginal) => ({
 import {
   loadSessionIndex, loadShellSessions, invalidateSessionIndex,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
-  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor,
+  loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor, loadLiveTitlesFor,
   loadCodexChildIdsFor, loadOrphanChildIdsFor,
 } from './sessions.js';
 
@@ -580,6 +580,17 @@ describe('loadSessionIndexAndOwnersFor', () => {
     stat.mockRestore();
     expect(got.index.wt).toMatchObject({ id: 'w', cwd: '/p/a.feat' });
     expect(got.owners).toEqual({ w: '/p/a' });
+  });
+});
+
+describe('loadLiveTitlesFor', () => {
+  it('только заголовки живых сессий', () => {
+    const file = freshPath();
+    writeDump(file, { sessions: [
+      { id: 'a', title: 'alive', cwd: '/p', mtime: 1, live: true },
+      { id: 'b', title: 'dead', cwd: '/p', mtime: 2, live: false },
+    ] }, T0);
+    expect(loadLiveTitlesFor({ sessionsFile: file, progressDir: '' }, 1, dir)).toEqual(new Set(['alive']));
   });
 });
 

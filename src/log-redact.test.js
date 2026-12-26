@@ -67,3 +67,11 @@ describe('аудио озвучки (claude-say)', () => {
     expect(redactPayload(broken)).toContain(`${broken.length} chars`);
   });
 });
+
+describe('nameText в журнале', () => {
+  it('укорачивается и в объекте, и в сыром payload', () => {
+    const nameText = 'задача '.repeat(40);
+    expect(redactBody({ nameText }).nameText).toContain('<nameText ');
+    expect(redactPayload(JSON.stringify({ nameText }))).toContain('<nameText ');
+  });
+});
