@@ -46,6 +46,24 @@ Three rules keep the once-a-second daemon off the CPU graph; each was paid for o
 - **Разовые команды.** Полный список сессий по команде запрашивать с `oneOff`
   (`claudeWtSessions`), иначе сотни закрытых сессий попадут в опрос.
 
+**Состояние, конфиг и список сессий не собираются заново без нужды** (профиль
+службы на nb 2026-12-26: чтение `claudeWt.statePath` 1,3% ядра, копии конфига
+0,7%).
+- `readState(path, { cached: true })` (`state.js`) — читатели `view.js`: файл
+  (3153 слота, 772 КБ) разбирается снова только при другом mtime или размере.
+  Объект общий, править его нельзя; тем, кто пишет состояние (демон,
+  `restore.js`, `project.js`), — `readState` без опций. Побочно: отметка `marks`
+  старше недели исчезает не по часам, а с первой записью файла демоном.
+- `getClaudeWtConfig()` отдаёт один объект, пока файл конфига не менялся:
+  `isTerminalWindow` зовёт его на каждое окно в системе. Не править.
+  `getConfig()` по-прежнему отдаёт копию.
+- Доска, ответы пикера и дашборд в службе берут список сессий через
+  `shareSessions` (`view-helpers.js`): одинаковые запросы в пределах секунды —
+  один список. `oneOff` читает мимо и сбрасывает его.
+- Строки закрытых слотов при `openOnly` не выкидывать: они нужны экспорту в
+  Home Assistant (`total` у `sensor.claude_sessions`), `closedWaiting` (имя
+  самозакрытой сессии) и `menuSession` (каталог закрытой сессии).
+
 Window titles are compared in decoration-stripped form (`title-helpers.js`): Claude Code prefixes the terminal title with a status glyph (`✳ ccfzf`) while the ccfzf dump stores the bare summary, so both sides are normalised by the same function.
 
 **There is a second poller now, and it is fine.** `placeWindowOnOpen` (`src/mqtt/autoplacer.js`, gated by `config.placeWindowOnOpen`) runs inside the `mqtt` process, not the daemon, and it polls too -- `getVisibleWindowIds()` every 1500ms, same call the daemon uses, same rule respected: `getWindows()` (~21-31ms) only fires once a new hwnd shows up among the visible ones, never in the loop, and the desktop number is never read in the loop either. So two processes now each poll `getVisibleWindowIds()` on their own timer (daemon at 1000ms, MQTT service at 1500ms) -- a few ms/s per process, not the pattern this rule exists to forbid.

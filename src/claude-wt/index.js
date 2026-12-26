@@ -55,8 +55,22 @@ import { REPO_ROOT, iconsSidecarPath, projectIcons, headIcon } from './window-ic
 import { unreadSidecarPath, appendUnreadRequest, freshUnreadRequests } from './unread-requests-helpers.js';
 import { renameWithRetry } from '../rename-retry.js';
 
+// Блок claudeWt и то, что из него собрано.
+let claudeWtRaw;
+let claudeWtConfig = null;
+
+/**
+ * Один объект на всех, пока файл конфига не менялся: не править. Зовут это на
+ * каждое окно в системе (`isTerminalWindow`), и копия всего конфига на вызов
+ * была заметна в профиле службы.
+ */
 function getClaudeWtConfig() {
-  return mergeClaudeWtConfig(getConfig().claudeWt);
+  const raw = getConfig({ copy: false }).claudeWt;
+  if (!claudeWtConfig || raw !== claudeWtRaw) {
+    claudeWtConfig = mergeClaudeWtConfig(structuredClone(raw));
+    claudeWtRaw = raw;
+  }
+  return claudeWtConfig;
 }
 
 function claudeWtProjects() {

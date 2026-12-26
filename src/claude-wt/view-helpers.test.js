@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { monitorNumberForBounds, ancestorsOf, buildSessionList, agentIds } from './view-helpers.js';
+import { describe, it, expect, vi } from 'vitest';
+import { monitorNumberForBounds, ancestorsOf, buildSessionList, agentIds, shareSessions } from './view-helpers.js';
 import { normalizeProgress, settleStale, withVendorAgents } from './progress-helpers.js';
 
 const mons = [
@@ -443,5 +443,48 @@ describe('buildSessionList: метка кеша', () => {
     const at = (state) => row({ cacheAts: { parent: 1000 }, cacheSpent, progress: { parent: { state, updated: 2000 } } });
     expect(at('active')).not.toHaveProperty('cacheAt');
     expect(at('idle')).not.toHaveProperty('cacheAt');
+  });
+});
+
+describe('shareSessions', () => {
+  const make = (result = () => ({ ok: true, sessions: [] })) => {
+    let at = 0;
+    const read = vi.fn(result);
+    const shared = shareSessions(read, { now: () => at });
+    return { read, shared, pass: (ms) => { at += ms; } };
+  };
+
+  it('одинаковые параметры в пределах секунды — одно чтение', () => {
+    const { read, shared, pass } = make();
+    const first = shared({ openOnly: true });
+    pass(999);
+    expect(shared({ openOnly: true })).toBe(first);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('другие параметры и прошедшая секунда читают снова', () => {
+    const { read, shared, pass } = make();
+    shared({ openOnly: true });
+    shared({ openOnly: false });
+    pass(1000);
+    shared({ openOnly: true });
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('oneOff читает мимо и сбрасывает готовое: после нажатия старого списка нет', () => {
+    const { read, shared } = make();
+    shared({ openOnly: true });
+    shared({ openOnly: true, oneOff: true });
+    shared({ openOnly: true, oneOff: true });
+    shared({ openOnly: true });
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(read).toHaveBeenNthCalledWith(2, { openOnly: true, oneOff: true });
+  });
+
+  it('отказ не запоминается', () => {
+    const { read, shared } = make(() => ({ ok: false, reason: 'x' }));
+    shared({ openOnly: true });
+    expect(shared({ openOnly: true })).toEqual({ ok: false, reason: 'x' });
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

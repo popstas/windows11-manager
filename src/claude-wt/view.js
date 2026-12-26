@@ -102,7 +102,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   const cfg = getClaudeWtConfig();
   if (!cfg.enabled) return { ok: false, reason: 'claudeWt.enabled is false in config' };
   if (!cfg.statePath) return { ok: false, reason: 'claudeWt.statePath is not set in config' };
-  const state = readState(cfg.statePath);
+  const state = readState(cfg.statePath, { cached: true });
   mark('sessions:state');
   // Фоновый агент пишет состояние под своим id, а слота у него нет: без
   // `agents` его файл никто бы не прочитал, и работающая сессия выглядела бы
@@ -175,7 +175,7 @@ function windowSessions(windows, onBellMailTitles, bellWindows = windows) {
     onBellMailTitles?.(new Map());
     return { out: [], vendors: {} };
   }
-  const state = readState(cfg.statePath);
+  const state = readState(cfg.statePath, { cached: true });
   // Владелец сессии (projectCwd дампа) — по id, поэтому и у окна, найденного
   // по своей истории заголовков, а не по дампу: иконка и значки worktree —
   // основного проекта. Один проход по дампам на оба: каждый — сетевой stat.

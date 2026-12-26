@@ -104,3 +104,66 @@ describe('readState corruption recovery', () => {
     expect(readState(filePath)).toEqual(emptyState());
   });
 });
+
+describe('readState с cached — кеш по mtime и размеру', () => {
+  const slot = { titles: ['a'], cwd: '/p', bounds: { x: 0, y: 0, width: 10, height: 10 }, desktop: 1, focusedAt: 0, unreadAt: 0, lastSeen: 5 };
+  const write = (updated) => writeState(filePath, {
+    version: 1, slots: { s1: slot }, marks: {}, lastLayout: ['s1'], updated,
+  });
+  // Явный mtime: два теста записи подряд не должны зависеть от точности часов.
+  const stamp = (sec) => fs.utimesSync(filePath, sec, sec);
+  const read = () => readState(filePath, { cached: true });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('неизменный файл второй раз не разбирается, результат тот же, что без кеша', () => {
+    write(1);
+    const first = read();
+    expect(first).toEqual(readState(filePath));
+    const parse = vi.spyOn(JSON, 'parse');
+    expect(read()).toBe(first);
+    expect(parse).not.toHaveBeenCalled();
+  });
+
+  it('другой mtime при том же размере — разбирается заново', () => {
+    write(1);
+    stamp(1000);
+    read();
+    write(2);
+    stamp(2000);
+    expect(read().updated).toBe(2);
+  });
+
+  it('другой размер при том же mtime — разбирается заново', () => {
+    write(1);
+    stamp(1000);
+    read();
+    write(12345);
+    stamp(1000);
+    expect(read().updated).toBe(12345);
+  });
+
+  it('без cached читает файл каждый раз и отдаёт свой объект', () => {
+    write(1);
+    const first = read();
+    expect(readState(filePath)).not.toBe(first);
+  });
+
+  it('битый файл после хорошего — как без кеша: .bak и пустое состояние', () => {
+    write(1);
+    read();
+    fs.writeFileSync(filePath, '{ broken');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(read()).toEqual(emptyState());
+    expect(fs.readFileSync(`${filePath}.bak`, 'utf8')).toBe('{ broken');
+    expect(read()).toEqual(emptyState());
+  });
+
+  it('пропавший файл — пустое состояние, вернувшийся — читается', () => {
+    write(1);
+    read();
+    fs.rmSync(filePath);
+    expect(read()).toEqual(emptyState());
+    write(777);
+    expect(read().updated).toBe(777);
+  });
+});

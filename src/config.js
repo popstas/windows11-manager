@@ -56,7 +56,8 @@ function configMtimeMs(filePath) {
   }
 }
 
-function getConfig() {
+/** `copy: false` — сам кешированный объект: только тем, кто в него не пишет. */
+function getConfig({ copy = true } = {}) {
   if (!configPath) throw new Error(formatMissingConfig(candidates()));
   const mtimeMs = configMtimeMs(configPath);
   // `!cached` — не перестраховка: shouldReload() сверяет путь и mtime и ничего не
@@ -67,6 +68,7 @@ function getConfig() {
     cachedPath = configPath;
     cachedMtimeMs = mtimeMs;
   }
+  if (!copy) return cached;
   // Копия обязана быть глубокой: вызывающие пишут прямо в объекты конфига —
   // placement.js ставит rule.pos правилам из config.windows, findWindows()
   // дописывает им titleMatch. Общий кэшированный объект копил бы эти пометки
