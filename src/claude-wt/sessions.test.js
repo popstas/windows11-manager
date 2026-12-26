@@ -25,7 +25,7 @@ vi.mock('./progress.js', async (importOriginal) => ({
 }));
 
 import {
-  loadSessionIndex, loadShellSessions, invalidateSessionIndex,
+  loadSessionIndex, loadShellSessions, invalidateSessionIndex, loadDumpSessionFor,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
   loadProjectOwnersFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor, loadLiveTitlesFor,
   loadCodexChildIdsFor, loadOrphanChildIdsFor,
@@ -753,5 +753,21 @@ describe('loadOrphanChildIdsFor', () => {
       [row('a', { live: true, headId: 'r' }), row('r', { live: true })],
       [row('l', { live: true }), row('b', { live: true, headId: 'l' })],
     )).toEqual(new Set());
+  });
+});
+
+describe('loadDumpSessionFor', () => {
+  it('дамп перестал читаться — `live: false` из кеша не в счёт', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-rows-'));
+    try {
+      const sessionsFile = path.join(dir, 's.json');
+      fs.writeFileSync(sessionsFile, JSON.stringify({ sessions: [{ id: 'a', cwd: '/p', title: 't', live: false }] }));
+      expect(loadDumpSessionFor({ sessionsFile }, 'a', 1000)).toEqual({ cwd: '/p', title: 't', vendor: '', live: false });
+      fs.rmSync(sessionsFile);
+      expect(loadDumpSessionFor({ sessionsFile }, 'a', 2000)).toBeNull();
+    } finally {
+      invalidateSessionIndex();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

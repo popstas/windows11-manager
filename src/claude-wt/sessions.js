@@ -352,9 +352,13 @@ function loadOrphanChildIdsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   return orphanChildIds(mergeField(all, 'live'), mergeField(all, 'heads'));
 }
 
-/** Строка дампов по id (`indexRows`) с `live` (`indexLive`: `undefined` — не знаем); нет сессии — `null`. */
+/**
+ * Строка дампов по id (`indexRows`) с `live` (`indexLive`: `undefined` — не знаем);
+ * нет сессии — `null`. Недоступный дамп не в счёт: по старому `live: false`
+ * поднимать нечего, сессия могла уже запуститься.
+ */
 function loadDumpSessionFor(cfg, id, nowMs = Date.now(), home = os.homedir()) {
-  const all = loadAll(cfg, nowMs, false, home);
+  const all = loadAll(cfg, nowMs, false, home).filter(a => a.dump.bellMailReachable !== false);
   const row = mergeField(all, 'rows')[id];
   return row ? { ...row, live: mergeField(all, 'live')[id] } : null;
 }

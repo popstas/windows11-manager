@@ -167,7 +167,7 @@ function startService({
     winMan: listWinMan, wezterm: createWezterm(), log, replyGuard,
     childIds, closed: closedAnswers,
     // Отметки скрытого запуска заводятся ниже, вместе с прятанием кнопок, отсюда замыкание.
-    resume: createResumeAnswer({ winMan, markBackground: (id, name) => markBackground(id, name) }),
+    resume: createResumeAnswer({ winMan, markBackground: (...args) => markBackground(...args) }),
     dimmedIds: () => taskbarHide.dimmedSessions(),
     // Роутер отказ не бросает, а пишет в лог сама команда.
     markSeen: (id) => router.dispatch('claude-session-seen', { id }),
