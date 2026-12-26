@@ -19,7 +19,7 @@ Node.js CLI (ESM) и трей на Tauri v2, которые раскладыва
 
 ### Радиус поражения
 
-Одна живая машина - nb. Ветку выкатывают на неё `./data/scripts/deploy-pc.sh` до мержа, так что ошибка сразу у Стаса на экране. Живой конфиг (`%APPDATA%\windows-mqtt\windows11-manager.config.yaml`) человек ведёт руками, в нём пароль MQTT. Просьбы шлёт ccfzf-picker (`claude-session-open`, `claude-place`), статус читают Home Assistant, openHASP на shome, StreamDock и дашборд `GET /claude-wt/dashboard`. Список сессий приходит из ccfzf на pc-virt - граница между частями уже не раз приносила баг. Клиентских данных нет.
+Одна живая машина - nb. Ветку до мержа проверяют на стенде minipc, на nb едет готовый `master` (`./data/scripts/deploy-pc.sh`): ошибка, которую стенд не показал, сразу у Стаса на экране. Живой конфиг (`%APPDATA%\windows-mqtt\windows11-manager.config.yaml`) человек ведёт руками, в нём пароль MQTT. Просьбы шлёт ccfzf-picker (`claude-session-open`, `claude-place`), статус читают Home Assistant, openHASP на shome, StreamDock и дашборд `GET /claude-wt/dashboard`. Список сессий приходит из ccfzf на pc-virt - граница между частями уже не раз приносила баг. Клиентских данных нет.
 
 ### Планка severity
 

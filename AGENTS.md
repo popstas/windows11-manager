@@ -5,7 +5,7 @@ This repository contains a Node.js tool for managing window placement on Windows
 Подробные правила и факты - `claude-wt kb search <что>`, карта - `claude-wt kb toc`; команды нет - читай `docs/rules/` по таблице «Где читать подробности».
 
 ## Workflow
-- Закончил фичу — выкати её на ноутбук nb: `./data/scripts/deploy-pc.sh` (вне git, цель по умолчанию — `nb.popstas.pro`). Здесь проверить можно только тесты и сборку, работает код на той машине.
+- Закончил фичу — до мержа выкати ветку на тестовый стенд minipc: `TARGET_HOST=minipc.popstas.pro BRANCH=<ветка> ./data/scripts/deploy-pc.sh`. На ноутбук nb едет готовый `master`: `./data/scripts/deploy-pc.sh` (вне git, цель по умолчанию — `nb.popstas.pro`); ветка туда — только если правку на стенде не увидеть (зоны, несколько мониторов, масштаб, доска, MQTT и HA). Здесь проверить можно только тесты и сборку, работает код на той машине.
 - popstas-pc исключён из выкаток и правок (решение Стаса 2026-11-15: claude-wt там не используется с октября 2026). Не деплоить туда, не править его конфиг и AutoHotkey, не проверять на нём фичи — пока Стас не скажет иначе.
 
 ## Quick reference
