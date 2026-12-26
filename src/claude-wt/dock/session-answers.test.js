@@ -1818,13 +1818,14 @@ describe('createSessionAnswers: review', () => {
     expect(ids(got)).toEqual(['s2', 's1']);
   });
 
-  it('по hwnd окна работающая — обычный порядок', async () => {
+  it('по hwnd окна работающая идёт первой с active, ждущие — в waiting', async () => {
     const { answers, world } = reviewSetup();
     Object.assign(world.rows[2], { agentState: 'active', agentQuiet: true });
     world.found.gamma.state = 'active';
     const got = await answers.frame(undefined, { hwnd: 30 });
-    expect(got.id).toBe('s2');
-    expect(got).not.toHaveProperty('active');
+    expect(got).toMatchObject({ kind: 'none', reason: 'агент работает', notesOk: true, active: true });
+    expect(got.id).not.toBe('s2');
+    expect(got.waiting.map((w) => w.id)).toContain('s2');
   });
 
   it('второе окно с тем же заголовком (индекс свёл к одной сессии) — refused, ничего не напечатано', async () => {
@@ -2042,11 +2043,44 @@ describe('createSessionAnswers: кадр по hwnd окна', () => {
     expect(ids(got)).toEqual(['s2', 's1']);
   });
 
-  it('frame by hwnd falls back when that session has nothing to answer', async () => {
-    const { answers, world } = setup();
+  const work = (world, over = {}) => {
     Object.assign(world.rows[0], { agentState: 'active', agentAsks: false });
-    Object.assign(world.found.alpha, { state: 'active', choices: null });
+    Object.assign(world.found.alpha, { state: 'active', choices: null, ...over });
+  };
+
+  it('frame by hwnd shows a working session, not the waiting one', async () => {
+    const { answers, world } = setup();
+    work(world);
     const got = await byHwnd(answers, 10);
+    expect(got).toMatchObject({ id: 's1', kind: 'none', reason: 'агент работает', notesOk: true, active: true });
+    expect(ids(got)).toEqual(['s2']);
+  });
+
+  it('frame by hwnd shows a working session when nobody waits', async () => {
+    const { answers, world } = setup();
+    work(world);
+    world.rows.splice(1);
+    const got = await byHwnd(answers, 10);
+    expect(got).toMatchObject({ id: 's1', reason: 'агент работает', active: true, waiting: [] });
+  });
+
+  it.each([
+    ['работает Codex', 'агент работает', ({ world }) => work(world, { vendor: 'codex', source: 'codex-choices', turnId: 't1' })],
+    ['работает с тёзкой', 'у сессии есть тёзка, окно не однозначно', ({ world }) => {
+      work(world);
+      world.rows.push(row('s3', 'alpha', 30, { agentState: 'active', agentAsks: false }));
+    }],
+    ['ответ отправлен', 'ответ отправлен', async ({ answers }) => {
+      const { version } = await answers.frame('s1');
+      // state.json ещё держит прежние вопросы.
+      await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }, { n: 2, letter: 'b' }] });
+    }],
+    ['открыт диалог разрешения', 'диалог разрешения не поддерживается', ({ world }) => work(world, { question: true, questionText: '' })],
+  ])('frame by hwnd falls back: %s', async (_name, reason, arrange) => {
+    const ctx = setup();
+    await arrange(ctx);
+    expect(await ctx.answers.frame('s1')).toMatchObject({ kind: 'none', reason });
+    const got = await byHwnd(ctx.answers, 10);
     expect(got.id).toBe('s2');
     expect(got).not.toHaveProperty('active');
   });
