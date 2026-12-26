@@ -44,6 +44,7 @@ import { createClosedAnswers } from '../claude-wt/dock/closed-answers.js';
 import { createReplyGuard } from '../claude-wt/dock/reply-guard.js';
 import { createWinInput } from '../claude-wt/dock/win-input.js';
 import { createDashboard } from '../claude-wt/dashboard/index.js';
+import { shareSessions } from '../claude-wt/view-helpers.js';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
 import { startNetReads, keepMsFor } from '../claude-wt/net-reads.js';
 
@@ -110,6 +111,9 @@ function startService({
     ? createHaExport({ winMan, publish, log, config: withBase, childIds })
     : { slots: () => [], slotOff: () => {}, refresh: () => {} };
 
+  // Список сессий у доски, ответов пикера и дашборда общий (`shareSessions`).
+  const listWinMan = { ...winMan, claudeWtSessions: shareSessions((opts) => winMan.claudeWtSessions(opts)) };
+
   // Доска StreamDock: физические кнопки с картинками сессий. Брокер ей не
   // нужен — ровно как http-транспорту, автопостановщику и сторожу демона.
   // Блока `streamdock` в конфиге нет — доски нет, и роутов у сервера тоже.
@@ -120,7 +124,7 @@ function startService({
   // ждущих сразу — после ответа на переход, не внутри него.
   let slotsWait = null;
   const dock = createDock({
-    winMan, config: withBase, log,
+    winMan: listWinMan, config: withBase, log,
     childIds,
     dimmedIds: () => taskbarHide.dimmedSessions(),
     onChange: () => setImmediate(() => slotsWait?.poke()),
@@ -159,7 +163,7 @@ function startService({
   // `claude-session-seen`, его ставит и сам роутер.
   const closedAnswers = createClosedAnswers({ winMan, log, childIds });
   const sessionAnswers = createSessionAnswers({
-    winMan, wezterm: createWezterm(), log, replyGuard,
+    winMan: listWinMan, wezterm: createWezterm(), log, replyGuard,
     childIds, closed: closedAnswers,
     dimmedIds: () => taskbarHide.dimmedSessions(),
     // Роутер отказ не бросает, а пишет в лог сама команда.
@@ -168,7 +172,7 @@ function startService({
   // Дашборд агентов в браузере (GET /claude-wt/dashboard). От блока
   // `streamdock` не зависит: страница нужна и без доски.
   // Служба кнопок панели задач (ниже) хранит snooze пикеров — отсюда замыкание.
-  const dashboard = createDashboard({ winMan, log, config: withBase, snoozedIds: () => taskbar.snoozedIds() });
+  const dashboard = createDashboard({ winMan: listWinMan, log, config: withBase, snoozedIds: () => taskbar.snoozedIds() });
 
   // Кнопки окон WezTerm на панели задач (прогресс и подсветка по состоянию
   // агента) — wt рисует их сам, WezTerm не умеет. Брокер не нужен. Заводится

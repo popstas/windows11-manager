@@ -230,4 +230,26 @@ function agentIds({ slotIds, agents, openIds = null }) {
   return [...new Set(own.concat(own.flatMap(id => (agents?.[id] ?? []).map(child => child.id))))];
 }
 
-export { monitorNumberForBounds, activeAgent, ancestorsOf, buildSessionList, agentIds };
+/**
+ * Один список на доску, ответы пикера и дашборд: их запросы с одинаковыми
+ * параметрами в пределах секунды получают уже собранный. `oneOff` (нажатие,
+ * `fresh`) читает мимо и сбрасывает собранное: старый список после свежего не
+ * вернётся. Отказ не запоминается. Результат общий — не править.
+ */
+function shareSessions(read, { ttlMs = 1000, now = Date.now } = {}) {
+  const kept = new Map();
+  return (opts = {}) => {
+    if (opts.oneOff) {
+      kept.clear();
+      return read(opts);
+    }
+    const key = JSON.stringify(opts);
+    const hit = kept.get(key);
+    if (hit && now() - hit.at < ttlMs) return hit.res;
+    const res = read(opts);
+    if (res?.ok) kept.set(key, { at: now(), res });
+    return res;
+  };
+}
+
+export { monitorNumberForBounds, activeAgent, ancestorsOf, buildSessionList, agentIds, shareSessions };

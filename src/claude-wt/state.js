@@ -3,15 +3,29 @@ import path from 'node:path';
 import { emptyState, normalizeState } from './state-helpers.js';
 import { renameWithRetry } from '../rename-retry.js';
 
+// Разобранный файл для читателей: в нём тысячи слотов, а службе он нужен по
+// нескольку раз в секунду (замер на nb — 772 КБ, 1,3% ядра).
+let cache = null;
+
 /**
  * Read the state file. A file broken by a power loss is moved aside as .bak
  * rather than deleted: the daemon must start, but the bytes may still be
  * worth looking at.
+ *
+ * `cached` — не разбирать файл снова, пока у него те же mtime и размер (файл
+ * локальный, mtime честный). Объект тогда общий на всех: только для тех, кто
+ * его не правит.
  */
-function readState(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return emptyState();
+function readState(filePath, { cached = false } = {}) {
+  let stat;
+  try { stat = fs.statSync(filePath); } catch { return emptyState(); }
+  if (cached && cache?.filePath === filePath && cache.mtimeMs === stat.mtimeMs && cache.size === stat.size) {
+    return cache.state;
+  }
   try {
-    return normalizeState(JSON.parse(fs.readFileSync(filePath, 'utf8')));
+    const state = normalizeState(JSON.parse(fs.readFileSync(filePath, 'utf8')));
+    if (cached) cache = { filePath, mtimeMs: stat.mtimeMs, size: stat.size, state };
+    return state;
   } catch (e) {
     console.error(`[claude-wt] broken state file, moving to .bak: ${e.message}`);
     try { fs.renameSync(filePath, `${filePath}.bak`); } catch { /* nothing else to do */ }
