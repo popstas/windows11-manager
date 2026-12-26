@@ -288,6 +288,18 @@ function indexHeads(dump) {
 }
 
 /**
+ * id → `{cwd, title, vendor}` строк дампа, и закрытых: по ним решают, можно ли
+ * поднять сессию ответом из Answer. Фоновые агенты не в счёт.
+ */
+function indexRows(dump) {
+  const rows = {};
+  for (const s of dumpSessions(dump)) {
+    if (s?.id && s.kind !== 'background') rows[s.id] = { cwd: s.cwd ?? '', title: s.title ?? '', vendor: s.vendor ?? '' };
+  }
+  return rows;
+}
+
+/**
  * id → жива ли строка дампа. Строка без `live` считается живой, а дамп совсем
  * без поля даёт пусто: «не знаем», а не «все мертвы».
  */
@@ -394,5 +406,5 @@ function mergeIndexes(local = [], remote = []) {
 
 export {
   dumpSessions, compareSessions, byActivityThen, stampOf, hasHookStamp, indexSessions, indexBackgroundAgents,
-  indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLive, indexLeaves, indexVendors, indexContexts, codexChildIds, orphanChildIds, mergeIndexes,
+  indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLive, indexRows, indexLeaves, indexVendors, indexContexts, codexChildIds, orphanChildIds, mergeIndexes,
 };

@@ -12,7 +12,7 @@ import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import {
   pickOpenProjectSession, planLaunchNew, planWtLaunch, profileForTerminal, promptLaunch, modelLaunch, sessionNameFor,
-  agentLaunch, codexCwdProblem, shellLaunch,
+  agentLaunch, codexCwdProblem, shellLaunch, resumePromptLaunch,
 } from './project-helpers.js';
 import { vendorOf } from './vendors.js';
 import { chooseTerminal } from './terminal-helpers.js';
@@ -337,12 +337,16 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
  * Зависимости — вторым аргументом: без них проверять пришлось бы настоящим
  * запуском терминала.
  */
-async function resumeClaudeSession({ id, cwd = '', terminal, cursor = null } = {}, deps = {}) {
+async function resumeClaudeSession({
+  id, cwd = '', terminal, cursor = null, promptB64 = '', name = '', background = false, markBackground,
+} = {}, deps = {}) {
   const {
     cfg = getClaudeWtConfig(),
     spawnProcess = spawn,
     listWindows = terminalWindows,
     focusNew = focusNewTerminalWindow,
+    minimizeNew = minimizeNewWindow,
+    activeId = getActiveWindowId,
     // Владелец каталога сессии (`projectCwd` дампа) — у сессии из worktree
     // профиль основного проекта. Пусто — дамп поля не несёт или в `id`
     // приехало имя (`/rename`), а не id: профиль по каталогу, как раньше.
@@ -358,9 +362,14 @@ async function resumeClaudeSession({ id, cwd = '', terminal, cursor = null } = {
   // старость конфига судится по тому блоку, из которого берётся шаблон.
   const { chosen, message } = chooseTerminal(terminal, cfg, 'launch');
   if (message) console.error(message);
+  const launch = promptB64 ? resumePromptLaunch(cfg) : cfg.launch;
+  if (!launch) return { ok: false, reason: 'claudeWt.launch has no `ccfzf --session {id}` command to carry a message' };
+  if (background && typeof markBackground !== 'function') {
+    return { ok: false, reason: 'background: этот процесс не ведёт отметки скрытых сессий' };
+  }
   const { command, args } = planWtLaunch({
-    launch: cfg.launch,
-    vars: { id: sessionId },
+    launch,
+    vars: { id: sessionId, promptB64 },
     profile: profileForTerminal(projectCwdOf(sessionId) || cwd, chosen.name, cfg),
     terminal: chosen.entry,
     retry: cfg.launch,
@@ -368,7 +377,14 @@ async function resumeClaudeSession({ id, cwd = '', terminal, cursor = null } = {
   if (!command) {
     return { ok: false, reason: 'claudeWt: no terminal named by the request or the config' };
   }
-  const failed = spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, mark, cursor, deps, what: sessionId });
+  // Скрытый запуск: отметка до spawn, окно сворачивается без фокуса.
+  const prevActive = background ? activeId() : 0;
+  const hidden = background ? markBackground(sessionId, name) : null;
+  const follow = background
+    ? known => minimizeNew(known, { prevActive }).then(hwnd => hwnd && hidden?.attach(hwnd))
+    : focusNew;
+  const failed = spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew: follow, mark, cursor, deps, what: sessionId });
+  if (failed) hidden?.drop();
   return failed ?? { ok: true, action: 'resume', sessionId };
 }
 

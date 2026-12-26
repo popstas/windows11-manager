@@ -27,12 +27,12 @@ const SLOT_COUNT_DEFAULT = 10;
  * списке пикера, дребезжать нечему.
  */
 function buildCommandMap({
-  winMan, config, log, notify, haExport, publishDone = () => {}, dock = null, taskbar = null, sessionIcons = null, taskbarHide = null, inboxes = null,
+  winMan, config, log, notify, haExport, publishDone = () => {}, dock = null, taskbar = null, sessionIcons = null, taskbarHide = null, inboxes = null, opening = undefined,
   answers = null, say = null, bellMail = null, closedAnswers = null,
 }) {
   const windows = windowCommands({ winMan, config, log, notify });
   const claude = claudeCommands({
-    winMan, log, notify, slots: () => haExport.slots(), marks: backgroundMarks(taskbarHide),
+    winMan, log, notify, slots: () => haExport.slots(), marks: backgroundMarks(taskbarHide), opening,
   });
 
   // Панель с toggle:true рисует локальное включение раньше, чем доедет MQTT.

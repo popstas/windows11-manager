@@ -4,7 +4,7 @@ import { isMinimized } from '../windows-helpers.js';
 import { readState } from './state.js';
 import { backgroundIds } from './taskbar-hide-store.js';
 import {
-  loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadCodexChildIdsFor, loadOrphanChildIdsFor,
+  loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadCodexChildIdsFor, loadOrphanChildIdsFor, loadDumpSessionFor,
 } from './sessions.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
@@ -355,6 +355,12 @@ function claudeWtOrphanChildIds() {
   return loadOrphanChildIdsFor(cfg);
 }
 
+/** Строка дампов по id (`loadDumpSessionFor`) для ответа закрытой сессии; выключен claude-wt — `null`. */
+function claudeWtDumpSession(id, opts) {
+  const cfg = getClaudeWtConfig();
+  return cfg.enabled ? loadDumpSessionFor(cfg, id, opts) : null;
+}
+
 /**
  * Remembered layouts for the picker / MQTT menu.
  *
@@ -373,5 +379,5 @@ function claudeWtSnapshots() {
 
 export {
   openSessionMap, claudeWtSessions, claudeWtWindowSessions, claudeWtWindowAgents, claudeWtWindowChoices,
-  claudeWtHeadIds, claudeWtCodexChildIds, claudeWtOrphanChildIds, claudeWtSnapshots,
+  claudeWtHeadIds, claudeWtCodexChildIds, claudeWtOrphanChildIds, claudeWtSnapshots, claudeWtDumpSession,
 };

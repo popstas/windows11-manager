@@ -7,6 +7,7 @@ import { startHttpServer } from '../../http-server.js';
 import { readAnswer as readAnswerFile } from '../asked.js';
 import { ANSWERED, NEWER } from './answers-history.js';
 import { closedUnread } from './closed-answers.js';
+import { createResumeAnswer } from './resume-answer.js';
 import { codexScreen, codexStatusScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
 import { agyScreen, scrolledAgyScreen } from '../fixtures/agy-screen.fixture.js';
 
@@ -90,6 +91,7 @@ function setup(deps = {}) {
       return res;
     }),
   };
+  const resume = deps.makeResume?.({ winMan, world });
   // Новый экземпляр на том же мире — перезапуск службы.
   const restart = () => createSessionAnswers({
     winMan, wezterm,
@@ -110,6 +112,7 @@ function setup(deps = {}) {
       return { questions: f.questions, ...(f.message ? { message: f.message } : {}), ...(f.toolUseId ? { toolUseId: f.toolUseId } : {}) };
     },
     ...deps,
+    ...(resume ? { resume } : {}),
   });
   return { world, sent, logs, winMan, wezterm, answers: restart(), restart };
 }
@@ -2707,5 +2710,290 @@ describe('createSessionAnswers: самозакрытые сессии', () => {
     const { answers } = closedSetup([done('s1')]);
     expect(answers.waiting()).toEqual([{ id: 's2', name: 'beta' }, { id: 's1', name: 'alpha' }]);
     expect(await answers.frame('s1')).not.toHaveProperty('closed');
+  });
+});
+
+describe('createSessionAnswers: ответ закрытой сессии', () => {
+  const q = (id, at) => ({
+    id, at, kind: 'questions',
+    questions: [{ n: 1, text: 'Да?', options: { a: 'Да', b: 'Нет' } }, { n: 2, text: 'Куда?', options: { a: 'Сюда', b: 'Туда' } }],
+  });
+  const picks = [{ n: 1, letter: 'a' }, { n: 2, letter: 'b' }];
+  const UNCONFIRMED = 'сессия не подтвердила ответ за 25 с: посмотрите на её окно';
+  const STARTING = 'сессия запускается';
+  const ALIVE = 'сессия, возможно, ещё работает, а окна нет: сессия не поднята';
+
+  /** `c1` — закрытая сессия: сама (`self`) или с причиной «окна нет». `humanAt` двигает «хук» через `answersAfter` пауз. */
+  function closedResume({ self = true, result = { ok: true, action: 'resume' }, answersAfter = 3 } = {}) {
+    const closed = {
+      unread: (rows) => closedUnread(self ? [{ id: 'c1', name: 'demo-c1', at: 500, closedAt: 505 }] : [], { rows, nowSec: 1000 }),
+      find: (id) => (self && id === 'c1' ? { id: 'c1', name: 'demo-c1', at: 500, closedAt: 505 } : null),
+    };
+    const launches = [];
+    const markSeen = vi.fn(async () => {});
+    const markBackground = vi.fn();
+    let pauses = 0;
+    const ctx = setup({
+      closed,
+      markSeen,
+      makeResume: ({ winMan, world }) => {
+        world.dump = { c1: { cwd: '/p/demo', title: 'demo-c1', vendor: '', live: false } };
+        world.progress = { c1: { humanAt: 100, updated: 450 } };
+        winMan.claudeWtDumpSession = (id, { fresh = false } = {}) => (fresh && world.freshDump?.[id]) || world.dump[id] || null;
+        winMan.resumeClaudeSession = vi.fn(async (opts) => {
+          launches.push(opts);
+          return result;
+        });
+        return createResumeAnswer({
+          winMan,
+          markBackground,
+          now: () => world.time,
+          sleep: async (ms) => {
+            await world.gate;
+            world.time += ms;
+            pauses += 1;
+            if (pauses === answersAfter) {
+              world.progress.c1 = { humanAt: 600 };
+              world.onConfirm?.();
+            }
+          },
+          readProgress: (dir, id) => world.progress[id] ?? null,
+        });
+      },
+    });
+    if (!self) ctx.world.rows.push(row('c1', 'demo-c1', 0, { open: false, agentAsks: false }));
+    ctx.world.items = { c1: [q('h1', 400), q('h2', 500)] };
+    const text = () => Buffer.from(launches[0].promptB64, 'base64').toString('utf8');
+    const send = (frame, over = {}) => ctx.answers.press({
+      id: 'c1', version: frame.version, entry: frame.entry, picks, ...over,
+    });
+    return { ...ctx, launches, markSeen, markBackground, text, send };
+  }
+
+  describe('кадр', () => {
+    it.each([['закрывшаяся сама', true], ['«окна нет»', false]])('%s: последний пункт — resumable', async (_name, self) => {
+      const { answers, wezterm } = closedResume({ self });
+      const frame = await answers.frame('c1');
+      expect(frame).toMatchObject({ kind: 'choices', resumable: true, notesOk: true, entry: 'h2' });
+      expect(frame).not.toHaveProperty('readOnly');
+      expect(frame).not.toHaveProperty('reason');
+      expect(frame.closed).toBe(self ? true : undefined);
+      expect(wezterm.getText).not.toHaveBeenCalled();
+    });
+
+    it.each([['закрывшаяся сама', true], ['«окна нет»', false]])('%s без истории — none, только текстом', async (_name, self) => {
+      const { answers, world } = closedResume({ self });
+      world.items = {};
+      expect(await answers.frame('c1')).toMatchObject({ kind: 'none', resumable: true, notesOk: true });
+    });
+
+    it('отвеченный последний пункт: страница по умолчанию — только текстом, сам пункт — для чтения', async () => {
+      const { answers, world } = closedResume({ self: false });
+      world.progress.c1 = { humanAt: 900 };
+      expect(await answers.frame('c1')).toMatchObject({ kind: 'none', resumable: true, entry: 'live' });
+      const item = await answers.frame('c1', { entry: 'h2' });
+      expect(item).toMatchObject({ readOnly: true, reason: ANSWERED });
+      expect(item).not.toHaveProperty('resumable');
+    });
+
+    it('отвеченные вопросы закрывшейся сама — для чтения', async () => {
+      const { answers, world } = closedResume();
+      world.progress.c1 = { humanAt: 900 };
+      expect(await answers.frame('c1')).not.toHaveProperty('resumable');
+    });
+
+    it('нет ни в окнах, ни в самозакрытых: имя — title из дампа', async () => {
+      const { answers, world } = closedResume({ self: false });
+      world.rows.splice(world.rows.findIndex((r) => r.id === 'c1'), 1);
+      expect(await answers.frame('c1')).toMatchObject({ resumable: true, name: 'demo-c1' });
+    });
+
+    it.each([['закрывшаяся сама', true], ['«окна нет»', false]])(
+      '%s: сообщение, пришедшее после сборки кадра из истории, не считается показанным', async (_name, self) => {
+        const { answers, world, launches, send } = closedResume({ self });
+        const old = world.items.c1;
+        let reads = 0;
+        world.items = { get c1() { reads += 1; return reads > 1 ? [...old, q('h3', 700)] : old; } };
+        const frame = await answers.frame('c1');
+        expect(frame).toMatchObject({ entry: 'h2', resumable: true });
+        expect((await send(frame)).status).toBe(409);
+        expect(launches).toEqual([]);
+      });
+
+    it.each([['закрывшаяся сама', true], ['«окна нет»', false]])('%s: старый пункт — для чтения', async (_name, self) => {
+      const { answers } = closedResume({ self });
+      const frame = await answers.frame('c1', { entry: 'h1' });
+      expect(frame).toMatchObject({ entry: 'h1', readOnly: true });
+      expect(frame).not.toHaveProperty('resumable');
+    });
+
+    it.each([
+      ['Codex', { vendor: 'codex' }],
+      ['agy', { vendor: 'agy' }],
+      ['процесс жив', { live: true }],
+      ['live неизвестен', { live: undefined }],
+      ['местная сессия', { cwd: 'C:\\work\\demo' }],
+    ])('%s — не resumable', async (_name, over) => {
+      for (const self of [true, false]) {
+        const { answers, world } = closedResume({ self });
+        Object.assign(world.dump.c1, over);
+        expect(await answers.frame('c1')).not.toHaveProperty('resumable');
+      }
+    });
+
+    it('в окне сессии другая сессия — не resumable', async () => {
+      const { answers, world } = closedResume({ self: false });
+      world.rows.at(-1).windowId = 20;
+      expect(await answers.frame('c1')).not.toHaveProperty('resumable');
+    });
+  });
+
+  describe('нажатие', () => {
+    it('sent после сдвига humanAt: тот же текст, что в окно, скрыто, просмотрено', async () => {
+      const { answers, world, launches, markSeen, markBackground, text, send, sent } = closedResume();
+      const started = world.time;
+      const res = await send(await answers.frame('c1'), { notes: 'и ещё "это" $HOME' });
+      expect(res.body).toMatchObject({ result: 'sent', resumed: true, frame: { kind: 'none', reason: 'ответ отправлен' } });
+      expect(launches).toEqual([expect.objectContaining({ id: 'c1', cwd: '/p/demo', name: 'demo-c1', background: true })]);
+      // Отметке — прежнее `updated`: старый state.json не сойдёт за старт.
+      launches[0].markBackground('c1', 'demo-c1');
+      expect(markBackground).toHaveBeenCalledWith('c1', 'demo-c1', { since: 450 });
+      expect(text()).toBe('1a 2b\n\nи ещё "это" $HOME');
+      expect(world.time - started).toBe(1500);
+      expect(markSeen).toHaveBeenCalledWith('c1');
+      expect(sent).toEqual([]);
+    });
+
+    it('новые вопросы, пришедшие за время ожидания, не считаются отвеченными', async () => {
+      const { answers, world, send } = closedResume({ self: false });
+      const frame = await answers.frame('c1');
+      world.onConfirm = () => world.items.c1.push(q('h3', 700));
+      expect((await send(frame)).body.result).toBe('sent');
+      world.time += 60_000;
+      expect(await answers.frame('c1')).toMatchObject({ kind: 'choices', entry: 'h3', resumable: true });
+    });
+
+    it('unclear через 25 с без подтверждения; кадр — «сессия запускается», не просмотрено', async () => {
+      const { answers, world, markSeen, send } = closedResume({ answersAfter: 0 });
+      const started = world.time;
+      const res = await send(await answers.frame('c1'));
+      expect(res.body).toMatchObject({ result: 'unclear', reason: UNCONFIRMED });
+      expect(res.body.frame).toMatchObject({ kind: 'none', reason: STARTING });
+      expect(res.body.frame).not.toHaveProperty('resumable');
+      expect(world.time - started).toBe(25_000);
+      expect(markSeen).not.toHaveBeenCalled();
+    });
+
+    it('текст длиннее 8192 байт — refused без запуска', async () => {
+      const { answers, launches, send } = closedResume();
+      const res = await send(await answers.frame('c1'), { picks: [], notes: 'ж'.repeat(4097) });
+      expect(res.body).toMatchObject({ result: 'refused', reason: 'ответ длиннее 8192 байт' });
+      expect(res.body.frame).toMatchObject({ resumable: true });
+      expect(launches).toEqual([]);
+    });
+
+    it('двойной Send и Send после unclear — одно окно, через 60 с снова можно', async () => {
+      const { answers, world, launches, send } = closedResume({ self: false, answersAfter: 0 });
+      const item = await answers.frame('c1');
+      const live = await answers.frame('c1', { entry: 'live' });
+      expect(live).toMatchObject({ resumable: true });
+      const [first, again, other] = await Promise.all([send(item), send(item), send(live, { picks: [], notes: 'привет' })]);
+      expect(first.body.result).toBe('unclear');
+      expect(again.status).toBe(409);
+      expect(other.body).toMatchObject({ result: 'refused', reason: STARTING });
+      const during = await answers.frame('c1');
+      expect(during).toMatchObject({ kind: 'none', reason: STARTING });
+      expect((await send(during, { picks: [], notes: 'ещё' })).body).toMatchObject({ result: 'refused', reason: STARTING });
+      expect(launches).toHaveLength(1);
+      world.time += 60_000;
+      expect(await answers.frame('c1')).toMatchObject({ resumable: true });
+    });
+
+    it('после 25 с хук всё же отметил ответ, окно открылось — обычный кадр', async () => {
+      const { answers, world, send } = closedResume({ self: false, answersAfter: 0 });
+      await send(await answers.frame('c1'));
+      world.progress.c1 = { humanAt: 600 };
+      expect(await answers.frame('c1')).toMatchObject({ kind: 'none', reason: 'ответ отправлен' });
+      // Окно встало: отметка запуска снята.
+      world.rows.at(-1).open = true;
+      expect(await answers.frame('c1')).toMatchObject({ resumable: true });
+    });
+
+    it.each([['жив', true], ['неизвестен', undefined]])('live к нажатию %s — refused, окно не запускается', async (_name, live) => {
+      const { answers, world, launches, send } = closedResume();
+      const frame = await answers.frame('c1');
+      world.dump.c1.live = live;
+      expect((await send(frame)).body).toMatchObject({ result: 'refused', reason: ALIVE });
+      expect(launches).toEqual([]);
+    });
+
+    it('дамп к нажатию читается заново: процесс уже жив — refused', async () => {
+      const { answers, world, launches, send } = closedResume();
+      const frame = await answers.frame('c1');
+      world.freshDump = { c1: { ...world.dump.c1, live: true } };
+      expect((await send(frame)).body).toMatchObject({ result: 'refused', reason: ALIVE });
+      expect(launches).toEqual([]);
+    });
+
+    it('список сессий к нажатию не прочитан — refused: окно могло уже открыться', async () => {
+      const { answers, winMan, launches, send } = closedResume();
+      const frame = await answers.frame('c1');
+      winMan.claudeWtSessions.mockReturnValue({ ok: false, reason: 'boom' });
+      expect((await send(frame)).body).toMatchObject({ result: 'refused', reason: 'состояние сессии не прочитано' });
+      expect(launches).toEqual([]);
+    });
+
+    it('команда с `/` на кадре без вопросов уходит сообщением, а не падает', async () => {
+      const { answers, world, text, send } = closedResume();
+      world.items = {};
+      const res = await send(await answers.frame('c1'), { picks: [], notes: '/compact', allowCommands: true });
+      expect(res.body).toMatchObject({ result: 'sent' });
+      expect(text()).toBe('/compact');
+    });
+
+    it.each([
+      ['открыли заново', (world) => {
+        world.rows.push(row('c1', 'demo-c1', 30));
+        world.windows[30] = { path: WEZ, processId: 44, title: 'demo-c1' };
+        world.found['demo-c1'] = { sessionId: 'c1', title: 'demo-c1', state: 'active', questionText: '' };
+      }],
+      ['пришло новое сообщение', (world) => { world.items.c1.push(q('h3', 700)); }],
+      ['на сообщение уже ответили', (world) => { world.progress.c1 = { humanAt: 450 }; }],
+    ])('между кадром и Send %s — 409 stale, окно не запускается', async (_name, change) => {
+      const { answers, world, launches, send } = closedResume();
+      const frame = await answers.frame('c1');
+      change(world);
+      const res = await send(frame);
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ error: 'stale', frame: expect.any(Object) });
+      expect(launches).toEqual([]);
+    });
+
+    it('запуск не удался — refused, можно повторить', async () => {
+      const { answers, send } = closedResume({ result: { ok: false, action: 'spawn', reason: 'ENOENT' } });
+      const res = await send(await answers.frame('c1'));
+      expect(res.body).toMatchObject({ result: 'refused', reason: 'сессия не запущена: ENOENT' });
+      expect(res.body.frame).toMatchObject({ resumable: true });
+    });
+
+    it('состояние сессии не читается — refused без запуска: подтвердить будет нечем', async () => {
+      const { answers, world, launches, send } = closedResume();
+      const frame = await answers.frame('c1');
+      delete world.progress.c1;
+      expect((await send(frame)).body).toMatchObject({ result: 'refused', reason: 'состояние сессии не прочитано' });
+      expect(launches).toEqual([]);
+    });
+
+    it('пока одна сессия поднимается, другие отвечаются', async () => {
+      const { answers, world, send } = closedResume();
+      const closedFrame = await answers.frame('c1');
+      let open;
+      world.gate = new Promise((r) => { open = r; });
+      const pending = send(closedFrame);
+      const { version } = await answers.frame('s1');
+      expect((await answers.press({ id: 's1', version, picks })).body.result).toBe('sent');
+      open();
+      expect((await pending).body.result).toBe('sent');
+    });
   });
 });

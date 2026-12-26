@@ -1025,6 +1025,42 @@ describe('скрытый запуск', () => {
     expect(t.store.get(A)).toBeUndefined();
   });
 
+  // У возобновлённой сессии уже лежит state.json прошлой жизни: отметка помнит
+  // его `updated` (часы pc-virt), часы службы тут ни при чём.
+  const resumed = (updated) => {
+    const t = setup({ windows: minimized(), sessions: { 1: A }, agents: { 1: { state: 'idle', updated } } });
+    t.advance(1_000_000);
+    t.store.set(A, 'background');
+    t.store.patch(A, { name: 'task-a', since: 999, hwnd: 1 });
+    t.svc.tick();
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    return t;
+  };
+
+  it('прежнее состояние возобновлённой сессии — не старт: через 60 с кнопка и уведомление', () => {
+    const t = resumed(999);
+    expect(t.notes).toEqual([DID_NOT_START]);
+    expect(last(t)).toBe('add');
+    expect(createTaskbarHideStore({ file: t.file }).get(A)).toMatchObject({ since: 999 });
+  });
+
+  it('непросмотренный итог прошлой жизни не возвращает кнопку возобновляемой сессии', () => {
+    const t = setup({ windows: minimized(), sessions: { 1: A }, agents: { 1: { state: 'review', updated: 999 } } });
+    t.store.set(A, 'background');
+    t.store.patch(A, { name: 'task-a', since: 999, hwnd: 1 });
+    t.reset();
+    t.svc.tick();
+    expect(t.calls).toEqual([['delete', 1]]);
+    t.world.agents[1] = { state: 'review', updated: 1005 };
+    t.svc.tick();
+    expect(last(t)).toBe('add');
+  });
+
+  it('состояние новее прежнего — старт', () => {
+    expect(resumed(1000).notes).toEqual([]);
+  });
+
   it('пометки запуска переживают перечитывание файла', () => {
     const t = setup({ windows: minimized() });
     launch(t, 1);

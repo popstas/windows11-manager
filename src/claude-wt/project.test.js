@@ -260,6 +260,65 @@ describe('resumeClaudeSession', () => {
   });
 });
 
+describe('resumeClaudeSession: скрытое возобновление с сообщением', () => {
+  const reconnect = { terminal: 'wez', terminals: { wez: { command: 'wezterm-gui.exe', args: ['start', '--'], reconnect: true } } };
+  function run({ cfg = {}, opts = {}, ...over } = {}) {
+    const order = [];
+    const handle = { attach: vi.fn(), drop: vi.fn() };
+    const markBackground = vi.fn((id, name) => { order.push(['mark', id, name]); return handle; });
+    const h = resumeHarness({
+      cfg,
+      deps: {
+        projectCwdOf: () => '',
+        minimizeNew: vi.fn(async () => 33),
+        activeId: () => 11,
+        focusNew: vi.fn(async () => true),
+        spawnProcess: (command, args) => { order.push(['spawn', command, args]); return { unref: () => {} }; },
+        ...over,
+      },
+    });
+    return resumeClaudeSession({
+      id: 'abc', cwd: '/p/x', name: 'x-2', promptB64: 'QUJD', background: true, markBackground, ...opts,
+    }, h.deps).then(res => ({ res, order, handle, deps: h.deps }));
+  }
+
+  it('отметка до запуска; окно сворачивается, а не фокусируется', async () => {
+    const h = await run();
+    expect(h.res).toEqual({ ok: true, action: 'resume', sessionId: 'abc' });
+    expect(h.order.map(o => o[0])).toEqual(['mark', 'spawn']);
+    expect(h.order[0]).toEqual(['mark', 'abc', 'x-2']);
+    expect(h.order[1][2].at(-1)).toBe('ccfzf --session abc --kiosk -- -- "$(printf %s QUJD | base64 --decode)"');
+    expect(h.deps.minimizeNew).toHaveBeenCalledWith(new Set([11, 22]), { prevActive: 11 });
+    expect(h.deps.focusNew).not.toHaveBeenCalled();
+    await new Promise(r => setImmediate(r));
+    expect(h.handle.attach).toHaveBeenCalledWith(33);
+  });
+
+  it('повтор после обрыва ssh идёт без текста', async () => {
+    const h = await run({ cfg: reconnect });
+    const args = h.order[1][2];
+    const retry = Buffer.from(args[args.indexOf('--retry') + 1], 'base64').toString('utf8');
+    expect(retry).toContain('ccfzf --session abc --kiosk');
+    expect(retry).not.toContain('QUJD');
+    expect(args.at(-1)).toContain('QUJD');
+  });
+
+  it('spawn бросил — отметка снята', async () => {
+    const h = await run({ spawnProcess: () => { throw new Error('ENOENT'); } });
+    expect(h.res).toEqual({ ok: false, action: 'spawn', reason: 'ENOENT' });
+    expect(h.handle.drop).toHaveBeenCalled();
+  });
+
+  it('шаблону нечем нести сообщение или некому отметить — отказ без запуска', async () => {
+    const noTail = await run({ cfg: { launch: { args: ['wt.exe', 'ssh', '{id}'] } } });
+    expect(noTail.res).toMatchObject({ ok: false, reason: expect.stringContaining('ccfzf --session {id}') });
+    expect(noTail.order).toEqual([]);
+    const noMarks = await run({ opts: { markBackground: undefined } });
+    expect(noMarks.res.ok).toBe(false);
+    expect(noMarks.order).toEqual([]);
+  });
+});
+
 /**
  * Экран для нового окна называет пикер — точкой курсора в теле просьбы.
  * Проверяется правило, а не постановка: `setBounds` на машине без Windows не

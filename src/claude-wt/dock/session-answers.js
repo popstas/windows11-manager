@@ -82,6 +82,10 @@
  * хода, решение Стаса 26.12);
  * иначе обычный порядок. `waiting` и версия кадра от `active` не зависят.
  *
+ * Закрытой сессии Claude на последнем сообщении (кадр `resumable`) не печатают:
+ * Send поднимает её свёрнутой и отдаёт ответ первым сообщением
+ * (resume-answer.js, ADR 0006).
+ *
  * Фонового опроса нет: окна, состояние и экран читаются только по запросу.
  * Показ кадра просмотром не считается и `session-seen` не шлёт.
  */
@@ -120,6 +124,7 @@ const MAX_SESSIONS = 100;
 const isText = (v) => typeof v === 'string';
 const NAMESAKE = 'у сессии есть тёзка, окно не однозначно';
 const CLOSED = 'сессия закрыта';
+const NO_WINDOW = 'окна нет';
 const versionKey = (id, entry) => `${id}\n${entry}`;
 const STATE_REASONS = { active: 'агент работает', question: 'открыт диалог в окне сессии' };
 /** Claude Code посреди хода без диалога: отправленное с Enter он сам ставит в очередь. */
@@ -366,6 +371,7 @@ function createSessionAnswers({
   replyGuard = createReplyGuard(),
   markSeen = async () => {},
   closed = { unread: () => [], find: () => null },
+  resume = null,
 }) {
   // versionKey(sessionId, entry) ('' — кадр «никто не ждёт») → { content, version, seen }.
   const versions = new Map();
@@ -631,9 +637,11 @@ function createSessionAnswers({
         blocked: windowReason ?? (hasNamesake(r, rows) ? NAMESAKE : live.ask?.kind === 'busy' ? null : notReady(state)),
       },
     });
-    if (!view.item) return { ...live, entry: 'live', history: view.history, lastItem };
+    // Снимок, из которого собран кадр, — для `offer`: повторное чтение могло бы отдать новое сообщение.
+    const read = { newest: items.at(-1), humanAt: progress?.humanAt || 0 };
+    if (!view.item) return { ...live, entry: 'live', history: view.history, lastItem, ...read };
     return {
-      ...itemSeen(live.base, view.item, r?.windowId), entry: view.entry, history: view.history,
+      ...itemSeen(live.base, view.item, r?.windowId), entry: view.entry, history: view.history, ...read,
       ...(view.readOnly ? { readOnly: true, reason: view.reason } : {}),
     };
   }
@@ -641,10 +649,39 @@ function createSessionAnswers({
   /** Кадр самозакрытой: живого нет, только история, отвечать некому. */
   function closedSeen(item, r, entry) {
     const base = { id: item.id, name: (r?.label ?? r?.title) || String(item.name ?? ''), state: r?.agentState ?? '', at: item.at };
-    const view = closedHistory(readAnswers(winMan.getClaudeWtConfig().progressDir, item.id), entry);
+    const items = readAnswers(winMan.getClaudeWtConfig().progressDir, item.id);
+    const view = closedHistory(items, entry);
     const gone = { closed: true, readOnly: true, reason: CLOSED };
     if (!view) return { base, kind: 'none', ...gone, entry: 'live', history: null };
-    return { ...itemSeen(base, view.item), ...gone, entry: view.entry, history: view.history };
+    return { ...itemSeen(base, view.item), ...gone, entry: view.entry, history: view.history, newest: items.at(-1) };
+  }
+
+  /**
+   * Кадр закрытой сессии Claude на последнем сообщении: Send поднимет её
+   * (resume-answer.js) — без `readOnly` и `reason`, с `resumable`. `humanAt` и
+   * `lastItem` — по ним нажатие узнаёт, что сообщение уже не то.
+   */
+  function offer(seen, live) {
+    const { id } = seen.base;
+    // За последним пунктом в ленте разве что страница `live` — это не сообщение.
+    const latest = !seen.history || seen.history.next === null || seen.history.next === 'live';
+    const gone = seen.closed || (live.windowFail && !live.twin && seen.reason === NO_WINDOW);
+    const target = latest && gone ? resume?.target(id) : null;
+    if (!target) return seen;
+    const humanAt = seen.humanAt ?? (readProgress(winMan.getClaudeWtConfig().progressDir, id)?.humanAt || 0);
+    // У самозакрытой страницы `live` нет: отвеченные вопросы отсекаются здесь.
+    if (seen.closed && seen.kind === 'choices' && seen.item.at < humanAtOf(id, { humanAt })) return seen;
+    return {
+      ...seen, readOnly: undefined, reason: undefined, resumable: true, notesOk: true,
+      // Ни окна, ни записи self-closed: имя есть только в дампе.
+      base: { ...seen.base, name: seen.base.name || target.title || '' }, humanAt, lastItem: seen.newest?.id ?? null, lastAt: seen.newest?.at,
+    };
+  }
+
+  /** Кадр, пока поднятая сессия не встала в окно (`resume.status`). */
+  function waitSeen(id, r, item, reason) {
+    const name = (r?.label ?? r?.title) || item?.name || winMan.claudeWtDumpSession?.(id)?.title || '';
+    return { base: { id, name, state: '', at: 0 }, kind: 'none', reason, entry: 'live', history: null };
   }
 
   /** Кадр по контракту и запись версии: новая, только если содержимое сменилось. */
@@ -657,6 +694,7 @@ function createSessionAnswers({
       ...(seen.notesOk || ((seen.kind === 'choices' || seen.kind === 'review') && !seen.readOnly) ? { notesOk: true } : {}),
       ...(seen.readOnly ? { readOnly: true } : {}),
       ...(seen.closed ? { closed: true } : {}),
+      ...(seen.resumable ? { resumable: true } : {}),
       ...(seen.textMissing ? { textMissing: true } : {}),
       ...(seen.message ? { message: seen.message } : {}),
       ...(seen.dialog ? { dialog: seen.dialog } : {}),
@@ -666,8 +704,9 @@ function createSessionAnswers({
     const keyed = seen.kind === 'review' || seen.kind === 'choices' ? { ...body, state: null } : body;
     const history = seen.history === undefined ? {}
       : seen.history ? { entry: seen.entry, history: seen.history } : { history: null };
-    // У кадра работающей пункт истории — единственное, что говорит о новом сообщении.
-    const busyItem = seen.ask?.kind === 'busy' ? seen.lastItem ?? null : null;
+    // У кадра работающей и закрытой пункт истории — единственное, что говорит о новом сообщении.
+    const busyItem = seen.resumable ? `${seen.lastItem}:${seen.humanAt}`
+      : seen.ask?.kind === 'busy' ? seen.lastItem ?? null : null;
     const content = JSON.stringify([
       keyed, seen.ask?.identity ?? null, seen.screen ? dialogSig(seen.screen) : null, seen.toolUseId ?? null, busyItem,
     ]);
@@ -705,10 +744,13 @@ function createSessionAnswers({
     };
     const show = async (sid) => {
       const item = closed.find(sid);
-      const r = item ? rows.find((s) => s.id === sid) : null;
+      const r = rows.find((s) => s.id === sid);
+      const waits = resume?.status(sid, Boolean(r?.open));
+      if (waits) return waitSeen(sid, r, item, waits);
       // Открытая снова — обычная живая сессия.
-      if (item && !r?.open) return closedSeen(item, r, id ? entry : undefined);
-      return withHistory(rows, withText(await look(sid)), id ? entry : undefined);
+      if (item && !r?.open) return offer(closedSeen(item, r, id ? entry : undefined));
+      const live = withText(await look(sid));
+      return offer(withHistory(rows, live, id ? entry : undefined), live);
     };
     // Окно хоткея пикера: его сессия идёт первой, если ей есть что отвечать или она работает.
     const front = !id && hwnd ? rows.find((s) => Number(s.windowId) === hwnd) : null;
@@ -788,18 +830,20 @@ function createSessionAnswers({
       return { status: 409, body: { error: 'stale', frame: next } };
     }
     const { seen } = known;
-    if (seen.closed) return refused(id, seen.reason, includeSeen, entry);
+    if (seen.closed && !seen.resumable) return refused(id, seen.reason, includeSeen, entry);
     if (seen.kind === 'none' && !seen.notesOk) return refused(id, seen.reason, includeSeen, entry);
     // Сырое поле: notes из одних невидимых у диалога — тоже 400.
     if (seen.kind === 'dialog' && body.notes) return { status: 400, body: { error: 'notes только у вопросов с вариантами' } };
     const picked = pickedFrom(seen, picks, notesOf(body));
     if (picked.error) return { status: 400, body: { error: picked.error } };
     const command = !picks.length && SLASH_START.test(picked.text);
-    if (command && isStrictVendor(seen.ask.vendor)) {
+    if (command && isStrictVendor(seen.ask?.vendor)) {
       // Меню команд и поле ввода Codex и agy не проверены: лучше отказ, чем `unclear` с черновиком в поле.
       const error = `Replies starting with / are not supported for ${vendorOf(seen.ask.vendor).name} yet. Type it in the session window.`;
       return { status: 400, body: { error } };
     }
+    // Мимо общего `busy`: подтверждения ждать до 25 с, другие сессии отвечаются.
+    if (seen.resumable) return pressResume({ id, entry, includeSeen, version, seen, picked });
     if (busy) {
       note(`${seen.base.name} (${id}): ответ ${picked.label} — отказ, идёт другая отправка`, 'warn');
       return refused(id, 'идёт другая отправка', includeSeen, entry);
@@ -835,6 +879,48 @@ function createSessionAnswers({
     // `dialog` — следующая вкладка AskUserQuestion, она ещё ждёт ответа.
     if (result.result === 'sent' && next.kind !== 'dialog') await markSeen(id);
     return { status: 200, body: { ...out, frame: next } };
+  }
+
+  /** Окно и сообщение всё те же — поднять сессию и отдать ей ответ; иначе `stale` или `refused`. */
+  async function reopen(id, seen, text) {
+    // Не `readRows`: пустой список при отказе чтения сошёл бы за «окна нет».
+    let rows;
+    try {
+      rows = rowsOrThrow({ openOnly: true, oneOff: true });
+    } catch (e) {
+      return { result: 'refused', reason: 'состояние сессии не прочитано', detail: e.message };
+    }
+    const live = await inspect(id, rows, { fresh: true });
+    // Окно у сессии уже есть: открыли заново.
+    if (!live.windowFail) return { result: 'stale' };
+    if (live.twin) return { result: 'refused', reason: 'в окне другая сессия' };
+    if (live.reason !== NO_WINDOW) return { result: 'refused', reason: live.reason };
+    const last = readAnswers(winMan.getClaudeWtConfig().progressDir, id).at(-1)?.id ?? null;
+    if (last !== seen.lastItem) return { result: 'stale' };
+    return resume.send(id, text, { since: seen.humanAt });
+  }
+
+  /** Send на кадре `resumable`. */
+  async function pressResume({ id, entry, includeSeen, version, seen, picked }) {
+    // Как у обычного нажатия: версия сгорает до первого `await`.
+    versions.delete(versionKey(id, entry));
+    spent.add(version);
+    trim(spent);
+    const result = await reopen(id, seen, picked.text);
+    const level = result.result === 'sent' ? 'info' : result.result === 'unclear' ? 'error' : 'warn';
+    const tail = result.reason ? `: ${result.reason}${result.detail ? ` (${result.detail})` : ''}` : '';
+    note(`${seen.base.name} (${id}): ответ ${picked.label} закрытой сессии — ${result.result}${tail}`, level);
+    if (result.result === 'stale') return stale(id, includeSeen, entry);
+    if (result.result === 'sent' && seen.lastAt !== undefined) {
+      // Кеш чтения мог ещё не увидеть новый `humanAt`: отвеченное закрыто и так.
+      // Только пункт, на который отвечали: за ожидание мог прийти новый.
+      closedUpTo.set(id, seen.lastAt);
+      trim(closedUpTo);
+    }
+    const next = await after(id, includeSeen, result.result === 'sent' ? undefined : entry);
+    if (result.result === 'sent') await markSeen(id);
+    // `detail` — только в лог.
+    return { status: 200, body: { ...result, detail: undefined, frame: next } };
   }
 
   /** Пункт истории `entry` перед печатью, по свежим файлам: `null` — отвечать можно, иначе `stale` или `refused`. */

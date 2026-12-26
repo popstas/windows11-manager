@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLive, indexLeaves, indexVendors, indexContexts, hasHookStamp,
+  indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLive, indexRows, indexLeaves, indexVendors, indexContexts, hasHookStamp,
   mergeIndexes, codexChildIds, orphanChildIds, dumpSessions,
 } from './sessions-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
@@ -19,7 +19,7 @@ const observedLocalPaths = new WeakMap();
 /** Пустые индексы дампа; новый индекс дописывается сюда и в `dumpRules`. */
 const emptyIndexes = () => ({
   bellMailCandidates: new Map(), bellMailReadable: false,
-  index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, live: {}, leaves: {}, vendors: {}, contexts: {}, cacheAts: {}, liveTitles: [],
+  index: {}, agents: {}, shells: new Set(), deploys: {}, owners: {}, tasks: {}, heads: {}, live: {}, leaves: {}, vendors: {}, contexts: {}, cacheAts: {}, liveTitles: [], rows: {},
 });
 const EMPTY = Object.freeze(emptyIndexes());
 let lastWarnedAt = 0;
@@ -228,7 +228,7 @@ function* dumpRules(cache, {
     return {
       path: filePath, mtimeMs: stat.mtimeMs, stamp, readAt: nowMs,
       index, agents: indexBackgroundAgents(dump), shells: indexShellSessions(dump), deploys: indexDeploys(dump),
-      owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), live: indexLive(dump), leaves: indexLeaves(dump),
+      owners: indexProjectOwners(dump), tasks: indexTasks(dump), heads: indexHeads(dump), live: indexLive(dump), rows: indexRows(dump), leaves: indexLeaves(dump),
       bellMailCandidates, bellMailReadable,
       vendors: indexVendors(dump), contexts: indexContexts(dump), cacheAts: indexCacheAts(dump),
       liveTitles: liveTitlesOf(dump),
@@ -352,6 +352,20 @@ function loadOrphanChildIdsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   return orphanChildIds(mergeField(all, 'live'), mergeField(all, 'heads'));
 }
 
+/**
+ * Строка дампов по id (`indexRows`) с `live` (`indexLive`: `undefined` — не знаем);
+ * нет сессии — `null`. Недоступный дамп не в счёт: по старому `live: false`
+ * поднимать нечего, сессия могла уже запуститься. `fresh` — перечитать мимо кеша
+ * (перед самим запуском); дамп, не открывшийся на `r+`, тогда тоже не в счёт —
+ * клиент SMB мог отдать старое содержимое.
+ */
+function loadDumpSessionFor(cfg, id, { fresh = false, nowMs = Date.now(), home = os.homedir() } = {}) {
+  const all = loadAll(cfg, nowMs, fresh, home)
+    .filter(a => a.dump.bellMailReachable !== false && (!fresh || a.dump.bellMailReadable));
+  const row = mergeField(all, 'rows')[id];
+  return row ? { ...row, live: mergeField(all, 'live')[id] } : null;
+}
+
 /** Заголовки живых сессий всех источников - имена, занятые для новой. */
 function loadLiveTitlesFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   return new Set(loadAll(cfg, nowMs, false, home).flatMap(a => a.dump.liveTitles ?? []));
@@ -396,7 +410,7 @@ function loadProjectOwnersFor(cfg, nowMs = Date.now(), home = os.homedir()) {
 }
 
 export {
-  loadSessionIndex, loadShellSessions, invalidateSessionIndex,
+  loadSessionIndex, loadShellSessions, invalidateSessionIndex, loadDumpSessionFor,
   localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
   loadProjectOwnersFor, loadLiveTitlesFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor, loadCodexChildIdsFor, loadOrphanChildIdsFor,
 };

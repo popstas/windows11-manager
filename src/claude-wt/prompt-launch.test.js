@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { planLaunchNew, promptFromRequest, promptLaunch, PROMPT_MAX_BYTES } from './project-helpers.js';
+import { planLaunchNew, promptFromRequest, promptLaunch, resumePromptLaunch, PROMPT_MAX_BYTES } from './project-helpers.js';
 import { mergeClaudeWtConfig } from './daemon-helpers.js';
 
 // Удалённая команда живого `launchNew` на nb (2026-11-21), дословно: вывод
@@ -122,5 +122,44 @@ describe('промпт доезжает до claude целиком', () => {
     expect(res.status, res.stderr).toBe(0);
     const argv = readFileSync(out, 'utf8').split('\0').slice(0, -1);
     expect(argv).toEqual(['-n', 'site-2', '--session-id', '11111111-2222-3333-4444-555555555555', '--', NASTY]);
+  });
+});
+
+describe('resumePromptLaunch: возобновление с первым сообщением', () => {
+  const RESUME = { args: ['ssh', '-A', 'user@host', '-t', 'ccfzf --session {id} --kiosk'] };
+
+  it('из живого launch выводится хвост с двумя `--`', () => {
+    const derived = resumePromptLaunch({ launch: RESUME });
+    expect(derived.args[4]).toBe('ccfzf --session {id} --kiosk -- -- "$(printf %s {promptB64} | base64 --decode)"');
+    expect(RESUME.args[4]).toBe('ccfzf --session {id} --kiosk');
+  });
+
+  it('внутри `-ic \'…\'` хвост встаёт перед закрывающей кавычкой', () => {
+    const script = `exec $SHELL -ic 'ccfzf --session {id}'`;
+    expect(resumePromptLaunch({ launch: { args: ['ssh', 'h', script] } }).args[2])
+      .toBe(`exec $SHELL -ic 'ccfzf --session {id} -- -- "$(printf %s {promptB64} | base64 --decode)"'`);
+  });
+
+  it('нет `ccfzf --session {id}` или после него что-то ещё — null, а не догадка', () => {
+    expect(resumePromptLaunch({ launch: { args: ['wt.exe', 'ssh', '{id}'] } })).toBeNull();
+    expect(resumePromptLaunch({ launch: { args: ['ssh', 'h', 'ccfzf --session {id} --kiosk --other'] } })).toBeNull();
+    // ssh склеивает аргументы: следующий за командой оказался бы после текста.
+    expect(resumePromptLaunch({ launch: { args: ['ssh', 'h', 'ccfzf --session {id}', '--kiosk'] } })).toBeNull();
+    expect(resumePromptLaunch({})).toBeNull();
+  });
+
+  it.skipIf(process.platform === 'win32')('настоящий шелл: ccfzf получает текст одним аргументом', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'w11m-resume-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const out = join(dir, 'argv');
+    writeFileSync(join(dir, 'ccfzf'), `#!/bin/sh\nfor a; do printf '%s\\0' "$a"; done > "$OUT"\n`);
+    chmodSync(join(dir, 'ccfzf'), 0o755);
+    const text = `- ${NASTY}`;
+    const command = resumePromptLaunch({ launch: RESUME }).args[4]
+      .replace('{id}', 'abc')
+      .replace('{promptB64}', promptFromRequest(text).promptB64);
+    const res = spawnSync('/bin/sh', ['-c', command], { env: { PATH: `${dir}:/usr/bin:/bin`, OUT: out }, encoding: 'utf8' });
+    expect(res.status, res.stderr).toBe(0);
+    expect(readFileSync(out, 'utf8').split('\0').slice(0, -1)).toEqual(['--session', 'abc', '--kiosk', '--', '--', text]);
   });
 });

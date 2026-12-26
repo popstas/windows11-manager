@@ -469,6 +469,24 @@ function promptLaunch(cfg, model = '') {
   return deriveLaunch(base, 'launchPrompt', 'launchNew', CLAUDE_SCRIPT, (_, body) => `${body}${PROMPT_TAIL}'`);
 }
 
+// Команда возобновления, за которой ничего нет (или только закрывающая
+// кавычка `-ic '…'`): хвост после других флагов увёл бы их в текст сообщения.
+const RESUME_COMMAND_END = /\bccfzf\s+--session\s+\{id\}(?:\s+--kiosk)?(?=\s*(?:'|$))/;
+
+/**
+ * Шаблон окна возобновлённой сессии с первым сообщением (ответ закрытой сессии
+ * из Answer). Выводится из `claudeWt.launch`, как `promptLaunch` из
+ * `launchNew`. Два `--`: первый забирает ccfzf, второй нужен claude для
+ * текста, начинающегося с `-`.
+ *
+ * @returns {{ args: string[], command?: string } | null}
+ */
+function resumePromptLaunch(cfg) {
+  const launch = deriveLaunch(cfg, null, 'launch', RESUME_COMMAND_END, command => `${command} --${PROMPT_TAIL}`);
+  // Команда — последний аргумент: всё после неё ssh приклеил бы за текстом.
+  return launch?.args.at(-1)?.includes(PROMPT_TAIL) ? launch : null;
+}
+
 // Скрипт `-ic '… claude …'` в удалённой команде `launchNew`: хвосты промпта и
 // модели встают перед его закрывающей кавычкой.
 const CLAUDE_SCRIPT = /(-ic\s+'[^']*\bclaude\b[^']*)'/;
@@ -631,6 +649,7 @@ export {
   PROMPT_MAX_BYTES,
   promptFromRequest,
   promptLaunch,
+  resumePromptLaunch,
   modelFromRequest, modelLaunch,
   agentLaunch, shellLaunch,
   codexCwdProblem,

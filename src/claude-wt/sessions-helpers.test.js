@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, compareSessions, hasHookStamp, indexContexts } from './sessions-helpers.js';
+import { indexSessions, indexBackgroundAgents, indexShellSessions, indexDeploys, indexCacheAts, indexProjectOwners, indexTasks, indexHeads, indexLeaves, indexVendors, codexChildIds, compareSessions, hasHookStamp, indexContexts, indexRows } from './sessions-helpers.js';
 import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 
@@ -534,5 +534,16 @@ describe('строка Claude файла дампа (`ccfzf --dump`) с част
 
   it('даёт только контекст, отсутствующие ключи остаются пустыми', () => {
     expect(indexContexts(dump)).toEqual({ c1: { contextPct: 8, compactAt: 95 } });
+  });
+});
+
+describe('indexRows', () => {
+  it('cwd, заголовок и агент по id, закрытые тоже; фоновые агенты не в счёт', () => {
+    const rows = indexRows({ sessions: [
+      { id: 'a', cwd: '/p/a', title: 'one', live: false },
+      { id: 'b', vendor: 'codex' },
+      { id: 'c', kind: 'background' },
+    ] });
+    expect(rows).toEqual({ a: { cwd: '/p/a', title: 'one', vendor: '' }, b: { cwd: '', title: '', vendor: 'codex' } });
   });
 });
