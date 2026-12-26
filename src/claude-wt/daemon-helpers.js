@@ -81,6 +81,9 @@ const CLAUDE_WT_DEFAULTS = {
   // друга они не выводятся. Умолчаний у элементов нет (`normalizeInboxConfig`):
   // нужен `script` или `skill`.
   inboxes: [],
+  // Inbox-сессии скрыты: окно свёрнуто, кнопки на панели задач нет, пока сессия
+  // не спросит или не закончит. `background` у элемента `inboxes` сильнее.
+  inboxBackground: true,
   restore: { auto: false, windowTimeoutMs: 30000, launchDelayMs: 2000, settleMs: 500 },
   snapshots: { enabled: true, path: '', debounceMs: 60000, keep: 20 },
   // Основные зоны мониторов для окон head и его детей: номер монитора

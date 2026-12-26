@@ -154,6 +154,16 @@ describe('normalizeInboxConfig', () => {
     expect(normalizeInboxConfig({ background: false }).cfg.background).toBe(false);
   });
 
+  it('background элемента сильнее claudeWt.inboxBackground в обе стороны', () => {
+    const of = (common, own) => resolveInboxes({
+      inboxBackground: common, inboxes: [{ name: 'a', ...(own === undefined ? {} : { background: own }) }],
+    }).inboxes[0].cfg.background;
+    expect(of(false)).toBe(false);
+    expect(of(true)).toBe(true);
+    expect(of(false, true)).toBe(true);
+    expect(of(true, false)).toBe(false);
+  });
+
   it('gapMs по умолчанию 1000', () => {
     expect(normalizeInboxConfig({}).cfg.gapMs).toBe(1000);
   });

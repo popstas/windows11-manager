@@ -141,6 +141,8 @@ describe('backgroundMarks', () => {
     expect(service.tick).toHaveBeenCalled();
     handle.drop();
     expect(store.set).toHaveBeenLastCalledWith(S1, null);
+    marks.markBackground(S1, 'task-a', { inbox: true });
+    expect(store.patch).toHaveBeenLastCalledWith(S1, { name: 'task-a', inbox: true });
     expect(backgroundMarks(null)).toBe(null);
   });
 });

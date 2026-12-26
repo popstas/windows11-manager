@@ -991,6 +991,29 @@ describe('скрытый запуск', () => {
     expect(t.store.get(A)).toBeUndefined();
   });
 
+  it('inbox-запуск: окно закрылось до старта (дубль once) — отметка снята молча', () => {
+    const t = setup({ windows: minimized() });
+    t.store.set(A, 'background');
+    t.store.patch(A, { name: 'task-a', inbox: true, hwnd: 1 });
+    t.svc.tick();
+    // Признак переживает перезапуск службы.
+    expect(createTaskbarHideStore({ file: t.file }).get(A)).toMatchObject({ inbox: true });
+    t.world.windows = [];
+    t.svc.tick();
+    expect(t.notes).toEqual([]);
+    expect(t.store.get(A)).toBeUndefined();
+  });
+
+  it('inbox-запуск: окно осталось после сбоя — через минуту уведомление и кнопка', () => {
+    const t = setup({ windows: minimized() });
+    t.store.set(A, 'background');
+    t.store.patch(A, { name: 'task-a', inbox: true, hwnd: 1 });
+    t.advance(BACKGROUND_START_MS);
+    t.svc.tick();
+    expect(t.notes).toEqual([DID_NOT_START]);
+    expect(last(t)).toBe('add');
+  });
+
   it('состояние пришло вовремя — ничего, и после перезапуска службы тоже', () => {
     const t = setup({ windows: minimized(), sessions: { 1: A }, agents: { 1: { state: 'active' } } });
     launch(t, 1);

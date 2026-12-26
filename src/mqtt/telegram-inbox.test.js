@@ -108,6 +108,29 @@ describe('startInboxes', () => {
     expect(opened.map(r => r.background)).toEqual([false]);
   });
 
+  it('claudeWt.inboxBackground действует на следующий файл без перезапуска', async () => {
+    const extra = { inboxBackground: false };
+    const { opened, pass } = setup({ extra });
+    put('a.md');
+    await pass(); await pass(); await pass();
+    extra.inboxBackground = true;
+    put('b.md');
+    await pass(); await pass(); await pass();
+    expect(opened.map(r => r.background)).toEqual([false, true]);
+  });
+
+  it('markBackground службы доходит до openInboxSession только у inbox со skill', async () => {
+    const markBackground = () => {};
+    const { opened, pass } = setup({
+      inbox: { script: '', skill: 's' },
+      extra: { launchInboxSpec: { args: ['{specB64}'] } },
+      deps: { markBackground },
+    });
+    put('a.md');
+    await pass(); await pass(); await pass();
+    expect(opened.map(r => r.markBackground)).toEqual([markBackground]);
+  });
+
   it('does not reopen after a restart: the state file remembers', async () => {
     put('a.md');
     const clock = { t: 0 };

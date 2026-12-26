@@ -25,7 +25,8 @@
  * состоянии, считаются новыми: скрипт на той стороне сразу уносит файл в
  * `processed/`, так что лежащий файл никто ещё не забрал. Открываются они по
  * одному, с паузой `gapMs` после того, как окно предыдущего нашлось. Окна по
- * умолчанию в фоне (`background`): ставятся на место, но фокус не берут.
+ * умолчанию в фоне (`background`): со `skill` — свёрнуты и без кнопки на панели
+ * задач, со `script` — видны, но фокус не берут.
  *
  * Пауза (`pause()` / `resume()`) — на время звонка. Живёт только в памяти
  * службы и не переживает перезапуск: после него наблюдатель снова работает.
@@ -122,6 +123,7 @@ function startInboxes({ winMan, log, deps = {} }) {
     cancel = clearTimeout,
     autostart = true,
     onPause = () => {},
+    markBackground,
   } = deps;
 
   let stopped = false;
@@ -224,6 +226,8 @@ function startInboxes({ winMan, log, deps = {} }) {
         processedDir: cfg.processedDir,
         duplicatesDir: cfg.duplicatesDir,
         log: cfg.log,
+        // Скрытому запуску нужна отметка службы прятания кнопок.
+        markBackground,
         // Повтор: команда не откроет файл, которого уже нет в корне pc-virt.
         ...(retry ? { retry: true } : {}),
       });

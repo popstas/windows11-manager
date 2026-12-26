@@ -7,6 +7,8 @@ const { openInboxSession, isInboxSessionLive } = await import('./inbox.js');
 const { mergeClaudeWtConfig } = await import('./daemon-helpers.js');
 const { planWtLaunch } = await import('./project-helpers.js');
 const { decodeInboxSpec } = await import('./inbox-spec-helpers.js');
+const { minimizeNewWindow } = await import('./background-window.js');
+const { isSessionUuid } = await import('./session-name-helpers.js');
 
 // Шаблон из config.example.yaml (без printf: профиль уходит ключом wt).
 const SPEC_REMOTE = `exec $SHELL -ic 'cd -- "$1" && exec ~/bin/claude-wt inbox open --spec "$2"' claude-wt '{cwd}' '{specB64}'`;
@@ -101,6 +103,112 @@ describe('openInboxSession: skill → launchInboxSpec', () => {
   });
 });
 
+describe('openInboxSession: скрытый запуск', () => {
+  const specOf = spawned => decodeInboxSpec(/'([A-Za-z0-9+/=]+)'$/.exec(spawned.args.at(-1))[1]);
+
+  // Окна появляются по одному на spawn; сворачивание — настоящее minimizeNewWindow.
+  function desk() {
+    const windows = [];
+    const steps = [];
+    const spawned = [];
+    const marks = [];
+    let hwnd = 100;
+    const markBackground = vi.fn((sessionId, name, opts) => {
+      steps.push('mark');
+      const mark = { sessionId, name, opts, attach: vi.fn(), drop: vi.fn() };
+      marks.push(mark);
+      return mark;
+    });
+    const deps = {
+      cfg,
+      mark: () => {},
+      markBackground,
+      spawnProcess: vi.fn((command, args) => {
+        steps.push('spawn');
+        spawned.push({ command, args });
+        const id = ++hwnd;
+        windows.push({ id, minimize: vi.fn() });
+        return { unref() {} };
+      }),
+      focusByTitle: vi.fn().mockResolvedValue(true),
+      listWindows: () => [...windows],
+      activeId: () => 0,
+      minimizeNew: (known, opts) => minimizeNewWindow(known, {
+        ...opts,
+        waitForWindow: async ids => windows.find(w => !ids.has(w.id)) ?? null,
+        activeId: () => 0,
+        getWindow: () => null,
+        focusPrev: () => {},
+        log: () => {},
+      }),
+    };
+    const open = (req = {}, over = {}) => {
+      const { markBackground: mb, ...rest } = { ...deps, ...over };
+      return openInboxSession({ ...SPEC_REQ, background: true, markBackground: mb, ...req }, rest);
+    };
+    return { open, windows, steps, spawned, marks, deps };
+  }
+
+  it('spec несёт sessionId, отметка до spawn, окно свёрнуто без фокуса по имени', async () => {
+    const d = desk();
+    const res = await d.open();
+    const { sessionId } = specOf(d.spawned[0]);
+    expect(isSessionUuid(sessionId)).toBe(true);
+    expect(d.steps).toEqual(['mark', 'spawn']);
+    expect(d.marks[0]).toMatchObject({ sessionId, name: SPEC_REQ.name, opts: { inbox: true } });
+    expect(d.windows[0].minimize).toHaveBeenCalled();
+    expect(d.marks[0].attach).toHaveBeenCalledWith(d.windows[0].id);
+    expect(d.deps.focusByTitle).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ ok: true, focused: true });
+  });
+
+  it('background выключен — sessionId нет, окно видно без фокуса, отметки нет', async () => {
+    const d = desk();
+    await d.open({ background: false });
+    expect(specOf(d.spawned[0])).not.toHaveProperty('sessionId');
+    expect(d.marks).toEqual([]);
+    expect(d.windows[0].minimize).not.toHaveBeenCalled();
+    expect(d.deps.focusByTitle).toHaveBeenCalledWith(SPEC_REQ.name, expect.objectContaining({ raise: false }));
+  });
+
+  it('inbox со script не прячется: id передать нечем', async () => {
+    const d = desk();
+    await d.open({ skill: undefined, script: '.scripts/telegram-incoming' });
+    expect(d.marks).toEqual([]);
+    expect(d.deps.focusByTitle).toHaveBeenCalledWith(SPEC_REQ.name, expect.objectContaining({ raise: false }));
+  });
+
+  it('спрятать нечем или не вышло — окно видимое, warn, входящее не теряется', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = () => { throw new Error('disk full'); };
+    for (const markBackground of [undefined, broken]) {
+      const d = desk();
+      const res = await d.open({}, { markBackground });
+      expect(res.ok).toBe(true);
+      expect(specOf(d.spawned[0])).not.toHaveProperty('sessionId');
+      expect(d.deps.focusByTitle).toHaveBeenCalledWith(SPEC_REQ.name, expect.objectContaining({ raise: false }));
+    }
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+
+  it('spawn не вышел — отметка снята', async () => {
+    const d = desk();
+    const res = await d.open({}, { spawnProcess: () => { throw new Error('ENOENT'); } });
+    expect(res).toEqual({ ok: false, action: 'spawn', reason: 'ENOENT' });
+    expect(d.marks[0].drop).toHaveBeenCalled();
+  });
+
+  it('два файла подряд и повтор: у каждого запуска свой id и своё окно', async () => {
+    const d = desk();
+    await d.open();
+    await d.open({ name: 'second' });
+    await d.open({ retry: true });
+    expect(new Set(d.marks.map(m => m.sessionId)).size).toBe(3);
+    expect(d.marks.map(m => m.attach.mock.calls[0][0])).toEqual(d.windows.map(w => w.id));
+  });
+});
+
 describe('openInboxSession: the old launchInbox is unchanged', () => {
   const REQ = { file: 'files/incoming-telegram/a.md', name: 'tg-a', cwd: '/vault', script: '.scripts/telegram-incoming' };
 
@@ -158,5 +266,12 @@ describe('isInboxSessionLive', () => {
   it('is true when a terminal window with that title exists', () => {
     expect(isInboxSessionLive('a', { findWindow: () => ({ id: 1 }) })).toBe(true);
     expect(isInboxSessionLive('a', { findWindow: () => null })).toBe(false);
+  });
+
+  it('свёрнутое окно скрытой сессии с этим именем — живое: повтор второго не откроет', async () => {
+    const { findOpenTerminalByTitle } = await vi.importActual('./project.js');
+    const minimized = { id: 1, getTitle: () => '✳ a', getBounds: () => ({ x: -32000, y: -32000 }) };
+    const findWindow = name => findOpenTerminalByTitle(name, { list: () => [minimized] });
+    expect(isInboxSessionLive('a', { findWindow })).toBe(true);
   });
 });
