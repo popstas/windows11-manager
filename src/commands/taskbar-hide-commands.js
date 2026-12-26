@@ -85,10 +85,11 @@ function backgroundMarks(taskbarHide) {
   const { store, service } = taskbarHide;
   return {
     isBackground: id => store.get(id)?.mode === 'background',
-    markBackground(sessionId, name) {
+    markBackground(sessionId, name, { inbox } = {}) {
       store.set(sessionId, 'background');
       // `name` есть только у отметки запуска: по нему служба ждёт первого состояния.
-      store.patch(sessionId, { name });
+      // `inbox` — окно, закрывшееся до старта, снимает отметку молча (дубль `once`).
+      store.patch(sessionId, { name, ...(inbox ? { inbox: true } : {}) });
       return {
         attach(hwnd) {
           store.patch(sessionId, { hwnd });

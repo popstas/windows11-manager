@@ -31,6 +31,7 @@ import { createSessionIconStore } from '../claude-wt/session-icons.js';
 import { createTaskbarHideStore, taskbarMarksFile } from '../claude-wt/taskbar-hide-store.js';
 import { startDaemonWatchdog } from './daemon-watchdog.js';
 import { startInboxes } from './telegram-inbox.js';
+import { backgroundMarks } from '../commands/taskbar-hide-commands.js';
 import { pauseLine } from '../claude-wt/inbox-pause-helpers.js';
 import { startHttpServer } from '../http-server.js';
 import { createSayQueue, createSapiSpeaker, createMediaPlayer } from '../claude-wt/say-queue.js';
@@ -218,7 +219,8 @@ function startService({
   // роутера: команды паузы (`inbox-pause|resume|status`) зовут его. Строка
   // состояния для трея пишется при каждой смене паузы и один раз на старте:
   // трей, переживший службу, иначе показал бы старую паузу.
-  const inboxes = startInboxes({ winMan, log, deps: { onPause: (state) => writeLink(pauseLine(state)) } });
+  const { markBackground } = backgroundMarks({ store: taskbarHideStore, service: taskbarHide });
+  const inboxes = startInboxes({ winMan, log, deps: { onPause: (state) => writeLink(pauseLine(state)), markBackground } });
   writeLink(pauseLine({ paused: false, until: null }));
 
   // Озвучка вопросов (`claude-wt say` → /claude-wt/say): очередь без

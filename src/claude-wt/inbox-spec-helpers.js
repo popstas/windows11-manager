@@ -19,6 +19,8 @@
  *   retry           необязательное: `true` только у повторного запуска потерянного
  *                   окна; команда тогда не открывает файл, которого нет в корне
  *                   (унесён в processed/). У первого запуска поля нет
+ *   sessionId       необязательное: UUID для `claude --session-id`, только у
+ *                   скрытого запуска (`background`) — по нему ставится отметка
  */
 // Управляющие: C0, DEL и C1 (0x00-0x1f, 0x7f-0x9f). У общего hasControlChar
 // только C0, а команда на той стороне отказала бы и остальным уже после того,
@@ -76,11 +78,11 @@ function isLogPath(v) {
 }
 
 /**
- * Собрать spec. Пустые `processedDir`/`duplicatesDir`/`log` — умолчания; `retry` попадает в spec только как `true`.
+ * Собрать spec. Пустые `processedDir`/`duplicatesDir`/`log` — умолчания; `retry` попадает в spec только как `true`, `sessionId` — только непустой.
  * Не проверяет значения: это делает конфиг (`normalizeInboxConfig`) и команда.
  */
 function buildInboxSpec({
-  inbox, file, name, canonicalName = '', skill, once = false, processedDir, duplicatesDir, log, retry = false,
+  inbox, file, name, canonicalName = '', skill, once = false, processedDir, duplicatesDir, log, retry = false, sessionId,
 } = {}) {
   const spec = {
     v: INBOX_SPEC_VERSION,
@@ -95,6 +97,7 @@ function buildInboxSpec({
     log: log || DEFAULT_INBOX_LOG,
   };
   if (retry === true) spec.retry = true;
+  if (sessionId) spec.sessionId = sessionId;
   return spec;
 }
 

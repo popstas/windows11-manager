@@ -13,7 +13,8 @@
  * не снимает. У отметки запуска (есть `name`) окно берётся
  * по hwnd, пока заголовок не назвал сессию; за BACKGROUND_START_MS без
  * состояния агента (ssh, вопрос о доверии каталогу) кнопка возвращается с
- * уведомлением.
+ * уведомлением. Окно inbox-запуска (`inbox`), закрытое до старта, снимает
+ * отметку молча.
  *
  * Возвращать кнопки — обязанность службы. DeleteTab переживает вызвавший
  * процесс, а трей гасит службу через kill, и stop() может не случиться вовсе:
@@ -285,7 +286,8 @@ function startTaskbarHide({
         }
         store.patch(id, { hwnd: at });
       } else if (Number.isFinite(e.hwnd) && !present.has(e.hwnd) && !winMan.getWindowById(e.hwnd)) {
-        if (unstarted(e) && !e.failed) didNotStart(e);
+        // Дубль `once` у inbox кончается кодом 0, и терминал закрывает окно сам — это не сбой.
+        if (unstarted(e) && !e.failed && !e.inbox) didNotStart(e);
         store.set(id, null);
       }
     }
