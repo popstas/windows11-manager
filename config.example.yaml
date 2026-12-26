@@ -575,9 +575,11 @@ claudeWt:
   # Files already lying there on start count as new and open one by one,
   # gapMs after the previous window showed up. The config is re-read on every
   # poll, so switching it on needs no restart.
-  # Windows open in the background by default: placed as usual, but they take
-  # no focus and do not switch the virtual desktop. `background: false` raises
-  # each new window, as before.
+  # Inbox windows never take focus. In background (`inboxBackground`, default
+  # true; `background` of an element overrides it) a window of a `skill` inbox
+  # is minimized with no taskbar button until the session asks something or
+  # finishes. A `script` inbox cannot pass the session id, so its window stays
+  # visible.
   # `dir` is this machine's path; `cwd` and `fileDir` are on the ssh side
   # ({file} = fileDir/<name>.md, relative to cwd) and cannot be derived from
   # `dir`. Profile: by `cwd` from `projects`, as for project hotkeys.
@@ -592,6 +594,7 @@ claudeWt:
   # A window whose file is still in the folder 10 minutes after opening (the
   # script never ran) is opened once more, unless a window with that session
   # name is alive; later than a day after opening, never.
+  inboxBackground: true   # also a checkbox on the Daemon tab
   inboxes:
     - name: telegram
       enabled: false
@@ -621,7 +624,7 @@ claudeWt:
       # log: ~/log/inbox.log       # on the ssh side, absolute or ~/...
       # terminal: wt      # default: claudeWt.terminal
       # statePath: ''     # default: next to claudeWt.statePath
-      background: true    # default: true
+      # background: false   # default: claudeWt.inboxBackground
       pollMs: 3000
       settleMs: 2000
       gapMs: 1000

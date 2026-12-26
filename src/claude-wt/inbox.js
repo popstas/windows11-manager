@@ -15,9 +15,16 @@
  * Без `script`, но со `skill` — шаблон `claudeWt.launchInboxSpec`: на той
  * стороне `claude-wt inbox open --spec <base64>` (ccfzf), всё остальное та же
  * дорога. Параметры — один base64-JSON (`inbox-spec-helpers.js`).
+ *
+ * Скрытый запуск (`background`) есть только у дороги со `skill`: там id сессии
+ * придумывается здесь и едет в spec, а без id отметку ставить не на что — тот
+ * же приём, что у `openClaudeProject`. Остальные окна видны и фокуса не берут.
  */
 import { spawn } from 'node:child_process';
-import { getClaudeWtConfig } from './index.js';
+import { randomUUID } from 'node:crypto';
+import { getWindows, getActiveWindowId } from '../windows.js';
+import { minimizeNewWindow } from './background-window.js';
+import { getClaudeWtConfig, isTerminalWindow } from './index.js';
 import { planWtLaunch, profileForTerminal } from './project-helpers.js';
 import { chooseTerminal } from './terminal-helpers.js';
 import { findOpenTerminalByTitle, focusSpawnedWindow } from './project.js';
@@ -27,9 +34,10 @@ import { startTiming } from './timing.js';
 /**
  * Открыть окно и дождаться, пока оно найдётся и получит фокус.
  *
- * `background: true` — окно ставится на место, но фокус не берёт и стол не
- * переключает (`raise: false` у `focusSpawnedWindow`). `focused` в ответе тогда
- * значит «окно нашлось», а не «получило фокус».
+ * `background: true` со `skill` и переданным `markBackground` — окно сворачивается
+ * без фокуса, отметка (`inbox: true`) ставится до spawn. В остальных случаях окно
+ * видно и фокуса не берёт (`raise: false`). `focused` в ответе значит «окно
+ * нашлось», а не «получило фокус».
  *
  * В отличие от `openClaudeProject`, хвост с фокусом здесь ждут: зовёт не
  * роутер, которому надо ответить сразу, а очередь наблюдателя, и следующую
@@ -40,12 +48,15 @@ import { startTiming } from './timing.js';
  */
 async function openInboxSession({
   file, name, cwd, script, terminal, background = false,
-  inbox, skill, canonicalName, once, processedDir, duplicatesDir, log, retry,
+  inbox, skill, canonicalName, once, processedDir, duplicatesDir, log, retry, markBackground,
 } = {}, deps = {}) {
   const {
     cfg = getClaudeWtConfig(),
     spawnProcess = spawn,
     focusByTitle = focusSpawnedWindow,
+    listWindows = () => getWindows().filter(isTerminalWindow),
+    minimizeNew = minimizeNewWindow,
+    activeId = getActiveWindowId,
   } = deps;
   // Скрипт — как раньше; нет скрипта — spec со скиллом.
   const viaSpec = !script;
@@ -59,8 +70,25 @@ async function openInboxSession({
   if (!Array.isArray(cfg[block]?.args) || !cfg[block].args.length) {
     return { ok: false, reason: `claudeWt.${block}.args is empty` };
   }
+  // Не вышло спрятать — окно открывается видимым: входящее не теряется.
+  let hidden = null;
+  let sessionId;
+  let known;
+  let prevActive = 0;
+  if (background && viaSpec) {
+    try {
+      if (typeof markBackground !== 'function') throw new Error('this process keeps no background marks');
+      sessionId = randomUUID();
+      known = new Set(listWindows().map(w => w.id));
+      prevActive = activeId();
+      hidden = markBackground(sessionId, name, { inbox: true });
+    } catch (e) {
+      sessionId = undefined;
+      console.warn(`[claude-wt] ${name}: cannot run in background, window is shown: ${e.message}`);
+    }
+  }
   const specB64 = viaSpec
-    ? encodeInboxSpec(buildInboxSpec({ inbox, file, name, canonicalName, skill, once, processedDir, duplicatesDir, log, retry }))
+    ? encodeInboxSpec(buildInboxSpec({ inbox, file, name, canonicalName, skill, once, processedDir, duplicatesDir, log, retry, sessionId }))
     : '';
   const { command, args } = planWtLaunch({
     launch: cfg[block],
@@ -69,18 +97,26 @@ async function openInboxSession({
     terminal: chosen.entry,
   });
   if (!command) {
+    hidden?.drop();
     return { ok: false, reason: 'claudeWt: no terminal named by the config' };
   }
   mark('plan');
   try {
     spawnProcess(command, args, { detached: true, stdio: 'ignore' }).unref();
   } catch (e) {
+    hidden?.drop();
     return { ok: false, action: 'spawn', reason: e.message };
   }
   mark('spawn');
   let focused = false;
   try {
-    focused = Boolean(await focusByTitle(name, { mark, raise: !background }));
+    if (hidden) {
+      const hwnd = await minimizeNew(known, { prevActive });
+      if (hwnd) hidden.attach(hwnd);
+      focused = Boolean(hwnd);
+    } else {
+      focused = Boolean(await focusByTitle(name, { mark, raise: false }));
+    }
   } catch (e) {
     console.error(`[claude-wt] failed to focus ${name}: ${e.message}`);
   }

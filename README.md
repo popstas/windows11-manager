@@ -217,10 +217,13 @@ The watcher lives in the service process (`node src mqtt`) and needs no broker. 
 polls the folder (`pollMs`), skips hidden and syncthing temp files, conflict copies and
 subfolders, waits until a file stops growing (`settleMs`), and remembers opened names
 in a state file next to `claudeWt.statePath`, so a restart does not reopen anything.
-Files already there on start are opened one by one, `gapMs` (1000 ms) apart. Windows
-open in the background: they are placed as usual but take no focus and do not switch the
-virtual desktop (`background: false` raises them, as before). `gapMs` and `background`
-are edited in the YAML (Settings → Open config), not in the form. Every opened and every skipped
+Files already there on start are opened one by one, `gapMs` (1000 ms) apart. Inbox
+windows never take focus. By default they run in background (`claudeWt.inboxBackground`,
+the "Run inbox sessions in background" checkbox on the Daemon tab): the window of a
+`skill` inbox is minimized and has no taskbar button until the session asks something or
+finishes. A `script` inbox cannot pass a session id, so its window stays visible.
+`background` of an element overrides the checkbox; it and `gapMs` are edited in the YAML
+(Settings → Open config), not in the form. Every opened and every skipped
 file gets an `[inbox:telegram]` line in the app log. Off by default; see the example in
 [config.example.yaml](config.example.yaml).
 

@@ -219,7 +219,9 @@ const str = v => (typeof v === 'string' ? v.trim() : '');
  * inbox (`telegram` по умолчанию), `label` — как он назван в конфиге, для
  * текста проблемы.
  */
-function normalizeInboxConfig(raw = {}, { statePath = '', name = TELEGRAM_NAME, label = `claudeWt.inboxes[${name}]` } = {}) {
+function normalizeInboxConfig(raw = {}, {
+  statePath = '', name = TELEGRAM_NAME, label = `claudeWt.inboxes[${name}]`, inboxBackground,
+} = {}) {
   const prefix = sessionPrefixFor(name);
   const cfg = {
     name,
@@ -243,9 +245,8 @@ function normalizeInboxConfig(raw = {}, { statePath = '', name = TELEGRAM_NAME, 
     pollMs: Math.max(250, positive(raw.pollMs, 3000)),
     settleMs: positive(raw.settleMs, 2000),
     gapMs: positive(raw.gapMs, 1000),
-    // Окно в фоне — по умолчанию: входящее приходит само, и выдёргивать
-    // человека из работы фокусом нельзя. Старое поведение — `background: false`.
-    background: raw.background !== false,
+    // Своё значение элемента сильнее общей `claudeWt.inboxBackground` (умолчание — да).
+    background: typeof raw.background === 'boolean' ? raw.background : inboxBackground !== false,
   };
   let problem = null;
   if (!cfg.dir) problem = `${label}.dir is not set`;
@@ -342,7 +343,7 @@ function resolveInboxes(claude = {}) {
       continue;
     }
     names.set(key, label);
-    const { cfg, problem } = normalizeInboxConfig(raw, { statePath: c.statePath, name, label });
+    const { cfg, problem } = normalizeInboxConfig(raw, { statePath: c.statePath, name, label, inboxBackground: c.inboxBackground });
     if (cfg.enabled && !problem) {
       const dirKey = samePathKey(cfg.dir);
       const stateKey = samePathKey(cfg.statePath);
