@@ -170,7 +170,6 @@ describe('Codex Answer delivery', () => {
   it.each([
     ['new pane', (world) => { world.panes = { 42: [{ pane_id: 1, title: 'alpha' }] }; }],
     ['new question', (world) => { world.found.alpha = { ...world.found.alpha, choices: choices('next'), turnId: 'next' }; }],
-    ['hidden marks', (world) => { world.screen = (text) => codexScreen(text, 'Another reply'); }],
     ['manual edit', (world) => { world.pasteShows = (text) => text + ' foreign draft'; }],
     ['spaces removed', (world) => { world.pasteShows = (text) => text.replaceAll(' ', ''); }],
     ['collapsed paste', (world) => { world.screen = () => collapsedCodexScreen(LINE); }],
@@ -186,6 +185,15 @@ describe('Codex Answer delivery', () => {
     const frame = await answers.frame('s1');
     if (frame.kind === 'choices') await answers.press({ id: 's1', version: frame.version, picks });
     expect(sent).toHaveLength(1);
+  });
+
+  it('marks visible neither before nor after the paste: sent', async () => {
+    const { answers, world, sent } = codexSetup();
+    world.screen = (text) => codexScreen(text, 'Another reply');
+    world.screens[42] = world.screen('');
+    const { version } = await answers.frame('s1');
+    expect((await answers.press({ id: 's1', version, picks })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, '1a 2b', true], [42, '\r', false]]);
   });
 
   it('a new draft before pressing is preserved', async () => {
@@ -236,14 +244,6 @@ describe('Codex Answer delivery', () => {
     }
     expect((await answers.press({ id: 's1', version, picks })).body.result).toBe('refused');
     expect(sent).toEqual([]);
-  });
-
-  it('marks copied into Alt+Q notes do not prove the original output is visible', async () => {
-    const { answers, world, sent } = codexSetup();
-    const { version } = await answers.frame('s1');
-    world.onSend = () => { world.screen = (text) => codexScreen(text, 'No original output'); };
-    expect((await answers.press({ id: 's1', version, picks, notes: LINE })).body.result).toBe('unclear');
-    expect(sent).toHaveLength(1);
   });
 
   it('collapsed insertion explains the uncertainty and removes this turn from waiting', async () => {
@@ -301,6 +301,15 @@ describe('agy Answer delivery', () => {
     expect(frame.kind).toBe('choices');
     expect((await answers.press({ id: 's1', version: frame.version, picks: selected, notes })).body.result).toBe('sent');
     expect(sent).toEqual([[42, text, true], [42, '\r', false]]);
+  });
+
+  it('метки на экране нет ни до вставки, ни после — sent', async () => {
+    const { answers, world, sent } = agySetup();
+    world.screen = (text) => agyScreen(text, 'Другой ответ');
+    world.screens[42] = world.screen('');
+    const { version } = await answers.frame('s1');
+    expect((await answers.press({ id: 's1', version, picks })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, '1a 2b', true], [42, '\r', false]]);
   });
 
   it('review agy отдаёт полный ответ и отправляет свободную реплику ровно один раз', async () => {
@@ -507,10 +516,11 @@ describe('createSessionAnswers: кадр', () => {
     expect((await answers.frame('s1')).reason).toBe('окна нет');
   });
 
-  it('на экране нет метки или поле не пустое — none с причиной', async () => {
-    const { answers, world } = setup();
+  it('метки на экране нет, тёзки нет — кадр choices без обхода окон; поле не пустое — none', async () => {
+    const { answers, world, winMan } = setup();
     world.screens[42] = choicesScreen('', 'Совсем другой текст');
-    expect((await answers.frame('s1')).reason).toBe('на экране не видно этого ответа');
+    expect(await answers.frame('s1')).toMatchObject({ kind: 'choices', questions: [{ n: 1 }, { n: 2 }] });
+    expect(winMan.getVisibleWindowIds).not.toHaveBeenCalled();
     world.screens[42] = choicesScreen('начал печатать');
     expect((await answers.frame('s1')).reason).toBe('поле ввода не пустое');
   });
@@ -725,13 +735,63 @@ describe('createSessionAnswers: нажатие', () => {
     expect(sent).toEqual([]);
   });
 
-  it('метки не видно (ответ уехал за прокрутку) — refused', async () => {
-    const { answers, world, sent } = setup();
-    const { version } = await answers.frame('s1');
-    world.screens[42] = choicesScreen('', 'Совсем другой текст');
-    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }] });
-    expect(res.body).toMatchObject({ result: 'refused', reason: 'на экране не видно этого ответа' });
-    expect(sent).toEqual([]);
+  describe('метки на экране нет (ответ уехал за прокрутку)', () => {
+    const picks = [{ n: 1, letter: 'a' }];
+    const NAMESAKE = 'у сессии есть тёзка, окно не однозначно';
+    // Кадр собран, пока ответ был виден; к нажатию уехал.
+    async function scrolledAway() {
+      const ctx = setup();
+      const { version } = await ctx.answers.frame('s1');
+      ctx.world.screen = (box) => choicesScreen(box, 'Совсем другой текст');
+      ctx.world.screens[42] = ctx.world.screen('');
+      return { ...ctx, press: () => ctx.answers.press({ id: 's1', version, picks }) };
+    }
+
+    it('ответ уходит: «1a» и Enter', async () => {
+      const { press, sent } = await scrolledAway();
+      expect((await press()).body.result).toBe('sent');
+      expect(sent).toEqual([[42, '1a', true], [42, '\r', false]]);
+    });
+
+    it('есть сессия-тёзка — refused, и кадр none', async () => {
+      const { press, answers, world, sent } = await scrolledAway();
+      world.rows.push(row('s-twin', 'alpha', 30, { agentAsks: false }));
+      expect((await press()).body).toMatchObject({ result: 'refused', reason: NAMESAKE });
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: NAMESAKE });
+      expect(sent).toEqual([]);
+    });
+
+    it('второе окно терминала с тем же заголовком — кадр есть, нажатие refused', async () => {
+      const { press, answers, world, sent } = await scrolledAway();
+      world.windows[30] = { path: WEZ, processId: 44, title: 'alpha' };
+      expect((await answers.frame('s1')).kind).toBe('choices');
+      expect((await press()).body).toMatchObject({ result: 'refused', reason: NAMESAKE });
+      expect(sent).toEqual([]);
+    });
+
+    it('окно сессии сменилось после кадра — refused', async () => {
+      const { press, world, sent } = await scrolledAway();
+      world.windows[30] = world.windows[10];
+      delete world.windows[10];
+      world.rows[0].windowId = 30;
+      expect((await press()).body).toMatchObject({ result: 'refused', reason: 'окно сессии сменилось' });
+      expect(sent).toEqual([]);
+    });
+
+    it('поле ввода не пустое — refused', async () => {
+      const { press, world, sent } = await scrolledAway();
+      world.screens[42] = world.screen('начал печатать');
+      expect((await press()).body).toMatchObject({ result: 'refused', reason: 'поле ввода не пустое' });
+      expect(sent).toEqual([]);
+    });
+
+    it('choices.id сменился — 409', async () => {
+      const { press, world, sent } = await scrolledAway();
+      world.found.alpha = { ...world.found.alpha, choices: choices('c9') };
+      world.asked.c9 = ASKED.c1;
+      expect((await press()).status).toBe(409);
+      expect(sent).toEqual([]);
+    });
   });
 
   it('отправленный ответ ставит сессии «просмотрено», отказ — нет', async () => {
@@ -2248,7 +2308,7 @@ describe('createSessionAnswers: история ответов', () => {
   it('окно хоткея с открытым пунктом получает свой кадр, когда живой — none', async () => {
     const { answers, world } = setup();
     world.items = { s1: [questions('c1', 150)] };
-    world.screens[42] = choicesScreen('', 'Совсем другое');
+    world.screens[42] = choicesScreen('черновик');
     const frame = await answers.frame(undefined, { hwnd: 10 });
     expect(frame).toMatchObject({ id: 's1', active: true, entry: 'c1', kind: 'choices' });
   });
