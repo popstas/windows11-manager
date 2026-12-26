@@ -6,6 +6,7 @@ import { createSessionAnswers, badPressBody, REPLY_HOLD_MS } from './session-ans
 import { startHttpServer } from '../../http-server.js';
 import { readAnswer as readAnswerFile } from '../asked.js';
 import { ANSWERED, NEWER } from './answers-history.js';
+import { closedUnread } from './closed-answers.js';
 import { codexScreen, codexStatusScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
 import { agyScreen, scrolledAgyScreen } from '../fixtures/agy-screen.fixture.js';
 
@@ -2540,5 +2541,77 @@ describe('createSessionAnswers: ответ работающей сессии', (
     ctx.world.onSend = () => { ctx.world.found.alpha = { ...ctx.world.found.alpha, state: 'review' }; };
     expect((await say(ctx, version)).body.result).toBe('unclear');
     expect(ctx.sent).toEqual([[42, 'привет', true]]);
+  });
+});
+
+describe('createSessionAnswers: самозакрытые сессии', () => {
+  // Список — настоящим `closedUnread`, чтение файлов — в closed-answers.test.js.
+  const NOW = 1000;
+  const done = (id, over = {}) => ({ id, name: `demo-${id}`, at: 500, closedAt: 505, ...over });
+  const marked = (id, at, text) => ({ id, at, kind: 'marked', text });
+  function closedSetup(list, { live = true } = {}) {
+    const closed = {
+      unread: (rows) => closedUnread(list, { rows, nowSec: NOW }),
+      find: (id) => list.find((i) => i.id === id) ?? null,
+    };
+    const ctx = setup({ closed });
+    if (!live) ctx.world.rows = [];
+    ctx.world.items = { c1: [marked('h1', 400, 'Придуманный прошлый итог'), marked('h2', 500, 'Придуманный итог')] };
+    return ctx;
+  }
+  const gone = { id: 'c1', name: 'demo-c1', closed: true };
+
+  it('waiting и кадр: живые, потом закрытые по at, с includeSeen и без', async () => {
+    const { answers } = closedSetup([done('c2', { at: 600 }), done('c1')]);
+    const ids = ['s2', 's1', 'c1', 'c2'];
+    expect(answers.waiting().map((w) => w.id)).toEqual(ids);
+    expect(answers.waiting().slice(2)).toEqual([gone, { id: 'c2', name: 'demo-c2', closed: true }]);
+    expect((await answers.frame()).waiting.map((w) => w.id)).toEqual(ids);
+    expect((await answers.frame(undefined, { includeSeen: true })).waiting.map((w) => w.id)).toEqual(ids);
+  });
+
+  it('живых нет — кадр первой закрытой по контракту, без экрана; имя из файла', async () => {
+    const { answers, wezterm } = closedSetup([done('c1')], { live: false });
+    expect(await answers.frame()).toEqual({
+      version: expect.any(String), id: 'c1', name: 'demo-c1', state: '', at: 500, kind: 'review',
+      text: 'Придуманный итог', textFrom: 'answer', readOnly: true, reason: 'сессия закрыта', closed: true,
+      entry: 'h2', history: { index: 2, total: 2, prev: 'h1', next: null, at: 500, kind: 'marked', id: 'h2' },
+      waiting: [gone],
+    });
+    expect(wezterm.getText).not.toHaveBeenCalled();
+  });
+
+  it('entry листает прошлые ответы, все только на чтение', async () => {
+    const { answers, world } = closedSetup([done('c1')]);
+    world.items.c1[0] = {
+      id: 'h1', at: 400, kind: 'questions', questions: [{ n: 1, text: 'Да?', options: { a: 'Да', b: 'Нет' } }],
+    };
+    expect(await answers.frame('c1', { entry: 'h1' })).toMatchObject({
+      kind: 'choices', readOnly: true, reason: 'сессия закрыта', closed: true, entry: 'h1',
+      history: { index: 1, total: 2, prev: null, next: 'h2' },
+    });
+    expect((await answers.frame('c1', { entry: 'gone' })).entry).toBe('h2');
+  });
+
+  it('истории нет — кадр none, но закрытый: q есть что убрать', async () => {
+    const { answers, world } = closedSetup([done('c1')], { live: false });
+    world.items = {};
+    expect(await answers.frame('c1')).toMatchObject({
+      kind: 'none', closed: true, readOnly: true, reason: 'сессия закрыта', name: 'demo-c1', history: null,
+    });
+  });
+
+  it('press на закрытую — refused, ничего не напечатано', async () => {
+    const { answers, sent } = closedSetup([done('c1')]);
+    const { version, entry } = await answers.frame('c1');
+    const res = await answers.press({ id: 'c1', version, entry, picks: [], notes: 'Придуманный ответ' });
+    expect(res.body).toMatchObject({ result: 'refused', reason: 'сессия закрыта' });
+    expect(sent).toEqual([]);
+  });
+
+  it('открытая снова — в очереди одна, живая, и кадр не закрытый', async () => {
+    const { answers } = closedSetup([done('s1')]);
+    expect(answers.waiting()).toEqual([{ id: 's2', name: 'beta' }, { id: 's1', name: 'alpha' }]);
+    expect(await answers.frame('s1')).not.toHaveProperty('closed');
   });
 });

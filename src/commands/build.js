@@ -28,7 +28,7 @@ const SLOT_COUNT_DEFAULT = 10;
  */
 function buildCommandMap({
   winMan, config, log, notify, haExport, publishDone = () => {}, dock = null, taskbar = null, sessionIcons = null, taskbarHide = null, inboxes = null,
-  answers = null, say = null, bellMail = null,
+  answers = null, say = null, bellMail = null, closedAnswers = null,
 }) {
   const windows = windowCommands({ winMan, config, log, notify });
   const claude = claudeCommands({
@@ -151,7 +151,11 @@ function buildCommandMap({
       const { id } = parseIdPayload(payload);
       if (!id) return { ok: false, reason: 'no id' };
       taskbar?.dismiss(id);
-      return claude['claude-session-seen'](payload);
+      // Самозакрытая сессия (очередь Answer): слота здесь может не быть, и отказ
+      // демона «unknown session» не должен дойти до пикера.
+      const closed = closedAnswers?.markSeen(id);
+      const result = await claude['claude-session-seen'](payload);
+      return closed && !result.ok ? { ok: true } : result;
     }),
     // Набор сессий от ccfzf-picker для мигания жёлтым перед остыванием кеша
     // промпта: `{warnMin, sessions: [{id, cacheAt}]}`. Мигает служба панели

@@ -93,7 +93,7 @@ import {
   readAsked as readAskedFile, readDialog as readDialogFile, readAnswer as readAnswerFile, readAnswers as readAnswersFile,
 } from '../asked.js';
 import { createProgressReader } from '../progress.js';
-import { historyOf, NEWER } from './answers-history.js';
+import { historyOf, closedHistory, NEWER } from './answers-history.js';
 import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash } from './answer-checks.js';
 import { readyWaits, waitingSessions } from './waiting.js';
 import { createReplyGuard } from './reply-guard.js';
@@ -116,6 +116,7 @@ const MAX_SESSIONS = 100;
 
 const isText = (v) => typeof v === 'string';
 const NAMESAKE = 'у сессии есть тёзка, окно не однозначно';
+const CLOSED = 'сессия закрыта';
 const versionKey = (id, entry) => `${id}\n${entry}`;
 const STATE_REASONS = { active: 'агент работает', question: 'открыт диалог в окне сессии' };
 /** Claude Code посреди хода без диалога: отправленное с Enter он сам ставит в очередь. */
@@ -361,6 +362,7 @@ function createSessionAnswers({
   readProgress = ((reader) => (dir, id, opts) => reader.read(dir, id, opts))(createProgressReader()),
   replyGuard = createReplyGuard(),
   markSeen = async () => {},
+  closed = { unread: () => [], find: () => null },
 }) {
   // versionKey(sessionId, entry) ('' — кадр «никто не ждёт») → { content, version, seen }.
   const versions = new Map();
@@ -466,12 +468,19 @@ function createSessionAnswers({
     }
   }
 
+  /** Самозакрытые с непрочитанным итогом — в очереди после всех живых. */
+  const closedWaiting = (rows) => closed.unread(rows).map(({ id, name }) => {
+    const r = rows.find((s) => s.id === id);
+    return { id, name: (r?.label ?? r?.title) || name, closed: true };
+  });
+
   /**
    * Ждущие для значка трея пикера, опрос раз в 5 с: ни кадра, ни экрана, список
    * через кеш службы (без `oneOff`). Отказ чтения — исключение, а не пустой список.
    */
   function waiting() {
-    return Array.from(candidates(rowsOrThrow({ openOnly: true }), false), ({ w }) => ({ id: w.id, name: w.label }));
+    const rows = rowsOrThrow({ openOnly: true });
+    return [...Array.from(candidates(rows, false), ({ w }) => ({ id: w.id, name: w.label })), ...closedWaiting(rows)];
   }
 
   /**
@@ -493,7 +502,7 @@ function createSessionAnswers({
       }
       out.push({ id: w.id, name: w.label });
     }
-    return out;
+    return [...out, ...closedWaiting(rows)];
   }
 
   /**
@@ -620,6 +629,15 @@ function createSessionAnswers({
     };
   }
 
+  /** Кадр самозакрытой: живого нет, только история, отвечать некому. */
+  function closedSeen(item, r, entry) {
+    const base = { id: item.id, name: (r?.label ?? r?.title) || String(item.name ?? ''), state: r?.agentState ?? '', at: item.at };
+    const view = closedHistory(readAnswers(winMan.getClaudeWtConfig().progressDir, item.id), entry);
+    const gone = { closed: true, readOnly: true, reason: CLOSED };
+    if (!view) return { base, kind: 'none', ...gone, entry: 'live', history: null };
+    return { ...itemSeen(base, view.item), ...gone, entry: view.entry, history: view.history };
+  }
+
   /** Кадр по контракту и запись версии: новая, только если содержимое сменилось. */
   function remember(key, seen, waiting, seq) {
     const body = {
@@ -629,6 +647,7 @@ function createSessionAnswers({
       ...(seen.kind === 'review' ? { text: seen.text, textFrom: seen.textFrom } : {}),
       ...(seen.notesOk || ((seen.kind === 'choices' || seen.kind === 'review') && !seen.readOnly) ? { notesOk: true } : {}),
       ...(seen.readOnly ? { readOnly: true } : {}),
+      ...(seen.closed ? { closed: true } : {}),
       ...(seen.textMissing ? { textMissing: true } : {}),
       ...(seen.message ? { message: seen.message } : {}),
       ...(seen.dialog ? { dialog: seen.dialog } : {}),
@@ -675,7 +694,13 @@ function createSessionAnswers({
       if (fresh || !seen.has(sid)) seen.set(sid, await inspect(sid, rows, { fresh }));
       return seen.get(sid);
     };
-    const show = async (sid) => withHistory(rows, withText(await look(sid)), id ? entry : undefined);
+    const show = async (sid) => {
+      const item = closed.find(sid);
+      const r = item ? rows.find((s) => s.id === sid) : null;
+      // Открытая снова — обычная живая сессия.
+      if (item && !r?.open) return closedSeen(item, r, id ? entry : undefined);
+      return withHistory(rows, withText(await look(sid)), id ? entry : undefined);
+    };
     // Окно хоткея пикера: его сессия идёт первой, если ей есть что отвечать.
     const front = !id && hwnd ? rows.find((s) => Number(s.windowId) === hwnd) : null;
     let shown = front ? await show(front.id) : null;
@@ -754,6 +779,7 @@ function createSessionAnswers({
       return { status: 409, body: { error: 'stale', frame: next } };
     }
     const { seen } = known;
+    if (seen.closed) return refused(id, seen.reason, includeSeen, entry);
     if (seen.kind === 'none' && !seen.notesOk) return refused(id, seen.reason, includeSeen, entry);
     // Сырое поле: notes из одних невидимых у диалога — тоже 400.
     if (seen.kind === 'dialog' && body.notes) return { status: 400, body: { error: 'notes только у вопросов с вариантами' } };

@@ -69,4 +69,28 @@ function historyOf(items, { live, humanAt = 0, entry } = {}) {
   return { entry: pick, item, history, readOnly: reason !== null, reason, closed };
 }
 
-export { historyOf, ANSWERED, NEWER };
+/**
+ * История самозакрытой сессии: живого кадра нет, по умолчанию последний пункт.
+ * `null` — пунктов нет.
+ */
+function closedHistory(items, entry) {
+  if (!items.length) return null;
+  const found = items.findIndex((it) => it.id === entry);
+  const index = found < 0 ? items.length - 1 : found;
+  const item = items[index];
+  return {
+    entry: item.id,
+    item,
+    history: {
+      index: index + 1,
+      total: items.length,
+      prev: items[index - 1]?.id ?? null,
+      next: items[index + 1]?.id ?? null,
+      at: item.at,
+      kind: item.kind,
+      id: item.id,
+    },
+  };
+}
+
+export { historyOf, closedHistory, ANSWERED, NEWER };
