@@ -666,13 +666,15 @@ function createSessionAnswers({
     // За последним пунктом в ленте разве что страница `live` — это не сообщение.
     const latest = !seen.history || seen.history.next === null || seen.history.next === 'live';
     const gone = seen.closed || (live.windowFail && !live.twin && seen.reason === NO_WINDOW);
-    if (!latest || !gone || !resume?.target(id)) return seen;
+    const target = latest && gone ? resume?.target(id) : null;
+    if (!target) return seen;
     const humanAt = seen.humanAt ?? (readProgress(winMan.getClaudeWtConfig().progressDir, id)?.humanAt || 0);
     // У самозакрытой страницы `live` нет: отвеченные вопросы отсекаются здесь.
     if (seen.closed && seen.kind === 'choices' && seen.item.at < humanAtOf(id, { humanAt })) return seen;
     return {
       ...seen, readOnly: undefined, reason: undefined, resumable: true, notesOk: true,
-      humanAt, lastItem: seen.newest?.id ?? null, lastAt: seen.newest?.at,
+      // Ни окна, ни записи self-closed: имя есть только в дампе.
+      base: { ...seen.base, name: seen.base.name || target.title || '' }, humanAt, lastItem: seen.newest?.id ?? null, lastAt: seen.newest?.at,
     };
   }
 

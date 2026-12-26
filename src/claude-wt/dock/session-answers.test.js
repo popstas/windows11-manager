@@ -2802,6 +2802,12 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       expect(await answers.frame('c1')).not.toHaveProperty('resumable');
     });
 
+    it('нет ни в окнах, ни в самозакрытых: имя — title из дампа', async () => {
+      const { answers, world } = closedResume({ self: false });
+      world.rows.splice(world.rows.findIndex((r) => r.id === 'c1'), 1);
+      expect(await answers.frame('c1')).toMatchObject({ resumable: true, name: 'demo-c1' });
+    });
+
     it.each([['закрывшаяся сама', true], ['«окна нет»', false]])(
       '%s: сообщение, пришедшее после сборки кадра из истории, не считается показанным', async (_name, self) => {
         const { answers, world, launches, send } = closedResume({ self });
