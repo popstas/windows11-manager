@@ -150,6 +150,8 @@ function indexSessions(dump, activityAt) {
       id: best.id,
       cwd: best.cwd ?? '',
       title: best.title,
+      // Открыта ли сессия: окну, поставленному намеренно, закрытая тёзка не годится (`step`).
+      live: Boolean(best.live),
       ambiguous: Boolean(second) && compare(best, second) === 0,
     };
   }

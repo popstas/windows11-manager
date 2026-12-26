@@ -293,6 +293,9 @@ function terminalAppName(path) {
  * across virtual desktops is not what restarting a position tracker should do —
  * checking merely that the window existed last tick is not enough, because on
  * a restart it did.
+ *
+ * A window that was still waiting for its live session (`pinned`, see step())
+ * stays put: the person chose where it is, desktop included.
  */
 function desktopOnlyActions({ prevWindows = [], nextWindows = [], slots = {}, actions = [] }) {
   const prev = new Map(prevWindows.map(w => [w.id, w]));
@@ -301,7 +304,7 @@ function desktopOnlyActions({ prevWindows = [], nextWindows = [], slots = {}, ac
   for (const w of nextWindows) {
     if (!w.sessionId || moving.has(w.id)) continue;
     const was = prev.get(w.id);
-    if (!was || !was.stableTitle || was.sessionId === w.sessionId) continue;
+    if (!was || was.pinned || !was.stableTitle || was.sessionId === w.sessionId) continue;
     const desktop = slots[w.sessionId]?.desktop;
     if (desktop == null) continue;
     out.push({ windowId: w.id, desktop });
