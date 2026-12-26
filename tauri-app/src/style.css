@@ -69,7 +69,8 @@ h1 {
   font-size: 14px;
 }
 
-.field input:focus {
+.field input:focus,
+#settings-search:focus {
   outline: none;
   border-color: #cba6f7;
 }
@@ -315,11 +316,6 @@ body.settings .sidebar .app-version {
   color: #cdd6f4;
   font-family: inherit;
   font-size: 13px;
-}
-
-#settings-search:focus {
-  outline: none;
-  border-color: #cba6f7;
 }
 
 body.settings form {

@@ -2157,12 +2157,8 @@ fn request_exit(app: &tauri::AppHandle) {
     info!("=== Exit requested ===");
     let closing = app
         .get_webview_window("settings")
-        .is_some_and(|window| match window.close() {
-            Ok(()) => true,
-            Err(e) => {
-                warn!("Failed to close settings window: {}", e);
-                false
-            }
+        .is_some_and(|window| {
+            window.close().inspect_err(|e| warn!("Failed to close settings window: {}", e)).is_ok()
         });
     if !closing {
         arm_exit_watchdog();
@@ -2205,7 +2201,6 @@ fn arm_exit_watchdog() {
 fn finish_exit(app: &tauri::AppHandle) {
     let settings = load_settings_from_store(app);
     let release = taskbar_release_call(app);
-    let app_handle = app.clone();
     // Kill all child processes
     let state = app.state::<Mutex<AppState>>();
     let mut s = state.lock().unwrap();
@@ -2220,40 +2215,39 @@ fn finish_exit(app: &tauri::AppHandle) {
     stop_mqtt_state(app, &mut s, release.as_ref());
     drop(s);
 
-    if settings.store_before_exit {
-        let project_path = get_project_path(app);
-        if !project_path.is_empty() {
-            tauri::async_runtime::spawn(async move {
-                info!("--- Store Windows (exit) ---");
-                let shell = app_handle.shell();
-                let result = tokio::time::timeout(
-                    std::time::Duration::from_secs(15),
-                    shell
-                        .command("node")
-                        .args(["src/index.js", "store"])
-                        .current_dir(&project_path)
-                        .output(),
-                )
-                .await;
-                match result {
-                    Ok(Ok(out)) => {
-                        let exit_code = out.status.code().unwrap_or(-1);
-                        info!("--- Store done (exit: {}) ---", exit_code);
-                    }
-                    Ok(Err(e)) => error!("Store before exit failed: {}", e),
-                    Err(_) => error!("Store before exit timed out after 15s"),
-                }
-                info!("Exiting after store...");
-                app_handle.exit(0);
-            });
-        } else {
-            info!("Exiting (no project path)...");
-            app_handle.exit(0);
-        }
-    } else {
+    if !settings.store_before_exit {
         info!("Exiting (store disabled)...");
-        app_handle.exit(0);
+        return app.exit(0);
     }
+    let project_path = get_project_path(app);
+    if project_path.is_empty() {
+        info!("Exiting (no project path)...");
+        return app.exit(0);
+    }
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        info!("--- Store Windows (exit) ---");
+        let shell = app_handle.shell();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            shell
+                .command("node")
+                .args(["src/index.js", "store"])
+                .current_dir(&project_path)
+                .output(),
+        )
+        .await;
+        match result {
+            Ok(Ok(out)) => {
+                let exit_code = out.status.code().unwrap_or(-1);
+                info!("--- Store done (exit: {}) ---", exit_code);
+            }
+            Ok(Err(e)) => error!("Store before exit failed: {}", e),
+            Err(_) => error!("Store before exit timed out after 15s"),
+        }
+        info!("Exiting after store...");
+        app_handle.exit(0);
+    });
 }
 
 pub fn run() {

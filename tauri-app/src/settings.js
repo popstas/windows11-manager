@@ -17,26 +17,18 @@ let loaded = false;
 let settingsLoadFailed = true;
 let settingsSaved = null;
 
-// tileZones живёт не в tauri-plugin-store, а в YAML-конфиге node-части, и
-// читается/пишется отдельными вызовами (get_tile_zones/save_tile_zones), не
-// через get_settings/save_settings. Если чтение при открытии окна не
-// удалось, поле остаётся пустым — и безусловный сабмит в этот момент отправил
-// бы в конфиг пустой tileZones: [], стерев то, что там реально есть. Флаг
-// запрещает такое сохранение, пока окно не откроют заново.
-let tileZonesLoadFailed = true;
-let tileZonesSaved = '';
-
-// defaultZones — та же история, что у tileZones: свои вызовы и свой флаг.
-let defaultZonesLoadFailed = true;
-let defaultZonesSaved = '';
-
-// headZones — та же история, что у tileZones (YAML node-части, свои вызовы
-// get_head_zones/save_head_zones, тот же флаг неудачного чтения). Как и все
-// хранилища, сохраняется только изменённым: иначе любое сохранение
-// переписывало бы headZones, записанный в конфиге руками блоком с
-// комментариями, в одну строку.
-let headZonesLoadFailed = true;
-let headZonesSaved = '';
+// Три поля зон живут не в tauri-plugin-store, а в YAML-конфиге node-части и
+// читаются/пишутся своими вызовами (get_<field>/save_<field>). Не прочиталось
+// при открытии окна — не пишется: безусловный сабмит отправил бы в конфиг пустое
+// поле (tileZones: []), стерев то, что там есть. Как и все хранилища,
+// сохраняется только изменённым: иначе любое сохранение переписывало бы
+// headZones, записанный в конфиге руками блоком с комментариями, в одну строку.
+// Порядок здесь — порядок загрузки и предупреждений.
+const ZONES = {
+  tileZones: { field: 'tile_zones', label: 'Tile zones', saved: '', loadFailed: true },
+  defaultZones: { field: 'default_zones', label: 'Default zones', saved: '', loadFailed: true },
+  headZones: { field: 'head_zones', label: 'Head zones', saved: '', loadFailed: true },
+};
 
 // Поля вкладок claude-wt, что живут в том же YAML-конфиге (claudeWt.* и слоты
 // панели из homeassistant.*): читаются get_claude_config, пишутся
@@ -285,13 +277,11 @@ async function loadSettings() {
   // try: последовательный await get_tile_zones() между заполнением полей
   // держал остальную форму (включая mqtt_*) пустой на время своего запроса, и
   // сабмит в этот момент сохранил бы пустые настройки MQTT.
-  const [settingsResult, tileZonesResult, versionResult, claudeConfigResult, headZonesResult, defaultZonesResult] = await Promise.allSettled([
+  const [settingsResult, versionResult, claudeConfigResult, ...zoneResults] = await Promise.allSettled([
     invoke('get_settings'),
-    invoke('get_tile_zones'),
     invoke('get_app_version'),
     invoke('get_claude_config'),
-    invoke('get_head_zones'),
-    invoke('get_default_zones'),
+    ...Object.values(ZONES).map((zone) => invoke(`get_${zone.field}`)),
   ]);
 
   if (settingsResult.status === 'fulfilled') {
@@ -333,37 +323,19 @@ async function loadSettings() {
     showLoadWarning(`Settings failed to load (${settingsResult.reason}) — General, Hotkeys and MQTT will not be saved until you reopen this window`);
   }
 
-  if (tileZonesResult.status === 'fulfilled') {
-    tileZonesLoadFailed = false;
-    tileZonesSaved = tileZonesResult.value;
-    document.getElementById('tile_zones').value = tileZonesResult.value;
-  } else {
-    tileZonesLoadFailed = true;
-    console.error('Failed to load tile zones:', tileZonesResult.reason);
-    // Не в console.error и молчок: человек должен увидеть в самом окне,
-    // почему поле пустое и почему сабмит его не тронет.
-    showLoadWarning(`Tile zones failed to load (${tileZonesResult.reason}) — the field will not be saved until you reopen this window`);
-  }
-
-  if (defaultZonesResult.status === 'fulfilled') {
-    defaultZonesLoadFailed = false;
-    defaultZonesSaved = defaultZonesResult.value;
-    document.getElementById('default_zones').value = defaultZonesResult.value;
-  } else {
-    defaultZonesLoadFailed = true;
-    console.error('Failed to load default zones:', defaultZonesResult.reason);
-    showLoadWarning(`Default zones failed to load (${defaultZonesResult.reason}) — the field will not be saved until you reopen this window`);
-  }
-
-  if (headZonesResult.status === 'fulfilled') {
-    headZonesLoadFailed = false;
-    headZonesSaved = headZonesResult.value;
-    document.getElementById('head_zones').value = headZonesResult.value;
-  } else {
-    headZonesLoadFailed = true;
-    console.error('Failed to load head zones:', headZonesResult.reason);
-    showLoadWarning(`Head zones failed to load (${headZonesResult.reason}) — the field will not be saved until you reopen this window`);
-  }
+  Object.values(ZONES).forEach((zone, i) => {
+    const result = zoneResults[i];
+    if (result.status === 'fulfilled') {
+      zone.loadFailed = false;
+      zone.saved = result.value;
+      document.getElementById(zone.field).value = result.value;
+    } else {
+      console.error(`Failed to load ${zone.label.toLowerCase()}:`, result.reason);
+      // Не в console.error и молчок: человек должен увидеть в самом окне,
+      // почему поле пустое и почему сабмит его не тронет.
+      showLoadWarning(`${zone.label} failed to load (${result.reason}) — the field will not be saved until you reopen this window`);
+    }
+  });
 
   if (claudeConfigResult.status === 'fulfilled') {
     try {
@@ -431,13 +403,8 @@ function showStatus(text, color, ms) {
   statusTimer = ms ? setTimeout(() => { status.textContent = ''; }, ms) : null;
 }
 
-const STORE_LABELS = {
-  settings: 'Settings',
-  tileZones: 'Tile zones',
-  headZones: 'Head zones',
-  defaultZones: 'Default zones',
-  claudeConfig: 'Claude config',
-};
+const STORE_LABELS = { settings: 'Settings', claudeConfig: 'Claude config' };
+const storeLabel = (job) => ZONES[job]?.label ?? STORE_LABELS[job];
 
 // Save нажат явно: «Saved!» показывается и тогда, когда писать было нечего.
 let saveRequested = false;
@@ -455,20 +422,17 @@ async function saveChanged() {
   saveRequested = false;
 
   const settings = collectSettings();
-  const tileZones = document.getElementById('tile_zones').value;
-  const headZones = document.getElementById('head_zones').value;
-  const defaultZones = document.getElementById('default_zones').value;
-  const claudePatch = collectClaudeConfigPatch();
+  const claudeFields = collectClaudeConfigPatch();
   const projectIcons = collectProjectIconsPatch();
-  if (Object.keys(projectIcons).length) claudePatch.projectIcons = projectIcons;
+  const claudePatch = Object.keys(projectIcons).length ? { ...claudeFields, projectIcons } : claudeFields;
 
-  const { jobs, blocked } = buildSaveJobs({
-    settings, settingsSaved, settingsLoadFailed,
-    tileZones, tileZonesSaved, tileZonesLoadFailed,
-    defaultZones, defaultZonesSaved, defaultZonesLoadFailed,
-    headZones, headZonesSaved, headZonesLoadFailed,
-    claudePatch, claudeConfigLoadFailed,
-  });
+  const state = { settings, settingsSaved, settingsLoadFailed, claudePatch, claudeConfigLoadFailed };
+  for (const [name, zone] of Object.entries(ZONES)) {
+    state[name] = document.getElementById(zone.field).value;
+    state[`${name}Saved`] = zone.saved;
+    state[`${name}LoadFailed`] = zone.loadFailed;
+  }
+  const { jobs, blocked } = buildSaveJobs(state);
 
   const errors = [];
   let warning = '';
@@ -479,32 +443,25 @@ async function saveChanged() {
         // пустая строка значит «без предупреждений».
         warning = await invoke('save_settings', { settings });
         settingsSaved = settings;
-      } else if (job === 'tileZones') {
+      } else if (job in ZONES) {
         // Неразборчивую строку node не отбрасывает молча, а отказывает с её
         // номером и содержимым — это и есть текст ошибки в статусе.
-        await invoke('save_tile_zones', { text: tileZones });
-        tileZonesSaved = tileZones;
-      } else if (job === 'defaultZones') {
-        await invoke('save_default_zones', { text: defaultZones });
-        defaultZonesSaved = defaultZones;
-      } else if (job === 'headZones') {
-        await invoke('save_head_zones', { text: headZones });
-        headZonesSaved = headZones;
+        await invoke(`save_${ZONES[job].field}`, { text: state[job] });
+        ZONES[job].saved = state[job];
       } else if (job === 'claudeConfig') {
         await invoke('save_claude_config', { json: JSON.stringify(claudePatch) });
         // Записанное становится новым исходным: иначе следующий проход
         // отправил бы те же правки ещё раз, а возврат поля к прежнему
         // значению не считался бы изменением вовсе.
         for (const [cwd, value] of Object.entries(projectIcons)) projectIconsLoaded[cwd] = value ?? '';
-        const { projectIcons: _icons, ...fields } = claudePatch;
-        for (const [name, value] of Object.entries(fields)) claudeConfigLoaded[name] = value;
+        Object.assign(claudeConfigLoaded, claudeFields);
       }
     } catch (e) {
-      errors.push(`${STORE_LABELS[job]}: ${e}`);
+      errors.push(`${storeLabel(job)}: ${e}`);
     }
   }
   for (const job of blocked) {
-    errors.push(`${STORE_LABELS[job]}: not saved — it did not load when the window opened, reopen settings`);
+    errors.push(`${storeLabel(job)}: not saved — it did not load when the window opened, reopen settings`);
   }
 
   if (errors.length || warning) {
@@ -632,17 +589,13 @@ async function refreshLog() {
 // выбранной вкладке: её класс active поиск не трогает.
 const searchBox = document.getElementById('settings-search');
 
-function runSearch(query) {
-  applySearch(document.body, query);
-}
-
 function clearSearch() {
   if (!searchBox.value) return;
   searchBox.value = '';
-  runSearch('');
+  applySearch(document.body, '');
 }
 
-searchBox.addEventListener('input', () => runSearch(searchBox.value));
+searchBox.addEventListener('input', () => applySearch(document.body, searchBox.value));
 searchBox.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     event.preventDefault();
