@@ -17,8 +17,10 @@
  * видимого куска с файлом (ADR 0003). Окно — по `windowId` строки сессии, а не активное:
  * `claudeWtWindowChoices` должен вернуть ту же сессию, иначе окно у тёзки.
  * Проверки экрана — те же, что у доски (answer-checks.js, wezterm-screen.js):
- * метка ответа видна (`hasMark`), поле ввода пустое, диалог тот же
- * (`sameDialog`). Проверка «активно другое окно» — только у доски.
+ * поле ввода пустое, диалог тот же (`sameDialog`). Метка ответа (`hasMark`) у
+ * вариантов отличает окно сессии от окна тёзки и не обязательна (26.12): не
+ * видна — нужно, чтобы не было сессии-тёзки, а в нажатии ещё окна-тёзки и тот
+ * же hwnd, что у кадра. Проверка «активно другое окно» — только у доски.
  *
  * История значимых ответов (`answers-history.js`): есть `<id>.answers.json` —
  * вместо живого кадра отдаётся пункт `entry` (без него — последний открытый), в
@@ -40,7 +42,7 @@
  * - сменилось то, на что отвечают (`choices.id`, вопрос диалога; агент работает
  *   у Codex и agy) — 409 с новым кадром;
  * - вопрос тот же, а не прошла проверка окна или экрана (другая сессия в
- *   окне, метки не видно, поле не пустое, на экране не тот диалог) — `refused`.
+ *   окне, тёзка при невидимой метке, поле не пустое, на экране не тот диалог) — `refused`.
  * Ответ на варианты — строка `1a 2b` вставкой в пустое поле и Enter, когда
  * текст лёг в поле; пункт диалога — цифра без вставки и без Enter. Строку
  * собирает модуль из `n` и букв кадра. Свободный текст — только `notes`
@@ -534,8 +536,8 @@ function createSessionAnswers({
     if (shared === 'sent') return none('ответ отправлен', { ask });
     if (uncertainIds.get(id) === ask.identity) return none('отправка не подтверждена: проверьте поле сессии', { ask });
     if (ask.kind !== 'dialog' && answeredIds.get(id) === ask.identity) return none('ответ отправлен', { ask });
-    // Окно тёзки сопоставлено по тому же заголовку: варианты сверяет метка
-    // ответа на экране, а у диалога и готовой сверить нечем.
+    // Окно тёзки сопоставлено по тому же заголовку: у вариантов смотрит метка
+    // ответа на экране (ниже), а у диалога и готовой сверить нечем.
     if (ask.kind !== 'choices' && hasNamesake(r, rows)) return none(NAMESAKE, { ask });
     // Экран, поле и окно занятой сессии смотрит только нажатие.
     if (ask.kind === 'busy') return { ...none('агент работает', { ask }), notesOk: true, hwnd: r.windowId };
@@ -551,13 +553,19 @@ function createSessionAnswers({
     if (!ctx) return none(reason, { ask, detail });
 
     if (ask.kind === 'choices' || ask.kind === 'review') {
-      if (ask.kind === 'choices' && !hasMark(ctx.raw, found.choices.marks, ctx.vendor)) return none('на экране не видно этого ответа', { ask, ctx });
+      // Метка отличает окно сессии от окна тёзки. Ответ уехал за экран — годится,
+      // если тёзки нет; обход окон — только в нажатии (бюджет опроса).
+      const unmarked = ask.kind === 'choices' && !hasMark(ctx.raw, found.choices.marks, ctx.vendor);
+      if (unmarked) {
+        const twin = hasNamesake(r, rows) ? NAMESAKE : press ? twinWindow(r.windowId, win.getTitle()) : null;
+        if (twin) return none(twin, { ask, ctx });
+      }
       const box = boxReason(ctx);
       if (box) return none(box, { ask, ctx });
       if (ask.kind === 'review') return { base, kind: 'review', ask, ctx, hwnd: r.windowId, summary: found.summary ?? '' };
       const asked = readAsked(winMan.getClaudeWtConfig().progressDir, id, found.choices.id, found);
       return {
-        base, kind: 'choices', ask, ctx, hwnd: r.windowId,
+        base, kind: 'choices', ask, ctx, hwnd: r.windowId, unmarked,
         questions: questionsOf(found.choices, asked), ...(asked ? {} : { textMissing: true }),
         ...(asked?.message ? { message: asked.message } : {}),
       };
@@ -912,8 +920,8 @@ function createSessionAnswers({
     if (now1.kind !== seen.kind) return { result: 'refused', reason: now1.reason, detail: now1.detail };
     // После проверки вида: отказ экрана несёт причину, а не 409 без `toolUseId`.
     if (now1.toolUseId !== seen.toolUseId) return { result: 'stale' };
-    // Метки у готовой нет: окно кадра и окно нажатия — одно hwnd (окно-тёзка на месте закрытого — нет).
-    if (seen.kind === 'review' && now1.hwnd !== seen.hwnd) return { result: 'refused', reason: 'окно сессии сменилось' };
+    // Без метки (готовая, ответ за экраном) окно кадра и окно нажатия — одно hwnd (окно-тёзка на месте закрытого — нет).
+    if ((seen.kind === 'review' || now1.unmarked) && now1.hwnd !== seen.hwnd) return { result: 'refused', reason: 'окно сессии сменилось' };
     if (isStrictVendor(seen.ask.vendor) && seen.ctx
       && ['hwnd', 'pid', 'pane', 'vendor'].some((key) => now1.ctx?.[key] !== seen.ctx[key])) {
       return { result: 'refused', reason: `адресат кадра ${vendorOf(seen.ask.vendor).name} сменился` };
@@ -948,7 +956,7 @@ function createSessionAnswers({
       }
       return { result: 'sent' };
     }
-    // Варианты и готовая: поле пустое (у вариантов и метка видна) — проверено в `inspect`; вопрос — ещё раз по
+    // Варианты и готовая: окно и пустое поле проверены в `inspect`; вопрос — ещё раз по
     // state.json, и от этой проверки до `send` — ни одного `await`.
     const live = recheck(id, now1.ctx, seen);
     if (live.result) return live;
@@ -963,7 +971,7 @@ function createSessionAnswers({
     if (!sent.ok) {
       return head ? { result: 'unclear', reason: 'в поле ввода только имя команды: посмотрите на окно сессии', detail: sent.reason } : unsent(sent);
     }
-    const landed = await textLanded(now1.ctx, text, deadline, now1.ask?.choices?.marks, head);
+    const landed = await textLanded(now1.ctx, text, deadline, head);
     if (!landed.ok) return { result: 'unclear', reason: isStrictVendor(now1.ctx.vendor)
       ? `ответ не подтверждён, Enter не нажат: ${landed.reason}` : 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
@@ -1029,7 +1037,7 @@ function createSessionAnswers({
   }
 
   /** Вставка легла в поле ввода (`landedAs`), не дольше `WAIT_MS` и срока нажатия. */
-  async function textLanded(ctx, text, deadline, marks, head = '') {
+  async function textLanded(ctx, text, deadline, head = '') {
     const until = Math.min(now() + WAIT_MS, deadline);
     for (;;) {
       if (isStrictVendor(ctx.vendor) && !await samePane(ctx)) return { ok: false, reason: 'панель сессии сменилась' };
@@ -1041,7 +1049,6 @@ function createSessionAnswers({
         reason: isStrictVendor(ctx.vendor)
           ? `поле ${vendorOf(ctx.vendor).name} не проверяется или вставка свёрнута` : 'на экране нет поля ввода',
       };
-      if (isStrictVendor(ctx.vendor) && marks && !hasMark(shown.out, marks, ctx.vendor)) return { ok: false, reason: 'на экране не видно этого ответа' };
       if (landedAs(box, text, ctx.vendor, head)) return { ok: true };
       if (now() >= until) return { ok: false, reason: 'в поле ввода не тот текст' };
       await sleep(WAIT_STEP_MS);
