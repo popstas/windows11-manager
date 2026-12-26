@@ -423,7 +423,7 @@ function createSessionAnswers({
         const w = winMan.getWindowById(wid);
         return Boolean(w) && terminal(w) && stripTitleDecoration(w.getTitle()) === own;
       });
-      return twin ? 'у сессии есть тёзка, окно не однозначно' : null;
+      return twin ? NAMESAKE : null;
     } catch {
       return 'окна не сверены, окно не однозначно';
     }
@@ -1021,7 +1021,6 @@ function createSessionAnswers({
     return { result: 'unclear', reason: 'неясно, отправлено ли: посмотрите на поле ввода', detail: sent.reason };
   }
 
-  /** Вставка легла в поле ввода (`landedAs`), не дольше `WAIT_MS` и срока нажатия. */
   async function samePane(ctx) {
     const list = await wezterm.list(ctx.pid);
     if (!list.ok) return false;
@@ -1029,6 +1028,7 @@ function createSessionAnswers({
     return !picked.error && picked.pane === ctx.pane;
   }
 
+  /** Вставка легла в поле ввода (`landedAs`), не дольше `WAIT_MS` и срока нажатия. */
   async function textLanded(ctx, text, deadline, marks, head = '') {
     const until = Math.min(now() + WAIT_MS, deadline);
     for (;;) {
@@ -1092,4 +1092,4 @@ function createSessionAnswers({
   return { frame, press, waiting };
 }
 
-export { createSessionAnswers, badPressBody, landedAs, REPLY_HOLD_MS };
+export { createSessionAnswers, badPressBody, REPLY_HOLD_MS };

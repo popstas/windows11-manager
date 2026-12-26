@@ -21,6 +21,17 @@ const sameText = (a, b) => {
 const repeats = (live, item) => (live.kind === 'choices' && live.choicesId === item.id)
   || (live.kind === 'review' && item.kind === 'marked' && sameText(live.text, item.text));
 
+/** Место пункта `shown` в ленте; без пункта (`live`) время — `liveAt`. */
+const historyAt = (ids, index, shown, liveAt) => ({
+  index: index + 1,
+  total: ids.length,
+  prev: ids[index - 1] ?? null,
+  next: ids[index + 1] ?? null,
+  at: shown?.at ?? liveAt,
+  kind: shown?.kind ?? null,
+  id: shown?.id ?? null,
+});
+
 /**
  * Какой пункт показать и что про него известно.
  *
@@ -49,15 +60,7 @@ function historyOf(items, { live, humanAt = 0, entry } = {}) {
   const index = ids.indexOf(pick);
   const item = list[index];
   const shown = item ?? (merged ? last : null);
-  const history = {
-    index: index + 1,
-    total: list.length,
-    prev: ids[index - 1] ?? null,
-    next: ids[index + 1] ?? null,
-    at: shown?.at ?? live.at,
-    kind: shown?.kind ?? null,
-    id: shown?.id ?? null,
-  };
+  const history = historyAt(ids, index, shown, live.at);
   if (!item) return { ...whole, history };
 
   // Номера вопросов в разных сообщениях совпадают: печатать можно только на самые новые.
@@ -81,15 +84,7 @@ function closedHistory(items, entry) {
   return {
     entry: item.id,
     item,
-    history: {
-      index: index + 1,
-      total: items.length,
-      prev: items[index - 1]?.id ?? null,
-      next: items[index + 1]?.id ?? null,
-      at: item.at,
-      kind: item.kind,
-      id: item.id,
-    },
+    history: historyAt(items.map((it) => it.id), index, item),
   };
 }
 
