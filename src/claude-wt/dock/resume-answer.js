@@ -114,7 +114,8 @@ function createResumeAnswer({
     const until = now() + CONFIRM_MS;
     while (now() < until) {
       await sleep(POLL_MS);
-      if ((read(id)?.humanAt ?? 0) > before) {
+      // `launch.sent` мог уже выставить `status` из соседнего кадра.
+      if (launch.sent || (read(id)?.humanAt ?? 0) > before) {
         launch.sent = true;
         return { result: 'sent', resumed: true };
       }

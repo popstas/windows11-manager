@@ -56,6 +56,30 @@ describe('второй копии нет: Send из Answer и claude-session-ope
   });
 });
 
+describe('подтверждение', () => {
+  it('замеченное кадром подтверждение не теряется, когда чтения потом не удаются', async () => {
+    let state = { humanAt: 1 };
+    let time = 1_000_000;
+    let answer;
+    answer = createResumeAnswer({
+      now: () => time,
+      winMan: {
+        getClaudeWtConfig: () => ({ progressDir: 'p' }),
+        claudeWtDumpSession: () => ({ cwd: '/p', title: 't', vendor: '', live: false }),
+        resumeClaudeSession: async () => ({ ok: true }),
+      },
+      readProgress: () => state,
+      sleep: async (ms) => {
+        time += ms;
+        state = { humanAt: 5 };
+        answer.status('c1', false);
+        state = null;
+      },
+    });
+    expect((await answer.send('c1', 'привет', { since: 1 })).result).toBe('sent');
+  });
+});
+
 describe('ответ закрытой сессии без state.json', () => {
   it.each([['файла нет — подтверждение любой humanAt', true, 'sent'], ['файл есть, но не читается — refused', false, 'refused']])(
     '%s', async (_name, absent, result) => {

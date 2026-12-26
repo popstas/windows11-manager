@@ -143,6 +143,8 @@ describe('resumePromptLaunch: возобновление с первым соо�
   it('нет `ccfzf --session {id}` или после него что-то ещё — null, а не догадка', () => {
     expect(resumePromptLaunch({ launch: { args: ['wt.exe', 'ssh', '{id}'] } })).toBeNull();
     expect(resumePromptLaunch({ launch: { args: ['ssh', 'h', 'ccfzf --session {id} --kiosk --other'] } })).toBeNull();
+    // ssh склеивает аргументы: следующий за командой оказался бы после текста.
+    expect(resumePromptLaunch({ launch: { args: ['ssh', 'h', 'ccfzf --session {id}', '--kiosk'] } })).toBeNull();
     expect(resumePromptLaunch({})).toBeNull();
   });
 

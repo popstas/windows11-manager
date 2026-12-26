@@ -482,7 +482,9 @@ const RESUME_COMMAND_END = /\bccfzf\s+--session\s+\{id\}(?:\s+--kiosk)?(?=\s*(?:
  * @returns {{ args: string[], command?: string } | null}
  */
 function resumePromptLaunch(cfg) {
-  return deriveLaunch(cfg, null, 'launch', RESUME_COMMAND_END, command => `${command} --${PROMPT_TAIL}`);
+  const launch = deriveLaunch(cfg, null, 'launch', RESUME_COMMAND_END, command => `${command} --${PROMPT_TAIL}`);
+  // Команда — последний аргумент: всё после неё ssh приклеил бы за текстом.
+  return launch?.args.at(-1)?.includes(PROMPT_TAIL) ? launch : null;
 }
 
 // Скрипт `-ic '… claude …'` в удалённой команде `launchNew`: хвосты промпта и
