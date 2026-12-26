@@ -37,6 +37,14 @@ describe('второй копии нет: Send из Answer и claude-session-ope
     expect(t.resumeClaudeSession).toHaveBeenCalledTimes(1);
   });
 
+  it('тёзка по заголовку не держит ответ другой сессии', async () => {
+    const t = setup({ sleep: () => new Promise(() => {}) });
+    void t.answer.send(ID, 'привет');
+    await vi.waitFor(() => expect(t.resumeClaudeSession).toHaveBeenCalledTimes(1));
+    void t.answer.send('22222222-2222-3333-4444-555555555555', 'привет');
+    await vi.waitFor(() => expect(t.resumeClaudeSession).toHaveBeenCalledTimes(2));
+  });
+
   it('идёт или только что прошло открытие через session-open — Send не запускает второй раз', async () => {
     let done;
     const t = setup({ resume: () => new Promise((r) => { done = r; }) });

@@ -84,7 +84,9 @@ function createResumeAnswer({
     if (!session) return refuse(MAYBE_ALIVE);
     // session-open зовёт сессию и по имени (tasks.md), поэтому ключей два.
     const keys = [id, session.title].filter(Boolean);
-    if (keys.some((key) => opening.get(key) > now())) return refuse(STARTING);
+    // Имя, занятое нашим же запуском другой сессии, — тёзка, а не повтор.
+    const namesake = [...launches.values()].some((l) => now() - l.at < LAUNCH_HOLD_MS && l.keys.includes(session.title));
+    if ((namesake ? [id] : keys).some((key) => opening.get(key) > now())) return refuse(STARTING);
     const { promptB64 } = promptFromRequest(text);
     if (!promptB64) return refuse(TOO_LONG);
     const state = read(id);
