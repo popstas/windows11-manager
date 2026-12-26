@@ -453,6 +453,18 @@ describe('step new window named like a closed session', () => {
     expect(out.nextState.slots.old.bounds).toEqual(zone);
   });
 
+  // Стол помеченного окна: не навязывается запомненный и перечитывается в слот.
+  it.each([
+    ['a mark that arrives on the binding tick', [[named, {}], [named, own, marked]]],
+    ['a late binding', [[named, closed, marked], [named, closed, marked], [named, dumped('old', true, 3)]]],
+    ['a binding on the title change', [[named, dumped('old', true, 3), marked], [named, dumped('old', true, 3), marked]]],
+  ])('keeps the window on its desktop and reads it again after %s', (_, ticks) => {
+    const out = play(ticks);
+    const { sessionId } = out.nextWindows[0];
+    expect(out.nextWindows[0].byHand).toBe(true);
+    expect(out.bindings).toEqual([{ windowId: 1, sessionId }]);
+  });
+
   it('forgets the mark together with the closed window', () => {
     const out = play([[named, closed, marked], [named, closed, marked], [[], closed], [named, closed], [named, closed]]);
     expect(out.actions).toEqual([{ windowId: 1, bounds: home, desktop: 2 }]);

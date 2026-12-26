@@ -200,7 +200,8 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
           // сессии; то же условие и по той же причине стоит на заведении
           // слота ниже.
           slots[tracked.sessionId] = upsertSlot(known, minimized ? common : { ...common, bounds: win.bounds });
-          if (known.desktop == null && !minimized) {
+          // Стол читаем и когда слот его помнит: окно открыто здесь, а не там.
+          if (!minimized) {
             bindings.push({ windowId: win.id, sessionId: tracked.sessionId });
           }
         } else if (known?.bounds) {
@@ -284,7 +285,8 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
         // Спрашиваем номер стола по итоговому слоту, а не по тому, был ли он до
         // нас: у перепривязки слот новый, но стол уже известен от предыдущей
         // сессии этого же окна.
-        if (slots[resolved.id].desktop == null) {
+        // Помеченное окно стоит, где его открыли: запомненный стол мог устареть.
+        if (slots[resolved.id].desktop == null || pinned) {
           bindings.push({ windowId: win.id, sessionId: resolved.id });
         }
       }
@@ -294,6 +296,8 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
     // читает lastLayout один-к-одному и запустил бы такую сессию дважды.
     if (tracked.sessionId && !lastLayout.includes(tracked.sessionId)) lastLayout.push(tracked.sessionId);
     tracked.pinned = pinned && !tracked.sessionId;
+    // Пометка этого тика, включая тот, на котором окно привязалось, — для desktopOnlyActions.
+    tracked.byHand = pinned;
     nextWindows.push(tracked);
   }
 

@@ -294,17 +294,17 @@ function terminalAppName(path) {
  * checking merely that the window existed last tick is not enough, because on
  * a restart it did.
  *
- * A window that was still waiting for its live session (`pinned`, see step())
- * stays put: the person chose where it is, desktop included.
+ * A window placed on purpose (`byHand`, see step()) stays put: the person chose
+ * where it is, desktop included.
  */
 function desktopOnlyActions({ prevWindows = [], nextWindows = [], slots = {}, actions = [] }) {
   const prev = new Map(prevWindows.map(w => [w.id, w]));
   const moving = new Set(actions.map(a => a.windowId));
   const out = [];
   for (const w of nextWindows) {
-    if (!w.sessionId || moving.has(w.id)) continue;
+    if (!w.sessionId || w.byHand || moving.has(w.id)) continue;
     const was = prev.get(w.id);
-    if (!was || was.pinned || !was.stableTitle || was.sessionId === w.sessionId) continue;
+    if (!was || !was.stableTitle || was.sessionId === w.sessionId) continue;
     const desktop = slots[w.sessionId]?.desktop;
     if (desktop == null) continue;
     out.push({ windowId: w.id, desktop });

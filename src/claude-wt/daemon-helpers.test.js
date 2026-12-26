@@ -254,8 +254,8 @@ describe('desktopOnlyActions', () => {
 
   it('leaves a deliberately placed window on the desktop it was opened on', () => {
     const out = desktopOnlyActions({
-      prevWindows: [tracked({ sessionId: null, pinned: true })],
-      nextWindows: [tracked()],
+      prevWindows: [atShell()],
+      nextWindows: [tracked({ byHand: true })],
       slots,
     });
     expect(out).toEqual([]);
