@@ -4,6 +4,8 @@ const STATE_VERSION = 1;
 const MAX_TITLES = 10;
 // Отметки без слота: старше — мусор давно закрытых сессий.
 const MARKS_KEEP_SEC = 7 * 24 * 3600;
+// Место окна закрытой сессии: не видели дольше — забывается (`pruneSlots`).
+const SLOT_KEEP_SEC = 7 * 24 * 3600;
 
 function emptyState() {
   return { version: STATE_VERSION, slots: {}, marks: {}, lastLayout: [], updated: 0 };
@@ -82,4 +84,26 @@ function normalizeState(raw, nowMs = Date.now()) {
   };
 }
 
-export { STATE_VERSION, emptyState, rememberTitle, upsertSlot, normalizeState, isBounds };
+/**
+ * Состояние без мест окон давно закрытых сессий; убирать нечего — тот же объект.
+ *
+ * Возраст считается от самого свежего `lastSeen` в файле, а не от часов: после
+ * недели выключенного ноутбука раскладка не должна пропасть. Часы — только
+ * потолок для этой точки: одна отметка из будущего унесла бы всё остальное.
+ *
+ * Не трогает: слоты из `lastLayout`; слоты открытых окон — по заголовку
+ * (`openTitles`, из истории слота или из дампа), потому что у свёрнутого окна
+ * `lastSeen` стоит на месте; слоты без `lastSeen` — возраст неизвестен.
+ */
+function pruneSlots(state, { openTitles = [], sessionIndex = {}, nowSec = Date.now() / 1000 } = {}) {
+  const entries = Object.entries(state.slots);
+  const newest = entries.reduce((max, [, slot]) => Math.max(max, slot.lastSeen), 0);
+  const cutoff = Math.min(newest, nowSec) - SLOT_KEEP_SEC;
+  const open = new Set(openTitles);
+  const kept = new Set([...state.lastLayout, ...openTitles.map(title => sessionIndex?.[title]?.id)]);
+  const slots = Object.fromEntries(entries.filter(([id, slot]) => !slot.lastSeen || slot.lastSeen >= cutoff
+    || kept.has(id) || slot.titles.some(title => open.has(title))));
+  return Object.keys(slots).length === entries.length ? state : { ...state, slots };
+}
+
+export { STATE_VERSION, emptyState, rememberTitle, upsertSlot, normalizeState, isBounds, pruneSlots };

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { emptyState, normalizeState, rememberTitle, upsertSlot } from './state-helpers.js';
+import { emptyState, normalizeState, rememberTitle, upsertSlot, pruneSlots } from './state-helpers.js';
 
 describe('rememberTitle', () => {
   it('puts the newest title first', () => {
@@ -102,5 +102,62 @@ describe('normalizeState', () => {
     expect(state.slots.marked.unreadAt).toBe(1234);
     expect(state.slots.old.unreadAt).toBe(0);
     expect(state.slots.junk.unreadAt).toBe(0);
+  });
+});
+
+describe('pruneSlots', () => {
+  const DAY = 24 * 3600;
+  const NOW = 1_800_000_000;
+  const slot = (lastSeen, ...titles) => ({
+    titles: titles.length ? titles : ['t'], cwd: '', bounds: { x: 0, y: 0, width: 10, height: 10 },
+    desktop: null, focusedAt: 0, unreadAt: 0, lastSeen,
+  });
+  const state = (slots, lastLayout = []) => ({ ...emptyState(), slots, lastLayout });
+  const left = (s, opts = {}) => Object.keys(pruneSlots(s, { nowSec: NOW, ...opts }).slots);
+
+  it('убирает слот, не виденный больше 7 дней, свежий оставляет', () => {
+    expect(left(state({ fresh: slot(NOW), old: slot(NOW - 8 * DAY) }))).toEqual(['fresh']);
+  });
+
+  it('граница: ровно 7 дней остаётся, на секунду старше — нет', () => {
+    expect(left(state({ new: slot(NOW), edge: slot(NOW - 7 * DAY), over: slot(NOW - 7 * DAY - 1) })))
+      .toEqual(['new', 'edge']);
+  });
+
+  it('возраст — от самого свежего слота, а не от часов: выключенный на месяц ноутбук ничего не теряет', () => {
+    const off = NOW - 30 * DAY;
+    expect(left(state({ last: slot(off), week: slot(off - 6 * DAY) }))).toEqual(['last', 'week']);
+  });
+
+  it('отметка из будущего не уносит остальные: опорная точка не позже часов', () => {
+    expect(left(state({ ahead: slot(NOW + 400 * DAY), recent: slot(NOW - DAY) }))).toEqual(['ahead', 'recent']);
+  });
+
+  it('слот без lastSeen не трогает: возраст неизвестен', () => {
+    expect(left(state({ fresh: slot(NOW), unknown: slot(0) }))).toEqual(['fresh', 'unknown']);
+  });
+
+  it('слот из lastLayout остаётся', () => {
+    expect(left(state({ fresh: slot(NOW), shown: slot(NOW - 30 * DAY) }, ['shown']))).toEqual(['fresh', 'shown']);
+  });
+
+  it('слот открытого окна остаётся по любому из своих заголовков', () => {
+    const s = state({ fresh: slot(NOW), mini: slot(NOW - 30 * DAY, 'now', 'before') });
+    expect(left(s, { openTitles: ['before'] })).toEqual(['fresh', 'mini']);
+  });
+
+  it('слот открытого окна остаётся и когда заголовок знает только дамп', () => {
+    const s = state({ fresh: slot(NOW), renamed: slot(NOW - 30 * DAY, 'old-name') });
+    expect(left(s, { openTitles: ['new-name'], sessionIndex: { 'new-name': { id: 'renamed' } } }))
+      .toEqual(['fresh', 'renamed']);
+  });
+
+  it('убирать нечего — тот же объект; остальные поля не тронуты', () => {
+    const keep = state({ fresh: slot(NOW) });
+    expect(pruneSlots(keep, { nowSec: NOW })).toBe(keep);
+    const before = { ...state({ fresh: slot(NOW), old: slot(NOW - 8 * DAY) }, ['fresh']), marks: { m: { focusedAt: 1, unreadAt: 0 } }, updated: 5 };
+    const after = pruneSlots(before, { nowSec: NOW });
+    expect(after).toEqual({ ...before, slots: { fresh: before.slots.fresh } });
+    expect(Object.keys(before.slots)).toEqual(['fresh', 'old']);
   });
 });

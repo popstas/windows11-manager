@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { readState, writeState } from './state.js';
+import { readState, writeState, pruneStateFile } from './state.js';
 import { emptyState } from './state-helpers.js';
 
 let dir;
@@ -165,5 +165,54 @@ describe('readState с cached — кеш по mtime и размеру', () => {
     expect(read()).toEqual(emptyState());
     write(777);
     expect(read().updated).toBe(777);
+  });
+});
+
+describe('pruneStateFile', () => {
+  const DAY = 24 * 3600;
+  const slot = (lastSeen) => ({
+    titles: ['a'], cwd: '/p', bounds: { x: 0, y: 0, width: 10, height: 10 }, desktop: 1, focusedAt: 0, unreadAt: 0, lastSeen,
+  });
+  const NOW = Math.floor(Date.now() / 1000);
+  const old = { version: 1, slots: { fresh: slot(NOW), stale: slot(NOW - 8 * DAY) }, marks: {}, lastLayout: [], updated: 1 };
+  const backup = () => `${filePath}.before-prune`;
+  afterEach(() => vi.restoreAllMocks());
+
+  it('перед удалением кладёт копию файла рядом и пишет одну строку в журнал', () => {
+    writeState(filePath, old);
+    const original = fs.readFileSync(filePath, 'utf8');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const next = pruneStateFile(filePath, readState(filePath));
+    expect(Object.keys(next.slots)).toEqual(['fresh']);
+    expect(fs.readFileSync(backup(), 'utf8')).toBe(original);
+    expect(log.mock.calls).toEqual([['[claude-wt] pruned 1 slot(s) not seen for 7 days, 1 left']]);
+    // Сам файл состояния не пишет: это дело демона.
+    expect(fs.readFileSync(filePath, 'utf8')).toBe(original);
+  });
+
+  it('копия делается один раз: следующая чистка её не затирает', () => {
+    writeState(filePath, old);
+    fs.writeFileSync(backup(), 'первая');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(Object.keys(pruneStateFile(filePath, readState(filePath)).slots)).toEqual(['fresh']);
+    expect(fs.readFileSync(backup(), 'utf8')).toBe('первая');
+  });
+
+  it('убирать нечего — тот же объект, ни копии, ни строки', () => {
+    writeState(filePath, { ...old, slots: { fresh: slot(NOW) } });
+    const log = vi.spyOn(console, 'log');
+    const state = readState(filePath);
+    expect(pruneStateFile(filePath, state)).toBe(state);
+    expect(fs.existsSync(backup())).toBe(false);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('копия не вышла — ничего не удаляет', () => {
+    writeState(filePath, old);
+    vi.spyOn(fs, 'copyFileSync').mockImplementation(() => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const state = readState(filePath);
+    expect(pruneStateFile(filePath, state)).toBe(state);
+    expect(error).toHaveBeenCalledOnce();
   });
 });
