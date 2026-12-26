@@ -369,10 +369,7 @@ function startTaskbarHide({
       const termIds = new Set(windows.map(w => w.id));
       returnAppeared(termIds);
       if (!hidden.size) lastRehide = now();
-      const rawSet = liveSet();
-      const current = typeof wokenAt === 'function'
-        ? new Set([...rawSet].filter(id => !(wokenAt(id) > setAt)))
-        : rawSet;
+      const current = new Set([...liveSet()].filter(id => !(wokenAt(id) > setAt)));
       if (!current.size && !store.ids().length && !hidden.size) {
         trayRehide = 0;
         minimizedSince = new Map();

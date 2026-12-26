@@ -166,6 +166,10 @@ function verifyPatch(result, section, key, value) {
   }
 }
 
+/** Вставить строки `block` в позицию `anchor`, начав их с новой строки. */
+const insertAt = (text, anchor, block, eol) => text.slice(0, anchor)
+  + (anchor > 0 && text[anchor - 1] !== '\n' ? eol : '') + block + text.slice(anchor);
+
 /**
  * Собрать новый текст конфига с точечно применённым `value` по адресу
  * `section.key`. `value === undefined` — убрать ключ.
@@ -197,18 +201,14 @@ function patchConfigScalar(raw, section, key, value, { render = renderScalar, cr
     const { afterPair, name } = target;
     const pad = ' '.repeat(indentAt(raw, afterPair.key.range[0]));
     const anchor = afterPair.value ? afterPair.value.range[2] : lineEndAt(raw, afterPair.key.range[2]) + 1;
-    const needsLeadingEol = anchor > 0 && raw[anchor - 1] !== '\n';
-    const block = toEol(`${pad}${name}:\n${pad}  ${key}: ${render(value)}\n`);
-    result = raw.slice(0, anchor) + (needsLeadingEol ? eol : '') + block + raw.slice(anchor);
+    result = insertAt(raw, anchor, toEol(`${pad}${name}:\n${pad}  ${key}: ${render(value)}\n`), eol);
   } else if (target.kind === 'insert-key') {
     const { afterPair } = target;
     const pad = ' '.repeat(indentAt(raw, afterPair.key.range[0]));
     // Конец значения последней пары, а не конец её строки: у блочного значения
     // (списка, вложенной карты) строк несколько, и вставлять надо после всех.
     const anchor = afterPair.value ? afterPair.value.range[2] : lineEndAt(raw, afterPair.key.range[2]) + 1;
-    const needsLeadingEol = anchor > 0 && raw[anchor - 1] !== '\n';
-    const block = toEol(`${pad}${key}: ${render(value)}\n`);
-    result = raw.slice(0, anchor) + (needsLeadingEol ? eol : '') + block + raw.slice(anchor);
+    result = insertAt(raw, anchor, toEol(`${pad}${key}: ${render(value)}\n`), eol);
   } else if (target.kind === 'fill-empty-block') {
     const { pair } = target;
     let text = raw;
@@ -222,9 +222,7 @@ function patchConfigScalar(raw, section, key, value, { render = renderScalar, cr
     }
     const pad = ' '.repeat(indentAt(text, pair.key.range[0]) + 2);
     const anchor = Math.min(lineEndAt(text, pair.key.range[1]) + 1, text.length);
-    const needsLeadingEol = text[anchor - 1] !== '\n';
-    const block = toEol(`${pad}${key}: ${render(value)}\n`);
-    result = text.slice(0, anchor) + (needsLeadingEol ? eol : '') + block + text.slice(anchor);
+    result = insertAt(text, anchor, toEol(`${pad}${key}: ${render(value)}\n`), eol);
   } else if (target.kind === 'replace-empty-map') {
     const { topPair } = target;
     if (!topPair?.value?.range) {

@@ -83,8 +83,7 @@ function createChildIds({
 /**
  * Тихий ли сейчас режим звонка для детей (`off` или `no children`): два
  * локальных `existsSync` флагов в профиле, ставит их кнопка ccfzf-picker.
- * Общий источник для доски и экспорта в Home Assistant; у кнопок панели задач
- * то же самое по умолчанию в src/mqtt/taskbar.js.
+ * Общий источник для доски, экспорта в Home Assistant и кнопок панели задач.
  */
 function childrenMutedNow(home = os.homedir()) {
   return bellMutesChildren(name => fs.existsSync(path.join(home, name)));

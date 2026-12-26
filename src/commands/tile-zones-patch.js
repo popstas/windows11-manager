@@ -226,4 +226,4 @@ function patchTileZonesText(raw, zones) {
 // `verifyPatch` экспортируется отдельно ради собственного теста на саму
 // страховку (а не только на то, что она молчит, когда всё и так верно) —
 // см. tile-zones-patch.test.js.
-export { patchTileZonesText, verifyPatch };
+export { patchTileZonesText, verifyPatch, renderFlow };

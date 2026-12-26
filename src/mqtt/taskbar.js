@@ -42,10 +42,10 @@ import {
   snoozeWakeDue, snoozeWakeKey, SNOOZE_BLINK_TTL_SEC,
 } from '../claude-wt/taskbar-helpers.js';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from '../commands/write-file-atomic.js';
-import { bellQuietKeys, bellMutesChildren } from '../claude-wt/bell-children-helpers.js';
+import { bellQuietKeys } from '../claude-wt/bell-children-helpers.js';
+import { childrenMutedNow } from '../claude-wt/child-ids.js';
 import { NO_BELL_QUIET } from './bell-quiet.js';
 
 // Вопрос агента должен загореться быстро: wt рисует его сразу, а HA-экспорт
@@ -57,7 +57,7 @@ function startTaskbarState({
   setIntervalFn = setInterval, clearIntervalFn = clearInterval,
   blinkMs = BLINK_MS, nowSec = () => Math.floor(Date.now() / 1000), bellQuiet = NO_BELL_QUIET,
   childIds = () => new Set(), onBellMailTitles,
-  childrenMuted = () => bellMutesChildren(name => fs.existsSync(path.join(os.homedir(), name))),
+  childrenMuted = childrenMutedNow,
   wakesFile = null,
 }) {
   const off = {
