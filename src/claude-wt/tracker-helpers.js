@@ -21,6 +21,7 @@ function trackTitle(before, win, stableTicks) {
     sessionId: before?.sessionId ?? null,
     bounds: win.bounds,
     pendingMove: before?.pendingMove ?? null,
+    pinned: before?.pinned ?? false,
     // Имя терминала едет дальше вместе с окном: `publishWindows` берёт его из
     // `nextWindows`, а те собираются здесь. Без этой строки поле терялось
     // ровно тут — снимок его называл, файл отдавал пустую строку, и читатель
@@ -61,7 +62,7 @@ function titleWinnerIds(windows) {
 function resolveSession(title, sessionIndex, slots) {
   if (!title) return null;
   const fromDump = sessionIndex?.[title];
-  if (fromDump) return { id: fromDump.id, cwd: fromDump.cwd, ambiguous: fromDump.ambiguous };
+  if (fromDump) return { id: fromDump.id, cwd: fromDump.cwd, ambiguous: fromDump.ambiguous, live: fromDump.live };
   const matches = Object.entries(slots ?? {}).filter(([, slot]) => slot.titles?.includes(title));
   if (!matches.length) return null;
   matches.sort((a, b) => (b[1].lastSeen ?? 0) - (a[1].lastSeen ?? 0));
@@ -125,6 +126,11 @@ function boundsEqual(a, b) {
  * вечно, и по истечении срока окно всё равно уехало бы туда, где сессия жила
  * вчера. Перезапись же кончает спор совсем: со следующего тика запомненное и
  * настоящее совпадают, и двигать нечего.
+ *
+ * Такое окно привязывается **только к живой сессии** (`live` дампа). Пока дамп
+ * не знает новую сессию, под её заголовком стоит закрытая тёзка — из самого
+ * дампа или из истории слотов, — и перезапись отдала бы ей чужое место. Пометка
+ * поэтому переезжает на окно (`pinned`) и живёт до привязки, а не минуту.
  */
 function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, options = {}, monitors = [], noAutoplace = new Set(), background = new Set() }) {
   const { stableTicks, moveTimeoutMs, minimizedX } = { ...DEFAULTS, ...options };
@@ -143,6 +149,11 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
     const before = prev.get(win.id);
     const tracked = trackTitle(before, win, stableTicks);
     const minimized = isMinimized(win, minimizedX);
+    const pinned = tracked.pinned || noAutoplace.has(win.id);
+    const sessionFor = (title) => {
+      const found = resolveSession(title, sessionIndex, slots);
+      return pinned && !found?.live ? null : found;
+    };
     const titleChanged = tracked.stableTitle !== (before?.stableTitle ?? null);
     // Twin titles: only the largest hwnd may own the session. An older window
     // that was already bound must release — otherwise both would rewrite one slot.
@@ -177,19 +188,20 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
     if (losesToNewer) {
       // skip binding
     } else if (titleChanged) {
-      const resolved = resolveSession(tracked.stableTitle, sessionIndex, slots);
+      const resolved = sessionFor(tracked.stableTitle);
       tracked.sessionId = resolved ? resolved.id : null;
       if (tracked.sessionId) {
         const known = slots[tracked.sessionId];
         const common = { title: tracked.stableTitle, cwd: resolved.cwd, now: nowSec };
-        if (known?.bounds && noAutoplace.has(win.id)) {
+        if (known?.bounds && pinned) {
           // Окно поставлено намеренно: запоминаем новое место вместо того,
           // чтобы тащить окно на старое. У свёрнутого записывать нечего —
           // его координаты это -32000, и такой слот испортил бы память о
           // сессии; то же условие и по той же причине стоит на заведении
           // слота ниже.
           slots[tracked.sessionId] = upsertSlot(known, minimized ? common : { ...common, bounds: win.bounds });
-          if (known.desktop == null && !minimized) {
+          // Стол читаем и когда слот его помнит: окно открыто здесь, а не там.
+          if (!minimized) {
             bindings.push({ windowId: win.id, sessionId: tracked.sessionId });
           }
         } else if (known?.bounds) {
@@ -259,7 +271,7 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
       // Свёрнутое окно (скрытый запуск) тоже привязывается — по привязке его
       // видят файл окон и `session type`, — но без слота: писать в него нечего,
       // слот заведёт ветка выше, когда окно развернут.
-      const resolved = resolveSession(tracked.stableTitle, sessionIndex, slots);
+      const resolved = sessionFor(tracked.stableTitle);
       if (resolved) tracked.sessionId = resolved.id;
       if (resolved && !minimized) {
         const known = slots[resolved.id];
@@ -273,7 +285,8 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
         // Спрашиваем номер стола по итоговому слоту, а не по тому, был ли он до
         // нас: у перепривязки слот новый, но стол уже известен от предыдущей
         // сессии этого же окна.
-        if (slots[resolved.id].desktop == null) {
+        // Помеченное окно стоит, где его открыли: запомненный стол мог устареть.
+        if (slots[resolved.id].desktop == null || pinned) {
           bindings.push({ windowId: win.id, sessionId: resolved.id });
         }
       }
@@ -282,6 +295,9 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
     // Два окна могут разрешиться в один слот через историю заголовков; planRestore
     // читает lastLayout один-к-одному и запустил бы такую сессию дважды.
     if (tracked.sessionId && !lastLayout.includes(tracked.sessionId)) lastLayout.push(tracked.sessionId);
+    tracked.pinned = pinned && !tracked.sessionId;
+    // Пометка этого тика, включая тот, на котором окно привязалось, — для desktopOnlyActions.
+    tracked.byHand = pinned;
     nextWindows.push(tracked);
   }
 

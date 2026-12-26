@@ -252,6 +252,15 @@ describe('desktopOnlyActions', () => {
     expect(out).toEqual([{ windowId: 1, desktop: 2 }]);
   });
 
+  it('leaves a deliberately placed window on the desktop it was opened on', () => {
+    const out = desktopOnlyActions({
+      prevWindows: [atShell()],
+      nextWindows: [tracked({ byHand: true })],
+      slots,
+    });
+    expect(out).toEqual([]);
+  });
+
   it('stays out of the way when step already emitted a move for that window', () => {
     const out = desktopOnlyActions({
       prevWindows: [atShell()],
