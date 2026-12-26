@@ -76,7 +76,8 @@
  * `hwnd` (`?hwnd=N` у кадра без `id`) — окно, бывшее впереди при хоткее ответов
  * пикера (решение Стаса 16.12): сессия этого окна (`windowId` строки) идёт
  * первой с `active: true`, если её кадр не `none` (готовая тоже — просмотренная,
- * тихая, ребёнок head, погашенная);
+ * тихая, ребёнок head, погашенная) или это `none` с `notesOk` (Claude Code посреди
+ * хода, решение Стаса 26.12);
  * иначе обычный порядок. `waiting` и версия кадра от `active` не зависят.
  *
  * Фонового опроса нет: окна, состояние и экран читаются только по запросу.
@@ -701,10 +702,10 @@ function createSessionAnswers({
       if (item && !r?.open) return closedSeen(item, r, id ? entry : undefined);
       return withHistory(rows, withText(await look(sid)), id ? entry : undefined);
     };
-    // Окно хоткея пикера: его сессия идёт первой, если ей есть что отвечать.
+    // Окно хоткея пикера: его сессия идёт первой, если ей есть что отвечать или она работает.
     const front = !id && hwnd ? rows.find((s) => Number(s.windowId) === hwnd) : null;
     let shown = front ? await show(front.id) : null;
-    const active = Boolean(shown) && shown.kind !== 'none';
+    const active = Boolean(shown) && (shown.kind !== 'none' || Boolean(shown.notesOk));
     if (!active) {
       const target = id || waiting[0]?.id;
       if (!target) {
