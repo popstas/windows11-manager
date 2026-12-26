@@ -83,6 +83,17 @@ describe('buildCommandMap', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  // Самозакрытая сессия без слота: `q` убирает её из очереди Answer.
+  it('claude-session-seen для самозакрытой отвечает ok, даже когда демон отказал', async () => {
+    const winMan = winManStub();
+    winMan.markSessionSeen.mockReturnValue({ ok: false, reason: 'unknown session abc' });
+    const closedAnswers = { markSeen: vi.fn((id) => id === 'abc') };
+    const m = makeMap({ winMan, closedAnswers });
+    expect(await m['claude-session-seen']('{"id":"abc"}')).toEqual({ ok: true });
+    expect(closedAnswers.markSeen).toHaveBeenCalledWith('abc');
+    expect(await m['claude-session-seen']('other')).toEqual({ ok: false, reason: 'unknown session abc' });
+  });
+
   it('claude-session-unread отдаёт ответ демона наружу', async () => {
     const winMan = winManStub();
     winMan.markSessionUnread.mockReturnValue({ ok: true, ids: ['abc'], focusedAt: 9, unreadAt: 20, requested: true });

@@ -40,6 +40,7 @@ import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
 import { createAnswersWait } from '../claude-wt/dock/answers-wait.js';
 import { createSessionAnswers } from '../claude-wt/dock/session-answers.js';
+import { createClosedAnswers } from '../claude-wt/dock/closed-answers.js';
 import { createReplyGuard } from '../claude-wt/dock/reply-guard.js';
 import { createWinInput } from '../claude-wt/dock/win-input.js';
 import { createDashboard } from '../claude-wt/dashboard/index.js';
@@ -154,9 +155,12 @@ function startService({
   // блока `streamdock` не зависят — пикеру доска не нужна. Ждущие — по тем же
   // правилам, что у доски (дети, погашенные); служба кнопок панели задач
   // заводится ниже, отсюда замыкание.
+  // Итоги самозакрытых сессий в той же очереди; «прочитано» — по
+  // `claude-session-seen`, его ставит и сам роутер.
+  const closedAnswers = createClosedAnswers({ winMan, log, childIds });
   const sessionAnswers = createSessionAnswers({
     winMan, wezterm: createWezterm(), log, replyGuard,
-    childIds,
+    childIds, closed: closedAnswers,
     dimmedIds: () => taskbarHide.dimmedSessions(),
     // Роутер отказ не бросает, а пишет в лог сама команда.
     markSeen: (id) => router.dispatch('claude-session-seen', { id }),
@@ -235,6 +239,7 @@ function startService({
     inboxes,
     say: { queue: sayQueue },
     bellMail,
+    closedAnswers,
   }));
 
   // Брокер этим троим не нужен, и ждать подключения они не должны: расстановка
