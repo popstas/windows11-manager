@@ -9,7 +9,7 @@ import { noAutoplaceIds } from '../no-autoplace.js';
 import { getWindowsMonitors } from '../monitors.js';
 import { virtualDesktop } from '../virtual-desktop.js';
 import { loadSessionIndexFor, loadBackgroundAgentsFor, loadVendorsFor } from './sessions.js';
-import { readState, writeState, upsertSlot } from './state.js';
+import { readState, writeState, upsertSlot, pruneStateFile } from './state.js';
 import {
   buildWindowsFile,
   windowsFingerprint,
@@ -183,6 +183,9 @@ let lastSignalPrint = null;
 let iconsMtime = 0;
 let iconsMap = {};
 let liveState = null;
+// Чистка старых слотов: на первом тике после старта и дальше раз в сутки.
+const PRUNE_EVERY_MS = 24 * 3600 * 1000;
+let prunedAt = 0;
 let prevActiveWindowId = 0;
 let reportedTitles = new Set();
 
@@ -253,6 +256,14 @@ async function claudeWtTick(tickGen = null) {
   const windows = snapshot();
   const sessionIndex = loadSessionIndexFor(cfg, Date.now(), wantedIndex);
   wantedIndex = false;
+  // До step(): на первом тике точка отсчёта — то, что лежало в файле, а не
+  // `lastSeen`, который этот тик проставит открытым окнам.
+  if (Date.now() - prunedAt >= PRUNE_EVERY_MS) {
+    prunedAt = Date.now();
+    liveState = pruneStateFile(cfg.statePath, liveState, {
+      openTitles: windows.map(w => w.title), sessionIndex,
+    });
+  }
   // monitors нужны ДО actions: step() зажимает координаты сам, иначе запрошенная
   // и фактически применённая позиция расходятся и guard собственного хода
   // висит до таймаута, а потом записывает зажатую позицию поверх исходной.
@@ -597,6 +608,7 @@ function startClaudeWt({ skipCrashCheck = false } = {}) {
   }
   stopClaudeWt();
   liveState = null;
+  prunedAt = 0;
   prevWindows = [];
   lastWritten = '';
   // Свежий демон обязан опубликовать файл первым же тиком: pid в нём сменился,

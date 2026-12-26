@@ -64,6 +64,16 @@ Three rules keep the once-a-second daemon off the CPU graph; each was paid for o
   Home Assistant (`total` у `sensor.claude_sessions`), `closedWaiting` (имя
   самозакрытой сессии) и `menuSession` (каталог закрытой сессии).
 
+**Слоты закрытых сессий старше 7 дней демон забывает** (решение Стаса
+2026-12-26: в файле накопилось 3155 слотов, а пишется он раз в секунду).
+`pruneStateFile` на первом тике после старта и дальше раз в сутки; чистит только
+владелец файла, читатели его не правят. Возраст — от самого свежего `lastSeen` в
+файле (не позже часов). Не удаляются `lastLayout`, слоты открытых окон (по
+заголовку и дампу: у свёрнутого `lastSeen` не растёт) и слоты без `lastSeen`.
+Снимкам слот не нужен — место они берут из себя. Перед первым удалением рядом
+кладётся `<statePath>.before-prune`. Старая сессия потом откроется на месте по
+умолчанию, `claude-wt restore <id>` для неё ответит «нет слота».
+
 Window titles are compared in decoration-stripped form (`title-helpers.js`): Claude Code prefixes the terminal title with a status glyph (`✳ ccfzf`) while the ccfzf dump stores the bare summary, so both sides are normalised by the same function.
 
 **There is a second poller now, and it is fine.** `placeWindowOnOpen` (`src/mqtt/autoplacer.js`, gated by `config.placeWindowOnOpen`) runs inside the `mqtt` process, not the daemon, and it polls too -- `getVisibleWindowIds()` every 1500ms, same call the daemon uses, same rule respected: `getWindows()` (~21-31ms) only fires once a new hwnd shows up among the visible ones, never in the loop, and the desktop number is never read in the loop either. So two processes now each poll `getVisibleWindowIds()` on their own timer (daemon at 1000ms, MQTT service at 1500ms) -- a few ms/s per process, not the pattern this rule exists to forbid.

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { emptyState, normalizeState } from './state-helpers.js';
+import { emptyState, normalizeState, pruneSlots } from './state-helpers.js';
 import { renameWithRetry } from '../rename-retry.js';
 
 // Разобранный файл для читателей: в нём тысячи слотов, а службе он нужен по
@@ -54,5 +54,26 @@ function writeState(filePath, state) {
   renameWithRetry(tmp, filePath);
 }
 
+/**
+ * `pruneSlots` с копией файла перед первым удалением (`<файл>.before-prune`,
+ * одна на всё время). Сам файл состояния не пишет — это дело демона. Копия не
+ * вышла — ничего не удаляется.
+ */
+function pruneStateFile(filePath, state, open) {
+  const next = pruneSlots(state, open);
+  if (next === state) return state;
+  try {
+    fs.copyFileSync(filePath, `${filePath}.before-prune`, fs.constants.COPYFILE_EXCL);
+  } catch (e) {
+    if (e.code !== 'EEXIST') {
+      console.error(`[claude-wt] no backup of the state file, slots not pruned: ${e.message}`);
+      return state;
+    }
+  }
+  const left = Object.keys(next.slots).length;
+  console.log(`[claude-wt] pruned ${Object.keys(state.slots).length - left} slot(s) not seen for 7 days, ${left} left`);
+  return next;
+}
+
 export * from './state-helpers.js';
-export { readState, writeState };
+export { readState, writeState, pruneStateFile };
