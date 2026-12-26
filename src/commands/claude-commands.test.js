@@ -538,6 +538,34 @@ describe('claude-session-open', () => {
     expect(d.winMan.focusTerminalWindow).not.toHaveBeenCalled();
   });
 
+  it('terminal-prompt с nameText открывает сессию с посчитанным именем', async () => {
+    const d = deps();
+    d.winMan.suggestSessionName = vi.fn().mockResolvedValue('krisp-check-head');
+    await claudeCommands(d)['claude-session-open']({
+      action: 'terminal-prompt', cwd: '/p/site', prompt: '/do-task X, /head-session', nameText: ' X ', nameHead: true,
+    });
+    expect(d.winMan.suggestSessionName).toHaveBeenCalledWith('X', true);
+    expect(d.winMan.openClaudeProject.mock.lastCall[0]).toMatchObject({ name: 'krisp-check-head' });
+  });
+
+  it('terminal-prompt: имя не вышло, нет nameText или имя названо - как раньше', async () => {
+    const d = deps();
+    d.winMan.suggestSessionName = vi.fn().mockResolvedValue('');
+    const cmd = claudeCommands(d)['claude-session-open'];
+    const body = { action: 'terminal-prompt', cwd: '/p/site', prompt: 'hi' };
+    const plain = { cwd: '/p/site', reuseOpen: false, promptB64: 'aGk=' };
+    const res = await cmd({ ...body, nameText: 'X' });
+    expect(res).toEqual({ action: 'focus' });
+    expect(d.winMan.openClaudeProject.mock.lastCall[0]).toEqual({ ...plain, name: 'site' });
+    const failed = d.winMan.openClaudeProject.mock.lastCall[0];
+    expect(d.notify).not.toHaveBeenCalled();
+    d.winMan.suggestSessionName.mockClear();
+    await cmd(body);
+    expect(d.winMan.openClaudeProject.mock.lastCall[0]).toEqual(failed);
+    await cmd({ ...body, name: 'site-2', nameText: 'X' });
+    expect(d.winMan.suggestSessionName).not.toHaveBeenCalled();
+  });
+
   it('terminal-prompt с background: true доводит флаг и отметчика до openClaudeProject', async () => {
     const d = deps();
     const marks = { isBackground: vi.fn(), markBackground: vi.fn() };

@@ -19,7 +19,7 @@ function shortPrompt(prompt, label = 'prompt') {
 }
 
 /**
- * Объект тела с укороченными `prompt`, `text` и `audio.data` (озвучка
+ * Объект тела с укороченными `prompt`, `text`, `nameText` и `audio.data` (озвучка
  * `claude-say`: текст до 2000 символов, аудио в base64 до мегабайтов);
  * прочее — как было.
  */
@@ -28,18 +28,20 @@ function redactBody(body) {
   const hasPrompt = typeof body.prompt === 'string';
   const hasText = typeof body.text === 'string';
   const hasAudio = typeof body.audio?.data === 'string';
-  if (!hasPrompt && !hasText && !hasAudio) return body;
+  const hasNameText = typeof body.nameText === 'string';
+  if (!hasPrompt && !hasText && !hasAudio && !hasNameText) return body;
   const out = { ...body };
   if (hasPrompt) out.prompt = shortPrompt(body.prompt);
   if (hasText) out.text = shortPrompt(body.text, 'text');
+  if (hasNameText) out.nameText = shortPrompt(body.nameText, 'nameText');
   if (hasAudio) out.audio = { ...body.audio, data: `<${body.audio.data.length} base64 chars>` };
   return out;
 }
 
-/** Сырой payload MQTT строкой для журнала: JSON с `prompt`, `text` или `audio` укорачивается, прочее — как пришло. */
+/** Сырой payload MQTT строкой для журнала: JSON с `prompt`, `text`, `nameText` или `audio` укорачивается, прочее — как пришло. */
 function redactPayload(payload) {
   const raw = Buffer.isBuffer(payload) ? payload.toString() : String(payload ?? '');
-  if (!['"prompt"', '"text"', '"audio"'].some((key) => raw.includes(key))) return raw;
+  if (!['"prompt"', '"text"', '"audio"', '"nameText"'].some((key) => raw.includes(key))) return raw;
   try {
     const parsed = JSON.parse(raw);
     const redacted = redactBody(parsed);

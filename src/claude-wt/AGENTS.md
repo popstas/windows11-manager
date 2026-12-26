@@ -172,6 +172,17 @@ head 22.11; до него seen состояние демона не трогал
 Пикеру (`publishedTerminal`) обёртка не отдаётся: его местные запуски — откат.
 
 
+### Имя по задаче: поля `nameText` и `nameHead` у `terminal-prompt`
+
+Шлёт tasks-mover («Сделать задачу» в Obsidian): `nameText` - строка задачи без
+префикса `/do-task`, хвоста режима, чекбокса и дат, `nameHead` - режим с
+`/head-session`. Без `name` менеджер зовёт `ccfzf --session-name [head]` по ssh
+(`session-title.js`): хост и опции - из `claudeWt.launchNew`, без `-t`, с
+`BatchMode=yes`, текст только через stdin. Занятое среди живых имя получает
+`-2`, `-3`. Дольше 3 с, отказ ssh, пустой ответ - сессия открывается как без
+полей (имя каталога), в журнале `session name: <причина>`, уведомления нет.
+Менеджер прежней версии поля молча выбросит - выкатывать менеджер первым.
+
 ### Модель новой сессии: поле `model` у `terminal-new` и `terminal-prompt`
 
 Тело `claude-session-open` `{action:'terminal-new', cwd, name, model?}` или

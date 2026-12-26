@@ -573,7 +573,9 @@ function claudeCommands({
      * head-session второй проход session-new.
      */
     async 'claude-session-open'(payload) {
-      const { id, action, cwd, name, terminal, cursor, noAutoplace, prompt, model, background } = parseIdPayload(payload);
+      const {
+        id, action, cwd, name, terminal, cursor, noAutoplace, prompt, model, background, nameText, nameHead,
+      } = parseIdPayload(payload);
       // Отказ: в журнал и человеку — у публикации в MQTT ответа нет, и
       // молчание было бы неотличимо от успеха, — и кодом для http.
       const refuse = (reason, status = 400) => {
@@ -637,7 +639,12 @@ function claudeCommands({
         if (error) return refuse(`session-open: ${error}`);
         const { model: wantedModel, error: modelError } = modelFromRequest(model);
         if (modelError) return refuse(`session-open: ${modelError}`);
-        return answer(await openProject(dir, asked, {
+        // Имени нет, а просят назвать по задаче (tasks-mover). Не вышло - `''`,
+        // то есть как без просьбы.
+        const title = !asked && typeof nameText === 'string' && nameText.trim()
+          ? await winMan.suggestSessionName(nameText.trim(), nameHead === true)
+          : asked;
+        return answer(await openProject(dir, title, {
           reuseOpen: false, terminal: wantedTerminal, cursor: at, promptB64, model: wantedModel,
           // Только настоящее `true`: тело пишет чужая машина.
           background: background === true,
