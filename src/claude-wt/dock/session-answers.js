@@ -637,9 +637,11 @@ function createSessionAnswers({
         blocked: windowReason ?? (hasNamesake(r, rows) ? NAMESAKE : live.ask?.kind === 'busy' ? null : notReady(state)),
       },
     });
-    if (!view.item) return { ...live, entry: 'live', history: view.history, lastItem };
+    // Снимок, из которого собран кадр, — для `offer`: повторное чтение могло бы отдать новое сообщение.
+    const read = { newest: items.at(-1), humanAt: progress?.humanAt || 0 };
+    if (!view.item) return { ...live, entry: 'live', history: view.history, lastItem, ...read };
     return {
-      ...itemSeen(live.base, view.item, r?.windowId), entry: view.entry, history: view.history,
+      ...itemSeen(live.base, view.item, r?.windowId), entry: view.entry, history: view.history, ...read,
       ...(view.readOnly ? { readOnly: true, reason: view.reason } : {}),
     };
   }
@@ -647,10 +649,11 @@ function createSessionAnswers({
   /** Кадр самозакрытой: живого нет, только история, отвечать некому. */
   function closedSeen(item, r, entry) {
     const base = { id: item.id, name: (r?.label ?? r?.title) || String(item.name ?? ''), state: r?.agentState ?? '', at: item.at };
-    const view = closedHistory(readAnswers(winMan.getClaudeWtConfig().progressDir, item.id), entry);
+    const items = readAnswers(winMan.getClaudeWtConfig().progressDir, item.id);
+    const view = closedHistory(items, entry);
     const gone = { closed: true, readOnly: true, reason: CLOSED };
     if (!view) return { base, kind: 'none', ...gone, entry: 'live', history: null };
-    return { ...itemSeen(base, view.item), ...gone, entry: view.entry, history: view.history };
+    return { ...itemSeen(base, view.item), ...gone, entry: view.entry, history: view.history, newest: items.at(-1) };
   }
 
   /**
@@ -664,14 +667,12 @@ function createSessionAnswers({
     const latest = !seen.history || seen.history.next === null || seen.history.next === 'live';
     const gone = seen.closed || (live.windowFail && !live.twin && seen.reason === NO_WINDOW);
     if (!latest || !gone || !resume?.target(id)) return seen;
-    const dir = winMan.getClaudeWtConfig().progressDir;
-    const progress = readProgress(dir, id);
+    const humanAt = seen.humanAt ?? (readProgress(winMan.getClaudeWtConfig().progressDir, id)?.humanAt || 0);
     // У самозакрытой страницы `live` нет: отвеченные вопросы отсекаются здесь.
-    if (seen.closed && seen.kind === 'choices' && seen.item.at < humanAtOf(id, progress)) return seen;
-    const last = readAnswers(dir, id).at(-1);
+    if (seen.closed && seen.kind === 'choices' && seen.item.at < humanAtOf(id, { humanAt })) return seen;
     return {
       ...seen, readOnly: undefined, reason: undefined, resumable: true, notesOk: true,
-      humanAt: progress?.humanAt || 0, lastItem: last?.id ?? null, lastAt: last?.at,
+      humanAt, lastItem: seen.newest?.id ?? null, lastAt: seen.newest?.at,
     };
   }
 

@@ -2802,6 +2802,18 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       expect(await answers.frame('c1')).not.toHaveProperty('resumable');
     });
 
+    it.each([['закрывшаяся сама', true], ['«окна нет»', false]])(
+      '%s: сообщение, пришедшее после сборки кадра из истории, не считается показанным', async (_name, self) => {
+        const { answers, world, launches, send } = closedResume({ self });
+        const old = world.items.c1;
+        let reads = 0;
+        world.items = { get c1() { reads += 1; return reads > 1 ? [...old, q('h3', 700)] : old; } };
+        const frame = await answers.frame('c1');
+        expect(frame).toMatchObject({ entry: 'h2', resumable: true });
+        expect((await send(frame)).status).toBe(409);
+        expect(launches).toEqual([]);
+      });
+
     it.each([['закрывшаяся сама', true], ['«окна нет»', false]])('%s: старый пункт — для чтения', async (_name, self) => {
       const { answers } = closedResume({ self });
       const frame = await answers.frame('c1', { entry: 'h1' });
