@@ -784,7 +784,11 @@ function createAnswers({
   function pressDeck(key, version, hold) {
     const view = current?.view;
     const action = actionOn(view, key);
-    if (!action || version !== current.version || now() < pausedUntil) return stale(version);
+    // Кадр мог отстать от окна: Answer потерял фокус или открылся, а опроса
+    // ещё не было. `boot` и `seq` при этом прежние, и пикер такое бы принял.
+    const live = answerWindow?.active();
+    const moved = (live ? deckKey(live) : null) !== (view?.deck ? deckKey(view.deck) : null);
+    if (!action || version !== current.version || now() < pausedUntil || moved) return stale(version);
     // Одна версия — одно нажатие.
     current = { ...current, version: randomId() };
     keepResult(version, runDeck(view.deck, (hold && action.hold) || action));

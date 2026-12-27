@@ -142,6 +142,20 @@ describe('клавиши в Answer', () => {
     expect(sent).toEqual([]);
   });
 
+  it('фокус сменился, а опроса ещё не было — по отставшему кадру не нажать, в обе стороны', async () => {
+    const { show, world, answers, press, sent } = setup();
+    const inAnswer = show();
+    world.active = TERMINAL;
+    const res = await press(1, inAnswer);
+    expect(res.status).toBe(409);
+    expect(res.body.version).not.toBe(inAnswer.version);
+    const inTerminal = answers.frame();
+    world.time += 1000;
+    world.active = ANSWER;
+    expect((await press(6, inTerminal)).status).toBe(409);
+    expect(sent).toEqual([]);
+  });
+
   it('«…» при вопросах — ряд действий и обратно; смена вида возвращает варианты', () => {
     const { show, answers, answerWindow, world } = setup();
     show();
