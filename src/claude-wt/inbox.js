@@ -23,7 +23,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { getWindows, getActiveWindowId } from '../windows.js';
-import { minimizeNewWindow } from './background-window.js';
+import { spawnTerminal, minimizeNewWindow } from './background-window.js';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
 import { planWtLaunch, profileForTerminal } from './project-helpers.js';
 import { chooseTerminal } from './terminal-helpers.js';
@@ -101,8 +101,9 @@ async function openInboxSession({
     return { ok: false, reason: 'claudeWt: no terminal named by the config' };
   }
   mark('plan');
+  let pid;
   try {
-    spawnProcess(command, args, { detached: true, stdio: 'ignore' }).unref();
+    pid = spawnTerminal(spawnProcess, command, args, hidden && cfg);
   } catch (e) {
     hidden?.drop();
     return { ok: false, action: 'spawn', reason: e.message };
@@ -111,7 +112,7 @@ async function openInboxSession({
   let focused = false;
   try {
     if (hidden) {
-      const hwnd = await minimizeNew(known, { prevActive });
+      const hwnd = await minimizeNew(known, { prevActive, pid });
       if (hwnd) hidden.attach(hwnd);
       focused = Boolean(hwnd);
     } else {

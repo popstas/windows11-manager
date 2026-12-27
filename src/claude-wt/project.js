@@ -17,7 +17,7 @@ import {
 import { vendorOf } from './vendors.js';
 import { chooseTerminal } from './terminal-helpers.js';
 import { waitForNewWindow } from './restore.js';
-import { minimizeNewWindow } from './background-window.js';
+import { spawnTerminal, minimizeNewWindow } from './background-window.js';
 import { cursorRule, placeByCursor } from './cursor-place.js';
 import { placeInDefaultZone } from './default-zone.js';
 import { focusTerminalWindow } from './focus-terminal.js';
@@ -381,9 +381,9 @@ async function resumeClaudeSession({
   const prevActive = background ? activeId() : 0;
   const hidden = background ? markBackground(sessionId, name) : null;
   const follow = background
-    ? known => minimizeNew(known, { prevActive }).then(hwnd => hwnd && hidden?.attach(hwnd))
+    ? (known, { pid }) => minimizeNew(known, { prevActive, pid }).then(hwnd => hwnd && hidden?.attach(hwnd))
     : focusNew;
-  const failed = spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew: follow, mark, cursor, deps, what: sessionId });
+  const failed = spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew: follow, mark, cursor, deps, what: sessionId, hideCfg: background && cfg });
   if (failed) hidden?.drop();
   return failed ?? { ok: true, action: 'resume', sessionId };
 }
@@ -392,12 +392,13 @@ async function resumeClaudeSession({
  * Запустить терминал и хвостом поднять его новое окно. Не запустился —
  * отказ `{ok: false, action: 'spawn'}`, иначе `null`.
  */
-function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, mark, cursor, deps, what, defaultZone = false }) {
+function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, mark, cursor, deps, what, defaultZone = false, hideCfg }) {
   // Список окон снимается до запуска: после него новое окно уже не отличить.
   const known = new Set(listWindows().map(w => w.id));
   mark('windows-list');
+  let pid;
   try {
-    spawnProcess(command, args, { detached: true, stdio: 'ignore' }).unref();
+    pid = spawnTerminal(spawnProcess, command, args, hideCfg);
   } catch (e) {
     return { ok: false, action: 'spawn', reason: e.message };
   }
@@ -405,7 +406,7 @@ function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, ma
   // Хвостом, как у `openClaudeProject`, и `.catch()` по той же причине:
   // необработанное отклонение роняет процесс, в котором живут экспорт в Home
   // Assistant и сторож демона.
-  focusNew(known, { ...deps, mark, cursor, defaultZone }).catch((e) => {
+  focusNew(known, { ...deps, mark, cursor, defaultZone, pid }).catch((e) => {
     console.error(`[claude-wt] failed to focus ${what}: ${e.message}`);
   });
   return null;
@@ -622,8 +623,9 @@ async function openClaudeProject({
   const known = cursor || background ? new Set(listWindows().map(w => w.id)) : null;
   const prevActive = background ? activeId() : 0;
   const hidden = background ? markBackground(sessionId, sessionName) : null;
+  let pid;
   try {
-    spawnProcess(command, args, { detached: true, stdio: 'ignore' }).unref();
+    pid = spawnTerminal(spawnProcess, command, args, background && cfg);
   } catch (e) {
     hidden?.drop();
     return { ok: false, action: 'spawn', reason: e.message };
@@ -647,7 +649,7 @@ async function openClaudeProject({
   // которым живёт `resumeClaudeSession`. Слот на этой дороге не спрашивается, и
   // это не потеря: курсор и так главнее слота (см. `cursorRule`).
   const tail = background
-    ? minimizeNew(known, { prevActive }).then(hwnd => hwnd && hidden?.attach(hwnd))
+    ? minimizeNew(known, { prevActive, pid }).then(hwnd => hwnd && hidden?.attach(hwnd))
     : cursor
       ? focusNew(known, { ...deps, mark, cursor, defaultZone: true })
       : focusByTitle(sessionName, { mark });

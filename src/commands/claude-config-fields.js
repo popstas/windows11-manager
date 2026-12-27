@@ -39,6 +39,7 @@ const CLAUDE_CONFIG_FIELDS = [
   { name: 'claudeWt.desktop', section: 'claudeWt', key: 'desktop', type: 'boolean', default: true },
   { name: 'claudeWt.debug', section: 'claudeWt', key: 'debug', type: 'boolean', default: false },
   { name: 'claudeWt.inboxBackground', section: 'claudeWt', key: 'inboxBackground', type: 'boolean', default: true },
+  { name: 'claudeWt.backgroundHiddenStart', section: 'claudeWt', key: 'backgroundHiddenStart', type: 'boolean', default: true },
 
   // Файлы и терминал
   { name: 'claudeWt.sessionsFile', section: 'claudeWt', key: 'sessionsFile', type: 'string', default: '' },

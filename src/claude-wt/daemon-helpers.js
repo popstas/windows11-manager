@@ -84,6 +84,8 @@ const CLAUDE_WT_DEFAULTS = {
   // Inbox-сессии скрыты: окно свёрнуто, кнопки на панели задач нет, пока сессия
   // не спросит или не закончит. `background` у элемента `inboxes` сильнее.
   inboxBackground: true,
+  // Скрытая сессия в WezTerm стартует невидимой; false — окно мелькает и сворачивается.
+  backgroundHiddenStart: true,
   restore: { auto: false, windowTimeoutMs: 30000, launchDelayMs: 2000, settleMs: 500 },
   snapshots: { enabled: true, path: '', debounceMs: 60000, keep: 20 },
   // Основные зоны мониторов для окон head и его детей: номер монитора

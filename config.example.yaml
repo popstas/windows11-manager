@@ -548,6 +548,11 @@ claudeWt:
       - -t
       - >-
         exec env CCFZF_CHILD_CWD_ROOT='{childCwdRoot}' ~/bin/claude-wt-new '{cwd}' '{name}' '{sessionId}' '{promptFile}' '{permissionMode}' '{head}' '{headId}'
+  # A background session (Ask with "background", children of a background head,
+  # resume in background, inbox) in WezTerm starts fully hidden. false: the
+  # window flashes for a moment before it is minimized (Windows Terminal always
+  # does). Also a checkbox on the Daemon tab.
+  backgroundHiddenStart: true
   # Read session questions aloud on this machine, one message at a time,
   # without a window: `claude-wt say` (ccfzf on pc-virt) sends
   # POST /claude-wt/say {text, id?, audio?: {format: mp3|wav, data: base64}}.

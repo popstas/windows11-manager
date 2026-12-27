@@ -222,6 +222,10 @@ windows never take focus. By default they run in background (`claudeWt.inboxBack
 the "Run inbox sessions in background" checkbox on the Daemon tab): the window of a
 `skill` inbox is minimized and has no taskbar button until the session asks something or
 finishes. A `script` inbox cannot pass a session id, so its window stays visible.
+In WezTerm a background window (inbox or any other background launch) is never
+shown: `claudeWt.backgroundHiddenStart` (default on, "Start background sessions
+fully hidden" on the Daemon tab). Off, and in Windows Terminal, it flashes for a
+moment before it is minimized.
 `background` of an element overrides the checkbox; it and `gapMs` are edited in the YAML
 (Settings → Open config), not in the form. Every opened and every skipped
 file gets an `[inbox:telegram]` line in the app log. Off by default; see the example in

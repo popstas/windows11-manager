@@ -275,3 +275,23 @@ describe('isInboxSessionLive', () => {
     expect(isInboxSessionLive('a', { findWindow })).toBe(true);
   });
 });
+
+describe('openInboxSession: скрытый старт WezTerm', () => {
+  it.each([
+    ['WezTerm', {}, { detached: true, stdio: 'ignore', windowsHide: true }, 77],
+    ['backgroundHiddenStart: false', { backgroundHiddenStart: false }, { detached: true, stdio: 'ignore' }, undefined],
+    ['Windows Terminal', { terminal: 'wt' }, { detached: true, stdio: 'ignore' }, undefined],
+  ])('%s', async (_, over, options, pid) => {
+    const spawnProcess = vi.fn(() => ({ pid: 77, unref() {} }));
+    const minimizeNew = vi.fn(async () => 33);
+    await run({ ...SPEC_REQ, background: true, markBackground: () => ({ attach() {}, drop() {} }) }, {
+      cfg: { ...cfg, terminal: 'wez', terminals: { wez: { command: 'wezterm-gui.exe', args: ['start', '--'] } }, ...over },
+      spawnProcess,
+      minimizeNew,
+      listWindows: () => [],
+      activeId: () => 0,
+    });
+    expect(spawnProcess.mock.calls[0][2]).toEqual(options);
+    expect(minimizeNew.mock.calls[0][1].pid).toBe(pid);
+  });
+});
