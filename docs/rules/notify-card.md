@@ -32,7 +32,9 @@
   прошлая картинка, нет и её — пустая клавиша.
 
 Скин `rainmeter/NotifyCard/NotifyCard.ini` (только ASCII) кладётся в
-`Documents\Rainmeter\Skins\NotifyCard` и включается `!ActivateConfig`. Опрашивает
+`Documents\Rainmeter\Skins\NotifyCard` и включается `!ActivateConfig`; новую
+папку Rainmeter видит только после `!RefreshApp`. Из ssh (session 0) команды
+идут задачей `schtasks /it`. Опрашивает
 `desktop` раз в 5 с на `127.0.0.1:9722` — при другом `httpPort` поправить адрес в
 скине. Только показывает, нажатий нет. WebParser при отказе соединения хранит
 прошлые значения, поэтому скрытие идёт через переменную `Online`, а не через
