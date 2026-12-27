@@ -63,6 +63,31 @@ describe('writeClaudeConfig — поле пишется снова после о
   });
 });
 
+describe('streamdock.slotOpens — get и set', () => {
+  let dir;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-config-'));
+    file = path.join(dir, 'windows11-manager.config.yaml');
+  });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); config = {}; });
+
+  it('пишется в блок доски и читается обратно', () => {
+    fs.writeFileSync(file, `${YAML}streamdock:\n  slots: 5\n`);
+    writeClaudeConfig({ 'streamdock.slotOpens': 'answer' });
+    config = parse(fs.readFileSync(file, 'utf8'));
+    expect(config.streamdock).toEqual({ slots: 5, slotOpens: 'answer' });
+    expect(readClaudeConfig()['streamdock.slotOpens']).toBe('answer');
+  });
+
+  // Сам блок `streamdock` включает доску (dockConfig), форма его не заводит.
+  it('блока нет — отказ, файл не тронут; очистка поля проходит молча', () => {
+    fs.writeFileSync(file, YAML);
+    expect(() => writeClaudeConfig({ 'streamdock.slotOpens': 'answer' })).toThrow(/streamdock в конфиге нет/);
+    writeClaudeConfig({ 'streamdock.slotOpens': null });
+    expect(fs.readFileSync(file, 'utf8')).toBe(YAML);
+  });
+});
+
 // Входящие (telegram, почта) — элементы `claudeWt.inboxes`, правятся в YAML
 // (Open config): на вкладке Claude полей `telegramInbox` нет.
 describe('вкладка Claude не знает telegramInbox', () => {

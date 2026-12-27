@@ -425,6 +425,16 @@ c2, c3 — в свободные зоны
         <input type="number" id="cfg_claude_wt_compact_stale_min" data-cfg="claudeWt.dashboard.compactStaleMinutes" data-cfg-default="10" data-cfg-type="number" min="1" placeholder="10">
         <small>Через сколько минут после сжатия контекста гаснет на дашборде агентов сессия, которую не продолжили. От 1, пусто — 10. Остальные сессии гаснут по <code>claudeWt.dashboard.staleHours</code> из YAML-конфига.</small>
       </div>
+
+      <div class="field">
+        <label for="cfg_streamdock_slot_opens">streamdock.slotOpens — нажатие слота доски</label>
+        <select id="cfg_streamdock_slot_opens" data-cfg="streamdock.slotOpens" data-cfg-default="window" data-cfg-type="string">
+          <option value="">(default — window)</option>
+          <option value="window">window</option>
+          <option value="answer">answer</option>
+        </select>
+        <small><code>window</code> — поднять окно сессии, <code>answer</code> — открыть её в окне Answer пикера (не ответил — поднимается окно). Удержание слота в обоих режимах — меню. Применяется после перезапуска службы; без блока <code>streamdock</code> в конфиге не сохраняется.</small>
+      </div>
     </section>
 
     <section data-tab="cw-voice" data-title="Voice">

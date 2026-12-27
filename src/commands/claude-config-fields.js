@@ -120,6 +120,18 @@ const CLAUDE_CONFIG_FIELDS = [
     default: 'recent',
     choices: SESSIONS_SORT_MODES,
   },
+
+  // Нажатие слота доски StreamDock. `needsSection`: сам блок `streamdock`
+  // включает доску, поэтому форма его не создаёт.
+  {
+    name: 'streamdock.slotOpens',
+    section: 'streamdock',
+    key: 'slotOpens',
+    type: 'string',
+    default: 'window',
+    choices: ['window', 'answer'],
+    needsSection: true,
+  },
 ];
 
 const FIELDS_BY_NAME = new Map(CLAUDE_CONFIG_FIELDS.map((f) => [f.name, f]));
