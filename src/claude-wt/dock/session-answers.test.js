@@ -387,7 +387,7 @@ describe('createSessionAnswers: кадр', () => {
     const { answers } = setup();
     const frame = await answers.frame('s1');
     expect(frame).toEqual({
-      version: expect.any(String), id: 's1', name: 'alpha', state: 'review', at: 200, kind: 'choices', notesOk: true, history: null,
+      version: expect.any(String), id: 's1', name: 'alpha', state: 'review', at: 200, kind: 'choices', notesOk: true, compactOk: true, history: null,
       questions: [
         { n: 1, text: 'Поставить обход?', options: [{ letter: 'a', text: 'Да (рекомендую)' }, { letter: 'b', text: 'Нет' }], recommended: 'a' },
         {
@@ -1414,6 +1414,126 @@ describe('createSessionAnswers: команды с / (allowCommands)', () => {
   });
 });
 
+describe('createSessionAnswers: compactFirst', () => {
+  const PROMPT = 'Ты head demo.\nПрочитай ноту.';
+  const COMPACT = [[42, '/compact', true], [42, '\r', false]];
+  const UNSENT = '/compact нажат, промпт нет: посмотрите на поле ввода';
+  const body = (version, over = {}) => ({ id: 's1', version, picks: [], notes: PROMPT, compactFirst: true, ...over });
+  const press = async (t, over, at) => t.answers.press(body((await t.answers.frame('s1', at)).version, { ...at, ...over }));
+  const ready = () => {
+    const t = setup();
+    Object.assign(t.world.found.alpha, { choices: null, turnAt: 180, summary: 'Готово.' });
+    t.world.rows[0].agentAsks = false;
+    return t;
+  };
+  const item = { id: 'q0', at: 150, kind: 'questions', ...ASKED.c1 };
+
+  it.each([['choices', setup], ['review', ready]])('%s: /compact, Enter, блок вставкой, Enter - и отвечено', async (kind, make) => {
+    const t = make();
+    expect(await t.answers.frame('s1')).toMatchObject({ kind, compactOk: true });
+    expect((await press(t)).body.result).toBe('sent');
+    expect(t.sent).toEqual([...COMPACT, [42, PROMPT, true], [42, '\r', false]]);
+    expect((await t.answers.frame('s1')).kind).toBe('none');
+    expect(t.logs.join('\n')).not.toContain('Прочитай');
+  });
+
+  it('свежий ответ, уже попавший в историю, - живой кадр с compactOk', async () => {
+    const t = setup();
+    t.world.items = { s1: [{ ...item, id: 'c1' }] };
+    expect(await t.answers.frame('s1')).toMatchObject({ kind: 'choices', compactOk: true, history: { next: null } });
+  });
+
+  it.each([
+    ['работает', 'none', (w) => { Object.assign(w.found.alpha, { state: 'active', choices: null }); }],
+    ['пункт истории работающей', 'choices', (w) => {
+      Object.assign(w.found.alpha, { state: 'active', choices: null });
+      w.items = { s1: [item] };
+    }, { entry: 'q0' }],
+    ['открытый старый пункт готовой сессии', 'choices', (w) => {
+      Object.assign(w.found.alpha, { choices: null, turnAt: 180 });
+      w.items = { s1: [item, { id: 'm1', at: 160, kind: 'marked', text: 'Итог' }] };
+    }, { entry: 'q0' }],
+    ['отвеченный пункт (readOnly)', 'choices', (w) => {
+      w.items = { s1: [item] };
+      w.progress = { s1: { humanAt: 200 } };
+    }, { entry: 'q0' }],
+    ['диалог', 'dialog', (w) => {
+      Object.assign(w.found.alpha, { choices: null, state: 'question', question: true, questionText: 'Какой фрукт выбрать для теста?' });
+      w.screens[42] = DIALOG;
+    }],
+    ['codex', 'choices', (w) => {
+      Object.assign(w.found.alpha, { vendor: 'codex', source: 'codex-choices', turnId: 'c1' });
+      w.screens[42] = codexScreen('', LINE);
+    }],
+    ['agy', 'choices', (w) => {
+      Object.assign(w.found.alpha, { vendor: 'agy', source: 'agy', turnId: 'c1' });
+      w.screens[42] = agyScreen('', LINE);
+    }],
+  ])('%s: compactOk нет, compactFirst - 400, ничего не напечатано', async (_name, kind, change, at) => {
+    const t = setup();
+    change(t.world);
+    const frame = await t.answers.frame('s1', at);
+    expect(frame.kind).toBe(kind);
+    expect(frame).not.toHaveProperty('compactOk');
+    expect((await t.answers.press(body(frame.version, at))).status).toBe(400);
+    expect(t.sent).toEqual([]);
+  });
+
+  it.each([
+    ['вместе с выборами', { picks: [{ n: 1, letter: 'a' }] }],
+    ['пустой notes', { notes: ' \n' }],
+    ['не булев', { compactFirst: 'true' }],
+    ['notes длиннее 8000', { notes: 'a'.repeat(8001) }],
+  ])('%s - 400, ничего не напечатано', async (_name, over) => {
+    const t = setup();
+    expect((await press(t, over)).status).toBe(400);
+    expect(t.sent).toEqual([]);
+  });
+
+  it.each([['choices', setup], ['review', ready]])('%s: начала ход после кадра - не sent, ничего не напечатано', async (_kind, make) => {
+    const t = make();
+    const { version } = await t.answers.frame('s1');
+    Object.assign(t.world.found.alpha, { state: 'active', choices: null });
+    expect((await t.answers.press(body(version))).body.result).not.toBe('sent');
+    expect(t.sent).toEqual([]);
+  });
+
+  it('начала ход между вставкой /compact и Enter - Enter не нажат', async () => {
+    const t = ready();
+    t.world.onSend = () => { Object.assign(t.world.found.alpha, { state: 'active' }); };
+    expect((await press(t)).body.result).toBe('unclear');
+    expect(t.sent).toEqual([COMPACT[0]]);
+  });
+
+  it('/compact остался в поле после Enter - unclear, промпт не дописан', async () => {
+    const t = setup();
+    t.world.enterKept = true;
+    expect((await press(t)).body.result).toBe('unclear');
+    expect(t.sent).toEqual(COMPACT);
+  });
+
+  const otherSession = (t) => { t.world.found.alpha = { ...t.world.found.alpha, sessionId: 's9' }; };
+
+  it.each([
+    ['после /compact в окне другая сессия', '\r', 2],
+    ['после вставки блока в окне другая сессия', PROMPT, 3],
+  ])('%s - unclear, дальше не печатается', async (_name, when, count) => {
+    const t = setup();
+    t.world.onSend = (text) => { if (text === when) otherSession(t); };
+    expect((await press(t)).body).toMatchObject({ result: 'unclear', reason: UNSENT });
+    expect(t.sent).toEqual([...COMPACT, [42, PROMPT, true]].slice(0, count));
+  });
+
+  it('вставка блока не прошла - unclear, вопрос не отвечен', async () => {
+    const t = setup();
+    t.world.sendResult = (text) => (text === PROMPT ? { ok: false, reason: 'boom' } : { ok: true });
+    const res = await press(t);
+    expect(res.body).toMatchObject({ result: 'unclear', reason: UNSENT });
+    expect(res.body.frame.kind).toBe('choices');
+    expect(t.sent).toEqual([...COMPACT, [42, PROMPT, true]]);
+  });
+});
+
 describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
   const FRUIT = 'Какой фрукт выбрать для теста?';
   const fruitTab = (over = {}) => ({
@@ -1825,7 +1945,7 @@ describe('createSessionAnswers: review', () => {
     const { answers, wezterm } = reviewSetup();
     expect(await answers.frame('s3')).toEqual({
       version: expect.any(String), id: 's3', name: 'gamma', state: 'review', at: 50, kind: 'review',
-      text: FULL, textFrom: 'answer', notesOk: true, history: null,
+      text: FULL, textFrom: 'answer', notesOk: true, compactOk: true, history: null,
       waiting: [{ id: 's3', name: 'gamma' }, { id: 's2', name: 'beta' }, { id: 's1', name: 'alpha' }],
     });
     expect(wezterm.list).not.toHaveBeenCalledWith(44);
@@ -2963,6 +3083,15 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       const frame = await answers.frame('c1');
       winMan.claudeWtSessions.mockReturnValue({ ok: false, reason: 'boom' });
       expect((await send(frame)).body).toMatchObject({ result: 'refused', reason: 'состояние сессии не прочитано' });
+      expect(launches).toEqual([]);
+    });
+
+    it.each([['resumable', 'h2'], ['closed', 'h1']])('%s: compactOk нет, compactFirst - 400', async (flag, entry) => {
+      const { answers, launches, send } = closedResume();
+      const frame = await answers.frame('c1', { entry });
+      expect(frame[flag]).toBe(true);
+      expect(frame).not.toHaveProperty('compactOk');
+      expect((await send(frame, { entry, picks: [], notes: 'дальше', compactFirst: true })).status).toBe(400);
       expect(launches).toEqual([]);
     });
 

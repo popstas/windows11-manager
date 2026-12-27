@@ -68,6 +68,13 @@ const sameDialog = (dialog, action) => Boolean(dialog) && !dialog.typing
 /** Поле заканчивается этим текстом? Пробелы не считаются: длинный ввод переносится на новую строку. */
 const endsWithText = (box, text) => squash(box).endsWith(squash(text));
 
+// После `/compact` пауза между вставкой текста и Enter. Ждать текста в поле
+// нельзя: сессия сжимается, а длинная вставка показывается заглушкой
+// `[Pasted text …]`. Порядок байтов в pty сохраняется, пауза — запас на
+// разбор вставки.
+const PROMPT_ENTER_MS = 200;
+
 export {
   Refusal, refusalOf, refuseIf, squash, settle, awaitsDialog, dialogQuestionText, sameDialog, endsWithText,
+  PROMPT_ENTER_MS,
 };
