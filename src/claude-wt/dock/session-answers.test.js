@@ -1514,6 +1514,29 @@ describe('createSessionAnswers: диалог из <id>.dialog.json', () => {
       world.dialogs = { s1: { question: COLOR, message: 'Текст хода', questions } };
     };
 
+    it.each([['more-one'], ['more-two'], ['more-two-unmarked'], ['more-lines']])(
+      '2.1.358, %s: кадр из файла; пункт, которого нет на экране, печатается своим номером',
+      async (name) => {
+        const { answers, world, sent } = setup();
+        asks(world, fixture(`dialog-single-v358-${name}.txt`));
+        const frame = await answers.frame('s1');
+        expect(frame).toMatchObject({ kind: 'dialog', dialog: { question: COLOR, options: COLOR_OPTIONS } });
+        expect((await answers.press({ id: 's1', version: frame.version, picks: [{ option: 5 }] })).status).toBe(400);
+        expect(sent).toEqual([]);
+        world.onSend = () => { world.screens[42] = choicesScreen(''); };
+        const res = await answers.press({ id: 's1', version: frame.version, picks: [{ option: 4 }] });
+        expect(res.body.result).toBe('sent');
+        expect(sent).toEqual([[42, '4', false]]);
+      },
+    );
+
+    it('2.1.358, обрезанный список без файла — none, а не меню из видимых пунктов', async () => {
+      const { answers, world } = setup();
+      asks(world, fixture('dialog-single-v358-more-two-unmarked.txt'));
+      world.dialogs = {};
+      expect(await answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'на экране не видно этого ответа' });
+    });
+
     it('без файла — none, как раньше', async () => {
       const { answers, world } = setup();
       asks(world, LOW);

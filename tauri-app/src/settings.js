@@ -529,14 +529,11 @@ openConfigButton.addEventListener('click', async () => {
   openConfigButton.disabled = true;
   try {
     const opened = await invoke('open_config');
-    status.style.color = '#a6e3a1';
-    status.textContent = 'Opened ' + opened;
+    showStatus('Opened ' + opened, '#a6e3a1', 8000);
   } catch (e) {
-    status.style.color = '#f38ba8';
-    status.textContent = 'Open config: ' + e;
+    showStatus('Open config: ' + e, '#f38ba8', 8000);
   } finally {
     openConfigButton.disabled = false;
-    setTimeout(() => { status.textContent = ''; }, 8000);
   }
 });
 

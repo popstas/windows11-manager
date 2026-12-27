@@ -548,3 +548,30 @@ describe('неизвестный агент', () => {
     expect(sameInput('a b', 'a  b', 'zzz')).toBe(false);
   });
 });
+
+describe('список, обрезанный строкой «+N more options» (снимки стенда minipc, 2.1.358)', () => {
+  const fixture = (name) => fs.readFileSync(new URL(`./fixtures/dialog-single-v358-${name}.txt`, import.meta.url), 'utf8');
+  const numbers = (d) => d?.options.map((o) => o.n);
+
+  it.each([
+    ['more-one', [1]],
+    ['more-two', [2, 3]],
+    ['more-two-unmarked', [1, 2]],
+    ['more-lines', [1]],
+  ])('%s: не целый диалог, а прокрученный с видимыми пунктами', (name, visible) => {
+    expect(dialogOptions(fixture(name))).toBe(null);
+    const d = scrolledDialog(fixture(name));
+    expect(d).toMatchObject({ scrolled: true, question: 'Какой цвет выбрать для теста?', body: 'Ask · Цвет\nКакой цвет выбрать для теста?', typing: false });
+    expect(numbers(d)).toEqual(visible);
+  });
+
+  it('курсор в поле своего текста (подвал «enter to submit») — null', () => {
+    expect(dialogOptions(fixture('more-typing'))).toBe(null);
+    expect(scrolledDialog(fixture('more-typing'))).toBe(null);
+  });
+
+  it('высокое окно с подвалом строчными — целый диалог, как раньше', () => {
+    expect(numbers(dialogOptions(fixture('full')))).toEqual([1, 2, 3, 4, 5]);
+    expect(scrolledDialog(fixture('full'))).toBe(null);
+  });
+});

@@ -278,6 +278,13 @@ fn version_item_label(version: &str, built: Option<NaiveDateTime>, today: NaiveD
 mod tests {
     use super::*;
 
+    #[test]
+    fn node_stdout_drops_the_newline_doubled_by_the_shell_plugin() {
+        assert_eq!(node_stdout(b"1,1\n\n1,2\n\n"), "1,1\n1,2");
+        // Настоящая пустая строка остаётся одной.
+        assert_eq!(node_stdout(b"1,1\n\n\n\n1,2\n\n"), "1,1\n\n1,2");
+    }
+
     /// Окно закрылось — Exit идёт дальше, не выбирая весь свой предел.
     #[test]
     fn exit_wait_ends_as_soon_as_the_window_is_gone() {
@@ -1210,7 +1217,13 @@ async fn node_config_command(app: &tauri::AppHandle, args: &[&str]) -> Result<St
         return Err(describe_node_failure(&output));
     }
 
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    Ok(node_stdout(&output.stdout))
+}
+
+/// Текст stdout node-команды для поля окна настроек. `output()` плагина shell
+/// дописывает `\n` к строке, в которой он уже есть, — каждый перевод удвоен.
+fn node_stdout(stdout: &[u8]) -> String {
+    String::from_utf8_lossy(stdout).replace("\n\n", "\n").trim().to_string()
 }
 
 /// Прочитать `claudeWt.tileZones` из живого YAML-конфига node-части.

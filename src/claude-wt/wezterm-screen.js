@@ -394,7 +394,8 @@ function dialogOptions(screen) {
   const options = entries.map(({ n, text }) => ({ n, text }));
   if (options.length < 2 || options.length > MAX_OPTIONS) return null;
   if (!options.every((o, i) => o.n === i + 1)) return null;
-  if (!footerOk(lines.slice(end))) return null;
+  // Часть пунктов скрыта: это не целый диалог, его разбирает `scrolledDialog`.
+  if (!footerOk(lines.slice(end)) || lines.slice(end).some((l) => MORE_OPTIONS.test(l))) return null;
 
   /** Строки описания под пунктом и первая строка после них. */
   const after = (entry) => {
@@ -423,17 +424,22 @@ function dialogOptions(screen) {
 // Строка пункта в прокрученном списке: в колонке курсора — `❯`, `↓` (ниже
 // есть ещё пункты) или `↑` (выше есть), иначе пробелы. Живые снимки nb 06.12
 // (multiSelect, 2.1.336) и 09.12 (одиночный выбор, 2.1.340).
+// 2.1.358 прячет пункты строкой «+4 more options», при совсем низком окне —
+// «↑ 2 more lines · +4 more options»; метки `↓`/`↑` у номеров есть не всегда
+// (снимки стенда minipc 27.12).
+const MORE_OPTIONS = /(?:^\s*|· )\+\d+ more options?\s*$/u;
 // Заголовок вкладки AskUserQuestion над вопросом: «Ask · <header>» (2.1.340).
 const ASK_HEADER = /^Ask · (.+)$/u;
-// Подвал диалога выбора: «↑/↓ to navigate · Enter to select · Esc to cancel» (2.1.340), порядок частей бывает другим.
-const SELECT_FOOTER = /Enter to select.*Esc to cancel/u;
+// Подвал диалога выбора: «↑/↓ to navigate · Enter to select · Esc to cancel» (2.1.340, с 2.1.358 строчными),
+// порядок частей бывает другим. «enter to submit» — курсор в поле своего текста, цифра туда напечатается.
+const SELECT_FOOTER = /Enter to select.*Esc to cancel/iu;
 const SCROLL_OPTION = /^(\s*(?:([❯↑↓])\s+)?)(\d)\.\s+(\S.*)$/u;
 
 /**
  * Диалог, чей список пунктов Claude Code прокручивает сам (низкое окно, ADR
  * 0003): `{ scrolled: true, question, body, options: [{ n, text }], typing,
- * multi }` или `null`. Без меток `↓`/`↑` — `null`: целый диалог разбирает
- * `dialogOptions`, который на прокрученном отказывает (`↓ 3.` сбивает колонку).
+ * multi }` или `null`. Без меток `↓`/`↑` и строки «+N more options» — `null`:
+ * целый диалог разбирает `dialogOptions`, который на прокрученном отказывает.
  *
  * Как `dialogOptions`, только номер может стоять за меткой, а номера идут
  * подряд не обязательно с 1. Курсор `❯ N.` обязателен: список держит его на
@@ -456,14 +462,17 @@ function scrolledDialog(screen) {
     return o && o.column === column ? o : null;
   };
   const { top, end } = optionBlock(lines, cursor, asOption, deeperThan(column));
+  const below = lines.slice(end);
+  const footer = below.filter((l) => !MORE_OPTIONS.test(l));
   // Узкое окно переносит подвал на две строки: части ищутся в склеенном.
-  if (!footerOk(lines.slice(end)) || !SELECT_FOOTER.test(lines.slice(end).join(' '))) return null;
+  if (!footerOk(footer) || !SELECT_FOOTER.test(footer.join(' '))) return null;
   const entries = [];
   for (let i = top + 1; i < end; i++) {
     const option = asOption(lines[i]);
     if (option) entries.push(option);
   }
-  if (entries.length > MAX_OPTIONS || !entries.some((o) => o.mark === '↓' || o.mark === '↑')) return null;
+  const hidden = footer.length < below.length || entries.some((o) => o.mark === '↓' || o.mark === '↑');
+  if (entries.length > MAX_OPTIONS || !hidden) return null;
   if (!entries.every((o, i) => i === 0 || o.n === entries[i - 1].n + 1)) return null;
   // Без предела `MAX_BODY`: вопрос сверяется с файлом целиком, а экран сам ограничивает длину.
   const { question, body } = headingAbove(lines, top);
