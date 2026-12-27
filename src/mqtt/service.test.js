@@ -455,6 +455,28 @@ describe('startService', () => {
     expect((await fetch(start({}))).status).toBe(405);
   });
 
+  it('вид от пикера доезжает до клавиш ответов и слота, число непрочитанных — из ответов пикера', async () => {
+    const service = startService({
+      winMan: {
+        claudeWtSessions: () => ({ ok: true, sessions: [{ id: 'sess-1', title: 'alpha', open: true, agentState: 'active' }] }),
+        getActiveWindowId: () => 77,
+      },
+      config: { httpPort: 0, streamdock: { enabled: true, slots: 1 } }, log: () => {}, env: {},
+    });
+    const base = `http://127.0.0.1:${service.httpPort()}/claude-wt`;
+    const keys = async () => (await (await fetch(`${base}/answers`)).json()).keys;
+    const slot = async () => (await (await fetch(`${base}/slot/1.svg`)).text());
+    expect((await keys())[5].svg).toContain('<text');
+    expect(await slot()).not.toContain('stroke-width="6"');
+
+    const view = {
+      hwnd: 77, boot: 'b', seq: 1, id: 'sess-1', view: 'choices', letters: ['a'], n: 1, ready: false, last: null, field: '',
+    };
+    expect((await fetch(`${base}/answer-window`, { method: 'POST', body: JSON.stringify(view) })).status).toBe(204);
+    expect((await keys())[0].svg).toContain('>1a<');
+    expect(await slot()).toContain('stroke-width="6"');
+  });
+
   it('ответы пикера отвечают и без блока streamdock: никто не ждёт — none', async () => {
     const service = startService({
       winMan: { claudeWtSessions: () => ({ ok: true, sessions: [] }), getActiveWindowId: () => 0 },
