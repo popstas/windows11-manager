@@ -104,9 +104,9 @@ describe('tailRow', () => {
     expect(tailRow(null, 3).map((a) => [a.do, a.icon, a.badge])).toEqual([['list', 'list', undefined], ['answers', 'msg', 3]]);
   });
 
-  it('в Answer — просмотрено/закрыть и следующая/предыдущая; при поле клавиша 6 пустая', () => {
+  it('в Answer — просмотрено/закрыть и следующая/предыдущая; при поле пуста клавиша 6, на экране menu обе', () => {
     expect(short(tailRow(body()))).toEqual(['seen /end', 'next /prev']);
     expect(short(tailRow(body({ field: 'text' })))).toEqual([null, 'next /prev']);
-    expect(short(tailRow(body({ field: 'menu' })))).toEqual([null, 'next /prev']);
+    expect(short(tailRow(body({ field: 'menu' })))).toEqual([null, null]);
   });
 });

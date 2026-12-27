@@ -109,6 +109,8 @@ function answerRow(view) {
 /** Клавиши 6 и 7: вне Answer (`view` — `null`) список и Answer с числом. */
 function tailRow(view, unread = 0) {
   if (!view) return [deck({ icon: 'list', do: 'list' }), deck({ icon: 'msg', badge: unread, do: 'answers' })];
+  // На экране snooze и status страница листание отбрасывает.
+  if (view.field === 'menu') return [null, null];
   return [view.field ? null : SEEN, NEXT];
 }
 
