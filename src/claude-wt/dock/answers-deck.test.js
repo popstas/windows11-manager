@@ -188,6 +188,14 @@ describe('клавиши в Answer', () => {
     expect(answers.more().body).toEqual(frame);
   });
 
+  it('в Answer другая сессия — меню прежней закрывается', () => {
+    const { show, answers, answerWindow } = setup();
+    show({ view: 'none', letters: [], n: null });
+    answers.more();
+    answerWindow.accept(view({ view: 'none', letters: [], n: null, seq: 2, id: 'sess-next' }));
+    expect(answers.frame().mode).toBeUndefined();
+  });
+
   it('без вопросов «…» — меню сессии из вида; клавиши 6 и 7 работают и при нём', async () => {
     const { show, answers, world, press, sent } = setup();
     show({ view: 'none', letters: [], n: null });

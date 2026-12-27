@@ -46,11 +46,10 @@ describe('createAnswerWindow', () => {
     expect(win.active().id).toBe('sess-1');
     win.accept(body({ boot: 'b2', seq: 1, id: 'after-restart' }));
     expect(win.active()).toMatchObject({ id: 'after-restart', boot: 'b2', seq: 1 });
-    // Запоздавшие POST прошлых запусков, в том числе позапрошлого.
-    win.accept(body({ boot: 'b3', id: 'third' }));
-    expect(win.accept(body({ seq: 99 }))).toBe(true);
-    expect(win.accept(body({ boot: 'b2', seq: 99 }))).toBe(true);
-    expect(win.active().id).toBe('third');
+    // Запоздавший POST прошлого запуска живой пикер не запирает: его повтор проходит.
+    win.accept(body({ seq: 99 }));
+    win.accept(body({ boot: 'b2', seq: 1, id: 'after-restart' }));
+    expect(win.active().id).toBe('after-restart');
   });
 
   it('кривое тело — false и прежний вид; тексты из тела не хранятся', () => {

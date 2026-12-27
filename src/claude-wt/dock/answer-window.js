@@ -45,16 +45,16 @@ function parseView(body) {
  */
 function createAnswerWindow({ winMan, onChange = () => {} }) {
   let state = null;
-  // `boot` прошлых запусков пикера: их запоздавший POST новый вид не затирает.
-  const retired = new Set();
 
   return {
-    /** `false` — тело кривое. Вид старше принятого или от прошлого запуска пикера молча пропускается. */
+    /** `false` — тело кривое. Вид старше принятого от того же запуска пикера молча пропускается. */
     accept(body) {
       const next = parseView(body);
       if (!next) return false;
-      if (retired.has(next.boot) || (next.boot === state?.boot && next.seq < state.seq)) return true;
-      if (state && next.boot !== state.boot) retired.add(state.boot);
+      // Другой `boot` принимается всегда: «прошлые» запуски не запоминаются —
+      // ошибка в их порядке заперла бы живой пикер, а так его повтор через 5 с
+      // всё чинит, и чужой `boot` в нажатии он отклоняет сам.
+      if (next.boot === state?.boot && next.seq < state.seq) return true;
       const changed = JSON.stringify(next) !== JSON.stringify(state);
       state = next;
       if (changed) onChange();

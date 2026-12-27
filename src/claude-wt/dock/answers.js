@@ -612,6 +612,8 @@ function createAnswers({
       const deck = answerWindow?.active() ?? null;
       // Экран скиллов — для терминала: в Answer он не нужен.
       if (deck && menu?.kind === 'skills') closeMenu('открыт Answer');
+      // Меню сессии из Answer, а там уже другая (клавиша 7): не действовать на прежнюю.
+      if (deck && menu?.answerId && menu.answerId !== deck.id) closeMenu('в Answer другая сессия');
       noteDeck(deck);
       view = {
         ...look(deck),
@@ -687,10 +689,10 @@ function createAnswers({
 
   const MENU_CLOSED = { items: 'меню «ещё» закрыто', skills: 'экран скиллов закрыт' };
 
-  function openMenu(session) {
+  function openMenu(session, extra = {}) {
     const cfg = menuConfig();
     const withZed = { ...cfg, zedExe: findZedExe(cfg) };
-    setMenu({ kind: 'items', session, items: menuItems(session, withZed), cfg: withZed }, cfg.timeoutMs);
+    setMenu({ kind: 'items', session, items: menuItems(session, withZed), cfg: withZed, ...extra }, cfg.timeoutMs);
     log(`streamdock: меню «ещё» открыто, сессия ${session?.id ?? 'нет'}`);
   }
 
@@ -756,7 +758,7 @@ function createAnswers({
     // Открыто поле ввода или экран пикера — менять ряд нечем.
     if (deck.field) return;
     if (deck.view === 'none') {
-      openMenu(menuSession(deck.id));
+      openMenu(menuSession(deck.id), { answerId: deck.id });
       return;
     }
     actionsFor = actionsFor === deckKey(deck) ? null : deckKey(deck);
@@ -847,7 +849,7 @@ function createAnswers({
       }
     }
     if (item.id === 'agent') {
-      setMenu({ kind: 'items', session, items: agentMenuItems(session), cfg }, cfg.timeoutMs);
+      setMenu({ kind: 'items', session, items: agentMenuItems(session), cfg, answerId: menu.answerId }, cfg.timeoutMs);
       log(`streamdock: меню «ещё», второй уровень «агент», сессия ${session?.id ?? 'нет'}`);
       return { status: 200, body: frame() };
     }
