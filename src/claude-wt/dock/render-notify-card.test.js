@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
 import { notifyCardSvg, cardLayout } from './render-notify-card.js';
 
 const card = (over = {}) => ({ id: 'a', who: 'ccfzf-picker', type: 'alert', text: 'Нужен nb на 1 мин', ...over });
@@ -32,4 +33,11 @@ describe('notifyCardSvg', () => {
     expect(out).toMatch(/text-anchor="middle" font-weight="bold">\+1<\/text>/);
     expect(cardLayout({ card: card({ who: 'очень-длинное-имя-проекта' }), more: 1 }).who).toMatch(/\.\.\.$/);
   });
+});
+
+it('скин: круг под `+N` там же, где на клавише; файл ASCII', () => {
+  const ini = fs.readFileSync(new URL('../../../rainmeter/NotifyCard/NotifyCard.ini', import.meta.url), 'utf8');
+  const [, cx, cy, r] = /<circle cx="(\d+)" cy="(\d+)" r="(\d+)"/.exec(svg({}, 1));
+  expect(ini).toContain(`Shape=Ellipse ${cx},${cy},${r} | Fill Color 24,24,26,#MoreAlpha# | StrokeWidth 0\n`);
+  expect([...ini].every((ch) => ch.charCodeAt(0) < 128)).toBe(true);
 });
