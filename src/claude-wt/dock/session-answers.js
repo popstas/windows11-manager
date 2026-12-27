@@ -50,9 +50,13 @@
  * `picks` — одна `notes`; в кадрах `choices` и `review` за это говорит
  * `notesOk: true`. Одна `notes` с `/` в начале — команда: проходит только с
  * `allowCommands: true` в теле (настройка пикера) и только у Claude Code, с `!`
- * — никогда. Отправленная команда вопрос отвеченным не помечает. У `review` — только `notes`, `picks: []`; перед печатью —
- * окно этой сессии, не тёзка, пустое поле, и сессия всё ещё `idle`/`review`
- * с тем же `turnAt`, иначе 409 (посреди хода — ниже).
+ * — никогда. Отправленная команда вопрос отвеченным не помечает.
+ * `compactFirst: true` (кадр с `compactOk`, только Claude Code не посреди
+ * хода): сначала `/compact` этим же путём, потом `notes` вставкой и Enter без
+ * сверки поля; вопрос помечается отвеченным после второй половины.
+ * У `review` — только `notes`, `picks: []`; перед печатью — окно этой сессии,
+ * не тёзка, пустое поле, и сессия всё ещё `idle`/`review` с тем же `turnAt`,
+ * иначе 409 (посреди хода — ниже).
  *
  * Посреди хода Claude Code (кадр снят при работе или работа началась после него)
  * метку не ищем, проверки — как у пункта истории: окно, не тёзка, пустое поле.
@@ -101,7 +105,7 @@ import {
 } from '../asked.js';
 import { createProgressReader } from '../progress.js';
 import { historyOf, closedHistory, NEWER } from './answers-history.js';
-import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash } from './answer-checks.js';
+import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash, PROMPT_ENTER_MS } from './answer-checks.js';
 import { readyWaits, waitingSessions } from './waiting.js';
 import { createReplyGuard } from './reply-guard.js';
 
@@ -123,6 +127,7 @@ const MAX_SESSIONS = 100;
 
 const isText = (v) => typeof v === 'string';
 const NAMESAKE = 'у сессии есть тёзка, окно не однозначно';
+const PROMPT_UNSENT = '/compact нажат, промпт нет: посмотрите на поле ввода';
 const CLOSED = 'сессия закрыта';
 const NO_WINDOW = 'окна нет';
 const versionKey = (id, entry) => `${id}\n${entry}`;
@@ -173,6 +178,8 @@ function badPressBody(body, { kind = null } = {}) {
     if (body.notes.length > NOTES_MAX) return `notes длиннее ${NOTES_MAX} символов`;
     if (CONTROL.test(notesOf(body))) return 'notes: управляющие символы, кроме \\n и \\t';
   }
+  if (body.compactFirst !== undefined && typeof body.compactFirst !== 'boolean') return 'compactFirst не булев';
+  if (body.compactFirst && body.picks?.length) return 'compactFirst: только notes, без picks';
   const notes = notesOf(body);
   if (!Array.isArray(body.picks) || (!body.picks.length && !notes.trim())) return 'picks не непустой массив и notes пустая';
   const slash = SLASH_START.test(notes);
@@ -226,6 +233,11 @@ const askable = (s) => s.agentAsks === true
 const isReady = (state) => state === 'review' || state === 'idle';
 /** Почему по состоянию сессии пункту истории не ответить; `null` — можно. */
 const notReady = (state) => (isReady(state) ? null : STATE_REASONS[state] ?? 'сессия не ждёт ответа');
+
+/** Можно ли сжать перед текстом: живой последний ответ Claude Code, не посреди хода. */
+const canCompact = (seen) => (seen.kind === 'review' || seen.kind === 'choices')
+  && !seen.readOnly && !seen.closed && !seen.resumable
+  && seen.ask?.vendor === 'claude' && seen.base.state !== 'active';
 
 /** Пункт истории в том виде, в каком его видят `remember` и `press`. */
 function itemSeen(base, item, hwnd) {
@@ -695,6 +707,7 @@ function createSessionAnswers({
       ...(seen.readOnly ? { readOnly: true } : {}),
       ...(seen.closed ? { closed: true } : {}),
       ...(seen.resumable ? { resumable: true } : {}),
+      ...(canCompact(seen) ? { compactOk: true } : {}),
       ...(seen.textMissing ? { textMissing: true } : {}),
       ...(seen.message ? { message: seen.message } : {}),
       ...(seen.dialog ? { dialog: seen.dialog } : {}),
@@ -830,11 +843,15 @@ function createSessionAnswers({
       return { status: 409, body: { error: 'stale', frame: next } };
     }
     const { seen } = known;
+    if (body.compactFirst && !canCompact(seen)) return { status: 400, body: { error: 'compactFirst: кадр без compactOk' } };
     if (seen.closed && !seen.resumable) return refused(id, seen.reason, includeSeen, entry);
     if (seen.kind === 'none' && !seen.notesOk) return refused(id, seen.reason, includeSeen, entry);
     // Сырое поле: notes из одних невидимых у диалога — тоже 400.
     if (seen.kind === 'dialog' && body.notes) return { status: 400, body: { error: 'notes только у вопросов с вариантами' } };
-    const picked = pickedFrom(seen, picks, notesOf(body));
+    const notes = notesOf(body);
+    const picked = body.compactFirst
+      ? { text: '/compact', prompt: closeAtPath(notes), label: `/compact и текст (${notes.length} симв.)` }
+      : pickedFrom(seen, picks, notes);
     if (picked.error) return { status: 400, body: { error: picked.error } };
     const command = !picks.length && SLASH_START.test(picked.text);
     if (command && isStrictVendor(seen.ask?.vendor)) {
@@ -1046,6 +1063,9 @@ function createSessionAnswers({
     // state.json, и от этой проверки до `send` — ни одного `await`.
     const live = recheck(id, now1.ctx, seen);
     if (live.result) return live;
+    const compact = picked.prompt !== undefined;
+    // Посреди хода `/compact` встал бы в очередь: не печатаем вовсе.
+    if (compact && live.busy) return { result: 'refused', reason: STATE_REASONS.active };
     const parts = picked.command ? COMMAND_HEAD.exec(picked.text) : null;
     const head = parts ? `${parts[1]} ` : '';
     const text = parts ? parts[2] : picked.text;
@@ -1062,7 +1082,9 @@ function createSessionAnswers({
       ? `ответ не подтверждён, Enter не нажат: ${landed.reason}` : 'ответ в поле ввода, Enter не нажат', detail: landed.reason };
     // За время ожидания мог прийти новый ответ: тогда Enter не жмём.
     const changed = recheck(id, now1.ctx, seen);
-    if (changed.result) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: changed.reason ?? 'вопрос сменился' };
+    if (changed.result || (compact && changed.busy)) {
+      return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: changed.reason ?? 'вопрос сменился' };
+    }
     // Чтение экрана могло кончиться после срока: Enter тогда не жмём, ответ не успел бы к пикеру.
     if (now() >= deadline) return { result: 'unclear', reason: 'ответ в поле ввода, Enter не нажат', detail: 'срок нажатия вышел' };
     const enter = await settle(wezterm.send(pid, pane, '\r', { paste: false }));
@@ -1074,7 +1096,8 @@ function createSessionAnswers({
     repliedAt.set(id, now());
     const queued = changed.busy;
     // С кадра работающей отвечают не на вопросы: их отвеченными не считаем.
-    if (!picked.command && seen.kind !== 'none') {
+    const markAnswered = () => {
+      if (seen.kind === 'none') return;
       // Готовая в очереди: следующий конец того же хода — уже новое сообщение.
       if (!(queued && seen.kind === 'review')) answeredIds.set(id, now1.ask.identity ?? seen.ask.identity);
       const lastItem = readAnswers(winMan.getClaudeWtConfig().progressDir, id).at(-1);
@@ -1082,16 +1105,34 @@ function createSessionAnswers({
         closedUpTo.set(id, lastItem.at);
         trim(closedUpTo);
       }
-    }
+      trim(answeredIds);
+    };
+    if (!picked.command) markAnswered();
     if (isStrictVendor(now1.ctx.vendor)) {
       strictAnsweredIds.set(id, seen.ask.identity);
       trim(strictAnsweredIds);
     }
-    trim(answeredIds);
     trim(repliedAt);
     const left = await textLeft(now1.ctx, deadline, queued);
     if (!left.ok) return { result: 'unclear', reason: 'Enter нажат, а поле ввода не опустело: посмотрите на окно сессии', detail: left.reason };
-    return { result: 'sent', ...(queued ? { queued } : {}) };
+    if (!compact) return { result: 'sent', ...(queued ? { queued } : {}) };
+    const second = await sendPrompt(id, now1.ctx, picked.prompt);
+    if (second.result === 'sent') markAnswered();
+    return second;
+  }
+
+  /** Вторая половина `compactFirst`. Поле ввода не смотрим: во время сжатия его может не быть. */
+  async function sendPrompt(id, ctx, prompt) {
+    const fail = (detail) => ({ result: 'unclear', reason: PROMPT_UNSENT, detail });
+    const before = sameWindow(id, ctx);
+    if (before.result) return fail(before.reason);
+    const sent = await settle(wezterm.send(ctx.pid, ctx.pane, prompt, { paste: true }));
+    if (!sent.ok) return fail(sent.reason);
+    await sleep(PROMPT_ENTER_MS);
+    const later = sameWindow(id, ctx);
+    if (later.result) return fail(later.reason);
+    const enter = await settle(wezterm.send(ctx.pid, ctx.pane, '\r', { paste: false }));
+    return enter.ok ? { result: 'sent' } : fail(enter.reason);
   }
 
   /**
@@ -1101,13 +1142,19 @@ function createSessionAnswers({
    * (`<task-notification>`) не двигает `turnAt`, а человек читал другой текст.
    */
   function recheck(id, ctx, seen) {
+    const same = sameWindow(id, ctx);
+    return same.result ? same : sameAsk(id, same.found, seen);
+  }
+
+  /** Окно, процесс, сессия и агент всё те же: `{ found }` или отказ. */
+  function sameWindow(id, ctx) {
     const win = winMan.getWindowById(ctx.hwnd);
     if (!win || !isWeztermPath(win.path)) return { result: 'refused', reason: 'окна нет' };
     if (isStrictVendor(ctx.vendor) && win.processId !== ctx.pid) return { result: 'refused', reason: 'процесс окна сменился' };
     const found = winMan.claudeWtWindowChoices({ id: ctx.hwnd, title: win.getTitle() }, { fresh: true });
     if (found?.sessionId !== id) return { result: 'refused', reason: 'в окне другая сессия' };
     if (vendorOf(found.vendor).id !== ctx.vendor) return { result: 'refused', reason: 'агент в окне сменился' };
-    return sameAsk(id, found, seen);
+    return { found };
   }
 
   function unsent(sent) {

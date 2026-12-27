@@ -123,7 +123,7 @@ import { isWeztermPath } from '../taskbar-helpers.js';
 import { pickPane, dialogOptions } from '../wezterm-screen.js';
 import { inputBox, inputBoxState, sameInput, hasMark } from '../vendor-screen.js';
 import {
-  refusalOf, refuseIf, squash, settle, awaitsDialog, sameDialog, endsWithText,
+  refusalOf, refuseIf, squash, settle, awaitsDialog, sameDialog, endsWithText, PROMPT_ENTER_MS,
 } from './answer-checks.js';
 import { createPressQueue } from './press-queue.js';
 import { createReplyGuard } from './reply-guard.js';
@@ -155,12 +155,6 @@ const PAUSE_MS = {
   option: 100, enter: 100, command: 0, reply: 100, dialog: 100, menu: 500, goto: 500, copy: 100, compact: 100,
   rollback: 1000, deck: 100,
 };
-
-// `compact →`: пауза между вставкой текста блока и Enter. Ждать текста в поле
-// нельзя: сессия сжимается, а длинная вставка показывается заглушкой
-// `[Pasted text …]`. Порядок байтов в pty сохраняется, пауза — запас на
-// разбор вставки.
-const PROMPT_ENTER_MS = 200;
 
 // «Ждёт меня» не показывается столько после принятого нажатия: ответ ушёл,
 // агент начал работу, и на клавише 1 вместо `1a`/`да` встал бы переход в
