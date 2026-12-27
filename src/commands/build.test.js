@@ -367,6 +367,36 @@ describe('claude-dock-press', () => {
     expect(winMan.focusTerminalWindow).not.toHaveBeenCalled();
   });
 
+  describe.each(['window', 'answer', 'чужое', undefined])('slotOpens: %s', (slotOpens) => {
+    const config = { base: 'home/room/pc/windows', streamdock: { slotOpens } };
+
+    it('вне Answer: answer открывает Answer, прочее поднимает окно', async () => {
+      const winMan = focusable();
+      const picker = { send: vi.fn().mockResolvedValue({ ok: true }) };
+      const map = makeMap({ winMan, config, dock: dockWith({ id: 'sess-1' }), picker });
+
+      expect(await map['claude-dock-press']({ slot: 2 })).toEqual({ pressed: true });
+      if (slotOpens === 'answer') {
+        expect(picker.send).toHaveBeenCalledWith({ open: 'answers', id: 'sess-1' });
+        expect(winMan.focusTerminalWindow).not.toHaveBeenCalled();
+      } else {
+        expect(picker.send).not.toHaveBeenCalled();
+        expect(winMan.focusTerminalWindow).toHaveBeenCalledWith(7, expect.anything());
+      }
+    });
+  });
+
+  it('slotOpens: answer, канал не ответил — окно поднимается, как раньше', async () => {
+    const winMan = focusable();
+    const picker = { send: vi.fn().mockResolvedValue({ ok: false, reason: 'пикер не запущен' }) };
+    const config = { base: 'home/room/pc/windows', streamdock: { slotOpens: 'answer' } };
+    const map = makeMap({ winMan, config, dock: dockWith({ id: 'sess-1' }), picker });
+
+    expect(await map['claude-dock-press']({ slot: 2 })).toEqual({ pressed: true });
+    expect(picker.send).toHaveBeenCalledTimes(1);
+    expect(winMan.focusTerminalWindow).toHaveBeenCalledWith(7, expect.anything());
+  });
+
   it('пустой слот не зовёт фокус и не молчит', async () => {
     // Нажатие на пустую кнопку — не ошибка транспорта, но и не тишина:
     // человек нажал, а не случилось ничего, и в логе должна остаться строка.

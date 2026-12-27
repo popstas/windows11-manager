@@ -113,15 +113,18 @@ function buildCommandMap({
         // Клавиша ряда группы (меню «ещё» открыто): меню закрывается сразу, до
         // подъёма окна, — как у пункта меню. Средний ряд возвращается обычным.
         if (found.nav) answers?.leaveMenu(`нажата сессия группы в слоте ${slot}`);
-        // Активен Answer — сессия открывается в нём, окно терминала не поднимается.
-        if (answerWindow?.active()) {
+        // Активен Answer или `slotOpens: answer` — сессия открывается в Answer,
+        // окно терминала не поднимается. Канал не ответил: при активном Answer —
+        // 502, из другого окна — поднимаем терминал, как при `window`.
+        const inAnswer = Boolean(answerWindow?.active());
+        if (inAnswer || (config?.streamdock?.slotOpens === 'answer' && picker)) {
           const sent = await picker.send({ open: 'answers', id: found.id });
-          if (!sent.ok) {
-            log(`streamdock: слот ${slot} — Answer не открыт: ${sent.reason}`, 'warn');
-            return { httpStatus: 502, error: 'picker unavailable' };
+          if (sent.ok) {
+            log(`streamdock: слот ${slot} — в Answer сессия ${found.id}`);
+            return { pressed: true };
           }
-          log(`streamdock: слот ${slot} — в Answer сессия ${found.id}`);
-          return { pressed: true };
+          log(`streamdock: слот ${slot} — Answer не открыт: ${sent.reason}`, 'warn');
+          if (inAnswer) return { httpStatus: 502, error: 'picker unavailable' };
         }
         await claude['claude-focus']({ id: found.id });
         // Удачное нажатие тоже оставляет след: без этой строки в логе видны были бы
