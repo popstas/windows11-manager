@@ -9,7 +9,8 @@ import { notifyCardSvg, cardLayout, CARD_BG } from '../claude-wt/dock/render-not
 const DEFAULT_TTL_MS = 30 * 60_000;
 const MIN_TTL_MS = 1000;
 const MAX_TTL_MS = 24 * 3600_000;
-const TEXT_MAX = 60;
+// Столько обычной русской фразы влезает в три строки клавиши без многоточия.
+const TEXT_MAX = 40;
 const WHO_MAX = 200;
 const ID = /^[^\s\p{Cc}]{1,128}$/u;
 

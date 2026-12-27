@@ -33,7 +33,7 @@ describe('parseNotifyCard', () => {
     ['id с пробелом', body({ id: 'a b' })],
     ['неизвестный тип', body({ type: 'info' })],
     ['пустой текст', body({ text: ' \n ' })],
-    ['61 знак', body({ text: 'ж'.repeat(61) })],
+    ['41 знак', body({ text: 'ж'.repeat(41) })],
     ['who не строка', body({ who: 1 })],
     ['ttl 0', body({ ttlMs: 0 })],
     ['ttl больше суток', body({ ttlMs: 86_400_001 })],
@@ -43,8 +43,8 @@ describe('parseNotifyCard', () => {
     expect(parseNotifyCard(value).error).toBeTruthy();
   });
 
-  it('60 знаков эмодзи — по знакам, а не по UTF-16', () => {
-    expect(parseNotifyCard(body({ text: '🔥'.repeat(60) })).error).toBeUndefined();
+  it('40 знаков эмодзи — по знакам, а не по UTF-16', () => {
+    expect(parseNotifyCard(body({ text: '🔥'.repeat(40) })).error).toBeUndefined();
   });
 });
 
@@ -97,9 +97,9 @@ describe('http /claude-wt/notify-card*', () => {
 
   it('отказ — 400 с error, тело больше 4 КиБ — 413', async () => {
     const api = await start();
-    const res = await api.post(body({ text: 'ж'.repeat(61) }));
+    const res = await api.post(body({ text: 'ж'.repeat(41) }));
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/1-60/);
+    expect((await res.json()).error).toMatch(/1-40/);
     expect((await api.post(body({ pad: 'x'.repeat(5000) }))).status).toBe(413);
   });
 
@@ -116,6 +116,19 @@ describe('http /claude-wt/notify-card*', () => {
     expect(lines.slice(0, 3)).toEqual(['alert', '198,40,40', 'a&<b>']);
     expect(lines.slice(4, 7).join(' ').trim()).toBe('Нужен nb & <1> мин');
     expect(lines[7]).toBe('+1');
+  });
+
+  it.each([
+    'Нужен ноутбук на две минуты, отойди пока',
+    'Перезапускаю приложение, не переключайся',
+  ])('фраза в 40 знаков видна целиком на клавише и в скине: %s', async (text) => {
+    expect([...text]).toHaveLength(40);
+    const api = await start();
+    expect((await api.post(body({ text }))).status).toBe(200);
+    const svg = await (await api.get('key')).text();
+    const drawn = [...svg.matchAll(/>([^<]*)<\/text>/g)].map((m) => m[1]).slice(1);
+    const skin = (await (await api.get('desktop')).text()).split('\n').slice(4, 7).filter(Boolean);
+    for (const lines of [drawn, skin]) expect(lines.join(' ')).toBe(text);
   });
 
   it('key: карточка — SVG без кеша; нажатие без тела снимает, повтор в ту же секунду — нет', async () => {
