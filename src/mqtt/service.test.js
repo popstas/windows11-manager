@@ -294,6 +294,18 @@ describe('startService', () => {
     expect(status).toEqual({ ok: true, paused: false, until: null });
   });
 
+  it('карточка-уведомление: принята по http, видна скину и уходит с закрытой сессией', async () => {
+    let live = true;
+    const { service } = setup({ winMan: { claudeWtDumpSession: () => ({ live }) } });
+    await vi.waitFor(() => expect(service.httpPort()).toBeGreaterThan(0));
+    const card = { id: 's1', who: 'w11m', type: 'busy', text: 'Проверяю', ttlMs: 60_000 };
+    expect(await post(service, 'notify-card', card)).toEqual({ ok: true, shown: true, count: 1 });
+    const desktop = async () => (await fetch(`http://127.0.0.1:${service.httpPort()}/claude-wt/notify-card/desktop`)).text();
+    expect(await desktop()).toMatch(/^busy\n176,106,53\nw11m\n/);
+    live = false;
+    expect(await desktop()).toMatch(/^none\n/);
+  });
+
   it('на старте трею уходит строка «пауза снята»', () => {
     const lines = [];
     setup({ writeLink: (line) => lines.push(line) });

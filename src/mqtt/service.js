@@ -50,6 +50,8 @@ import { createDashboard } from '../claude-wt/dashboard/index.js';
 import { shareSessions } from '../claude-wt/view-helpers.js';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
 import { startNetReads, keepMsFor } from '../claude-wt/net-reads.js';
+import { createNotifyCards } from '../claude-wt/notify-cards.js';
+import { createNotifyCardView, sessionClosed } from '../commands/notify-card-commands.js';
 
 /**
  * Команды чужого модуля power из windows-mqtt.
@@ -72,6 +74,8 @@ const HTTP_ONLY_COMMANDS = new Set([
   'claude-taskbar-release', 'inbox-pause', 'inbox-resume', 'inbox-status',
   // Озвучку шлёт только `claude-wt say` по http: второй дороги не нужно.
   'claude-say',
+  // Карточки — тоже только http: retained-сообщение вешало бы старую заново.
+  'claude-notify-card',
   'claude-bell-mail',
 ]);
 
@@ -253,12 +257,18 @@ function startService({
   // встроенный TTS Windows (System.Speech) на этой машине.
   const sayQueue = createSayQueue({ speaker: createSapiSpeaker(), player: createMediaPlayer(), log });
 
+  // Карточки-уведомления агентов: клавиша доски и скин Rainmeter, живут в
+  // памяти службы. Доска и брокер им не нужны.
+  const notifyCards = createNotifyCards({ isClosed: sessionClosed(winMan) });
+  const notifyCard = createNotifyCardView({ cards: notifyCards, getCfg: () => winMan.getClaudeWtConfig(), log });
+
   const router = createRouter(buildCommandMap({
     winMan, config: withBase, log, notify, haExport, publishDone, dock, answers, taskbar,
     sessionIcons: { store: sessionIconStore, icons: () => windowIcons },
     taskbarHide: { store: taskbarHideStore, service: taskbarHide },
     inboxes,
     say: { queue: sayQueue },
+    notifyCards,
     answerWindow, picker,
     bellMail,
     closedAnswers,
@@ -273,6 +283,7 @@ function startService({
     router, port: config?.httpPort ?? 9722, log, dock, answers, answersWait, dashboard, sessionAnswers, slotsWait,
     // Без доски виду некуда: пикер получает 404 и молчит.
     answerWindow: dock ? answerWindow : null,
+    notifyCard,
   });
   httpServer.once('listening', () => {
     void bellMail.start().then(armed => { if (armed) taskbar.tick(); });
