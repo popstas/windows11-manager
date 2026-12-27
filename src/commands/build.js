@@ -14,6 +14,7 @@ import { taskbarHideCommands, backgroundMarks } from './taskbar-hide-commands.js
 import { inboxCommands } from './inbox-commands.js';
 import { sayCommands } from './say-commands.js';
 import { bellMailCommands } from './bell-mail-commands.js';
+import { notifyCardCommands } from './notify-card-commands.js';
 
 const SLOT_COUNT_DEFAULT = 10;
 
@@ -28,7 +29,7 @@ const SLOT_COUNT_DEFAULT = 10;
  */
 function buildCommandMap({
   winMan, config, log, notify, haExport, publishDone = () => {}, dock = null, taskbar = null, sessionIcons = null, taskbarHide = null, inboxes = null, opening = undefined,
-  answers = null, say = null, bellMail = null, closedAnswers = null, answerWindow = null, picker = null,
+  answers = null, say = null, bellMail = null, closedAnswers = null, answerWindow = null, picker = null, notifyCards = null,
 }) {
   const windows = windowCommands({ winMan, config, log, notify });
   const claude = claudeCommands({
@@ -191,6 +192,8 @@ function buildCommandMap({
     // Озвучка вопросов (очередь и синтезатор — у service.js; без них команды нет).
     ...(say ? sayCommands({ queue: say.queue, getCfg: () => winMan.getClaudeWtConfig(), log }) : {}),
     ...bellMailCommands({ store: bellMail }),
+    // Карточки-уведомления (память — у service.js; без неё команды нет).
+    ...(notifyCards ? notifyCardCommands({ cards: notifyCards, log }) : {}),
     'claude-session-open': withRefresh(claude['claude-session-open']),
     'claude-session-new': claude['claude-session-new'],
     // Открыть нового агента в каталоге из пикера: http /claude-wt/<id>-new,

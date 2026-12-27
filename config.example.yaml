@@ -572,6 +572,12 @@ claudeWt:
   #   enabled: true
   #   ruVoices: Irina
   #   enVoices: Zira
+  # Agent notification cards (`claude-wt notify-card`, docs/rules/notify-card.md):
+  # the picture the deck key shows while there is no card. Fetched by the
+  # service, at most once a minute. Without it the key is blank. Re-read on
+  # every request.
+  # notifyCard:
+  #   idleImage: 'https://example.com/usage.png'
   # Inboxes: each element watches a local folder (synced by syncthing) and
   # opens a new window with a session for every new *.md in its root — every
   # file its own session and window, the open one is never reused. Telegram is

@@ -13,6 +13,7 @@
 | агентов claude/codex/agy, нового агента | `src/claude-wt/vendors.js` (шапка) |
 | входящих (Telegram, почта), `claudeWt.inboxes` | `docs/rules/inbox.md` |
 | озвучки, `POST /claude-wt/say` | `docs/rules/say.md` |
+| карточек-уведомлений, `/claude-wt/notify-card` | `docs/rules/notify-card.md` |
 | местных сессий, `claudeWt.features.localSource` | `docs/rules/local-sessions.md` |
 | частоты опроса, нагрузки цикла, `getWindows()` | `docs/rules/polling-budget.md` |
 | раскладок `claude-place` | `docs/rules/claude-place.md` |

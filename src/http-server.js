@@ -51,6 +51,7 @@ const ROUTES = {
   '/claude-wt/taskbar-release': 'claude-taskbar-release',
   '/claude-wt/bell-mail': 'claude-bell-mail',
   '/claude-wt/say': 'claude-say',
+  '/claude-wt/notify-card': 'claude-notify-card',
   '/inbox/pause': 'inbox-pause',
   '/inbox/resume': 'inbox-resume',
   '/inbox/status': 'inbox-status',
@@ -67,7 +68,9 @@ const LOCAL_ONLY_COMMANDS = new Set(['inbox-pause', 'inbox-resume', 'inbox-statu
  * декодирования), почта передаёт несколько UUID и хеш. При превышении
  * предела остаток тела не копится в памяти и сразу приходит ответ 413.
  */
-const BODY_LIMITS = { 'claude-say': MAX_SAY_BODY_BYTES, 'claude-bell-mail': 8 * 1024 };
+const BODY_LIMITS = {
+  'claude-say': MAX_SAY_BODY_BYTES, 'claude-bell-mail': 8 * 1024, 'claude-notify-card': 4 * 1024,
+};
 
 function routeToCommand(url) {
   const clean = String(url ?? '').replace(/\/+$/, '') || '/';
@@ -89,6 +92,15 @@ const SLOT_PRESS = /^\/claude-wt\/slot\/(\d+)\/press$/;
  * наружу страница не отдаёт (спека 2026-12-02-agents-dashboard-design.md).
  */
 const DASHBOARD = '/claude-wt/dashboard';
+
+/**
+ * Карточки-уведомления (docs/rules/notify-card.md): клавиша доски, нажатие на
+ * неё и строки для скина Rainmeter. Открыты всем, как картинки и нажатие
+ * слотов. Сама карточка приходит через `ROUTES`.
+ */
+const NOTIFY_CARD_KEY = '/claude-wt/notify-card/key';
+const NOTIFY_CARD_PRESS = '/claude-wt/notify-card/press';
+const NOTIFY_CARD_DESKTOP = '/claude-wt/notify-card/desktop';
 
 /**
  * Кнопки ответов доски: печатают в терминал и нажимают Enter, поэтому
@@ -345,6 +357,30 @@ async function handleAnswerWindow(req, res, answerWindow, log) {
   }
 }
 
+/** `false` — путь или метод не наш. */
+async function handleNotifyCard(req, res, notifyCard, log) {
+  const url = cleanPath(req.url);
+  const get = req.method === 'GET' && (url === NOTIFY_CARD_KEY || url === NOTIFY_CARD_DESKTOP);
+  if (!get && !(req.method === 'POST' && url === NOTIFY_CARD_PRESS)) return false;
+  try {
+    if (!get) {
+      // Тело не читается, как и у нажатия слота.
+      notifyCard.press();
+      jsonReply(res)(200, { ok: true });
+      return true;
+    }
+    const { type, body } = url === NOTIFY_CARD_KEY
+      ? await notifyCard.key()
+      : { type: 'text/plain; charset=utf-8', body: notifyCard.desktop() };
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+    res.end(body);
+  } catch (e) {
+    log(`${req.method} ${url}: ${e.message}`, 'error');
+    if (!res.headersSent) jsonReply(res)(500, { error: 'Internal error' });
+  }
+  return true;
+}
+
 function slotNumber(url, re) {
   const match = re.exec(cleanPath(url));
   return match ? Number(match[1]) : null;
@@ -416,7 +452,7 @@ function replyResult(res, log, url, result) {
 
 function startHttpServer({
   router, port = 9722, log, dock = null, answers = null, answersWait = null, dashboard = null, sessionAnswers = null,
-  slotsWait = null, answerWindow = null,
+  slotsWait = null, answerWindow = null, notifyCard = null,
 }) {
   const inDockRange = (n) => Boolean(dock) && Number.isInteger(n) && n >= 1 && n <= dock.count;
   const isAnswers = (url) => url === ANSWERS || url.startsWith(`${ANSWERS}/`);
@@ -432,6 +468,7 @@ function startHttpServer({
       await handleAnswerWindow(req, res, answerWindow, log);
       return;
     }
+    if (notifyCard && await handleNotifyCard(req, res, notifyCard, log)) return;
 
     const notFound = () => {
       res.writeHead(404, { 'Content-Type': 'application/json' });
