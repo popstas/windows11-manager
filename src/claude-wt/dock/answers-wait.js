@@ -20,6 +20,9 @@
 
 const ACTIVE_CHECK_MS = 100;
 const REBUILD_MS = 1000;
+// Таймер Node изредка срабатывает на миллисекунду раньше по `Date.now()`: без
+// запаса сборка уезжает на следующий тик, у слотов это 4 с вместо 2.
+const EARLY_TIMER_MS = 50;
 // Плагин ждёт 8 с (меньше своей отметки «устарело», 9 с); предел с запасом.
 const MAX_WAIT_MS = 10000;
 // Признак поддержки на каждом ответе `GET /claude-wt/answers`. Значение —
@@ -85,7 +88,7 @@ function createAnswersWait({
   function tick() {
     ticker = null;
     const hwnd = readHwnd();
-    if (hwnd !== lastHwnd || now() - lastBuild >= rebuildMs) {
+    if (hwnd !== lastHwnd || now() - lastBuild >= rebuildMs - EARLY_TIMER_MS) {
       lastHwnd = hwnd;
       build();
     }

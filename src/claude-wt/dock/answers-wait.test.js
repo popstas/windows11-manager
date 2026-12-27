@@ -180,4 +180,16 @@ describe('createAnswersWait', () => {
     expect(await promise).toEqual({ version: 'v2', keys: [] });
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('таймер сработал на миллисекунду раньше по часам — кадр собирается на этом тике', () => {
+    waiting.stop();
+    frame.mockClear();
+    let early = 0;
+    const slots = createAnswersWait({ frame, checkMs: 2000, rebuildMs: 2000, now: () => Date.now() - early });
+    slots.wait('v1', 9000);
+    early = 1;
+    vi.advanceTimersByTime(2000);
+    expect(frame).toHaveBeenCalledOnce();
+    slots.stop();
+  });
 });
