@@ -234,10 +234,12 @@ const isReady = (state) => state === 'review' || state === 'idle';
 /** Почему по состоянию сессии пункту истории не ответить; `null` — можно. */
 const notReady = (state) => (isReady(state) ? null : STATE_REASONS[state] ?? 'сессия не ждёт ответа');
 
-/** Можно ли сжать перед текстом: живой последний ответ Claude Code, не посреди хода. */
+/**
+ * Можно ли сжать перед текстом: только живой последний ответ Claude Code, не
+ * пункт истории. У живого `choices` и `review` агент не посреди хода.
+ */
 const canCompact = (seen) => (seen.kind === 'review' || seen.kind === 'choices')
-  && !seen.readOnly && !seen.closed && !seen.resumable
-  && seen.ask?.vendor === 'claude' && seen.base.state !== 'active';
+  && !seen.item && !seen.closed && !seen.resumable && seen.ask?.vendor === 'claude';
 
 /** Пункт истории в том виде, в каком его видят `remember` и `press`. */
 function itemSeen(base, item, hwnd) {

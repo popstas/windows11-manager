@@ -1437,10 +1437,10 @@ describe('createSessionAnswers: compactFirst', () => {
     expect(t.logs.join('\n')).not.toContain('Прочитай');
   });
 
-  it('открытый пункт истории готовой сессии - compactOk есть', async () => {
-    const t = ready();
-    t.world.items = { s1: [item] };
-    expect(await t.answers.frame('s1', { entry: 'q0' })).toMatchObject({ kind: 'choices', compactOk: true });
+  it('свежий ответ, уже попавший в историю, - живой кадр с compactOk', async () => {
+    const t = setup();
+    t.world.items = { s1: [{ ...item, id: 'c1' }] };
+    expect(await t.answers.frame('s1')).toMatchObject({ kind: 'choices', compactOk: true, history: { next: null } });
   });
 
   it.each([
@@ -1448,6 +1448,10 @@ describe('createSessionAnswers: compactFirst', () => {
     ['пункт истории работающей', 'choices', (w) => {
       Object.assign(w.found.alpha, { state: 'active', choices: null });
       w.items = { s1: [item] };
+    }, { entry: 'q0' }],
+    ['открытый старый пункт готовой сессии', 'choices', (w) => {
+      Object.assign(w.found.alpha, { choices: null, turnAt: 180 });
+      w.items = { s1: [item, { id: 'm1', at: 160, kind: 'marked', text: 'Итог' }] };
     }, { entry: 'q0' }],
     ['отвеченный пункт (readOnly)', 'choices', (w) => {
       w.items = { s1: [item] };

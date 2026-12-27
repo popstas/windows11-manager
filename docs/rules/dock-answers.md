@@ -701,8 +701,8 @@ effort — выровненная вправо модель под нижней 
 - **`compactFirst` — сжать сессию, потом промпт** (Стас 27.12, кнопка
   «compact, then continue» в блоке кода окна Answer). Кадр `choices` и
   `review` живого Claude Code не посреди хода несёт `compactOk: true`; у
-  `readOnly`, `closed`, `resumable`, работающей (в том числе у пункта истории
-  работающей: он не `readOnly`), Codex и `agy` поля нет. Нет `compactOk` —
+  `closed`, `resumable`, работающей, Codex и `agy` поля нет. У пунктов истории
+  (Ctrl+↑, в том числе открытых) его тоже нет: только последний ответ. Нет `compactOk` —
   пикер кнопку не рисует: старый менеджер пропустил бы `compactFirst` молча и
   напечатал промпт без сжатия. Нажатие: `picks: []`, `notes` (текст блока),
   `compactFirst: true` (булев; с `picks` или на кадре без `compactOk` — 400;
