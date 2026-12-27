@@ -3,11 +3,13 @@ import { createNotifyCards, MAX_CARDS } from './notify-cards.js';
 
 let time;
 let dead;
+let unknown;
 let cards;
 beforeEach(() => {
   time = 1000;
   dead = new Set();
-  cards = createNotifyCards({ now: () => time, isClosed: (id) => dead.has(id) });
+  unknown = new Set();
+  cards = createNotifyCards({ now: () => time, isClosed: (id) => (unknown.has(id) ? undefined : dead.has(id)) });
 });
 
 const put = (id, type = 'alert', ttlMs = 60_000) => cards.put({ id, who: id, type, text: `text ${id}`, ttlMs });
@@ -77,6 +79,14 @@ describe('createNotifyCards', () => {
     expect(shown()).toEqual(['a', 'alert', 0]);
     dead.add('a');
     expect(cards.current()).toBeNull();
+  });
+
+  it('«не знаем» — не подтверждение, что сессия была открыта', () => {
+    unknown.add('a');
+    put('a');
+    unknown.delete('a');
+    dead.add('a');
+    expect(shown()).toEqual(['a', 'alert', 0]);
   });
 
   it('dismiss снимает только видимую', () => {

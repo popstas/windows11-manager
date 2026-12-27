@@ -49,7 +49,7 @@ describe('parseNotifyCard', () => {
 });
 
 describe('sessionClosed', () => {
-  it('закрыта только при live === false; нет строки и сбой чтения — нет', () => {
+  it('закрыта при live === false, открыта при true; нет строки и сбой чтения — не знаем', () => {
     const rows = { dead: { live: false }, alive: { live: true }, unknown: {} };
     const isClosed = sessionClosed({
       claudeWtDumpSession: (id) => {
@@ -57,7 +57,7 @@ describe('sessionClosed', () => {
         return rows[id] ?? null;
       },
     });
-    expect(['dead', 'alive', 'unknown', 'missing', 'boom'].map(isClosed)).toEqual([true, false, false, false, false]);
+    expect(['dead', 'alive', 'unknown', 'missing', 'boom'].map(isClosed)).toEqual([true, false, undefined, undefined, undefined]);
   });
 
   it('список сессий не прочитан — карточка остаётся', () => {
@@ -183,6 +183,18 @@ describe('картинка клавиши без карточек', () => {
     ['отказ сети', async () => { throw new Error('ECONNREFUSED'); }],
   ])('прошлой нет (%s) — пустая клавиша, а не ошибка', async (_name, fetchImpl) => {
     expect((await make(fetchImpl).view.key()).body).toContain('#141416');
+  });
+
+  it('карточка, пришедшая во время скачивания, показывается сразу', async () => {
+    const cards = createNotifyCards();
+    const fetchImpl = async () => {
+      cards.put(body());
+      return png('v1');
+    };
+    const view = createNotifyCardView({
+      cards, getCfg: () => ({ notifyCard: { idleImage: URL_A } }), log: () => {}, fetchImpl,
+    });
+    expect((await view.key()).body).toContain('fill="#c62828"');
   });
 
   it('скачивание ограничено по времени', async () => {

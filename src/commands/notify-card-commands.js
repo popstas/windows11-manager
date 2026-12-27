@@ -55,13 +55,14 @@ function notifyCardCommands({ cards, log }) {
   };
 }
 
-/** `isClosed` для `createNotifyCards`: по дампу ccfzf процесс сессии точно не жив. */
+/** `isClosed` для `createNotifyCards`: жив ли процесс сессии по дампу ccfzf. */
 function sessionClosed(winMan) {
   return (id) => {
     try {
-      return winMan.claudeWtDumpSession?.(id)?.live === false;
+      const live = winMan.claudeWtDumpSession?.(id)?.live;
+      return typeof live === 'boolean' ? !live : undefined;
     } catch {
-      return false;
+      return undefined;
     }
   };
 }
@@ -88,6 +89,7 @@ function createNotifyCardView({ cards, getCfg, log, fetchImpl = fetch, now = Dat
       image = { type, body };
       failed = false;
     } catch (e) {
+      if (url !== idleUrl) return;
       // Одна строка на серию отказов, а не раз в минуту.
       if (!failed) log(`notify-card: idleImage не скачана — ${e.message}`, 'warn');
       failed = true;
@@ -103,6 +105,7 @@ function createNotifyCardView({ cards, getCfg, log, fetchImpl = fetch, now = Dat
       image = null;
       triedAt = -Infinity;
       pending = null;
+      failed = false;
     }
     if (!pending && now() - triedAt >= IDLE_EVERY_MS) {
       triedAt = now();
@@ -113,10 +116,18 @@ function createNotifyCardView({ cards, getCfg, log, fetchImpl = fetch, now = Dat
     return image ?? BLANK;
   }
 
+  const cardImage = () => {
+    const shown = cards.current();
+    return shown && { type: BLANK.type, body: notifyCardSvg(shown) };
+  };
+
   return {
     async key() {
-      const shown = cards.current();
-      return shown ? { type: BLANK.type, body: notifyCardSvg(shown) } : idle();
+      const card = cardImage();
+      if (card) return card;
+      const picture = await idle();
+      // Карточка могла прийти, пока картинка качалась.
+      return cardImage() ?? picture;
     },
     /** Восемь строк: тип, цвет, кто, кегль, три строки текста, `+N`. */
     desktop() {

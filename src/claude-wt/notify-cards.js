@@ -12,19 +12,19 @@ const urgent = (card) => card.type !== 'success';
 /**
  * Одна карточка на сессию. Просроченные и закрытые выпадают при чтении.
  *
- * `isClosed(id)` — сессия есть в списке и закрыта; неизвестный id и сбой чтения
- * — `false`. Закрытой верим только после того, как при этой карточке она хоть
- * раз закрытой не была: дамп отстаёт, и только что переоткрытая сессия ещё
- * значится в нём мёртвой.
+ * `isClosed(id)` — `true`: сессия есть в списке и закрыта; `false`: есть и
+ * открыта; `undefined`: не знаем (нет в списке, список не прочитан). Закрытой
+ * верим только после того, как при этой карточке сессия хоть раз была открытой:
+ * дамп отстаёт, и только что переоткрытая сессия ещё значится в нём мёртвой.
  */
 function createNotifyCards({ now = Date.now, isClosed = () => false } = {}) {
   const cards = new Map();
   let seq = 0;
 
   function closed(card) {
-    const dead = isClosed(card.id);
-    if (!dead) card.seenOpen = true;
-    return dead && card.seenOpen;
+    const state = isClosed(card.id);
+    if (state === false) card.seenOpen = true;
+    return state === true && card.seenOpen;
   }
 
   /** Живые карточки, видимая — первой: alert и busy раньше success, внутри новее выше. */
