@@ -389,3 +389,26 @@ describe('openNewSession: ребёнок скрытого head', () => {
     expect(h.handle.drop).toHaveBeenCalled();
   });
 });
+
+describe('openNewSession: скрытый старт WezTerm', () => {
+  const HEAD_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
+  it.each([
+    ['WezTerm', {}, { detached: true, stdio: 'ignore', windowsHide: true }, 77],
+    ['backgroundHiddenStart: false', { backgroundHiddenStart: false }, { detached: true, stdio: 'ignore' }, undefined],
+    ['Windows Terminal', { terminal: 'wt' }, { detached: true, stdio: 'ignore' }, undefined],
+  ])('%s', async (_, over, options, pid) => {
+    const spawnProcess = vi.fn(() => ({ pid: 77, unref() {} }));
+    const minimizeNew = vi.fn(async () => 33);
+    await run({ ...BODY, headId: HEAD_ID }, {
+      cfg: mergeClaudeWtConfig({ ...cfg, terminal: 'wez', terminals: { wez: { command: 'wezterm-gui.exe', args: ['start', '--'] } }, ...over }),
+      isBackground: () => true,
+      markBackground: () => ({ attach() {}, drop() {} }),
+      spawnProcess,
+      minimizeNew,
+      activeId: () => 11,
+    });
+    expect(spawnProcess.mock.calls[0][2]).toEqual(options);
+    expect(minimizeNew.mock.calls[0][1].pid).toBe(pid);
+  });
+});

@@ -227,6 +227,15 @@
         </label>
       </div>
 
+      <h3 class="group">Background sessions</h3>
+      <div class="field checkbox">
+        <label>
+          <input type="checkbox" id="cfg_claude_wt_background_hidden_start" data-cfg="claudeWt.backgroundHiddenStart" data-cfg-default="true" data-cfg-type="boolean">
+          Start background sessions fully hidden
+        </label>
+        <small>Every background session (Ask, children of a background head, resume, inbox) in WezTerm: the window is never shown. Off: it flashes for a moment before it is minimized. Windows Terminal always flashes. Applies from the next start.</small>
+      </div>
+
       <h3 class="group">Inboxes</h3>
       <p class="tab-note">Inboxes (telegram, email, …) are the <code>claudeWt.inboxes</code> list — edit it in the YAML config (Open config). The background switch below is edited here.</p>
 

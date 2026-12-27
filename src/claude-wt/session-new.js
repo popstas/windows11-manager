@@ -26,7 +26,7 @@ import { planWtLaunch, profileForTerminal, parseCursorPoint } from './project-he
 import { chooseTerminal } from './terminal-helpers.js';
 import { focusSpawnedWindow, focusNewTerminalWindow, placeSpawnedWindow } from './project.js';
 import { placeChildWindow } from './child-place.js';
-import { minimizeNewWindow } from './background-window.js';
+import { spawnTerminal, minimizeNewWindow } from './background-window.js';
 import { claudeWtSessions } from './view.js';
 import { parseSessionNewRequest } from './session-new-helpers.js';
 import { startTiming } from './timing.js';
@@ -182,9 +182,10 @@ async function openNewSession(body, deps = {}) {
   // терминал при создании окна, фокус вернётся сюда.
   const prevActive = childPlan ? safeActiveId(activeId) : 0;
   let hidden = null;
+  let pid;
   try {
     if (background) hidden = markBackground(vars.sessionId, vars.name);
-    spawnProcess(command, args, { detached: true, stdio: 'ignore' }).unref();
+    pid = spawnTerminal(spawnProcess, command, args, background && cfg);
   } catch (e) {
     hidden?.drop();
     return { ok: false, status: 500, action: 'spawn', reason: e.message };
@@ -213,7 +214,7 @@ async function openNewSession(body, deps = {}) {
       return r;
     });
   let tail;
-  if (background) tail = minimizeNew(known, { prevActive }).then(hwnd => hwnd && hidden?.attach(hwnd));
+  if (background) tail = minimizeNew(known, { prevActive, pid }).then(hwnd => hwnd && hidden?.attach(hwnd));
   else if (childPlan) tail = focusByTitle(vars.name, { mark, cursor, place, raise: false });
   else if (cursor) tail = focusNew(known, { ...deps, mark, cursor, defaultZone: true });
   else tail = focusByTitle(vars.name, { mark });

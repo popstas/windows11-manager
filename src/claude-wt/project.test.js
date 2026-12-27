@@ -868,3 +868,31 @@ describe('openAgentInDir agy', () => {
     expect(h.spawned).toEqual([]);
   });
 });
+
+describe('скрытый старт WezTerm: openClaudeProject и resumeClaudeSession', () => {
+  const REMOTE = `exec $SHELL -ic 'cd -- "$1" && exec claude -n "$2" --session-id "$3"' x '{cwd}' '{name}' '{sessionId}'`;
+  const marks = () => ({ attach() {}, drop() {} });
+
+  it.each([
+    ['WezTerm', {}, { detached: true, stdio: 'ignore', windowsHide: true }, 77],
+    ['backgroundHiddenStart: false', { backgroundHiddenStart: false }, { detached: true, stdio: 'ignore' }, undefined],
+    ['Windows Terminal', { terminal: 'wt' }, { detached: true, stdio: 'ignore' }, undefined],
+  ])('%s', async (_, over, options, pid) => {
+    const cfg = { terminal: 'wez', terminals: { wez: { command: 'wezterm-gui.exe', args: ['start', '--'] } }, projects: [], ...over };
+    const spawnProcess = vi.fn(() => ({ pid: 77, unref() {} }));
+    const minimizeNew = vi.fn(async () => 33);
+    const deps = { spawnProcess, minimizeNew, listWindows: () => [], activeId: () => 11, projectCwdOf: () => '' };
+    const opts = { background: true, markBackground: marks };
+
+    await openClaudeProject(
+      { cwd: '/p/site', name: 'site-2', reuseOpen: false, ...opts },
+      { ...deps, cfg: { ...cfg, launchNew: { args: ['ssh', '-t', 'h', REMOTE] } } },
+    );
+    await resumeClaudeSession(
+      { id: 'abc', ...opts },
+      { ...deps, cfg: { ...cfg, launch: { args: ['ssh', '-t', 'h', 'ccfzf --session {id}'] } } },
+    );
+    expect(spawnProcess.mock.calls.map(c => c[2])).toEqual([options, options]);
+    expect(minimizeNew.mock.calls.map(c => c[1].pid)).toEqual([pid, pid]);
+  });
+});

@@ -22,6 +22,11 @@ function getVisibleWindowIds() {
   return addon.getWindows().filter(id => addon.isWindowVisible(id));
 }
 
+// Все верхнеуровневые hwnd, и невидимые тоже: так ищется окно скрытого запуска.
+function getAllWindowIds() {
+  return addon?.getWindows ? addon.getWindows() : [];
+}
+
 // Bare hwnd of the foreground window — GetForegroundWindow() and nothing else.
 // windowManager.getActiveWindow() wraps the same hwnd in a Window, whose
 // constructor calls initWindow (OpenProcess + exe path); that is exactly the
@@ -261,6 +266,7 @@ function focusWindow(rule) {
 export { matchRules, isWindowExcluded } from './windows-helpers.js';
 export {
   getVisibleWindowIds,
+  getAllWindowIds,
   getLastInputAt,
   hasTaskbarControl,
   setTaskbarProgress,
