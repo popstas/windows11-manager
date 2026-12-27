@@ -602,6 +602,9 @@ function createAnswers({
     return goto ?? { ...base, actions: [] };
   }
 
+  /** Открыто меню сессии из Answer, а там уже другая (клавиша 7) или Answer не активен. */
+  const leftAnswerMenu = (deck) => Boolean(menu?.answerId) && menu.answerId !== deck?.id;
+
   /** Действие на клавише 1–7 этого вида. */
   const actionOn = (view, key) => (TAIL_KEYS.includes(key)
     ? view?.tail?.[key - TAIL_KEYS[0]] : view?.actions[key - 1]);
@@ -612,8 +615,7 @@ function createAnswers({
       const deck = answerWindow?.active() ?? null;
       // Экран скиллов — для терминала: в Answer он не нужен.
       if (deck && menu?.kind === 'skills') closeMenu('открыт Answer');
-      // Меню сессии из Answer, а там уже другая (клавиша 7): не действовать на прежнюю.
-      if (deck && menu?.answerId && menu.answerId !== deck.id) closeMenu('в Answer другая сессия');
+      if (leftAnswerMenu(deck)) closeMenu('Answer закрыт или в нём другая сессия');
       noteDeck(deck);
       view = {
         ...look(deck),
@@ -834,7 +836,7 @@ function createAnswers({
    */
   function pressMenu(key, version, hold) {
     const action = KEYS.includes(key) ? current.view.actions[key - 1] : null;
-    if (!action || version !== current.version || now() < pausedUntil) {
+    if (!action || version !== current.version || now() < pausedUntil || leftAnswerMenu(answerWindow?.active())) {
       return stale(version);
     }
     const { session, cfg } = menu;

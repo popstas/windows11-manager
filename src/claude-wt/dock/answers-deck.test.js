@@ -188,12 +188,18 @@ describe('клавиши в Answer', () => {
     expect(answers.more().body).toEqual(frame);
   });
 
-  it('в Answer другая сессия — меню прежней закрывается', () => {
-    const { show, answers, answerWindow } = setup();
-    show({ view: 'none', letters: [], n: null });
-    answers.more();
-    answerWindow.accept(view({ view: 'none', letters: [], n: null, seq: 2, id: 'sess-next' }));
-    expect(answers.frame().mode).toBeUndefined();
+  it.each([
+    ['в нём другая сессия', ({ answerWindow }) => answerWindow.accept(view({ view: 'none', letters: [], n: null, seq: 2, id: 'sess-next' }))],
+    ['Answer ушёл из фокуса', ({ world }) => { world.active = TERMINAL; }],
+  ])('меню сессии из Answer: %s — пункт не нажать, меню закрывается', async (_name, move) => {
+    const ctx = setup();
+    ctx.show({ view: 'none', letters: [], n: null });
+    const menu = ctx.answers.more().body;
+    ctx.world.time += 1000;
+    move(ctx);
+    expect((await ctx.press(1, menu)).status).toBe(409);
+    expect(ctx.answers.frame().mode).toBeUndefined();
+    expect(ctx.sent).toEqual([]);
   });
 
   it('без вопросов «…» — меню сессии из вида; клавиши 6 и 7 работают и при нём', async () => {
