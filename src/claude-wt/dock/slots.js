@@ -203,7 +203,7 @@ function parentsOf(res, sessions) {
 function createDock({
   winMan, config, log, now = Date.now, clock = () => performance.now(),
   childIds = () => new Set(), dimmedIds = () => new Set(), childrenMuted = childrenMutedNow,
-  onChange = () => {},
+  answerId = () => null, onChange = () => {},
 }) {
   const cfg = dockConfig(config);
   if (!cfg) return null;
@@ -227,6 +227,8 @@ function createDock({
   let read = null;
   // Меню «ещё» открыто на сессии: `{ id, nonce }` (`setMenuSession`), иначе null.
   let menuFor = null;
+  // Сессия, обведённая в `current` как открытая в Answer (`answerId`).
+  let lit = null;
 
   const quietOne = (s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s);
 
@@ -255,9 +257,11 @@ function createDock({
     // Берётся на каждой сборке, а не вместе с чтением: карточка краснеет и
     // гаснет от хода времени, а порог меняют без перезапуска службы.
     const cache = { nowSec: now() / 1000, redMin: cacheRedMin() };
+    lit = answerId();
+    const light = (list) => list.map((slot) => (lit && slot.id === lit ? { ...slot, answerOpen: true } : slot));
     if (menuFor) {
       const row = navRow({ sessions, focusId: menuFor.id, parents, limit: cfg.slots, sort: cfg.sort });
-      if (row.length) return makeFrame(orderedSlots(row.map(quiet), cfg, cache), cfg, `nav:${menuFor.id}:${menuFor.nonce}`);
+      if (row.length) return makeFrame(light(orderedSlots(row.map(quiet), cfg, cache)), cfg, `nav:${menuFor.id}:${menuFor.nonce}`);
     }
     const children = cfg.hideChildren ? kids : new Set();
     const dimmed = cfg.hideDimmed ? dim : new Set();
@@ -265,12 +269,16 @@ function createDock({
     const forSlots = sessions.filter((s) => (s.open || !cfg.openOnly)
       && !children.has(s.id) && !dimmed.has(s.id))
       .map(quiet);
-    return makeFrame(markedSlots(forSlots, cfg, cache), cfg);
+    return makeFrame(light(markedSlots(forSlots, cfg, cache)), cfg);
   }
 
   function refresh() {
     const at = now();
-    if (at - takenAt < cfg.intervalMs) return current;
+    if (at - takenAt < cfg.intervalMs) {
+      // Окно Answer открыли, закрыли или переключили: чтение не нужно, только рамка.
+      if (answerId() !== lit) current = build();
+      return current;
+    }
     // Отметка ставится и за неудачу: чтение синхронное, и долгий отказ на
     // каждый опрос держал бы службу так же, как долгая сборка.
     takenAt = at;

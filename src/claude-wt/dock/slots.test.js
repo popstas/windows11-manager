@@ -939,3 +939,21 @@ describe('порог красной кнопки из конфига', () => {
     }
   });
 });
+
+describe('сессия, открытая в Answer', () => {
+  it('обведена белой рамкой; рамка меняет версию и гаснет без перечитывания', () => {
+    let open = null;
+    const winMan = fakeWinMan([session(), session({ id: 'bbb', title: 'beta', lastActivity: 50 })]);
+    const dock = createDock({ winMan, config: CONFIG, log: () => {}, answerId: () => open });
+    const plain = dock.frame();
+    const framed = (frame) => frame.slots.filter(({ svg }) => svg.includes('stroke-width="6"'));
+    expect(framed(plain)).toEqual([]);
+    open = 'bbb';
+    const lit = dock.frame();
+    expect(framed(lit).map(({ slot }) => slot)).toEqual([2]);
+    expect(lit.version).not.toBe(plain.version);
+    open = null;
+    expect(dock.frame().version).toBe(plain.version);
+    expect(winMan.calls.count).toBe(1);
+  });
+});

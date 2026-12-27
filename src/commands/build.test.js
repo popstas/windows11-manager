@@ -356,6 +356,17 @@ describe('claude-dock-press', () => {
     expect(result).toEqual({ pressed: true });
   });
 
+  it('активен Answer — сессия открывается в нём, окно не поднимается; канал не ответил — 502', async () => {
+    const winMan = focusable();
+    const answerWindow = { active: () => ({ id: 'other' }) };
+    const picker = { send: vi.fn().mockResolvedValueOnce({ ok: true }).mockResolvedValue({ ok: false, reason: 'нет' }) };
+    const map = makeMap({ winMan, dock: dockWith({ id: 'sess-1' }), answerWindow, picker });
+
+    expect(await map['claude-dock-press']({ slot: 2 })).toEqual({ pressed: true });
+    expect(picker.send).toHaveBeenCalledWith({ open: 'answers', id: 'sess-1' });
+    expect(winMan.focusTerminalWindow).not.toHaveBeenCalled();
+  });
+
   it('пустой слот не зовёт фокус и не молчит', async () => {
     // Нажатие на пустую кнопку — не ошибка транспорта, но и не тишина:
     // человек нажал, а не случилось ничего, и в логе должна остаться строка.

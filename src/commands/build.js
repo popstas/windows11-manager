@@ -28,7 +28,7 @@ const SLOT_COUNT_DEFAULT = 10;
  */
 function buildCommandMap({
   winMan, config, log, notify, haExport, publishDone = () => {}, dock = null, taskbar = null, sessionIcons = null, taskbarHide = null, inboxes = null, opening = undefined,
-  answers = null, say = null, bellMail = null, closedAnswers = null,
+  answers = null, say = null, bellMail = null, closedAnswers = null, answerWindow = null, picker = null,
 }) {
   const windows = windowCommands({ winMan, config, log, notify });
   const claude = claudeCommands({
@@ -113,6 +113,16 @@ function buildCommandMap({
         // Клавиша ряда группы (меню «ещё» открыто): меню закрывается сразу, до
         // подъёма окна, — как у пункта меню. Средний ряд возвращается обычным.
         if (found.nav) answers?.leaveMenu(`нажата сессия группы в слоте ${slot}`);
+        // Активен Answer — сессия открывается в нём, окно терминала не поднимается.
+        if (answerWindow?.active()) {
+          const sent = await picker.send({ open: 'answers', id: found.id });
+          if (!sent.ok) {
+            log(`streamdock: слот ${slot} — Answer не открыт: ${sent.reason}`, 'warn');
+            return { httpStatus: 502, error: 'picker unavailable' };
+          }
+          log(`streamdock: слот ${slot} — в Answer сессия ${found.id}`);
+          return { pressed: true };
+        }
         await claude['claude-focus']({ id: found.id });
         // Удачное нажатие тоже оставляет след: без этой строки в логе видны были бы
         // только промахи, а разбираться приходится именно с тем, какая кнопка какую

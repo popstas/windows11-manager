@@ -43,6 +43,13 @@ describe('menuItems', () => {
     ]);
   });
 
+  it('у сессии с окном первым — show, terminal — его удержание', () => {
+    const [first] = menuItems({ ...session, window: true }, cfg);
+    expect(first).toEqual({ id: 'show', label: 'show', target: 's', hold: { id: 'terminal', label: 'terminal', target: '/home/u/projects/demo' } });
+    // Каталог Windows: шелла по ssh нет, удерживать нечего.
+    expect(menuItems({ ...session, window: true, cwd: 'C:\\p' }, cfg)[0]).toEqual({ id: 'show', label: 'show', target: 's' });
+  });
+
   it('нет сессии — пять пустых', () => {
     expect(menuItems(null, cfg)).toEqual([null, null, null, null, null]);
   });

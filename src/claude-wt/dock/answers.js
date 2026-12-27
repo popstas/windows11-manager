@@ -103,6 +103,14 @@
  * нажатие поднимает окно этой сессии тем же путём, что нажатие слота. В
  * терминал ничего не печатается, очередь не нужна.
  *
+ * Окно Answer пикера (ADR 0007, answer-window.js). Пока оно активно, верхний
+ * ряд рисуется по присланному виду, а нажатие уходит в пикер по его каналу
+ * (picker-pipe.js) с `boot` и `seq` нарисованного кадра, мимо очереди печати.
+ * Клавиши 6 и 7 — вне Answer «список» и «Answer с числом», в Answer
+ * «просмотрено»/«закрыть» и «следующая»/«предыдущая»; они работают и при
+ * открытом меню. «…» в Answer при вопросах меняет ряд на ряд действий и
+ * обратно, без вопросов открывает меню сессии из вида.
+ *
  * Фонового опроса нет: окно читается, только когда плагин просит кнопки или
  * нажимает их и пока печатаются нажатия. Таймеров два: короткое ожидание
  * перед Enter и возврат из открытого меню.
@@ -119,13 +127,19 @@ import {
 } from './answer-checks.js';
 import { createPressQueue } from './press-queue.js';
 import { createReplyGuard } from './reply-guard.js';
-import { answerSvg } from './render-answers.js';
+import { keySvg } from './render-answers.js';
+import { answerRow, tailRow, ACTION_ROW } from './answer-window.js';
 import { menuItems, agentMenuItems, normalizeDockMenu } from './menu.js';
 import { createMenuOpeners, findZed } from './menu-open.js';
 import { oldestWaiting } from './waiting.js';
 import { parseCombo } from './win-input.js';
 
 const KEYS = [1, 2, 3, 4, 5];
+// Две клавиши нижнего ряда (`tailRow`): отдельно от верхних — шаги ответов,
+// команды и меню их не занимают.
+const TAIL_KEYS = [6, 7];
+// Как часто пересчитывать число на клавише Answer — такт значка трея пикера.
+const UNREAD_EVERY_MS = 5000;
 
 // Пауза, пока новый шаг только показан; нажатие в это время отбрасывается, а не
 // откладывается. `option` и `enter` — что показано: дребезг не должен нажать
@@ -139,7 +153,7 @@ const KEYS = [1, 2, 3, 4, 5];
 // диалога: дребезг не должен переключить окно.
 const PAUSE_MS = {
   option: 100, enter: 100, command: 0, reply: 100, dialog: 100, menu: 500, goto: 500, copy: 100, compact: 100,
-  rollback: 1000,
+  rollback: 1000, deck: 100,
 };
 
 // `compact →`: пауза между вставкой текста блока и Enter. Ждать текста в поле
@@ -371,6 +385,9 @@ function createAnswers({
   // плагин не ждал таймера сборки. Нажатие и «ещё» будит сам http-обработчик.
   onChange = () => {},
   replyGuard = createReplyGuard(),
+  // Вид окна Answer (`createAnswerWindow`), канал пикера (`createPickerPipe`) и
+  // число непрочитанных, как у значка его трея.
+  answerWindow = null, picker = null, unread = () => 0,
 }) {
   // sessionId → { choicesId, step, key }; дольше всех не активная — первая.
   // `key` — клавиша последнего напечатанного нажатия, на первом шаге её нет.
@@ -406,6 +423,11 @@ function createAnswers({
   // Версия нажатия пункта меню или «Ждёт меня» → обещание результата
   // (`sent | refused`): печати нет, очередь их не знает.
   const directResults = new Map();
+  // `boot seq` вида Answer в последнем кадре, `null` — кадр не Answer.
+  let shownDeck = null;
+  // Вид, при котором «…» открыла ряд действий вместо вариантов.
+  let actionsFor = null;
+  let counted = { at: -Infinity, n: 0 };
   // Когда принято последнее нажатие, ушедшее в очередь (`GOTO_AFTER_PRESS_MS`).
   let lastAcceptedAt = -Infinity;
   // sessionId → хэш блока, принятого `compact →`: тот же блок второй раз не
@@ -497,10 +519,46 @@ function createAnswers({
     return { ...base, mode: 'goto', actions: [{ kind: 'goto', label: `→ ${target.label}`, id: target.id }] };
   }
 
-  function look() {
+  const deckKey = ({ boot, seq }) => `${boot} ${seq}`;
+
+  function unreadCount() {
+    if (now() - counted.at >= UNREAD_EVERY_MS) {
+      let { n } = counted;
+      try {
+        n = unread();
+      } catch (e) {
+        log(`streamdock: непрочитанные не посчитаны — ${e.message}`, 'warn');
+      }
+      counted = { at: now(), n };
+    }
+    return counted.n;
+  }
+
+  /**
+   * Кадр Answer открылся, закрылся или сменил вид — пауза: дребезг не должен
+   * попасть в то, что встало на клавишу (Enter на месте последнего ответа).
+   */
+  function noteDeck(deck) {
+    const key = deck ? deckKey(deck) : null;
+    if (!deck) actionsFor = null;
+    if (key === shownDeck) return;
+    const switched = (key === null) !== (shownDeck === null);
+    shownDeck = key;
+    pausedUntil = Math.max(pausedUntil, now() + (switched ? PAUSE_MS.menu : PAUSE_MS.deck));
+  }
+
+  function look(deck) {
     if (menu?.kind === 'items') {
-      const actions = menu.items.map((item) => (item ? { kind: 'menu', label: item.label, item } : null));
+      const actions = menu.items.map((item) => (item
+        ? { kind: 'menu', label: item.label, item, ...(item.hold ? { holdIcon: 'term' } : {}) }
+        : null));
       return { mode: 'menu', nonce: menu.nonce, sessionId: menu.session?.id ?? null, actions };
+    }
+    if (deck) {
+      dropScreen();
+      return actionsFor === deckKey(deck)
+        ? { mode: 'answer-actions', actions: ACTION_ROW }
+        : { mode: 'answer', actions: answerRow(deck) };
     }
     // Экран скиллов — снимок при открытии: окна не читаются. Пришёл новый
     // ответ или активно другое окно — нажатие отклонит проверка перед печатью.
@@ -544,29 +602,42 @@ function createAnswers({
     return goto ?? { ...base, actions: [] };
   }
 
+  /** Открыто меню сессии из Answer, а там уже другая (клавиша 7) или Answer не активен. */
+  const leftAnswerMenu = (deck) => Boolean(menu?.answerId) && menu.answerId !== deck?.id;
+
+  /** Действие на клавише 1–7 этого вида. */
+  const actionOn = (view, key) => (TAIL_KEYS.includes(key)
+    ? view?.tail?.[key - TAIL_KEYS[0]] : view?.actions[key - 1]);
+
   function frame() {
     let view;
     try {
-      view = look();
+      const deck = answerWindow?.active() ?? null;
+      // Экран скиллов — для терминала: в Answer он не нужен.
+      if (deck && menu?.kind === 'skills') closeMenu('открыт Answer');
+      if (leftAnswerMenu(deck)) closeMenu('Answer закрыт или в нём другая сессия');
+      noteDeck(deck);
+      view = {
+        ...look(deck),
+        tail: tailRow(deck, deck ? 0 : unreadCount()),
+        ...(deck ? { deck: { boot: deck.boot, seq: deck.seq } } : {}),
+      };
       lastError = '';
     } catch (e) {
       if (e.message !== lastError) log(`streamdock: вопросы не прочитаны — ${e.message}`, 'error');
       lastError = e.message;
-      view = { failed: true, actions: [] };
+      view = { failed: true, actions: [], tail: [] };
     }
     const id = JSON.stringify(view);
     // Версия случайная, а не хэш вида: вернулись в прежнее окно — она новая, и
     // запоздавшее нажатие по старой картинке не сработает.
     if (current?.id !== id) {
-      const keys = KEYS.map((key, i) => {
-        const action = view.actions[i];
-        return { key, svg: action ? answerSvg(action.label, action.kind) : answerSvg('', 'blank') };
-      });
+      const keys = [...KEYS, ...TAIL_KEYS].map((key) => ({ key, svg: keySvg(actionOn(view, key)) }));
       current = { id, view, keys, version: randomId() };
     }
     // `mode` — только у меню и экрана скиллов: прежний плагин о нём не знает,
     // новый без него считает меню закрытым и не подсвечивает «ещё».
-    const overlay = view.mode === 'menu' || view.mode === 'skills';
+    const overlay = view.mode === 'menu' || view.mode === 'skills' || view.mode === 'answer-actions';
     return { version: current.version, keys: current.keys, ...(overlay ? { mode: 'menu' } : {}) };
   }
 
@@ -580,7 +651,10 @@ function createAnswers({
   function menuSession(id, fallbackCwd = '') {
     const res = winMan.claudeWtSessions({ openOnly: true, oneOff: true });
     const s = res?.ok ? res.sessions.find((x) => x.id === id) : null;
-    return { id, cwd: s?.cwd || fallbackCwd || '', pr_url: s?.pr_url ?? '', vendor: s?.vendor ?? '' };
+    return {
+      id, cwd: s?.cwd || fallbackCwd || '', pr_url: s?.pr_url ?? '', vendor: s?.vendor ?? '',
+      window: Boolean(focus && s?.open && s.windowId),
+    };
   }
 
   /**
@@ -617,10 +691,10 @@ function createAnswers({
 
   const MENU_CLOSED = { items: 'меню «ещё» закрыто', skills: 'экран скиллов закрыт' };
 
-  function openMenu(session) {
+  function openMenu(session, extra = {}) {
     const cfg = menuConfig();
     const withZed = { ...cfg, zedExe: findZedExe(cfg) };
-    setMenu({ kind: 'items', session, items: menuItems(session, withZed), cfg: withZed }, cfg.timeoutMs);
+    setMenu({ kind: 'items', session, items: menuItems(session, withZed), cfg: withZed, ...extra }, cfg.timeoutMs);
     log(`streamdock: меню «ещё» открыто, сессия ${session?.id ?? 'нет'}`);
   }
 
@@ -663,6 +737,11 @@ function createAnswers({
         closeMenu('нажата «ещё»');
         return { status: 200, body: frame() };
       }
+      const deck = answerWindow?.active();
+      if (deck) {
+        moreInAnswer(deck);
+        return { status: 200, body: frame() };
+      }
       const hwnd = winMan.getActiveWindowId();
       const found = readWindow(hwnd)?.found;
       if (canAnswer(found) || busy(found)) openSkills(hwnd, found);
@@ -674,6 +753,51 @@ function createAnswers({
     if (hit.stale) return { status: 409, body: frame() };
     openMenu(hit.id ? menuSession(hit.id) : null);
     return { status: 200, body: frame() };
+  }
+
+  /** «…» в Answer: ряд действий вместо вариантов и обратно; без вопросов — меню сессии. */
+  function moreInAnswer(deck) {
+    // Открыто поле ввода или экран пикера — менять ряд нечем.
+    if (deck.field) return;
+    if (deck.view === 'none') {
+      openMenu(menuSession(deck.id), { answerId: deck.id });
+      return;
+    }
+    actionsFor = actionsFor === deckKey(deck) ? null : deckKey(deck);
+    current = null;
+    pausedUntil = Math.max(pausedUntil, now() + PAUSE_MS.menu);
+  }
+
+  /** Нажатие в Answer или на клавишах 6 и 7: сообщение пикеру. Текстов в нём нет. */
+  async function runDeck(deck, { do: what, arg }, pressed) {
+    const message = what === 'list' || what === 'answers'
+      ? { open: what }
+      : { deck: { ...deck, do: what, ...(arg === undefined ? {} : { arg }) } };
+    const res = (await picker?.send(message)) ?? { ok: false, reason: 'нет канала пикера' };
+    if (res.ok) {
+      log(`streamdock: Answer, ${what}${arg === undefined ? '' : ` ${arg}`} — пикер принял`);
+      return { result: 'sent' };
+    }
+    log(`streamdock: Answer, ${what} — ${res.reason}`, 'warn');
+    // Новая версия: плагин перерисует клавиши. Отказ мог прийти поздно, когда на
+    // клавишах уже другой кадр, — его не трогаем.
+    if (current?.version === pressed) current = null;
+    onChange();
+    return { result: 'refused', reason: res.reason };
+  }
+
+  function pressDeck(key, version, hold) {
+    const view = current?.view;
+    const action = actionOn(view, key);
+    // Кадр мог отстать от окна: Answer потерял фокус или открылся, а опроса
+    // ещё не было. `boot` и `seq` при этом прежние, и пикер такое бы принял.
+    const live = answerWindow?.active();
+    const moved = (live ? deckKey(live) : null) !== (view?.deck ? deckKey(view.deck) : null);
+    if (!action || version !== current.version || now() < pausedUntil || moved) return stale(version);
+    // Одна версия — одно нажатие.
+    current = { ...current, version: randomId() };
+    keepResult(version, runDeck(view.deck, (hold && action.hold) || action, current.version));
+    return { status: 200, body: { ...pressFrame(version), queued: true } };
   }
 
   /** Пункт меню: открыть окно. Текст исключения — только в журнал. */
@@ -710,19 +834,29 @@ function createAnswers({
    * `agent` не открывает ничего — на клавиши встаёт второй уровень с агентами
    * (всегда, даже с одним пунктом) и своим сроком возврата.
    */
-  function pressMenu(key, version) {
+  function pressMenu(key, version, hold) {
     const action = KEYS.includes(key) ? current.view.actions[key - 1] : null;
-    if (!action || version !== current.version || now() < pausedUntil) {
+    if (!action || version !== current.version || now() < pausedUntil || leftAnswerMenu(answerWindow?.active())) {
       return stale(version);
     }
     const { session, cfg } = menu;
-    if (action.item.id === 'agent') {
-      setMenu({ kind: 'items', session, items: agentMenuItems(session), cfg }, cfg.timeoutMs);
+    let { item } = action;
+    if (item.id === 'show') {
+      if (hold && item.hold) {
+        item = item.hold;
+      } else {
+        closeMenu('нажат пункт show');
+        keepResult(version, runFocus(item.target, 'меню «ещё», show'));
+        return { status: 200, body: { ...frame(), queued: true } };
+      }
+    }
+    if (item.id === 'agent') {
+      setMenu({ kind: 'items', session, items: agentMenuItems(session), cfg, answerId: menu.answerId }, cfg.timeoutMs);
       log(`streamdock: меню «ещё», второй уровень «агент», сессия ${session?.id ?? 'нет'}`);
       return { status: 200, body: frame() };
     }
-    closeMenu(`нажат пункт ${action.item.id}`);
-    keepResult(version, runMenuItem(action.item, session, cfg));
+    closeMenu(`нажат пункт ${item.id}`);
+    keepResult(version, runMenuItem(item, session, cfg));
     return { status: 200, body: { ...frame(), queued: true } };
   }
 
@@ -756,18 +890,18 @@ function createAnswers({
     }
   }
 
-  /** «Ждёт меня»: поднять окно сессии. Текст исключения — только в журнал. */
-  async function runGoto({ id }) {
+  /** Поднять окно сессии («Ждёт меня», `show`). Текст исключения — только в журнал. */
+  async function runFocus(id, what) {
     try {
       const res = await focus(id);
       if (res?.ok) {
-        log(`streamdock: «ждёт меня» — поднята сессия ${id}${res.foreground === false ? ' (окно не вышло вперёд)' : ''}`);
+        log(`streamdock: ${what} — поднята сессия ${id}${res.foreground === false ? ' (окно не вышло вперёд)' : ''}`);
         return { result: 'sent' };
       }
-      log(`streamdock: «ждёт меня» — сессия ${id} не поднята — ${res?.reason ?? 'нет ответа'}`, 'warn');
+      log(`streamdock: ${what} — сессия ${id} не поднята — ${res?.reason ?? 'нет ответа'}`, 'warn');
       return { result: 'refused', reason: 'окно сессии не поднялось' };
     } catch (e) {
-      log(`streamdock: «ждёт меня» — сессия ${id} сорвалась — ${e.message}`, 'error');
+      log(`streamdock: ${what} — сессия ${id} сорвалась — ${e.message}`, 'error');
       return { result: 'refused', reason: 'окно сессии не поднялось' };
     }
   }
@@ -1385,7 +1519,9 @@ function createAnswers({
   async function press(key, version, { hold = false } = {}) {
     // Пока меню открыто, на клавишах его пункты: ответ и команда по своей
     // версии сюда не попадут — версия у кадра меню другая.
-    if (current?.view.mode === 'menu') return pressMenu(key, version);
+    const mode = current?.view.mode;
+    if (TAIL_KEYS.includes(key) || mode === 'answer' || mode === 'answer-actions') return pressDeck(key, version, hold);
+    if (mode === 'menu') return pressMenu(key, version, hold);
     const action = KEYS.includes(key) ? current?.view.actions[key - 1] : undefined;
     const last = queue.last();
     if (!action || version !== current.version || now() < pausedUntil || !isStepCurrent(current.view, last)) {
@@ -1395,7 +1531,7 @@ function createAnswers({
       // Одна версия — одно нажатие: второе по тому же кадру — 409.
       const view = current.view;
       current = { ...current, version: randomId() };
-      keepResult(version, action.kind === 'goto' ? runGoto(action) : runCopy(view, action));
+      keepResult(version, action.kind === 'goto' ? runFocus(action.id, '«ждёт меня»') : runCopy(view, action));
       return { status: 200, body: { ...pressFrame(version), queued: true } };
     }
     const { hwnd, sessionId, choicesId } = current.view;
@@ -1448,7 +1584,7 @@ function createAnswers({
     return outcome ? { status: 200, body: outcome } : { status: 404, body: { error: 'Unknown press' } };
   }
 
-  return { count: KEYS.length, frame, press, result, more, leaveMenu };
+  return { count: KEYS.length + TAIL_KEYS.length, frame, press, result, more, leaveMenu };
 }
 
 export { createAnswers };

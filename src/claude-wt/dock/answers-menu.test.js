@@ -6,7 +6,7 @@ import { normalizeDockMenu } from './menu.js';
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
 const PR = 'https://github.com/owner/repo/pull/94';
 
-function setup({ sessions, active = 10, timeoutMs = 10_000 } = {}) {
+function setup({ sessions, active = 10, timeoutMs = 10_000, focus = null } = {}) {
   const world = {
     time: 10_000,
     active,
@@ -60,7 +60,7 @@ function setup({ sessions, active = 10, timeoutMs = 10_000 } = {}) {
   const answers = createAnswers({
     winMan, wezterm, log: (msg, level = 'info') => logs.push(`${level}: ${msg}`),
     now: () => world.time, randomId: () => `v${++id}`, defer: (fn) => fn(),
-    dock, openers, findZedExe: () => 'C:\\Zed\\Zed.exe', setTimer, clearTimer, onChange,
+    dock, openers, findZedExe: () => 'C:\\Zed\\Zed.exe', setTimer, clearTimer, onChange, focus,
   });
   /** Часы вперёд; сработают таймеры, чей срок пришёл. */
   const tick = (ms) => {
@@ -76,7 +76,8 @@ function setup({ sessions, active = 10, timeoutMs = 10_000 } = {}) {
 }
 
 /** Надписи клавиш кадра; пустая — ''. */
-const labels = (frame) => frame.keys.map(({ svg }) => [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(' '));
+// Верхний ряд; клавиши 6 и 7 — в answers-deck.test.js.
+const labels = (frame) => frame.keys.slice(0, 5).map(({ svg }) => [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(' '));
 
 describe('меню «ещё…»: открыть и закрыть', () => {
   it('без меню кадр прежний: без mode, на клавишах команды сессии', () => {
@@ -134,7 +135,7 @@ describe('меню «ещё…»: открыть и закрыть', () => {
     world.active = 20;
     const { body } = answers.more();
     expect(body.mode).toBe('menu');
-    expect(body.keys.every(({ svg }) => !svg.includes('<text'))).toBe(true);
+    expect(body.keys.slice(0, 5).every(({ svg }) => !svg.includes('<text'))).toBe(true);
   });
 });
 
@@ -464,5 +465,31 @@ describe('меню «ещё…» и средний ряд доски', () => {
     answers.leaveMenu('тест');
     expect(answers.frame().mode).toBe('menu');
     expect(onChange).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('меню «ещё…»: show у сессии с окном', () => {
+  const open = () => {
+    const focus = vi.fn(async () => ({ ok: true }));
+    const ctx = setup({ focus, sessions: [{ id: 'sess-demo', cwd: '/home/u/projects/demo', open: true, windowId: 10 }] });
+    const menu = ctx.answers.more().body;
+    ctx.world.time += 1000;
+    return { ...ctx, menu, focus };
+  };
+
+  it('нажатие поднимает окно тем же focus, что «Ждёт меня»', async () => {
+    const { answers, menu, focus, opened } = open();
+    expect(labels(menu)[0]).toBe('show');
+    expect((await answers.press(1, menu.version)).status).toBe(200);
+    expect((await answers.result(menu.version)).body).toEqual({ result: 'sent' });
+    expect(focus).toHaveBeenCalledWith('sess-demo');
+    expect(opened).toEqual([]);
+  });
+
+  it('удержание — прежний terminal', async () => {
+    const { answers, menu, focus, opened } = open();
+    await answers.press(1, menu.version, { hold: true });
+    expect(opened).toEqual([['terminal', '/home/u/projects/demo']]);
+    expect(focus).not.toHaveBeenCalled();
   });
 });
