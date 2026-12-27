@@ -46,6 +46,9 @@ describe('createAnswerWindow', () => {
     expect(win.active().id).toBe('sess-1');
     win.accept(body({ boot: 'b2', seq: 1, id: 'after-restart' }));
     expect(win.active()).toMatchObject({ id: 'after-restart', boot: 'b2', seq: 1 });
+    // Запоздавший POST прошлого запуска.
+    expect(win.accept(body({ seq: 99 }))).toBe(true);
+    expect(win.active().id).toBe('after-restart');
   });
 
   it('кривое тело — false и прежний вид; тексты из тела не хранятся', () => {

@@ -765,7 +765,7 @@ function createAnswers({
   }
 
   /** Нажатие в Answer или на клавишах 6 и 7: сообщение пикеру. Текстов в нём нет. */
-  async function runDeck(deck, { do: what, arg }) {
+  async function runDeck(deck, { do: what, arg }, pressed) {
     const message = what === 'list' || what === 'answers'
       ? { open: what }
       : { deck: { ...deck, do: what, ...(arg === undefined ? {} : { arg }) } };
@@ -775,8 +775,9 @@ function createAnswers({
       return { result: 'sent' };
     }
     log(`streamdock: Answer, ${what} — ${res.reason}`, 'warn');
-    // Новая версия: плагин перерисует клавиши, а прежний кадр больше не нажать.
-    current = null;
+    // Новая версия: плагин перерисует клавиши. Отказ мог прийти поздно, когда на
+    // клавишах уже другой кадр, — его не трогаем.
+    if (current?.version === pressed) current = null;
     onChange();
     return { result: 'refused', reason: res.reason };
   }
@@ -791,7 +792,7 @@ function createAnswers({
     if (!action || version !== current.version || now() < pausedUntil || moved) return stale(version);
     // Одна версия — одно нажатие.
     current = { ...current, version: randomId() };
-    keepResult(version, runDeck(view.deck, (hold && action.hold) || action));
+    keepResult(version, runDeck(view.deck, (hold && action.hold) || action, current.version));
     return { status: 200, body: { ...pressFrame(version), queued: true } };
   }
 

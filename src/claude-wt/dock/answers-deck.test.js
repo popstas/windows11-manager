@@ -121,6 +121,19 @@ describe('клавиши в Answer', () => {
     expect(answers.frame().version).not.toBe(frame.version);
   });
 
+  it('поздний отказ не сбрасывает кадр, который уже сменился', async () => {
+    const { show, answers, picker, world } = setup();
+    let reply;
+    picker.send.mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }));
+    const first = show();
+    await answers.press(1, first.version);
+    const next = show({ seq: 2 });
+    reply({ ok: false, reason: 'пикер не принял' });
+    expect((await answers.result(first.version)).body.result).toBe('refused');
+    world.time += 1000;
+    expect(answers.frame().version).toBe(next.version);
+  });
+
   it('сразу после смены вида нажатие не проходит: дребезг не жмёт Enter', async () => {
     const { show, answers, answerWindow, world, sent } = setup();
     show();
