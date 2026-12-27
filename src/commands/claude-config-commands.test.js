@@ -86,6 +86,13 @@ describe('streamdock.slotOpens — get и set', () => {
     writeClaudeConfig({ 'streamdock.slotOpens': null });
     expect(fs.readFileSync(file, 'utf8')).toBe(YAML);
   });
+
+  // `streamdock:` без ключей — это null, то есть выключенная доска.
+  it('очистка единственного ключа блока пишет умолчание, а не пустой блок', () => {
+    fs.writeFileSync(file, `${YAML}streamdock:\n  slotOpens: answer\n`);
+    writeClaudeConfig({ 'streamdock.slotOpens': null });
+    expect(parse(fs.readFileSync(file, 'utf8')).streamdock).toEqual({ slotOpens: 'window' });
+  });
 });
 
 // Входящие (telegram, почта) — элементы `claudeWt.inboxes`, правятся в YAML

@@ -248,10 +248,16 @@ function writeClaudeConfig(patch) {
 
   let text = fs.readFileSync(filePath, 'utf8');
   for (const { field, value } of changes) {
-    if (field.needsSection && value !== undefined && !parse(text, { merge: true })?.[field.section]) {
-      throw new Error(`${field.section} в конфиге нет — доска выключена; допишите блок вручную и повторите. Файл не тронут.`);
+    let next = value;
+    if (field.needsSection) {
+      const block = parse(text, { merge: true })?.[field.section];
+      if (next !== undefined && !block) {
+        throw new Error(`${field.section} в конфиге нет — доска выключена; допишите блок вручную и повторите. Файл не тронут.`);
+      }
+      // Без последнего ключа блок стал бы null, то есть выключенным.
+      if (next === undefined && block && Object.keys(block).join() === field.key) next = field.default;
     }
-    text = patchConfigScalar(text, field.section, field.key, value, { createSection: Boolean(field.createSection) });
+    text = patchConfigScalar(text, field.section, field.key, next, { createSection: Boolean(field.createSection) });
   }
   if ('projectIcons' in patch) text = patchProjectIcons(text, patch.projectIcons);
 
