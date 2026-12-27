@@ -460,6 +460,7 @@ describe('startService', () => {
       winMan: {
         claudeWtSessions: () => ({ ok: true, sessions: [{ id: 'sess-1', title: 'alpha', open: true, agentState: 'active' }] }),
         getActiveWindowId: () => 77,
+        getWindowById: () => null,
       },
       config: { httpPort: 0, streamdock: { enabled: true, slots: 1 } }, log: () => {}, env: {},
     });
