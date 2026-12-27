@@ -121,10 +121,67 @@ function partsOf(rawLabel, kind) {
   return kind in LABEL_MIN ? labelParts(rawLabel, kind) : [];
 }
 
+const svg = (bg, parts) => [open(128), `<rect width="128" height="128" fill="${bg}"/>`, ...parts, '</svg>'].join('');
+
 function answerSvg(rawLabel, kind) {
-  return [
-    open(128), `<rect width="128" height="128" fill="${BG[kind] ?? BG.blank}"/>`, ...partsOf(rawLabel, kind), '</svg>',
-  ].join('');
+  return svg(BG[kind] ?? BG.blank, partsOf(rawLabel, kind));
 }
 
-export { answerSvg };
+// Значки клавиш Answer — контуры в поле 24×24 (макет mock2.mjs).
+const ICONS = {
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  msg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  next: '<path d="M5 12h14M12 5l7 7-7 7"/>',
+  prev: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
+  term: '<path d="m7 11 2-2-2-2M11 13h4"/><rect x="3" y="3" width="18" height="18" rx="2"/>',
+  clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3 2 6M22 6l-3-3"/>',
+  flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>',
+};
+const ICON_BG = '#000000';
+const BADGE = '#ef6c00';
+// Цвета надписей действий Answer — те же, что у ряда ответов терминала.
+const TONES = { option: BG.option, enter: BG.enter, dialog: BG.dialog, esc: BG.menu };
+// Плагин считает клавишу пустой, когда в картинке нет `<text`.
+const NOT_BLANK = '<text fill="none">.</text>';
+
+const icon = (name, x, y, scale, color, width = 1.6) => `<g transform="translate(${x} ${y}) scale(${scale})" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</g>`;
+
+/** Число непрочитанных кругом поверх угла; ноль — круга нет. */
+function badgeParts(count) {
+  if (!count) return [];
+  const n = Math.min(count, 99);
+  const size = Math.round(n > 9 ? 22 * 1.05 : 22 * 1.25);
+  return [
+    `<circle cx="102" cy="28" r="27" fill="${ICON_BG}"/><circle cx="102" cy="28" r="22" fill="${BADGE}"/>`,
+    `<text x="102" y="37" text-anchor="middle" font-family="${FONT}" font-size="${size}" font-weight="bold" fill="#ffffff">${n}</text>`,
+  ];
+}
+
+/** Клавиша Answer: значок с удержанием в углу, значок с подписью, значок с числом или одна надпись. */
+function deckSvg({ label, tone, icon: name, holdIcon, badge }) {
+  if (!name) return svg(TONES[tone], labelParts(label, 'option'));
+  if (holdIcon) {
+    return svg(ICON_BG, [icon(name, 8, 8, 3.6, '#d0d0d0'), icon(holdIcon, 86, 86, 1.45, '#8a8a8a', 2), NOT_BLANK]);
+  }
+  if (label) {
+    return svg(ICON_BG, [
+      icon(name, 31, 12, 2.75, '#d0d0d0'),
+      `<text x="64" y="112" text-anchor="middle" font-family="${FONT}" font-size="22" fill="#ffffff">${esc(label)}</text>`,
+    ]);
+  }
+  return svg(ICON_BG, [icon(name, 16, 16, 4, '#9a9a9a'), ...badgeParts(badge), NOT_BLANK]);
+}
+
+/** Картинка действия клавиши; нет действия — пустая. */
+function keySvg(action) {
+  if (!action) return answerSvg('', 'blank');
+  if (action.kind === 'deck') return deckSvg(action);
+  const picture = answerSvg(action.label, action.kind);
+  // Пункт меню с удержанием (`show`): мелкий значок того, что оно откроет.
+  if (!action.holdIcon) return picture;
+  return picture.replace('</svg>', `${icon(action.holdIcon, 92, 92, 1.3, '#b8c4ca', 2)}</svg>`);
+}
+
+export { answerSvg, keySvg };

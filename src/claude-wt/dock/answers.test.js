@@ -176,7 +176,8 @@ function setup({ dock = null, replyGuard } = {}) {
 /** Надписи клавиш; у пустой — ''. */
 // Пункт диалога рисуется несколькими <text> (номер и строки текста): они
 // склеиваются пробелом.
-const labels = (frame) => frame.keys.map(({ svg }) => [...svg.matchAll(/<text[^>]*>([^<]*)</g)].map((m) => m[1]).join(' '));
+// Верхний ряд; клавиши 6 и 7 — в answers-deck.test.js.
+const labels = (frame) => frame.keys.slice(0, 5).map(({ svg }) => [...svg.matchAll(/<text[^>]*>([^<]*)</g)].map((m) => m[1]).join(' '));
 const BLANK = ['', '', '', '', ''];
 
 const SENT = { result: 'sent' };
@@ -857,9 +858,9 @@ const NO_MARK = screen('', 'Совсем другой придуманный о�
 describe('frame', () => {
   it('вопросы по очереди, затем Enter, затем пусто', async () => {
     const { answers, world, pressNow } = setup();
-    expect(answers.count).toBe(5);
+    expect(answers.count).toBe(7);
     const first = answers.frame();
-    expect(first.keys.map(({ key }) => key)).toEqual([1, 2, 3, 4, 5]);
+    expect(first.keys.map(({ key }) => key)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(labels(first)).toEqual(['1a', '1b', '', '', '']);
     await pressNow(2);
     expect(labels(answers.frame())).toEqual(['2a', '2b', '2c', '', '']);
@@ -1472,7 +1473,7 @@ describe('press: 409 без причины, wezterm не вызван', () => {
     expect(status).toBe(409);
     expect(body).not.toHaveProperty('reason');
     expect(body).not.toHaveProperty('queued');
-    expect(body.keys).toHaveLength(5);
+    expect(body.keys).toHaveLength(7);
     // Печать отложена, поэтому «не вызван» проверяется после её запуска.
     await settle();
     expect(calls).toEqual([]);
@@ -1501,7 +1502,7 @@ describe('press: 409 без причины, wezterm не вызван', () => {
     await refusedQuietly(await answers.press(1, version), ctx);
   });
 
-  it.each([3, 4, 5, 0, 6, 1.5, '1', undefined])('пустая или несуществующая клавиша %s', async (key) => {
+  it.each([3, 4, 5, 0, 8, 1.5, '1', undefined])('пустая или несуществующая клавиша %s', async (key) => {
     const ctx = setup();
     const { version } = ctx.answers.frame();
     await refusedQuietly(await ctx.answers.press(key, version), ctx);
@@ -1601,7 +1602,7 @@ describe('press: проверка не прошла — отказ с причи
     expect(outcome).toEqual(REFUSED);
     expect(accepted.body.version).not.toBe(version);
     expect([version, accepted.body.version]).not.toContain(after.version);
-    for (const { keys } of [accepted.body, after]) expect(keys).toHaveLength(5);
+    for (const { keys } of [accepted.body, after]) expect(keys).toHaveLength(7);
     expect(JSON.stringify([accepted.body, outcome, after])).not.toContain('sess-');
     expect(sends()).toEqual([]);
     expect(logs.some((l) => l.includes('sess-demo') && l.includes(outcome.reason))).toBe(true);
@@ -1828,7 +1829,7 @@ describe('press: паузы', () => {
       const early = await answers.press(1, version);
       expect(early.status).toBe(409);
       expect(early.body).not.toHaveProperty('reason');
-      expect(early.body.keys).toHaveLength(5);
+      expect(early.body.keys).toHaveLength(7);
       world.time += 1;
       await settle();
       // Не только `send`: отброшенное нажатие не вызывает wezterm вовсе.
@@ -3649,7 +3650,7 @@ describe('удержание команды → отправка с Enter', () =
   it('после отправки клавиши пустые, пока не выйдет срок', async () => {
     const ctx = withCommands();
     expect((await hold(ctx, 1)).outcome).toEqual(SENT);
-    expect(ctx.answers.frame().keys.every((k) => !k.svg.includes('<text'))).toBe(true);
+    expect(ctx.answers.frame().keys.slice(0, 5).every((k) => !k.svg.includes('<text'))).toBe(true);
   });
 
   it('отказ — клавиши команд сразу возвращаются', async () => {

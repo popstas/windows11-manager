@@ -121,6 +121,11 @@ const SESSION_ANSWERS_WAITING = `${SESSION_ANSWERS}/waiting`;
 // с запасом на 6 байт на символ (`\uXXXX` у ASCII-кодировщика) и конверт.
 const SESSION_ANSWERS_BODY_LIMIT = 64 * 1024;
 
+// Вид окна Answer от пикера этой машины (ADR 0007, dock/answer-window.js).
+// Тело проверяет `accept`; в лог оно не пишется.
+const ANSWER_WINDOW = '/claude-wt/answer-window';
+const ANSWER_WINDOW_BODY_LIMIT = 4 * 1024;
+
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
 
@@ -310,6 +315,36 @@ async function handleSessionAnswers(req, res, sessionAnswers, log) {
   }
 }
 
+async function handleAnswerWindow(req, res, answerWindow, log) {
+  const json = jsonReply(res);
+  if (!isLocalRequest({ remoteAddress: req.socket.remoteAddress, host: req.headers.host })) {
+    json(403, { error: 'Forbidden' });
+    return;
+  }
+  if (req.method !== 'POST') {
+    json(405, { error: 'Method not allowed' });
+    return;
+  }
+  try {
+    let body;
+    try {
+      body = await readBody(req, ANSWER_WINDOW_BODY_LIMIT);
+    } catch (e) {
+      json(e.code === 'TOO_LARGE' ? 413 : 400, { error: e.code === 'TOO_LARGE' ? 'too large' : 'bad body' });
+      return;
+    }
+    if (!answerWindow.accept(body)) {
+      json(400, { error: 'bad body' });
+      return;
+    }
+    res.writeHead(204);
+    res.end();
+  } catch (e) {
+    log(`POST ${ANSWER_WINDOW}: ${e.message}`, 'error');
+    if (!res.headersSent) json(500, { error: 'Internal error' });
+  }
+}
+
 function slotNumber(url, re) {
   const match = re.exec(cleanPath(url));
   return match ? Number(match[1]) : null;
@@ -381,7 +416,7 @@ function replyResult(res, log, url, result) {
 
 function startHttpServer({
   router, port = 9722, log, dock = null, answers = null, answersWait = null, dashboard = null, sessionAnswers = null,
-  slotsWait = null,
+  slotsWait = null, answerWindow = null,
 }) {
   const inDockRange = (n) => Boolean(dock) && Number.isInteger(n) && n >= 1 && n <= dock.count;
   const isAnswers = (url) => url === ANSWERS || url.startsWith(`${ANSWERS}/`);
@@ -391,6 +426,10 @@ function startHttpServer({
     const reqPath = cleanPath(req.url);
     if (sessionAnswers && (reqPath === SESSION_ANSWERS || reqPath.startsWith(`${SESSION_ANSWERS}/`))) {
       await handleSessionAnswers(req, res, sessionAnswers, log);
+      return;
+    }
+    if (answerWindow && reqPath === ANSWER_WINDOW) {
+      await handleAnswerWindow(req, res, answerWindow, log);
       return;
     }
 

@@ -4,7 +4,8 @@
  * открыто. Чистые функции, без I/O; состояние меню и нажатия — в answers.js,
  * открытие окон — в menu-open.js.
  *
- * Пункты — `terminal zed explorer agent pr`, тот же результат, что у
+ * Пункты — `terminal zed explorer agent pr`; у сессии с окном первый — `show`
+ * (поднять окно), а `terminal` — его удержание. Тот же результат, что у
  * пунктов меню ccfzf-picker (`session-actions.js`): шелл в каталоге сессии на
  * pc-virt, папка в Zed, папка в Проводнике, новый агент в каталоге, PR в
  * браузере. `agent` открывает второй уровень — по клавише на агента с
@@ -90,7 +91,7 @@ function agentMenuItems(session) {
 /**
  * Пять клавиш меню для сессии: `{id, label, target}` или `null` — пустая.
  *
- * `session` — `{id, cwd, pr_url, vendor}` или `null`. `cfg` — `dockMenu` и
+ * `session` — `{id, cwd, pr_url, vendor, window}` или `null`. `cfg` — `dockMenu` и
  * `zedExe` (найденный Zed.exe; нет — клавиша `zed` пустая, если не по ssh
  * без него тоже нельзя).
  * - `terminal`, `agent` — только каталог pc-virt: у местного каталога Windows
@@ -112,8 +113,11 @@ function menuItems(session, cfg = {}) {
     if (cfg.zedSshHost && remote) return sshUrl(cfg.zedSshHost, remote);
     return local;
   };
+  const terminal = item('terminal', remote);
+  // Окно у сессии есть — первым «show» (поднять его), прежний `terminal` — удержанием.
+  const show = session.window ? { ...item('show', session.id), ...(terminal ? { hold: terminal } : {}) } : null;
   return [
-    item('terminal', remote),
+    show ?? terminal,
     item('zed', zedTarget()),
     item('explorer', local),
     item('agent', agentMenuItems(session).some(Boolean) ? remote : null),

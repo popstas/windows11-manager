@@ -35,7 +35,8 @@ function setup({ state = 'active', waiting, focusResult = { ok: true, foreground
   return { world, winMan, dock, focus, wezterm, answers, logs };
 }
 
-const labels = (frame) => frame.keys.map(({ svg }) => [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(' '));
+// Верхний ряд; клавиши 6 и 7 — в answers-deck.test.js.
+const labels = (frame) => frame.keys.slice(0, 5).map(({ svg }) => [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(' '));
 
 describe('«Ждёт меня»', () => {
   it('агент активного окна работает — клавиша 1 «→ имя» самой давней ждущей, остальные пустые', () => {

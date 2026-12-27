@@ -1286,3 +1286,40 @@ describe('озвучка: POST /claude-wt/say', () => {
     server.close();
   });
 });
+
+describe('вид окна Answer: /claude-wt/answer-window', () => {
+  let accept;
+  let dispatch;
+  let server;
+  let url;
+
+  beforeEach(async () => {
+    accept = vi.fn((body) => body.ok === true);
+    dispatch = vi.fn(async () => ({ ok: true }));
+    server = startHttpServer({ router: { dispatch }, port: 0, log: () => {}, answerWindow: { accept } });
+    await new Promise((resolve) => server.once('listening', resolve));
+    url = `http://127.0.0.1:${server.address().port}/claude-wt/answer-window`;
+  });
+  afterEach(() => server.close());
+
+  const post = (body) => fetch(url, { method: 'POST', body });
+
+  it('принятое тело — 204, кривое — 400, больше 4 КБ — 413; роутер не зовётся', async () => {
+    expect((await post('{"ok":true}')).status).toBe(204);
+    expect((await post('{"ok":false}')).status).toBe(400);
+    expect((await post('{')).status).toBe(400);
+    expect((await post(JSON.stringify({ ok: true, pad: 'x'.repeat(5000) }))).status).toBe(413);
+    expect((await fetch(url)).status).toBe(405);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('не с этой машины — 403, тело не принято', async () => {
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request(url, { method: 'POST', headers: { Host: 'evil.test' } }, (res) => resolve(res.statusCode));
+      req.on('error', reject);
+      req.end('{"ok":true}');
+    });
+    expect(status).toBe(403);
+    expect(accept).not.toHaveBeenCalled();
+  });
+});

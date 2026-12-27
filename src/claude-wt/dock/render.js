@@ -412,6 +412,8 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS, contextToke
     ring(slot, { contextLevels, contextTokenLevels }),
     ringMark(slot),
     modelMark(letter),
+    // Сессия, открытая в Answer (`withMarks`, dock/slots.js).
+    slot.answerOpen === true ? '<rect x="3" y="3" width="122" height="122" fill="none" stroke="#ffffff" stroke-width="6"/>' : '',
     '</svg>',
   ].join('');
 }

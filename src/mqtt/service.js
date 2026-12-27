@@ -39,6 +39,8 @@ import { createDock, SLOTS_REBUILD_MS } from '../claude-wt/dock/slots.js';
 import { createChildIds } from '../claude-wt/child-ids.js';
 import { createAnswers } from '../claude-wt/dock/answers.js';
 import { createAnswersWait } from '../claude-wt/dock/answers-wait.js';
+import { createAnswerWindow } from '../claude-wt/dock/answer-window.js';
+import { createPickerPipe } from '../claude-wt/dock/picker-pipe.js';
 import { createSessionAnswers } from '../claude-wt/dock/session-answers.js';
 import { createResumeAnswer } from '../claude-wt/dock/resume-answer.js';
 import { createClosedAnswers } from '../claude-wt/dock/closed-answers.js';
@@ -124,10 +126,18 @@ function startService({
   // чаще раза в 2 с (он читает сеть и `getWindows()`), смена меню «ещё» будит
   // ждущих сразу — после ответа на переход, не внутри него.
   let slotsWait = null;
+  let answersWait = null;
+  // Окно Answer пикера (ADR 0007): вид от него и канал обратно к нему.
+  const answerWindow = createAnswerWindow({
+    winMan,
+    onChange: () => { answersWait?.poke(); slotsWait?.poke(); },
+  });
+  const picker = createPickerPipe();
   const dock = createDock({
     winMan: listWinMan, config: withBase, log,
     childIds,
     dimmedIds: () => taskbarHide.dimmedSessions(),
+    answerId: () => answerWindow.active()?.id ?? null,
     onChange: () => setImmediate(() => slotsWait?.poke()),
   });
   slotsWait = dock ? createAnswersWait({
@@ -146,11 +156,13 @@ function startService({
   // нативных зависимостей (dock/win-input.js).
   // Долгий опрос кнопок ответов (`GET /claude-wt/answers?wait=`): плагин ждёт
   // смены кадра, а не опрашивает раз в 2 с. Таймеры только пока кто-то ждёт.
-  let answersWait = null;
   const replyGuard = createReplyGuard();
   const answers = dock ? createAnswers({
     winMan, wezterm: createWezterm(), log, dock, focus: focusSession, input: createWinInput(), replyGuard,
     onChange: () => answersWait?.poke(),
+    answerWindow, picker,
+    // Ответы пикера заводятся ниже, отсюда замыкание.
+    unread: () => sessionAnswers.waiting().length,
   }) : null;
   answersWait = answers ? createAnswersWait({
     frame: () => answers.frame(),
@@ -247,6 +259,7 @@ function startService({
     taskbarHide: { store: taskbarHideStore, service: taskbarHide },
     inboxes,
     say: { queue: sayQueue },
+    answerWindow, picker,
     bellMail,
     closedAnswers,
     opening,
@@ -258,6 +271,8 @@ function startService({
   // причина, по которой служба теперь поднимается без брокера вовсе.
   const httpServer = startHttpServer({
     router, port: config?.httpPort ?? 9722, log, dock, answers, answersWait, dashboard, sessionAnswers, slotsWait,
+    // Без доски виду некуда: пикер получает 404 и молчит.
+    answerWindow: dock ? answerWindow : null,
   });
   httpServer.once('listening', () => {
     void bellMail.start().then(armed => { if (armed) taskbar.tick(); });
