@@ -128,7 +128,7 @@ import {
 import { createPressQueue } from './press-queue.js';
 import { createReplyGuard } from './reply-guard.js';
 import { keySvg } from './render-answers.js';
-import { answerRow, tailRow, ACTION_ROW } from './answer-window.js';
+import { answerRow, tailRow, actionRow } from './answer-window.js';
 import { menuItems, agentMenuItems, normalizeDockMenu } from './menu.js';
 import { createMenuOpeners, findZed } from './menu-open.js';
 import { oldestWaiting } from './waiting.js';
@@ -551,7 +551,7 @@ function createAnswers({
     if (deck) {
       dropScreen();
       return actionsFor === deckKey(deck)
-        ? { mode: 'answer-actions', actions: ACTION_ROW }
+        ? { mode: 'answer-actions', actions: actionRow(deck) }
         : { mode: 'answer', actions: answerRow(deck) };
     }
     // Экран скиллов — снимок при открытии: окна не читаются. Пришёл новый
