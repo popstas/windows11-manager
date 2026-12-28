@@ -74,6 +74,18 @@ describe('promptLaunch', () => {
     expect(promptLaunch({ launchNew: LIVE, launchPrompt: own }, 'opus')).toBeNull();
   });
 
+  it('с effort: --effort после модели и без неё, перед промптом', () => {
+    expect(promptLaunch({ launchNew: LIVE }, 'sonnet', 'medium').args[4])
+      .toContain(`--session-id "$3" --model sonnet --effort medium -- "$(printf`);
+    expect(promptLaunch({ launchNew: LIVE }, '', 'low').args[4])
+      .toContain(`--session-id "$3" --effort low -- "$(printf`);
+  });
+
+  it('свой launchPrompt не несёт и effort - null', () => {
+    const own = { args: ['own', '{promptB64}'] };
+    expect(promptLaunch({ launchNew: LIVE, launchPrompt: own }, '', 'low')).toBeNull();
+  });
+
   it('пустой launchPrompt из умолчаний не мешает выводу', () => {
     const cfg = mergeClaudeWtConfig({ launchNew: LIVE });
     expect(cfg.launchPrompt).toEqual({ args: [] });

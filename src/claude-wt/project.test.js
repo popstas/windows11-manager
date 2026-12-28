@@ -632,6 +632,26 @@ describe('openClaudeProject: первый промпт', () => {
     expect(spawned[0].at(-1)).toContain(`exec claude -n "$2" --model opus -- "$(printf %s QUJD | base64 --decode)"'`);
   });
 
+  it('effort доезжает до команды и с промптом, и без него', async () => {
+    const launchNew = { args: ['ssh', '-t', 'h', REMOTE] };
+    const prompted = await run({ launchNew }, { promptB64: 'QUJD', model: 'sonnet', effort: 'medium' });
+    expect(prompted.spawned[0].at(-1))
+      .toContain(`exec claude -n "$2" --model sonnet --effort medium -- "$(printf %s QUJD | base64 --decode)"'`);
+    const plain = await run({ launchNew }, { effort: 'low' });
+    expect(plain.spawned[0].at(-1)).toContain(`exec claude -n "$2" --effort low'`);
+  });
+
+  it('отказ называет и модель, и effort', async () => {
+    const launchNew = { args: ['ssh', '-t', 'h', 'claude -n {name}'] };
+    for (const extra of [{ promptB64: 'QUJD' }, {}]) {
+      const { res, spawned } = await run({ launchNew }, { ...extra, model: 'opus', effort: 'low' });
+      expect(res.ok).toBe(false);
+      expect(res.reason).toMatch(/model opus/);
+      expect(res.reason).toMatch(/effort low/);
+      expect(spawned).toEqual([]);
+    }
+  });
+
   it('свой launchPrompt вместе с моделью - отказ, терминал не запускается', async () => {
     const { res, spawned } = await run(
       { launchNew: { args: ['ssh', '-t', 'h', REMOTE] }, launchPrompt: { args: ['own', '{promptB64}'] } },

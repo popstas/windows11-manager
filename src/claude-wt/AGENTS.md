@@ -187,7 +187,7 @@ head 22.11; до него seen состояние демона не трогал
 ### Модель новой сессии: поле `model` у `terminal-new` и `terminal-prompt`
 
 Тело `claude-session-open` `{action:'terminal-new', cwd, name, model?}` или
-`{action:'terminal-prompt', cwd, name, prompt, model?}`. Шлёт пикер модель
+`{action:'terminal-prompt', cwd, name, prompt, model?, effort?}`. Шлёт пикер модель
 `projectHotkeyShiftModel` (Shift + проектная клавиша, Ctrl+Enter в окне ask),
 без модели ключа в теле нет. Образец `^[A-Za-z0-9][A-Za-z0-9._-]*$` (`modelFromRequest`), тот же в пикере:
 http на 9722 без авторизации, а модель попадает в командную строку шелла, поэтому
@@ -199,3 +199,9 @@ http на 9722 без авторизации, а модель попадает �
 (`promptLaunch(cfg, model)`); свой `claudeWt.launchPrompt` модель не несёт - с ним
 и моделью отказ. Менеджер прежней версии поле молча выбросит - выкатывать менеджер
 первым.
+
+`effort` (только `terminal-prompt`, `terminal-new` его не берёт) - `low`,
+`medium`, `high`, `xhigh`, `max` (`effortFromRequest`). Список закрытый по той же
+причине, что образец модели: другое значение - отказ 400. Флаг `--effort <e>`
+встаёт после `--model` той же `modelLaunch`, с моделью или без неё; правила
+отказа общие с моделью. Менеджер прежней версии поле тоже молча выбросит.
