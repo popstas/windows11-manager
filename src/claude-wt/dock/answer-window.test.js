@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createAnswerWindow, parseView, answerRow, tailRow } from './answer-window.js';
+import { createAnswerWindow, parseView, answerRow, tailRow, actionRow } from './answer-window.js';
 
 const body = (over = {}) => ({
   hwnd: 77, boot: 'b1', seq: 1, id: 'sess-1', view: 'choices', letters: ['a', 'b', 'c'],
@@ -9,6 +9,8 @@ const body = (over = {}) => ({
 const short = (row) => row.map((a) => (a ? [a.do, a.arg, a.hold && `/${a.hold.do}`].filter(Boolean).join(' ') : null));
 const labels = (row) => row.map((a) => a?.label ?? null);
 const ACTIONS = ['seen /end', 'next /prev', 'open', 'snooze', 'status'];
+// У закрытой сессии пикер отклоняет «закрыть», snooze и status.
+const CLOSED_ACTIONS = ['seen', 'next /prev', 'open', null, null];
 
 describe('createAnswerWindow', () => {
   const setup = () => {
@@ -52,13 +54,29 @@ describe('createAnswerWindow', () => {
     expect(win.active().id).toBe('after-restart');
   });
 
+  it('sessionClosed: поля нет или false — тот же вид; смена будит долгий опрос', () => {
+    const { win, onChange } = setup();
+    win.accept(body());
+    expect(win.active().sessionClosed).toBe(false);
+    win.accept(body({ sessionClosed: false }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    win.accept(body({ seq: 2, sessionClosed: true }));
+    expect(win.active().sessionClosed).toBe(true);
+    win.accept(body({ seq: 2, sessionClosed: true }));
+    expect(onChange).toHaveBeenCalledTimes(2);
+    win.accept(body({ seq: 3 }));
+    expect(win.active().sessionClosed).toBe(false);
+    expect(onChange).toHaveBeenCalledTimes(3);
+  });
+
   it('кривое тело — false и прежний вид; тексты из тела не хранятся', () => {
     const { win } = setup();
     win.accept(body({ question: 'секретный текст' }));
     expect(JSON.stringify(win.active())).not.toContain('секретный');
     for (const bad of [null, {}, body({ hwnd: '77' }), body({ boot: '' }), body({ seq: -1 }), body({ id: 5 }),
       body({ view: 'review' }), body({ letters: 'ab' }), body({ letters: ['длинный'] }), body({ n: 1.5 }),
-      body({ ready: 'yes' }), body({ last: 'q w' }), body({ field: 'other' })]) {
+      body({ ready: 'yes' }), body({ last: 'q w' }), body({ field: 'other' }),
+      body({ sessionClosed: 'true' }), body({ sessionClosed: 1 }), body({ sessionClosed: null })]) {
       expect(win.accept(bad)).toBe(false);
     }
     expect(win.active().id).toBe('sess-1');
@@ -92,6 +110,21 @@ describe('answerRow по таблице дизайна', () => {
     expect(labels(row).slice(2)).toEqual(['show', 'snooze', 'status']);
   });
 
+  it('закрытая сессия без вопросов — без «закрыть», snooze и status; show на месте', () => {
+    const view = body({ view: 'none', letters: [], n: null, sessionClosed: true });
+    const row = answerRow(view);
+    expect(short(row)).toEqual(CLOSED_ACTIONS);
+    expect(row[0]).not.toHaveProperty('holdIcon');
+    expect(row[0]).not.toHaveProperty('hold');
+    expect(actionRow(view)).toEqual(row);
+  });
+
+  it('закрытая сессия с вопросами — те же варианты, комментарий и Enter', () => {
+    expect(answerRow(body({ sessionClosed: true }))).toEqual(answerRow(body()));
+    const ready = { ready: true, last: 'b' };
+    expect(answerRow(body({ ...ready, sessionClosed: true }))).toEqual(answerRow(body(ready)));
+  });
+
   it('диалог — цифры, удержание равно нажатию', () => {
     const row = answerRow(body({ view: 'dialog', letters: ['1', '2', '3'], n: null }));
     expect(labels(row)).toEqual(['1', '2', '3', null, null]);
@@ -108,5 +141,14 @@ describe('tailRow', () => {
     expect(short(tailRow(body()))).toEqual(['seen /end', 'next /prev']);
     expect(short(tailRow(body({ field: 'text' })))).toEqual([null, 'next /prev']);
     expect(short(tailRow(body({ field: 'menu' })))).toEqual([null, null]);
+  });
+
+  it('закрытая сессия — «просмотрено» без удержания и значка удержания', () => {
+    const [seen, next] = tailRow(body({ sessionClosed: true }));
+    expect(short([seen, next])).toEqual(['seen', 'next /prev']);
+    expect(seen.icon).toBe('eye');
+    expect(seen).not.toHaveProperty('holdIcon');
+    expect(short(tailRow(body({ field: 'text', sessionClosed: true })))).toEqual([null, 'next /prev']);
+    expect(short(tailRow(body({ field: 'menu', sessionClosed: true })))).toEqual([null, null]);
   });
 });

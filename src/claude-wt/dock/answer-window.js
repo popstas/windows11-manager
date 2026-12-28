@@ -26,7 +26,7 @@ const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
 /** Тело → вид или `null`, если тело кривое. */
 function parseView(body) {
   if (!body || typeof body !== 'object') return null;
-  const { hwnd, boot, seq, id, view, letters, n, ready, last, field } = body;
+  const { hwnd, boot, seq, id, view, letters, n, ready, last, field, sessionClosed = false } = body;
   const valid = Number.isSafeInteger(hwnd) && hwnd > 0
     && isText(boot, 64) && isCount(seq)
     && (id === null || isText(id, 128))
@@ -35,8 +35,9 @@ function parseView(body) {
     && (n === null || isCount(n))
     && typeof ready === 'boolean'
     && (last === null || (typeof last === 'string' && LETTER.test(last)))
-    && FIELDS.includes(field);
-  return valid ? { hwnd, boot, seq, id, view, letters: [...letters], n, ready, last, field } : null;
+    && FIELDS.includes(field)
+    && typeof sessionClosed === 'boolean';
+  return valid ? { hwnd, boot, seq, id, view, letters: [...letters], n, ready, last, field, sessionClosed } : null;
 }
 
 /**
@@ -73,7 +74,6 @@ const SEEN = deck({ icon: 'eye', holdIcon: 'x', do: 'seen', hold: { do: 'end' } 
 const NEXT = deck({ icon: 'next', holdIcon: 'prev', do: 'next', hold: { do: 'prev' } });
 const ENTER = deck({ label: 'Enter', tone: 'enter', do: 'enter' });
 const ESC = deck({ label: 'Esc', tone: 'esc', do: 'esc' });
-/** Ряд действий: у сессии без вопросов и по «…» при вопросах. */
 const ACTION_ROW = [
   SEEN,
   NEXT,
@@ -81,6 +81,12 @@ const ACTION_ROW = [
   deck({ icon: 'clock', label: 'snooze', do: 'snooze' }),
   deck({ icon: 'flag', label: 'status', do: 'status' }),
 ];
+// У закрытой сессии пикер отклоняет «закрыть», snooze и status: таких клавиш
+// нет, остальные стоят на своих местах.
+const CLOSED_ROW = [deck({ icon: 'eye', do: 'seen' }), NEXT, ACTION_ROW[2], null, null];
+
+/** Ряд действий: у сессии без вопросов и по «…» при вопросах. */
+const actionRow = ({ sessionClosed }) => [...(sessionClosed ? CLOSED_ROW : ACTION_ROW)];
 
 /** Пять клавиш: действие на месте `at`, остальные пустые. */
 const only = (at, action) => Array.from({ length: ROW }, (_, i) => (i === at ? action : null));
@@ -98,7 +104,7 @@ function enterKeyAt({ letters, last }) {
 function answerRow(view) {
   if (view.field === 'text') return [null, ENTER, ESC, null, null];
   if (view.field === 'menu') return only(2, ESC);
-  if (view.view === 'none') return [...ACTION_ROW];
+  if (view.view === 'none') return actionRow(view);
   if (view.ready) return only(enterKeyAt(view), ENTER);
   const actions = view.letters.slice(0, ROW).map((letter) => (view.view === 'dialog'
     ? deck({ label: letter, tone: 'dialog', do: 'option', arg: letter })
@@ -111,7 +117,7 @@ function tailRow(view, unread = 0) {
   if (!view) return [deck({ icon: 'list', do: 'list' }), deck({ icon: 'msg', badge: unread, do: 'answers' })];
   // На экране snooze и status страница листание отбрасывает.
   if (view.field === 'menu') return [null, null];
-  return [view.field ? null : SEEN, NEXT];
+  return [view.field ? null : actionRow(view)[0], NEXT];
 }
 
-export { createAnswerWindow, parseView, answerRow, tailRow, ACTION_ROW };
+export { createAnswerWindow, parseView, answerRow, tailRow, actionRow };

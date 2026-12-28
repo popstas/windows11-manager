@@ -182,6 +182,30 @@ describe('клавиши в Answer', () => {
     expect(labels(answers.frame())[0]).toBe('1a');
   });
 
+  it('закрытая сессия: ряд действий по «…» без snooze и status, удержание клавиши 6 шлёт seen', async () => {
+    const { show, answers, world, press, sent } = setup();
+    show({ sessionClosed: true });
+    const opened = answers.more().body;
+    expect(labels(opened).slice(0, 5)).toEqual(['', '', 'show', '', '']);
+    expect(opened.keys.slice(3, 5).every((k) => blank(k.svg))).toBe(true);
+    world.time += 1000;
+    expect((await press(4, opened)).status).toBe(409);
+    expect((await press(6, opened, { hold: true })).outcome).toEqual({ result: 'sent' });
+    expect(sent).toEqual([{ deck: { boot: 'b1', seq: 1, do: 'seen' } }]);
+  });
+
+  it('сессия закрылась, пока Answer открыт, — новый кадр без лишних клавиш, и обратно', () => {
+    const { show } = setup();
+    const none = { view: 'none', letters: [], n: null };
+    const live = show(none);
+    const closed = show({ ...none, seq: 2, sessionClosed: true });
+    expect(closed.version).not.toBe(live.version);
+    expect(labels(closed).slice(0, 5)).toEqual(['', '', 'show', '', '']);
+    expect(closed.keys[5].svg).not.toBe(live.keys[5].svg);
+    const again = show({ ...none, seq: 3 });
+    expect(again.keys).toEqual(live.keys);
+  });
+
   it('«…» при открытом поле ничего не меняет', () => {
     const { show, answers } = setup();
     const frame = show({ field: 'text' });
@@ -200,6 +224,14 @@ describe('клавиши в Answer', () => {
     expect((await ctx.press(1, menu)).status).toBe(409);
     expect(ctx.answers.frame().mode).toBeUndefined();
     expect(ctx.sent).toEqual([]);
+  });
+
+  it('«…» у закрытой сессии без вопросов — меню сессии пустое: среди открытых её нет', () => {
+    const { show, answers } = setup();
+    show({ view: 'none', letters: [], n: null, id: 'sess-closed', sessionClosed: true });
+    const menu = answers.more().body;
+    expect(menu.mode).toBe('menu');
+    expect(menu.keys.slice(0, 5).every((k) => blank(k.svg))).toBe(true);
   });
 
   it('без вопросов «…» — меню сессии из вида; клавиши 6 и 7 работают и при нём', async () => {
