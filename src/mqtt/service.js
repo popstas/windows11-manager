@@ -49,6 +49,7 @@ import { createWinInput } from '../claude-wt/dock/win-input.js';
 import { createDashboard } from '../claude-wt/dashboard/index.js';
 import { shareSessions } from '../claude-wt/view-helpers.js';
 import { createWezterm } from '../claude-wt/wezterm-cli.js';
+import { resolveZone } from '../claude-wt/head-zones.js';
 import { startNetReads, keepMsFor } from '../claude-wt/net-reads.js';
 import { createNotifyCards } from '../claude-wt/notify-cards.js';
 import { createNotifyCardView, sessionClosed } from '../commands/notify-card-commands.js';
@@ -284,6 +285,8 @@ function startService({
     // Без доски виду некуда: пикер получает 404 и молчит.
     answerWindow: dock ? answerWindow : null,
     notifyCard,
+    // Пикер двигает своё окно сам и DPI-aware: ему физические пиксели.
+    zoneRect: (zone) => resolveZone(zone, { physical: true }),
   });
   httpServer.once('listening', () => {
     void bellMail.start().then(armed => { if (armed) taskbar.tick(); });

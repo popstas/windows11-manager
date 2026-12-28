@@ -38,7 +38,9 @@ placement twice in one day.
   call sites do this today:
   - `calcFancyZonePos` (`src/fancyzones-helpers.js`), fed `scaleFactor`
     computed in `fancyZonesToPos()` (`src/fancyzones.js`) from the zone's
-    monitor `dpi`.
+    monitor `dpi`. `physical: true` skips the division (and `monitorsOffset`)
+    for a DPI-aware caller that moves its own window - `GET
+    /claude-wt/zone-rect` (`head-zones.md`).
   - `layoutWorkArea()` (`src/claude-layout.js`), via `toWindowSpace()`
     (`src/claude-layout-helpers.js`), which divides `mon.getWorkArea()` by
     `mon.getScaleFactor()` before handing it to `tileGrid()`/`cascade()` —

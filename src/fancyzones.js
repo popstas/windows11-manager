@@ -48,7 +48,15 @@ function getFancyZoneInfo(opts, { positionsFallback = true, quiet = false } = {}
   return { monitor, layout, zone };
 }
 
-function fancyZonesToPos(opts, { positionsFallback = true, quiet = false } = {}) {
+/**
+ * Прямоугольник зоны в пространстве окон.
+ *
+ * `physical` — для того, кто DPI-aware и двигает своё окно сам (ccfzf-picker,
+ * `GET /claude-wt/zone-rect`): физические пиксели без деления на масштаб и без
+ * `monitorsOffset` (тот подгоняет невидимую рамку чужих окон), целые.
+ * `monitorsGaps` действует и здесь.
+ */
+function fancyZonesToPos(opts, { positionsFallback = true, quiet = false, physical = false } = {}) {
   const { monitor, zone } = getFancyZoneInfo(opts, { positionsFallback, quiet });
   if (!zone) {
     if (!quiet) console.log(`Zone not found: ${JSON.stringify(opts)}`);
@@ -81,13 +89,15 @@ function fancyZonesToPos(opts, { positionsFallback = true, quiet = false } = {})
   // ~строки 22-56). scaleFactor переводит зону из первого пространства во
   // второе — calcFancyZonePos() делит на него координаты и размер зоны.
   const scaleFactor = monitor.dpi ? monitor.dpi / 96 : 1;
-  return calcFancyZonePos({
+  const pos = calcFancyZonePos({
     zone,
     monBounds,
     monitorGaps: config?.monitorsGaps?.[opts.monitor],
-    monitorsOffset: config?.monitorsOffset?.[opts.monitor],
-    scaleFactor,
+    monitorsOffset: physical ? undefined : config?.monitorsOffset?.[opts.monitor],
+    scaleFactor: physical ? 1 : scaleFactor,
   });
+  if (physical) for (const k of ['x', 'y', 'width', 'height']) pos[k] = Math.round(pos[k]);
+  return pos;
 }
 
 /** Невидимая нижняя рамка окна на мониторе FancyZones (нумерация кода), px окон. */
