@@ -145,6 +145,7 @@ describe('Codex Answer delivery', () => {
     ['choices plus Alt+Q note', picks, 'Please explain this part', '1a 2b\n\nPlease explain this part'],
     ['Alt+Q alone', [], 'Please explain this part', 'Please explain this part'],
     ['choices', picks, undefined, '1a 2b'],
+    ['marked choice', [{ n: 1, letter: 'a', auto: true }, picks[1]], undefined, '1a! 2b'],
   ])('%s uses the same parser before paste, Enter and confirmation', async (_name, selected, notes, text) => {
     const { answers, sent } = codexSetup();
     const frame = await answers.frame('s1');
@@ -298,6 +299,7 @@ describe('agy Answer delivery', () => {
     ['choices plus note', picks, 'Пояснение к ответу', '1a 2b\n\nПояснение к ответу'],
     ['notes alone', [], 'Только комментарий', 'Только комментарий'],
     ['choices', picks, undefined, '1a 2b'],
+    ['помеченный выбор', [{ n: 1, letter: 'a', auto: true }, picks[1]], undefined, '1a! 2b'],
   ])('%s доставляется в поле agy с проверкой экрана и Enter', async (_name, selected, notes, text) => {
     const { answers, sent } = agySetup();
     const frame = await answers.frame('s1');
@@ -657,6 +659,31 @@ describe('createSessionAnswers: нажатие', () => {
     expect(res.body.result).toBe('sent');
     expect(sent).toEqual([[42, '1a 2b', true], [42, '\r', false]]);
     expect(logs.some((l) => l.startsWith('info: session-answers:') && l.includes('s1') && l.includes('1a 2b') && l.includes('sent'))).toBe(true);
+  });
+
+  it('выбор с auto: true печатается с «!»: «1a! 2b», метка видна и в логе', async () => {
+    const { answers, sent, logs } = setup();
+    const { version } = await answers.frame('s1');
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 2, letter: 'b' }, { n: 1, letter: 'a', auto: true }] });
+    expect(res.body.result).toBe('sent');
+    expect(sent).toEqual([[42, '1a! 2b', true], [42, '\r', false]]);
+    expect(logs.some((l) => l.includes('1a! 2b'))).toBe(true);
+  });
+
+  it.each([false, 'true', 1, null])('auto: %j — не метка', async (auto) => {
+    const { answers, sent } = setup();
+    const { version } = await answers.frame('s1');
+    await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a', auto }] });
+    expect(sent[0]).toEqual([42, '1a', true]);
+  });
+
+  it('в поле нет «!» из напечатанного — unclear, Enter не нажат', async () => {
+    const { answers, world, sent } = setup();
+    world.pasteShows = (text) => text.replace('!', '');
+    const { version } = await answers.frame('s1');
+    const res = await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a', auto: true }] });
+    expect(res.body.result).toBe('unclear');
+    expect(sent).toEqual([[42, '1a!', true]]);
   });
 
   it('после отправки кадр той же сессии — none, пока хук не сменил ответ: второй раз не печатается', async () => {
@@ -1120,6 +1147,7 @@ describe('badPressBody', () => {
     expect(badPressBody({ id: 's', version: 'v', picks: [{ n: '1', letter: 'a' }] })).toEqual(expect.any(String));
     expect(badPressBody({ id: 's', version: 'v', picks: [{ n: 1, letter: 'a' }] })).toBeNull();
     expect(badPressBody({ id: 's', version: 'v', picks: [{ option: 1 }] })).toBeNull();
+    expect(badPressBody({ id: 's', version: 'v', picks: [{ n: 1, letter: 'a', auto: true }] })).toBeNull();
   });
 });
 
