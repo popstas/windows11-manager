@@ -10,7 +10,7 @@
 import { chooseAction } from '../claude-wt/ha/session-groups.js';
 import { sessionIdForSlot } from '../claude-wt/ha/session-slots.js';
 import {
-  basenameOfCwd, parseCursorPoint, promptFromRequest, modelFromRequest, codexCwdProblem,
+  basenameOfCwd, parseCursorPoint, promptFromRequest, modelFromRequest, effortFromRequest, codexCwdProblem,
 } from '../claude-wt/project-helpers.js';
 import { openNewVendors, newCommandName } from '../claude-wt/vendors.js';
 import { parseRestorePayload } from './restore-payload.js';
@@ -217,7 +217,8 @@ function claudeCommands({
    * называет новую сессию ccfzf.
    */
   async function openProject(cwd, name, {
-    reuseOpen = true, terminal = '', cursor = null, promptB64 = '', model = '', background = false,
+    reuseOpen = true, terminal = '', cursor = null, promptB64 = '', model = '', effort = '',
+    background = false,
   } = {}) {
     const opts = { cwd, name: name || basenameOfCwd(cwd) };
     // Ключа `reuseOpen: true` в обычной просьбе нет: у `openClaudeProject` это
@@ -233,8 +234,9 @@ function claudeCommands({
     if (cursor) opts.cursor = cursor;
     // Ключ только у просьбы с промптом — то же правило пустых ключей.
     if (promptB64) opts.promptB64 = promptB64;
-    // И модель - только непустая, тем же правилом.
+    // И модель с effort - только непустые, тем же правилом.
     if (model) opts.model = model;
+    if (effort) opts.effort = effort;
     // Отметчика нет — `openClaudeProject` откажет вслух, а не откроет видимую.
     if (background) Object.assign(opts, { background: true, markBackground: marks?.markBackground });
     let res;
@@ -575,7 +577,8 @@ function claudeCommands({
      */
     async 'claude-session-open'(payload) {
       const {
-        id, action, cwd, name, terminal, cursor, noAutoplace, prompt, model, background, nameText, nameHead,
+        id, action, cwd, name, terminal, cursor, noAutoplace, prompt, model, effort, background, nameText,
+        nameHead,
       } = parseIdPayload(payload);
       // Отказ: в журнал и человеку — у публикации в MQTT ответа нет, и
       // молчание было бы неотличимо от успеха, — и кодом для http.
@@ -640,6 +643,8 @@ function claudeCommands({
         if (error) return refuse(`session-open: ${error}`);
         const { model: wantedModel, error: modelError } = modelFromRequest(model);
         if (modelError) return refuse(`session-open: ${modelError}`);
+        const { effort: wantedEffort, error: effortError } = effortFromRequest(effort);
+        if (effortError) return refuse(`session-open: ${effortError}`);
         // Имени нет, а просят назвать по задаче (tasks-mover). Не вышло - `''`,
         // то есть как без просьбы.
         const title = !asked && typeof nameText === 'string' && nameText.trim()
@@ -647,6 +652,7 @@ function claudeCommands({
           : asked;
         return answer(await openProject(dir, title, {
           reuseOpen: false, terminal: wantedTerminal, cursor: at, promptB64, model: wantedModel,
+          effort: wantedEffort,
           // Только настоящее `true`: тело пишет чужая машина.
           background: background === true,
         }));

@@ -602,6 +602,28 @@ describe('claude-session-open', () => {
     expect(d.winMan.openClaudeProject).not.toHaveBeenCalled();
   });
 
+  it('terminal-prompt везёт effort, без него поля прежние', async () => {
+    const d = deps();
+    const cmd = claudeCommands(d)['claude-session-open'];
+    const body = { action: 'terminal-prompt', cwd: '/p/site', name: 'site-2', prompt: 'hi' };
+    const plain = { cwd: '/p/site', name: 'site-2', reuseOpen: false, promptB64: 'aGk=' };
+    await cmd({ ...body, effort: 'low' });
+    expect(d.winMan.openClaudeProject).toHaveBeenLastCalledWith({ ...plain, effort: 'low' });
+    await cmd(body);
+    expect(d.winMan.openClaudeProject.mock.lastCall[0]).toEqual(plain);
+    expect(d.winMan.openClaudeProject.mock.lastCall[0]).not.toHaveProperty('effort');
+  });
+
+  it.each(['low; rm', '--resume', 'LOW', 3])('terminal-prompt с effort %j - 400, окно не открыто', async (effort) => {
+    const d = deps();
+    const res = await claudeCommands(d)['claude-session-open']({
+      action: 'terminal-prompt', cwd: '/p/site', prompt: 'hi', effort,
+    });
+    expect(res).toEqual({ httpStatus: 400, error: expect.stringContaining('effort') });
+    expect(d.winMan.openClaudeProject).not.toHaveBeenCalled();
+    expect(d.notify).toHaveBeenCalled();
+  });
+
   it('session-new получает отметки скрытых сессий', async () => {
     const d = deps();
     const marks = { isBackground: vi.fn(), markBackground: vi.fn() };

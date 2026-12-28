@@ -458,14 +458,15 @@ const PROMPT_TAIL = ' -- "$(printf %s {promptB64} | base64 --decode)"';
  * «первая кавычка после claude» попала бы внутрь `'{name}'` — команда
  * собралась бы, но не та. Такой шаблон — отказ, а не догадка.
  *
- * С `model` промпт встаёт после `--model` из `modelLaunch`. Свой `launchPrompt`
- * модель не несёт, поэтому с ним и моделью - `null`.
+ * С `model` и `effort` промпт встаёт после флагов из `modelLaunch`. Свой
+ * `launchPrompt` их не несёт, поэтому с ним и любым из них - `null`.
  *
  * @returns {{ args: string[], command?: string } | null}
  */
-function promptLaunch(cfg, model = '') {
-  if (model && cfg?.launchPrompt?.args?.length) return null;
-  const base = model ? { launchNew: modelLaunch(cfg, model) } : cfg;
+function promptLaunch(cfg, model = '', effort = '') {
+  const flagged = model || effort;
+  if (flagged && cfg?.launchPrompt?.args?.length) return null;
+  const base = flagged ? { launchNew: modelLaunch(cfg, model, effort) } : cfg;
   return deriveLaunch(base, 'launchPrompt', 'launchNew', CLAUDE_SCRIPT, (_, body) => `${body}${PROMPT_TAIL}'`);
 }
 
@@ -508,16 +509,32 @@ function modelFromRequest(raw) {
   return { model: raw };
 }
 
+// Значения `claude --effort`. Список закрытый по той же причине, что образец
+// модели: значение из тела http попадает в командную строку шелла.
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
 /**
- * Шаблон окна новой сессии с `--model`: `launchNew` с флагом внутри скрипта
- * `$SHELL -ic '… claude …'`, как у `promptLaunch`. Своего блока в конфиге у
- * модели нет, живой конфиг править не нужно. Скрипта с claude нет - `null`:
- * молча открыть модель по умолчанию нельзя. `model` уже прошла `modelFromRequest`.
+ * Effort из тела просьбы `terminal-prompt` - или причина отказа. Нет effort
+ * (`undefined`, `''`) - `{ effort: '' }`: effort по умолчанию.
+ */
+function effortFromRequest(raw) {
+  if (raw === undefined || raw === '') return { effort: '' };
+  if (!EFFORTS.includes(raw)) return { error: `effort must be one of ${EFFORTS.join(', ')}` };
+  return { effort: raw };
+}
+
+/**
+ * Шаблон окна новой сессии с `--model` и `--effort`: `launchNew` с флагами внутри
+ * скрипта `$SHELL -ic '… claude …'`, как у `promptLaunch`; пустой флаг не
+ * пишется. Своего блока в конфиге у них нет, живой конфиг править не нужно.
+ * Скрипта с claude нет - `null`: молча открыть сессию с умолчаниями нельзя.
+ * `model` и `effort` уже прошли `modelFromRequest` и `effortFromRequest`.
  *
  * @returns {{ args: string[], command?: string } | null}
  */
-function modelLaunch(cfg, model) {
-  return deriveLaunch(cfg, null, 'launchNew', CLAUDE_SCRIPT, (_, body) => `${body} --model ${model}'`);
+function modelLaunch(cfg, model, effort = '') {
+  const flags = (model ? ` --model ${model}` : '') + (effort ? ` --effort ${effort}` : '');
+  return deriveLaunch(cfg, null, 'launchNew', CLAUDE_SCRIPT, (_, body) => `${body}${flags}'`);
 }
 
 /**
@@ -650,7 +667,7 @@ export {
   promptFromRequest,
   promptLaunch,
   resumePromptLaunch,
-  modelFromRequest, modelLaunch,
+  modelFromRequest, effortFromRequest, modelLaunch,
   agentLaunch, shellLaunch,
   codexCwdProblem,
   basenameOfCwd,

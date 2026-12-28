@@ -506,17 +506,19 @@ async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, miss
  * `model` — модель новой сессии (просьбы `terminal-new` и `terminal-prompt`, разбор —
  * `modelFromRequest`): команда берётся из `modelLaunch`, `--model` встаёт внутрь
  * скрипта `launchNew`; с промптом обе части собирает `promptLaunch`.
+ * `effort` (только `terminal-prompt`, разбор — `effortFromRequest`) едет той же
+ * дорогой флагом `--effort`.
  *
  * `background` — скрытый запуск (окно ввода задачи): `markBackground(sessionId,
  * name)` ставит отметку до spawn, окно сворачивается без фокуса; курсор и слот
  * такому окну не нужны. Ответ отметки — `{attach(hwnd), drop()}`.
  *
- * @param {{ cwd: string, name: string, profile?: string, reuseOpen?: boolean, terminal?: string, cursor?: {x: number, y: number} | null, promptB64?: string, model?: string, background?: boolean, markBackground?: Function }} opts
+ * @param {{ cwd: string, name: string, profile?: string, reuseOpen?: boolean, terminal?: string, cursor?: {x: number, y: number} | null, promptB64?: string, model?: string, effort?: string, background?: boolean, markBackground?: Function }} opts
  * @returns {Promise<{ ok: boolean, action?: string, reason?: string, sessionId?: string, sessionName?: string }>}
  */
 async function openClaudeProject({
   cwd, name, profile, reuseOpen = true, terminal, cursor = null, promptB64 = '', model = '',
-  background = false, markBackground,
+  effort = '', background = false, markBackground,
 } = {}, deps = {}) {
   const {
     spawnProcess = spawn,
@@ -580,16 +582,18 @@ async function openClaudeProject({
   // тогда и переподключения нет (см. planWtLaunch).
   // Шаблона под промпт нет — отказ вслух, а не сессия без промпта: человек
   // написал текст и ждёт, что агент его получит.
-  // С моделью — то же: отказ вслух, а не сессия на модели по умолчанию.
-  const launchNew = promptB64 ? promptLaunch(cfg, model) : model ? modelLaunch(cfg, model) : cfg.launchNew;
+  // С моделью и effort — то же: отказ вслух, а не сессия с умолчаниями.
+  const flags = [model && `model ${model}`, effort && `effort ${effort}`].filter(Boolean).join(', ');
+  const launchNew = promptB64 ? promptLaunch(cfg, model, effort)
+    : flags ? modelLaunch(cfg, model, effort) : cfg.launchNew;
   if (!launchNew) {
     return {
       ok: false,
       reason: promptB64
-        ? model
-          ? `model ${model} with a prompt needs claudeWt.launchNew with a $SHELL -ic '… claude …' script and no claudeWt.launchPrompt`
+        ? flags
+          ? `${flags} with a prompt needs claudeWt.launchNew with a $SHELL -ic '… claude …' script and no claudeWt.launchPrompt`
           : "claudeWt.launchNew has no $SHELL -ic '… claude …' script to carry a prompt; set claudeWt.launchPrompt"
-        : "claudeWt.launchNew has no $SHELL -ic '… claude …' script to carry the model",
+        : `claudeWt.launchNew has no $SHELL -ic '… claude …' script to carry ${flags}`,
     };
   }
   // Отмечать можно только тот id, который получит claude: без `{sessionId}` в
