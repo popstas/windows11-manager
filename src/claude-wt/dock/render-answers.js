@@ -159,11 +159,16 @@ function badgeParts(count) {
   ];
 }
 
-/** Клавиша Answer: значок с удержанием в углу, значок с подписью, значок с числом или одна надпись. */
-function deckSvg({ label, tone, icon: name, holdIcon, badge }) {
+/**
+ * Клавиша Answer: значок с удержанием в углу, значок с подписью, значок с числом
+ * или одна надпись. `noHold` — та же клавиша с удержанием, у которой его сейчас
+ * нет: значок на месте и так же яркий, угол пуст.
+ */
+function deckSvg({ label, tone, icon: name, holdIcon, noHold, badge }) {
   if (!name) return svg(TONES[tone], labelParts(label, 'option'));
-  if (holdIcon) {
-    return svg(ICON_BG, [icon(name, 8, 8, 3.6, '#d0d0d0'), icon(holdIcon, 86, 86, 1.45, '#8a8a8a', 2), NOT_BLANK]);
+  if (holdIcon || noHold) {
+    const corner = holdIcon ? [icon(holdIcon, 86, 86, 1.45, '#8a8a8a', 2)] : [];
+    return svg(ICON_BG, [icon(name, 8, 8, 3.6, '#d0d0d0'), ...corner, NOT_BLANK]);
   }
   if (label) {
     return svg(ICON_BG, [

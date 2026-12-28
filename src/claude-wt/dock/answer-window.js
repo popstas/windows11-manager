@@ -9,7 +9,7 @@
  * меняет, а убитый пикер не оставляет доску в его виде.
  *
  * Действие клавиши: `{kind: 'deck', do, arg?, hold?, label?, tone?, icon?,
- * holdIcon?, badge?}`. `do` — из канала пикера; `list` и `answers` — просьбы
+ * holdIcon?, noHold?, badge?}`. `do` — из канала пикера; `list` и `answers` — просьбы
  * открыть окно, остальные — нажатия в открытом Answer.
  */
 
@@ -83,7 +83,7 @@ const ACTION_ROW = [
 ];
 // У закрытой сессии пикер отклоняет «закрыть», snooze и status: таких клавиш
 // нет, остальные стоят на своих местах.
-const CLOSED_ROW = [deck({ icon: 'eye', do: 'seen' }), NEXT, ACTION_ROW[2], null, null];
+const CLOSED_ROW = [deck({ icon: 'eye', noHold: true, do: 'seen' }), NEXT, ACTION_ROW[2], null, null];
 
 /** Ряд действий: у сессии без вопросов и по «…» при вопросах. */
 const actionRow = ({ sessionClosed }) => [...(sessionClosed ? CLOSED_ROW : ACTION_ROW)];

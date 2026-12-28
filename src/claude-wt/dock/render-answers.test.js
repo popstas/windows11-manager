@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { answerSvg } from './render-answers.js';
+import { answerSvg, keySvg } from './render-answers.js';
+import { tailRow } from './answer-window.js';
 import { slotSvg, textW } from './render.js';
 
 const bg = (svg) => svg.match(/<rect[^>]*fill="(#[0-9a-f]{6})"/)[1];
@@ -116,3 +117,15 @@ describe('answerSvg: ответ с Enter и пункт диалога', () => {
     expect(texts[3].endsWith('...')).toBe(true);
   });
 });
+
+describe('keySvg: «просмотрено» без удержания', () => {
+  const open = keySvg(tailRow({ field: '' })[0]);
+  const closed = keySvg(tailRow({ field: '', sessionClosed: true })[0]);
+  const icons = (svg) => svg.match(/<g [^>]*>.*?<\/g>/g) ?? [];
+
+  it('значок тот же и так же яркий, пропал только значок удержания', () => {
+    expect(icons(open)).toHaveLength(2);
+    expect(icons(closed)).toEqual(icons(open).slice(0, 1));
+  });
+});
+
