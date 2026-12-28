@@ -26,7 +26,9 @@ const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
 /** Тело → вид или `null`, если тело кривое. */
 function parseView(body) {
   if (!body || typeof body !== 'object') return null;
-  const { hwnd, boot, seq, id, view, letters, n, ready, last, field, sessionClosed = false } = body;
+  const {
+    hwnd, boot, seq, id, view, letters, n, ready, last, field, sessionClosed = false, readOnly = false,
+  } = body;
   const valid = Number.isSafeInteger(hwnd) && hwnd > 0
     && isText(boot, 64) && isCount(seq)
     && (id === null || isText(id, 128))
@@ -36,8 +38,10 @@ function parseView(body) {
     && typeof ready === 'boolean'
     && (last === null || (typeof last === 'string' && LETTER.test(last)))
     && FIELDS.includes(field)
-    && typeof sessionClosed === 'boolean';
-  return valid ? { hwnd, boot, seq, id, view, letters: [...letters], n, ready, last, field, sessionClosed } : null;
+    && typeof sessionClosed === 'boolean'
+    && typeof readOnly === 'boolean';
+  if (!valid) return null;
+  return { hwnd, boot, seq, id, view, letters: [...letters], n, ready, last, field, sessionClosed, readOnly };
 }
 
 /**
@@ -85,8 +89,14 @@ const ACTION_ROW = [
 // нет, остальные стоят на своих местах.
 const CLOSED_ROW = [deck({ icon: 'eye', noHold: true, do: 'seen' }), NEXT, ACTION_ROW[2], null, null];
 
-/** Ряд действий: у сессии без вопросов и по «…» при вопросах. */
-const actionRow = ({ sessionClosed }) => [...(sessionClosed ? CLOSED_ROW : ACTION_ROW)];
+/**
+ * Ряд действий: у сессии без вопросов и по «…» при вопросах. На кадре только
+ * для чтения (`readOnly`) пикер отклоняет и status.
+ */
+function actionRow({ sessionClosed, readOnly }) {
+  const row = sessionClosed ? CLOSED_ROW : ACTION_ROW;
+  return row.map((action) => (readOnly && action?.do === 'status' ? null : action));
+}
 
 /** Пять клавиш: действие на месте `at`, остальные пустые. */
 const only = (at, action) => Array.from({ length: ROW }, (_, i) => (i === at ? action : null));

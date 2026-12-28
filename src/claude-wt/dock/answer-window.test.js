@@ -69,6 +69,17 @@ describe('createAnswerWindow', () => {
     expect(onChange).toHaveBeenCalledTimes(3);
   });
 
+  it('readOnly: поля нет или false — тот же вид; смена будит долгий опрос', () => {
+    const { win, onChange } = setup();
+    win.accept(body());
+    expect(win.active().readOnly).toBe(false);
+    win.accept(body({ readOnly: false }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    win.accept(body({ seq: 2, readOnly: true }));
+    expect(win.active().readOnly).toBe(true);
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
   it('кривое тело — false и прежний вид; тексты из тела не хранятся', () => {
     const { win } = setup();
     win.accept(body({ question: 'секретный текст' }));
@@ -76,7 +87,8 @@ describe('createAnswerWindow', () => {
     for (const bad of [null, {}, body({ hwnd: '77' }), body({ boot: '' }), body({ seq: -1 }), body({ id: 5 }),
       body({ view: 'review' }), body({ letters: 'ab' }), body({ letters: ['длинный'] }), body({ n: 1.5 }),
       body({ ready: 'yes' }), body({ last: 'q w' }), body({ field: 'other' }),
-      body({ sessionClosed: 'true' }), body({ sessionClosed: 1 }), body({ sessionClosed: null })]) {
+      body({ sessionClosed: 'true' }), body({ sessionClosed: 1 }), body({ sessionClosed: null }),
+      body({ readOnly: 'true' }), body({ readOnly: 1 }), body({ readOnly: null })]) {
       expect(win.accept(bad)).toBe(false);
     }
     expect(win.active().id).toBe('sess-1');
@@ -123,6 +135,17 @@ describe('answerRow по таблице дизайна', () => {
     expect(answerRow(body({ sessionClosed: true }))).toEqual(answerRow(body()));
     const ready = { ready: true, last: 'b' };
     expect(answerRow(body({ ...ready, sessionClosed: true }))).toEqual(answerRow(body(ready)));
+  });
+
+  it('кадр только для чтения — без status, остальное прежнее; у закрытой убрано всё её', () => {
+    const none = { view: 'none', letters: [], n: null };
+    const row = answerRow(body({ ...none, readOnly: true }));
+    expect(short(row)).toEqual(['seen /end', 'next /prev', 'open', 'snooze', null]);
+    expect(actionRow(body({ ...none, readOnly: true }))).toEqual(row);
+    expect(short(answerRow(body({ ...none, readOnly: true, sessionClosed: true })))).toEqual(CLOSED_ACTIONS);
+    expect(tailRow(body({ readOnly: true }))).toEqual(tailRow(body()));
+    // Общий ряд действий этим не портится.
+    expect(short(answerRow(body(none)))).toEqual(ACTIONS);
   });
 
   it('диалог — цифры, удержание равно нажатию', () => {

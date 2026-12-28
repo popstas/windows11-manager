@@ -206,6 +206,17 @@ describe('клавиши в Answer', () => {
     expect(again.keys).toEqual(live.keys);
   });
 
+  it('кадр только для чтения: status пропадает и возвращается вместе с видом', () => {
+    const { show } = setup();
+    const none = { view: 'none', letters: [], n: null };
+    const live = show(none);
+    const readOnly = show({ ...none, seq: 2, readOnly: true });
+    expect(readOnly.version).not.toBe(live.version);
+    expect(labels(readOnly).slice(0, 5)).toEqual(['', '', 'show', 'snooze', '']);
+    expect(blank(readOnly.keys[4].svg)).toBe(true);
+    expect(show({ ...none, seq: 3 }).keys).toEqual(live.keys);
+  });
+
   it('«…» при открытом поле ничего не меняет', () => {
     const { show, answers } = setup();
     const frame = show({ field: 'text' });
