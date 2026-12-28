@@ -140,8 +140,9 @@ function fancyMonitorAt(point) {
 }
 
 /**
- * Одна зона FancyZones `{monitor, position}` в прямоугольник пространства окон
- * — для переноса уже открытого окна (`claude-place` с `mode: "zone"`).
+ * Одна зона FancyZones `{monitor, position}` в прямоугольник — для переноса уже
+ * открытого окна (`claude-place` с `mode: "zone"`, пространство окон) и для
+ * `GET /claude-wt/zone-rect` (`physical: true`, см. `fancyZonesToPos`).
  *
  * В отличие от `resolveHeadLayout`, зона не обязана быть в `claudeWt.headZones`:
  * перенос окна — просьба про раскладку FancyZones монитора, а не про основные
@@ -154,9 +155,10 @@ function fancyMonitorAt(point) {
  * Причины — по-английски: их читает агент в stderr CLI.
  *
  * @param {{monitor: number, position: number}} zone
+ * @param {{physical?: boolean}} [space]
  * @returns {{ rect: {x:number,y:number,width:number,height:number} } | { error: string }}
  */
-function resolveZone({ monitor, position }) {
+function resolveZone({ monitor, position }, { physical = false } = {}) {
   const problems = [];
   const monitors = connectedMonitors(problems);
   if (!monitors) return { error: `FancyZones monitors could not be read: ${problems.join('; ')}` };
@@ -169,7 +171,7 @@ function resolveZone({ monitor, position }) {
   let rect;
   try {
     info = getFancyZoneInfo({ monitor, position }, opts);
-    if (info?.zone) rect = fancyZonesToPos({ monitor, position }, opts);
+    if (info?.zone) rect = fancyZonesToPos({ monitor, position }, physical ? { ...opts, physical } : opts);
   } catch (e) {
     return { error: `zone ${zoneKey(monitor, position)}: FancyZones files could not be read (${e.message})` };
   }

@@ -1323,3 +1323,82 @@ describe('вид окна Answer: /claude-wt/answer-window', () => {
     expect(accept).not.toHaveBeenCalled();
   });
 });
+
+describe('прямоугольник зоны: GET /claude-wt/zone-rect', () => {
+  const RECT = { x: 3881, y: 0, width: 1879, height: 1700 };
+  let zoneRect;
+  let dispatch;
+  let logged;
+  let servers;
+
+  beforeEach(() => {
+    zoneRect = vi.fn(() => ({ rect: RECT }));
+    dispatch = vi.fn(async () => ({ ok: true }));
+    logged = [];
+    servers = [];
+  });
+  afterEach(() => servers.forEach((server) => server.close()));
+
+  async function listen(deps = { zoneRect }) {
+    const server = startHttpServer({ router: { dispatch }, port: 0, log: (m) => logged.push(m), ...deps });
+    servers.push(server);
+    await new Promise((resolve) => server.once('listening', resolve));
+    return { server, base: `http://127.0.0.1:${server.address().port}/claude-wt/zone-rect` };
+  }
+
+  it('200 с rect; номера приходят числами', async () => {
+    const { base } = await listen();
+    const res = await fetch(`${base}?monitor=2&position=1`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({ ok: true, rect: RECT });
+    expect(zoneRect.mock.calls).toEqual([[{ monitor: 2, position: 1 }]]);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('зоны или монитора нет — 404 с причиной', async () => {
+    zoneRect.mockReturnValue({ error: 'monitor 3 is not connected' });
+    const { base } = await listen();
+    const res = await fetch(`${base}?monitor=3&position=1`);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ ok: false, error: 'monitor 3 is not connected' });
+  });
+
+  it.each([
+    '', '?monitor=1', '?position=1', '?monitor=0&position=1', '?monitor=1&position=-1',
+    '?monitor=1.5&position=1', '?monitor=1&position=a', '?monitor=1e0&position=1', '?monitor=&position=1',
+  ])('кривые параметры «%s» — 400', async (query) => {
+    const { base } = await listen();
+    const res = await fetch(`${base}${query}`);
+    expect(res.status).toBe(400);
+    expect((await res.json()).ok).toBe(false);
+    expect(zoneRect).not.toHaveBeenCalled();
+  });
+
+  it('не с этой машины или с чужим Host — 403', async () => {
+    const { server } = await listen();
+    for (const [remoteAddress, host] of [['192.168.1.5', '127.0.0.1:9722'], ['127.0.0.1', 'evil.example:9722']]) {
+      const status = await new Promise((resolve) => {
+        const res = { writeHead(code) { this.code = code; }, end() { resolve(this.code); } };
+        server.emit('request', {
+          method: 'GET', url: '/claude-wt/zone-rect?monitor=1&position=1', headers: { host }, socket: { remoteAddress },
+        }, res);
+      });
+      expect(status).toBe(403);
+    }
+    expect(zoneRect).not.toHaveBeenCalled();
+  });
+
+  it('POST — 405, без zoneRect — 404, исключение — 500 без подробностей', async () => {
+    const { base } = await listen();
+    expect((await fetch(`${base}?monitor=1&position=1`, { method: 'POST' })).status).toBe(405);
+    const without = await listen({});
+    expect((await fetch(`${without.base}?monitor=1&position=1`)).status).not.toBe(200);
+    zoneRect.mockImplementation(() => { throw new Error('boom'); });
+    const res = await fetch(`${base}?monitor=1&position=1`);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'Internal error' });
+    expect(logged.join('\n')).toContain('boom');
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+});

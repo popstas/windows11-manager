@@ -137,6 +137,9 @@ const SESSION_ANSWERS_BODY_LIMIT = 64 * 1024;
 // Тело проверяет `accept`; в лог оно не пишется.
 const ANSWER_WINDOW = '/claude-wt/answer-window';
 const ANSWER_WINDOW_BODY_LIMIT = 4 * 1024;
+// Прямоугольник зоны FancyZones в физических пикселях: пикер ставит туда своё
+// окно сам. Только с этой машины.
+const ZONE_RECT = '/claude-wt/zone-rect';
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
@@ -327,6 +330,37 @@ async function handleSessionAnswers(req, res, sessionAnswers, log) {
   }
 }
 
+/** `GET /claude-wt/zone-rect?monitor=M&position=P`: прямоугольник зоны. */
+function handleZoneRect(req, res, zoneRect, log) {
+  const json = jsonReply(res);
+  if (!isLocalRequest({ remoteAddress: req.socket.remoteAddress, host: req.headers.host })) {
+    json(403, { error: 'Forbidden' });
+    return;
+  }
+  if (req.method !== 'GET') {
+    json(405, { error: 'Method not allowed' });
+    return;
+  }
+  const query = queryOf(req.url);
+  const zone = {};
+  for (const name of ['monitor', 'position']) {
+    const raw = query.get(name) ?? '';
+    if (!/^[1-9]\d*$/.test(raw)) {
+      json(400, { ok: false, error: `${name} must be an integer from 1` });
+      return;
+    }
+    zone[name] = Number(raw);
+  }
+  try {
+    const { rect, error } = zoneRect(zone);
+    if (rect) json(200, { ok: true, rect });
+    else json(404, { ok: false, error });
+  } catch (e) {
+    log(`GET ${ZONE_RECT}: ${e.message}`, 'error');
+    json(500, { error: 'Internal error' });
+  }
+}
+
 async function handleAnswerWindow(req, res, answerWindow, log) {
   const json = jsonReply(res);
   if (!isLocalRequest({ remoteAddress: req.socket.remoteAddress, host: req.headers.host })) {
@@ -452,7 +486,7 @@ function replyResult(res, log, url, result) {
 
 function startHttpServer({
   router, port = 9722, log, dock = null, answers = null, answersWait = null, dashboard = null, sessionAnswers = null,
-  slotsWait = null, answerWindow = null, notifyCard = null,
+  slotsWait = null, answerWindow = null, notifyCard = null, zoneRect = null,
 }) {
   const inDockRange = (n) => Boolean(dock) && Number.isInteger(n) && n >= 1 && n <= dock.count;
   const isAnswers = (url) => url === ANSWERS || url.startsWith(`${ANSWERS}/`);
@@ -466,6 +500,10 @@ function startHttpServer({
     }
     if (answerWindow && reqPath === ANSWER_WINDOW) {
       await handleAnswerWindow(req, res, answerWindow, log);
+      return;
+    }
+    if (zoneRect && reqPath === ZONE_RECT) {
+      handleZoneRect(req, res, zoneRect, log);
       return;
     }
     if (notifyCard && await handleNotifyCard(req, res, notifyCard, log)) return;
