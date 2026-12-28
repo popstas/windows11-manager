@@ -793,6 +793,7 @@ function createSessionAnswers({
   /**
    * Пары `picks` есть в кадре — `{ text, label, option? }`, иначе `{ error }` для 400.
    * `text` печатается: `1a 2b`, пустая строка, `notes`. `label` — для лога, без текста `notes`.
+   * Выбор с `auto: true` — `1a!`: Стас отметил, что такой вопрос агент должен был решить сам.
    */
   function pickedFrom(seen, picks, notes) {
     if (seen.kind === 'review' || seen.kind === 'none') {
@@ -808,7 +809,8 @@ function createSessionAnswers({
         if (ns.has(n)) return { error: `вопрос ${n} выбран дважды` };
         ns.add(n);
       }
-      const line = [...picks].sort((a, b) => a.n - b.n).map(({ n, letter }) => `${n}${letter}`).join(' ');
+      const line = [...picks].sort((a, b) => a.n - b.n)
+        .map(({ n, letter, auto }) => `${n}${letter}${auto === true ? '!' : ''}`).join(' ');
       const label = JSON.stringify(line) + (notes ? ` + аннотации (${notes.length} симв.)` : '');
       return { text: closeAtPath([line, notes].filter(Boolean).join('\n\n')), label };
     }
