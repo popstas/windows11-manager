@@ -16,7 +16,7 @@
  *
  * Ребёнок скрытого head (отметка `background`) получает её до spawn и
  * сворачивается по hwnd; в зону не ставится — та ждёт заголовка, и окно висело
- * бы на экране.
+ * бы на экране. В реестр детей (`child-registry.js`) он пишется здесь же.
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -26,6 +26,7 @@ import { planWtLaunch, profileForTerminal, parseCursorPoint } from './project-he
 import { chooseTerminal } from './terminal-helpers.js';
 import { focusSpawnedWindow, focusNewTerminalWindow, placeSpawnedWindow } from './project.js';
 import { placeChildWindow } from './child-place.js';
+import { recordChild as recordChildEntry } from './child-registry.js';
 import { spawnTerminal, minimizeNewWindow } from './background-window.js';
 import { claudeWtSessions } from './view.js';
 import { parseSessionNewRequest } from './session-new-helpers.js';
@@ -127,6 +128,7 @@ async function openNewSession(body, deps = {}) {
     isBackground = () => false,
     markBackground,
     minimizeNew = minimizeNewWindow,
+    recordChild = recordChildEntry,
   } = deps;
   const parsed = parseSessionNewRequest(body, {
     projects: cfg.projects,
@@ -213,8 +215,20 @@ async function openNewSession(body, deps = {}) {
       if (r?.under) putUnderHead({ child: w.id, head: r.under, name: vars.name, activeId, placeBelow });
       return r;
     });
+  // Ребёнка скрытого head `placeChild` не видит, а без записи в реестре он до
+  // 20 с обычная сессия: первый ответ попадает в Answer. Запись — до `attach`:
+  // тот сразу проходит по кнопкам и спрашивает детей.
+  const adopt = (hwnd) => {
+    if (!hwnd) return;
+    try {
+      recordChild({ sessionId: vars.sessionId, headId, windowId: hwnd, desktop: null, name: vars.name });
+    } catch (e) {
+      console.error(`[claude-wt] session-new ${vars.name}: в реестр детей не записан — ${e.message}`);
+    }
+    hidden?.attach(hwnd);
+  };
   let tail;
-  if (background) tail = minimizeNew(known, { prevActive, pid }).then(hwnd => hwnd && hidden?.attach(hwnd));
+  if (background) tail = minimizeNew(known, { prevActive, pid }).then(adopt);
   else if (childPlan) tail = focusByTitle(vars.name, { mark, cursor, place, raise: false });
   else if (cursor) tail = focusNew(known, { ...deps, mark, cursor, defaultZone: true });
   else tail = focusByTitle(vars.name, { mark });

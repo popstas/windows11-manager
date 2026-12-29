@@ -1,10 +1,19 @@
-import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 
 // project.js тянет за собой нативный модуль окон — здесь он не нужен.
 vi.mock('./project.js', () => ({ focusSpawnedWindow: vi.fn(), focusNewTerminalWindow: vi.fn(), placeSpawnedWindow: vi.fn() }));
 vi.mock('./child-place.js', () => ({ placeChildWindow: vi.fn() }));
 vi.mock('./view.js', () => ({ claudeWtSessions: vi.fn(() => ({ ok: false })) }));
 vi.mock('./index.js', () => ({ getClaudeWtConfig: vi.fn() }));
+// Реестр детей пишется настоящий, но во временный каталог.
+const statePath = vi.hoisted(() => ({ value: '' }));
+vi.mock('../config.js', async importOriginal => ({
+  ...await importOriginal(),
+  getConfig: () => ({ claudeWt: { statePath: statePath.value } }),
+}));
 vi.mock('../windows.js', () => ({
   getWindows: vi.fn(() => []),
   getActiveWindowId: vi.fn(() => 0),
@@ -15,6 +24,16 @@ vi.mock('../windows.js', () => ({
 
 const { openNewSession, restoreFocus } = await import('./session-new.js');
 const { mergeClaudeWtConfig } = await import('./daemon-helpers.js');
+const { readChildren } = await import('./child-registry.js');
+const { createChildIds } = await import('./child-ids.js');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-session-new-'));
+let runs = 0;
+beforeEach(() => {
+  runs += 1;
+  statePath.value = path.join(tmp, String(runs), 'state.json');
+});
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 // Шаблон из config.example.yaml: обёртка ~/bin/claude-wt-new сама делает
 // `$SHELL -ic 'cd …'` (иначе не сработает chpwd и телеметрия уйдёт без
@@ -380,6 +399,55 @@ describe('openNewSession: ребёнок скрытого head', () => {
     expect(h.markBackground).not.toHaveBeenCalled();
     expect(h.minimizeNew).not.toHaveBeenCalled();
     expect(focusByTitle).toHaveBeenCalledWith('task-a', expect.objectContaining({ raise: false }));
+  });
+
+  const tail = () => new Promise(r => setImmediate(r));
+
+  // Первый ход ребёнка длится секунды, а каталог children доходит до списка
+  // детей с отставанием — без записи ответ «готов» горел в Answer (29.12).
+  it('записан в реестр и сразу есть в childIds() — без каталога children', async () => {
+    const h = hidden();
+    await run({ ...BODY, headId: HEAD_ID }, h.deps);
+    await tail();
+    const childIds = createChildIds({ winMan: { getClaudeWtConfig: () => ({}) }, log: () => {} });
+    expect(childIds()).toEqual(new Set([ID]));
+    expect(readChildren()).toEqual([expect.objectContaining(
+      { sessionId: ID, headId: HEAD_ID, windowId: 33, desktop: null, name: 'task-a' },
+    )]);
+  });
+
+  // attach сразу проходит по кнопкам (taskbar-hide), и тот спрашивает детей.
+  it('запись — раньше attach', async () => {
+    const order = [];
+    const h = hidden({
+      markBackground: () => ({ attach: () => order.push('attach'), drop() {} }),
+      recordChild: () => order.push('record'),
+    });
+    await run({ ...BODY, headId: HEAD_ID }, h.deps);
+    await tail();
+    expect(order).toEqual(['record', 'attach']);
+  });
+
+  it('окно не нашлось — ни записи, ни ошибки', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const recordChild = vi.fn();
+    const h = hidden({ minimizeNew: async () => null, recordChild });
+    await run({ ...BODY, headId: HEAD_ID }, h.deps);
+    await tail();
+    expect(recordChild).not.toHaveBeenCalled();
+    expect(h.handle.attach).not.toHaveBeenCalled();
+    expect(err).not.toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it('сбой записи не мешает attach', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const h = hidden({ recordChild: () => { throw new Error('EACCES'); } });
+    await run({ ...BODY, headId: HEAD_ID }, h.deps);
+    await tail();
+    expect(h.handle.attach).toHaveBeenCalledWith(33);
+    expect(err).toHaveBeenCalledWith(expect.stringContaining('EACCES'));
+    err.mockRestore();
   });
 
   it('spawn бросил — отметка снята', async () => {
