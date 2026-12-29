@@ -332,6 +332,20 @@ describe('placeChildWindow', () => {
   });
 });
 
+// Дети скрытого head тоже в реестре (session-new), а их окна свёрнуты: head
+// потом могли показать, и новый видимый ребёнок о них знать не должен.
+describe('placeChildWindow: свёрнутые дети из реестра', () => {
+  const parked = { x: -32000, y: -32000, width: 160, height: 28 };
+
+  it.each(['stack', 'free', 'deck'])('%s: место видимого ребёнка то же, что без них', async (childPlacement) => {
+    const without = harness({ childPlacement });
+    await without.run();
+    const h = harness({ childPlacement, children: [{ bounds: parked }, { bounds: parked, name: 'co-x' }] });
+    await h.run();
+    expect(h.placed).toEqual(without.placed);
+  });
+});
+
 describe('placeChildWindow: coord (co-…) под head', () => {
   it('head в 1:3 — coord в 1:3 целиком, под head (under), head не двигается', async () => {
     const h = harness();
