@@ -255,7 +255,7 @@ describe('slotSvg', () => {
     // Полный круг дугой вырождается в точку, поэтому рисуется кругом.
     const full = slotSvg(slot({ contextPct: 100 }));
     expect(full).not.toContain('<path');
-    expect(full).toContain('<circle cx="109" cy="16" r="9" fill="none" stroke="#f85149" stroke-width="4"/>');
+    expect(full).toContain('<circle cx="109" cy="16" r="9" fill="none" stroke="#db6d28" stroke-width="4"/>');
   });
 
   it('дуга по compactPct, а без него по contextPct', () => {
@@ -272,11 +272,11 @@ describe('slotSvg', () => {
   describe('цвет кольца — ступени и цвета пикера', () => {
     const color = (contextPct, contextLevels) => (
       slotSvg(slot({ contextPct }), { contextLevels }).match(/ stroke="(#[0-9a-f]{6})"/)[1]);
-    const [GRAY, WHITE, YELLOW, RED] = ['#7d838c', '#e6e6e6', '#dfd94f', '#f85149'];
+    const [GRAY, WHITE, YELLOW, ORANGE] = ['#7d838c', '#e6e6e6', '#dfd94f', '#db6d28'];
 
     it('умолчания в процентах 15/20/30, порог входит в ступень', () => {
       expect([1, 14, 15, 19, 20, 29, 30, 100].map((pct) => color(pct)))
-        .toEqual([GRAY, GRAY, WHITE, WHITE, YELLOW, YELLOW, RED, RED]);
+        .toEqual([GRAY, GRAY, WHITE, WHITE, YELLOW, YELLOW, ORANGE, ORANGE]);
     });
 
     it('есть токены — цвет по ним, а не по проценту; пороги 150/200/300k', () => {
@@ -284,7 +284,7 @@ describe('slotSvg', () => {
         slotSvg(slot({ contextPct: 5, contextTokens, ...over }), levels)
           .match(/ stroke="(#[0-9a-f]{6})"/)[1]);
       expect([100, 149999, 150000, 199999, 200000, 299999, 300000, 900000].map((t) => byTokens(t)))
-        .toEqual([GRAY, GRAY, WHITE, WHITE, YELLOW, YELLOW, RED, RED]);
+        .toEqual([GRAY, GRAY, WHITE, WHITE, YELLOW, YELLOW, ORANGE, ORANGE]);
       // Проценты при токенах не мешают: 90% от окна на 100k токенов — серое.
       expect(byTokens(100000, { contextPct: 90 })).toBe(GRAY);
       // Свои пороги в тысячах; ноль выключает ступень.
@@ -301,7 +301,7 @@ describe('slotSvg', () => {
 
     it('свои пороги, ноль выключает ступень', () => {
       expect([49, 50, 60, 70].map((pct) => color(pct, { bright: 50, warn: 60, hot: 70 })))
-        .toEqual([GRAY, WHITE, YELLOW, RED]);
+        .toEqual([GRAY, WHITE, YELLOW, ORANGE]);
       expect([10, 35, 90].map((pct) => color(pct, { bright: 0, warn: 30, hot: 0 })))
         .toEqual([GRAY, YELLOW, YELLOW]);
     });
@@ -309,7 +309,7 @@ describe('slotSvg', () => {
 
   describe('метка в кольце', () => {
     const mark = (over) => slotSvg(slot(over))
-      .match(/<circle cx="109" cy="16" r="7" fill="(#[0-9a-f]{6})"\/><text x="109" y="([\d.]+)" ([^>]*)>([^<]*)<\/text>/);
+      .match(/<circle cx="109" cy="16" r="6" fill="(#[0-9a-f]{6})"\/><text x="109" y="([\d.]+)" ([^>]*)>([^<]*)<\/text>/);
 
     it('вопросы — «?», выкатка — «↑», фоновая команда — «>»', () => {
       expect(mark({})).toBe(null);
@@ -334,9 +334,10 @@ describe('slotSvg', () => {
         .toContain('stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round" paint-order="stroke"');
       for (const over of [{ asks: true }, { shell: true }]) expect(mark(over)[3]).not.toContain('stroke');
       // Ножка Segoe UI Bold — 1.04 при кегле 16, дальняя точка — 5.44; обводка
-      // добавляет по половине ширины с каждой стороны, круг — 7.
+      // добавляет по половине ширины с каждой стороны, круг — 6 (0.04 за краем не
+      // видно), дуга начинается с 7.
       expect(1.04 + MARK_DEPLOY.stroke).toBeGreaterThan(2);
-      expect(5.44 + MARK_DEPLOY.stroke / 2).toBeLessThan(6.7);
+      expect(5.44 + MARK_DEPLOY.stroke / 2).toBeLessThan(6.1);
     });
 
     it('без захвата выкатки ни малинового круга, ни «↑»', () => {

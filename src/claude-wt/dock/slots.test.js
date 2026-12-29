@@ -44,10 +44,10 @@ describe('createDock', () => {
       config: { streamdock: { ...CONFIG.streamdock, contextLevels } },
       log: () => {},
     }).svg(1).match(/ stroke="(#[0-9a-f]{6})"/)[1];
-    const [GRAY, WHITE, YELLOW, RED] = ['#7d838c', '#e6e6e6', '#dfd94f', '#f85149'];
+    const [GRAY, WHITE, YELLOW, ORANGE] = ['#7d838c', '#e6e6e6', '#dfd94f', '#db6d28'];
 
     expect(color({ bright: 10, warn: 17, hot: 30 })).toBe(YELLOW);
-    expect(color({ bright: 5, warn: 10, hot: '15' })).toBe(RED);
+    expect(color({ bright: 5, warn: 10, hot: '15' })).toBe(ORANGE);
     expect(color({ bright: 0 })).toBe(GRAY);
     // Мусор — умолчание, и только у своего порога.
     for (const bad of [undefined, null, 'abc', [], 7]) expect(color(bad)).toBe(WHITE);
@@ -63,11 +63,11 @@ describe('createDock', () => {
       config: { streamdock: { ...CONFIG.streamdock, contextTokenLevels } },
       log: () => {},
     }).svg(1).match(/ stroke="(#[0-9a-f]{6})"/)[1];
-    const [GRAY, WHITE, YELLOW, RED] = ['#7d838c', '#e6e6e6', '#dfd94f', '#f85149'];
+    const [GRAY, WHITE, YELLOW, ORANGE] = ['#7d838c', '#e6e6e6', '#dfd94f', '#db6d28'];
 
     expect(color(undefined, 160000)).toBe(WHITE);
     expect(color({ warn: 100 })).toBe(YELLOW);
-    expect(color({ bright: 50, warn: 80, hot: '100' })).toBe(RED);
+    expect(color({ bright: 50, warn: 80, hot: '100' })).toBe(ORANGE);
     expect(color({ bright: 0, warn: 0, hot: 0 })).toBe(GRAY);
     for (const bad of [null, '', ' ', true, [], 'abc', -1, NaN]) {
       expect(color({ bright: bad }, 160000), String(bad)).toBe(WHITE);
