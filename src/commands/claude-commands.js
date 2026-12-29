@@ -12,7 +12,7 @@ import { sessionIdForSlot } from '../claude-wt/ha/session-slots.js';
 import {
   basenameOfCwd, parseCursorPoint, promptFromRequest, modelFromRequest, effortFromRequest, codexCwdProblem,
 } from '../claude-wt/project-helpers.js';
-import { openNewVendors, newCommandName } from '../claude-wt/vendors.js';
+import { openNewVendors, newCommandName, vendorOf } from '../claude-wt/vendors.js';
 import { parseRestorePayload } from './restore-payload.js';
 import { parseArrangePayload } from '../claude-layout-helpers.js';
 import { startTiming, noTiming } from '../claude-wt/timing.js';
@@ -578,7 +578,7 @@ function claudeCommands({
     async 'claude-session-open'(payload) {
       const {
         id, action, cwd, name, terminal, cursor, noAutoplace, prompt, model, effort, background, nameText,
-        nameHead,
+        nameHead, agent,
       } = parseIdPayload(payload);
       // Отказ: в журнал и человеку — у публикации в MQTT ответа нет, и
       // молчание было бы неотличимо от успеха, — и кодом для http.
@@ -592,7 +592,7 @@ function claudeCommands({
         ? { action: res.action }
         : { httpStatus: 500, error: res?.reason ?? 'не удалось открыть' });
       if (!action) return undefined;
-      if (action !== 'terminal' && action !== 'terminal-new' && action !== 'terminal-prompt') {
+      if (!['terminal', 'terminal-new', 'terminal-prompt', 'terminal-agent-prompt'].includes(action)) {
         // Незнакомое действие не делает хотя бы ничего и жалуется — тем же
         // стилем, что terminal-new без cwd: в журнал и человеку, а не только
         // в журнал, иначе отказ был бы неотличим от тишины.
@@ -618,6 +618,11 @@ function claudeCommands({
       // прихода просьбы, иначе разбор тела и поиск сессии выпадут из отчёта —
       // а именно поиск и оказался тем, что стоило больше секунды.
       const mark = startTiming(`session-open ${id ?? dir}`);
+      // Имени нет, а просят назвать по задаче (tasks-mover). Не вышло - `''`,
+      // то есть как без просьбы.
+      const askedTitle = async () => (!asked && typeof nameText === 'string' && nameText.trim()
+        ? winMan.suggestSessionName(nameText.trim(), nameHead === true)
+        : asked);
       // «Заведи ещё одну» — просьба про каталог и только про него. Сессию не
       // ищем даже при заданном id: нашлась бы та самая, рядом с которой просят
       // открыть новую, и вместо второго терминала человек получил бы подъём
@@ -645,17 +650,39 @@ function claudeCommands({
         if (modelError) return refuse(`session-open: ${modelError}`);
         const { effort: wantedEffort, error: effortError } = effortFromRequest(effort);
         if (effortError) return refuse(`session-open: ${effortError}`);
-        // Имени нет, а просят назвать по задаче (tasks-mover). Не вышло - `''`,
-        // то есть как без просьбы.
-        const title = !asked && typeof nameText === 'string' && nameText.trim()
-          ? await winMan.suggestSessionName(nameText.trim(), nameHead === true)
-          : asked;
-        return answer(await openProject(dir, title, {
+        return answer(await openProject(dir, await askedTitle(), {
           reuseOpen: false, terminal: wantedTerminal, cursor: at, promptB64, model: wantedModel,
           effort: wantedEffort,
           // Только настоящее `true`: тело пишет чужая машина.
           background: background === true,
         }));
+      }
+      // Задача новому codex или agy (окно ask). Своё действие по той же причине,
+      // что `terminal-prompt`: поле `agent` там менеджер прежней версии выкинул бы
+      // и открыл Claude. Модель, effort и background у этих агентов не берутся.
+      if (action === 'terminal-agent-prompt') {
+        if (!vendorOf(agent).openNew) {
+          return refuse(`session-open: agent must be one of ${openNewVendors().map((r) => r.id).join(', ')}`);
+        }
+        const cwdProblem = codexCwdProblem(dir);
+        if (cwdProblem) return refuse(`session-open: ${cwdProblem}`);
+        const { promptB64, error } = promptFromRequest(prompt);
+        if (error) return refuse(`session-open: ${error}`);
+        // Имя идёт в командную строку шелла, а тело без авторизации: белый
+        // список на итоговое имя, в том числе посчитанное и взятое из каталога.
+        const title = (await askedTitle()) || basenameOfCwd(dir);
+        const nameProblem = sessionNameProblem(title);
+        if (nameProblem) return refuse(`session-open: ${nameProblem}: ${title}`);
+        const opts = { cwd: dir, name: title, promptB64 };
+        if (wantedTerminal) opts.terminal = wantedTerminal;
+        if (at) opts.cursor = at;
+        let res;
+        try {
+          res = await winMan.openAgentInDir(agent, opts);
+        } catch (e) {
+          res = { ok: false, reason: e.message };
+        }
+        return res?.ok ? { action: res.action } : refuse(res?.reason ?? `не удалось открыть ${agent}`, 500);
       }
       // Строка, а не что попало: id из JSON может приехать числом или
       // объектом, а дальше он идёт и в поиск, и в шаблон командной строки.

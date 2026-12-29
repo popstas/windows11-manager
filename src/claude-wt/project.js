@@ -12,7 +12,7 @@ import { resolveSession } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import {
   pickOpenProjectSession, planLaunchNew, planWtLaunch, profileForTerminal, promptLaunch, modelLaunch, sessionNameFor,
-  agentLaunch, codexCwdProblem, shellLaunch, resumePromptLaunch,
+  agentLaunch, agentPromptLaunch, codexCwdProblem, shellLaunch, resumePromptLaunch,
 } from './project-helpers.js';
 import { vendorOf } from './vendors.js';
 import { chooseTerminal } from './terminal-helpers.js';
@@ -424,13 +424,20 @@ function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, ma
  *
  * Обёртки переподключения нет: шаблон не передаёт `{id}`, а id нового агента
  * менеджер не знает (`planWtLaunch`, `passesId`).
+ *
+ * `promptB64` — задача из окна ask (просьба `terminal-agent-prompt`): шаблон
+ * берётся из `agentPromptLaunch`, `name` — имя новой сессии.
  */
-async function openAgentInDir(id, { cwd, terminal, cursor = null } = {}, deps = {}) {
+async function openAgentInDir(id, { cwd, terminal, cursor = null, name = '', promptB64 = '' } = {}, deps = {}) {
   const { openNew } = vendorOf(id);
   if (!openNew) return { ok: false, reason: `агент ${id} не открывается в каталоге` };
   return openInDir({
-    cwd, terminal, cursor, action: `${id}-new`, ownBlock: openNew.launchKey, planOf: (cfg) => agentLaunch(cfg, id),
-    missing: `claudeWt.launch has no \`ccfzf --session {id}\` to derive ${id}-new from; set claudeWt.${openNew.launchKey}`,
+    cwd, terminal, cursor, action: `${id}-new`, ownBlock: openNew.launchKey,
+    planOf: (cfg) => (promptB64 ? agentPromptLaunch(cfg, id) : agentLaunch(cfg, id)),
+    vars: { name, promptB64 },
+    missing: promptB64
+      ? `no \`ccfzf ${openNew.ccfzfFlag} '{cwd}'\` to carry a prompt; check claudeWt.${openNew.launchKey} and claudeWt.launch`
+      : `claudeWt.launch has no \`ccfzf --session {id}\` to derive ${id}-new from; set claudeWt.${openNew.launchKey}`,
   }, deps);
 }
 
@@ -449,7 +456,7 @@ async function openShellInDir({ cwd, terminal, cursor = null } = {}, deps = {}) 
 }
 
 /** Новое окно терминала в каталоге pc-virt по шаблону `planOf(cfg)`. */
-async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, missing }, deps) {
+async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, missing, vars = {} }, deps) {
   const {
     cfg = getClaudeWtConfig(),
     spawnProcess = spawn,
@@ -467,7 +474,7 @@ async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, miss
   if (message) console.error(message);
   const { command, args } = planWtLaunch({
     launch,
-    vars: { cwd: dir },
+    vars: { ...vars, cwd: dir },
     profile: profileForTerminal(dir, chosen.name, cfg),
     terminal: chosen.entry,
   });

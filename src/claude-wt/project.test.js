@@ -772,6 +772,23 @@ describe('openClaudeProject: модель', () => {
   });
 });
 
+describe('openAgentInDir с промптом', () => {
+  it('имя экранировано под одинарные кавычки, промпт - base64', async () => {
+    const h = resumeHarness();
+    const res = await openAgentInDir('codex', { cwd: '/p/x', name: "it's", promptB64: 'aGk=' }, h.deps);
+    expect(res).toEqual({ ok: true, action: 'codex-new' });
+    expect(h.spawned[0].args.at(-1)).toBe("ccfzf --codex-new '/p/x' --name 'it'\\''s' --prompt-b64 aGk= --kiosk");
+  });
+
+  it('свой launchCodex, в котором промпт некуда вставить - отказ с причиной, а не пустой агент', async () => {
+    const h = resumeHarness({ cfg: { launchCodex: { args: ['ssh', 'other', "codex-here '{cwd}'"] } } });
+    const res = await openAgentInDir('codex', { cwd: '/p/x', name: 'x', promptB64: 'aGk=' }, h.deps);
+    expect(res.ok).toBe(false);
+    expect(res.reason).toMatch(/launchCodex.*prompt|prompt.*launchCodex/);
+    expect(h.spawned).toEqual([]);
+  });
+});
+
 describe('openShellInDir', () => {
   it('открывает шелл в каталоге шаблоном из launch, каталог экранирован', async () => {
     const h = resumeHarness();
