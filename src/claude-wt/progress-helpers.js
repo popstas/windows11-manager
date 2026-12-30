@@ -274,9 +274,10 @@ function withVendorAgents(progress, ids, vendors, nowSec = Date.now() / 1000) {
     else if (rolloutHook(hook, vendors[id].vendor)) {
       // Rollout telemetry keeps context usage; the choices hook does not
       // receive it. A newer working turn must hide old answers immediately.
-      // Dump updated is integer mtime; turnAt retains subsecond precision.
+      // Dump updated is integer mtime; turnAt and vendors[id].mtime retain subsecond precision.
       // A newer non-active rollout (e.g. turn_aborted) clears a stale hook active state.
-      const staleActive = hook.state === 'active' && value.state !== 'active' && value.updated > hook.updated;
+      const rolloutAt = Math.max(value.updated, value.turnAt, Number.isFinite(vendors[id].mtime) ? vendors[id].mtime : 0);
+      const staleActive = hook.state === 'active' && value.state !== 'active' && rolloutAt > hook.updated;
       const newerActive = value.state === 'active' && Math.max(value.updated, value.turnAt) > hook.updated;
       const current = staleActive || newerActive ? value : hook;
       out[id] = {

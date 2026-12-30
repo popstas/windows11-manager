@@ -3239,6 +3239,20 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       expect(launches).toEqual([]);
     });
 
+    it.each(['agy', 'codex'])('закрытая %s с историей без self-closed, открытой строки и progress.source: vendor берётся из дампа и / отклонён с 400', async (vendor) => {
+      const { answers, world, launches, send } = closedResume({ self: false, vendor });
+      world.rows.splice(world.rows.findIndex((r) => r.id === 'c1'), 1);
+      world.items = { c1: [{ id: 'm1', at: 500, kind: 'marked', text: 'Итог работы' }] };
+      world.progress = {};
+      const frame = await answers.frame('c1');
+      expect(frame).toMatchObject({ kind: 'review', resumable: true, notesOk: true, text: 'Итог работы' });
+      expect(frame).not.toHaveProperty('compactOk');
+      const slash = await send(frame, { picks: [], notes: '/help', allowCommands: true });
+      expect(slash.status).toBe(400);
+      expect(slash.body.error).toMatch(/not supported for (Antigravity|Codex)/);
+      expect(launches).toEqual([]);
+    });
+
     it('в окне сессии другая сессия — не resumable', async () => {
       const { answers, world } = closedResume({ self: false });
       world.rows.at(-1).windowId = 20;

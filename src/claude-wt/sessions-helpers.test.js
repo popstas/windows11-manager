@@ -420,6 +420,11 @@ describe('codex в дампе', () => {
     expect(indexVendors({ sessions: [codex({ agent: undefined })] })).toEqual({ x1: { vendor: 'codex', agent: null } });
   });
 
+  it('indexVendors: сохраняет дробный mtime, когда он новее целого updated', () => {
+    const got = indexVendors({ sessions: [codex({ activityAt: 200, mtime: 200.8 })] }).x1;
+    expect(got).toMatchObject({ agent: { updated: 200 }, mtime: 200.8 });
+  });
+
   it('indexVendors: строка Claude с agent не попадает', () => {
     expect(indexVendors({ sessions: [
       session({ agent: { state: 'active' } }),

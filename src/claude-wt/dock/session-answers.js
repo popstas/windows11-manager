@@ -697,7 +697,7 @@ function createSessionAnswers({
     const humanAt = seen.humanAt ?? (readProgress(winMan.getClaudeWtConfig().progressDir, id)?.humanAt || 0);
     // У самозакрытой страницы `live` нет: отвеченные вопросы отсекаются здесь.
     if (seen.closed && seen.kind === 'choices' && seen.item.at < humanAtOf(id, { humanAt })) return seen;
-    const ask = seen.ask?.vendor ? seen.ask : { ...seen.ask, vendor: vendorOf(target.vendor).id };
+    const ask = { ...seen.ask, vendor: vendorOf(target.vendor).id };
     return {
       ...seen, ask, readOnly: undefined, reason: undefined, resumable: true, notesOk: true,
       // Ни окна, ни записи self-closed: имя есть только в дампе.
