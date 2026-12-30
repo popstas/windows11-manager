@@ -99,7 +99,7 @@ import { vendorOf, isStrictVendor, isTurnSource, guardTurnIdOf } from '../vendor
 import { isWeztermPath } from '../taskbar-helpers.js';
 import { stripTitleDecoration } from '../title-helpers.js';
 import { pickPane, dialogOptions, scrolledDialog, ASK_HEADER } from '../wezterm-screen.js';
-import { inputBox, sameInput, hasMark } from '../vendor-screen.js';
+import { inputBox, inputBoxState, sameInput, landedOpaque, hasMark } from '../vendor-screen.js';
 import {
   readAsked as readAskedFile, readDialog as readDialogFile, readAnswer as readAnswerFile, readAnswers as readAnswersFile,
 } from '../asked.js';
@@ -1173,21 +1173,23 @@ function createSessionAnswers({
     return !picked.error && picked.pane === ctx.pane;
   }
 
-  /** Вставка легла в поле ввода (`landedAs`), не дольше `WAIT_MS` и срока нажатия. */
+  /** Вставка легла в поле ввода (`landedAs` или `landedOpaque`), не дольше `WAIT_MS` и срока нажатия. */
   async function textLanded(ctx, text, deadline, head = '') {
     const until = Math.min(now() + WAIT_MS, deadline);
+    const opaqueReason = () => (isStrictVendor(ctx.vendor)
+      ? `поле ${vendorOf(ctx.vendor).name} не проверяется или вставка свёрнута` : 'на экране нет поля ввода');
     for (;;) {
       if (isStrictVendor(ctx.vendor) && !await samePane(ctx)) return { ok: false, reason: 'панель сессии сменилась' };
       const shown = await wezterm.getText(ctx.pid, ctx.pane);
       if (!shown.ok) return { ok: false, reason: shown.reason };
-      const box = inputBox(shown.out, ctx.vendor);
-      if (box === null) return {
-        ok: false,
-        reason: isStrictVendor(ctx.vendor)
-          ? `поле ${vendorOf(ctx.vendor).name} не проверяется или вставка свёрнута` : 'на экране нет поля ввода',
-      };
-      if (landedAs(box, text, ctx.vendor, head)) return { ok: true };
-      if (now() >= until) return { ok: false, reason: 'в поле ввода не тот текст' };
+      const state = inputBoxState(shown.out, ctx.vendor);
+      if (state === null) return { ok: false, reason: opaqueReason() };
+      if (state.text !== null) {
+        if (landedAs(state.text, text, ctx.vendor, head)) return { ok: true };
+      } else if (!head && landedOpaque(state.visibleText, text, ctx.vendor)) {
+        return { ok: true };
+      }
+      if (now() >= until) return { ok: false, reason: state.text === null ? opaqueReason() : 'в поле ввода не тот текст' };
       await sleep(WAIT_STEP_MS);
     }
   }
@@ -1195,8 +1197,9 @@ function createSessionAnswers({
   /**
    * Опустело ли поле после Enter, не дольше `LEFT_WAIT_MS` и срока нажатия:
    * `{ ok, reason? }`. Поле пустое или его нет (агент уже открыл диалог) —
-   * отправлено. Экран не прочитан, в поле текст (Claude Code вырезал невидимое
-   * и ждёт второго Enter, или кто-то правит черновик) или срок вышел —
+   * отправлено. Экран не прочитан, в поле текст (включая свёрнутую/прокрученную
+   * вставку, когда `state !== null && state.text === null`, Claude Code вырезал
+   * невидимое и ждёт второго Enter, или кто-то правит черновик) или срок вышел —
    * не подтверждено. В очередь (`queued`) поле остаётся на месте: пропало —
    * Enter мог уйти в диалог разрешения, не подтверждено.
    */
@@ -1207,9 +1210,9 @@ function createSessionAnswers({
       if (isStrictVendor(ctx.vendor) && !await samePane(ctx)) return { ok: false, reason: 'панель сессии сменилась' };
       const shown = await wezterm.getText(ctx.pid, ctx.pane);
       if (!shown.ok) return { ok: false, reason: shown.reason };
-      const box = inputBox(shown.out, ctx.vendor);
-      if (box === '' || (box === null && !queued && !isStrictVendor(ctx.vendor))) return { ok: true };
-      if (now() >= until) return { ok: false, reason: box === null ? 'поле ввода пропало' : 'в поле ввода текст' };
+      const state = inputBoxState(shown.out, ctx.vendor);
+      if (state?.text === '' || (state === null && !queued && !isStrictVendor(ctx.vendor))) return { ok: true };
+      if (now() >= until) return { ok: false, reason: state === null ? 'поле ввода пропало' : 'в поле ввода текст' };
       await sleep(WAIT_STEP_MS);
     }
   }
