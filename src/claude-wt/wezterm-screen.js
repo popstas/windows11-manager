@@ -116,8 +116,8 @@ function codexInputBox(screen) {
   const hints = footer.join(' ');
   const shortcutFooter = /←\s+for agents/u.test(hints) && /\?\s+for shortcuts/u.test(hints);
   // nb live acceptance: typing hides the shortcut hints, while the status
-  // template still has model · session · Context N% used below the rule.
-  const statusFooter = footer.some((line) => /^\s*\S.*\s·\s+\S.*\s·\s+Context (?:100|[1-9]?\d)% used(?:\s|·|$)/u.test(line));
+  // template still has model · [session · ]Context N% used below the rule (codex-cli 0.180.0).
+  const statusFooter = footer.some((line) => /^\s*\S.*\s·\s+Context (?:100|[1-9]?\d)% used(?:\s|·|$)/u.test(line));
   if (footer.length > 4 || (!shortcutFooter && !statusFooter)
     || /copy & follow|copy mode/u.test(hints)) return null;
   let start = end - 1;
@@ -191,7 +191,7 @@ function agyNonPlaceholderText(rawTail) {
 // пары рамок просматриваются снизу вверх. Прокрученный ввод (`↑/↓ N more lines`)
 // не даёт проверить полный текст и возвращает `{ text: null, output }`.
 // eslint-disable-next-line no-control-regex -- terminal SGR marks the real agy prompt
-const AGY_PROMPT_RAW = /^(?:\x1b\(B|\x1b\[(?:0|39|49)m)*\x1b\[38;5;32m>(?: |$)/u;
+const AGY_PROMPT_RAW = /^(?:\x1b\(B|\x1b\[(?:0|39|49)m)*\x1b\[38;5;32m>(?:\x1b\[(?:0|39|49)m)*(?: |$)/u;
 // eslint-disable-next-line no-control-regex -- terminal SGR marks agy scroll indicator
 const AGY_SCROLL_RAW = /\x1b\[38;5;246m[↑↓] \d+ more lines/u;
 const AGY_TOP_RULE = /^─{8,}$/u;
@@ -253,7 +253,11 @@ function agyInputBox(screen) {
       }
     }
     const text = body.map((line, i) => (i === 0 ? line.replace(/^> ?/u, '') : line.slice(2))).join('\n').trim();
-    return { text, visibleText: text, output };
+    return {
+      text: /\[Pasted text #\d+(?: \+\d+ lines)?\]/u.test(text) ? null : text,
+      visibleText: text,
+      output,
+    };
   }
   return null;
 }

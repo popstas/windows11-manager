@@ -175,7 +175,7 @@ describe('Codex Answer delivery', () => {
     ['new pane', (world) => { world.panes = { 42: [{ pane_id: 1, title: 'alpha' }] }; }],
     ['new question', (world) => { world.found.alpha = { ...world.found.alpha, choices: choices('next'), turnId: 'next' }; }],
     ['manual edit', (world) => { world.pasteShows = (text) => text + ' foreign draft'; }],
-    ['spaces removed', (world) => { world.pasteShows = (text) => text.replaceAll(' ', ''); }],
+    ['characters dropped', (world) => { world.pasteShows = (text) => text.slice(0, -1); }],
     ['collapsed paste', (world) => { world.screen = () => collapsedCodexScreen(LINE); }],
     ['unverifiable Claude paste token', (world) => { world.pasteShows = () => '[Pasted text #1]'; }],
     ['timeout', (world) => { world.lands = false; }],
@@ -259,6 +259,64 @@ describe('Codex Answer delivery', () => {
     expect(response.body.reason).toMatch(/свёрнут|провер|подтвержд/);
     expect(response.body.frame.reason).not.toBe('ответ отправлен');
     expect(response.body.frame.waiting.some((s) => s.id === 's1')).toBe(false);
+  });
+
+  it('soft-wrapped long Codex reply passes sameInput and presses Enter', async () => {
+    const { answers, world, sent } = codexSetup();
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Finished' });
+    world.rows[0].agentAsks = false;
+    const text = `Ответ на длинный вопрос ${'слово12345'.repeat(12)} без разрывов`;
+    expect(text.length).toBeGreaterThan(150);
+    world.pasteShows = (t) => `${t.slice(0, 50)}\n${t.slice(50, 105)}\n${t.slice(105)}`;
+    const { version } = await answers.frame('s1');
+    expect((await answers.press({ id: 's1', version, picks: [], notes: text })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, text, true], [42, '\r', false]]);
+  });
+
+  it('matching collapsed Codex paste presses Enter and confirms cleared box', async () => {
+    const { answers, world, sent } = codexSetup();
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Finished' });
+    world.rows[0].agentAsks = false;
+    const text = 'а'.repeat(2110);
+    world.onSend = (t) => {
+      if (t !== '\r') world.screen = () => collapsedCodexScreen(LINE);
+      else world.screen = (box) => codexScreen(box, LINE);
+    };
+    const { version } = await answers.frame('s1');
+    expect((await answers.press({ id: 's1', version, picks: [], notes: text })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, text, true], [42, '\r', false]]);
+  });
+
+  it('collapsed Codex paste with stray text beside pill returns unclear without Enter', async () => {
+    const { answers, world, sent } = codexSetup();
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Finished' });
+    world.rows[0].agentAsks = false;
+    const text = 'а'.repeat(2110);
+    world.onSend = () => {
+      world.screen = () => collapsedCodexScreen(LINE).replace('[Pasted Content 2110 chars]', '[Pasted Content 2110 chars] extra');
+    };
+    const { version } = await answers.frame('s1');
+    const response = await answers.press({ id: 's1', version, picks: [], notes: text });
+    expect(response.body.result).toBe('unclear');
+    expect(response.body.reason).toMatch(/свёрнут|провер|подтвержд/);
+    expect(response.body.frame.waiting.some((s) => s.id === 's1')).toBe(false);
+    expect(sent).toEqual([[42, text, true]]);
+  });
+
+  it('collapsed Codex paste stuck after Enter reports unclear with в поле ввода текст', async () => {
+    const { answers, world, sent, logs } = codexSetup();
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Finished' });
+    world.rows[0].agentAsks = false;
+    const text = 'а'.repeat(2110);
+    world.enterKept = true;
+    world.onSend = (t) => {
+      if (t !== '\r') world.screen = () => collapsedCodexScreen(LINE);
+    };
+    const { version } = await answers.frame('s1');
+    const response = await answers.press({ id: 's1', version, picks: [], notes: text });
+    expect(response.body.result).toBe('unclear');
+    expect(logs.some((l) => l.includes('в поле ввода текст'))).toBe(true);
+    expect(sent).toEqual([[42, text, true], [42, '\r', false]]);
   });
 
   it('the live post-paste status footer without shortcut hints still permits verified Enter', async () => {
@@ -381,6 +439,89 @@ describe('agy Answer delivery', () => {
     w2.panes = { 42: [{ pane_id: 1, title: 'alpha' }] };
     expect((await a2.press({ id: 's1', version: f2.version, picks })).body.result).toBe('refused');
     expect(s2).toEqual([]);
+  });
+
+  const fullAgyNotes = Array.from(
+    { length: 12 },
+    (_, i) => `Строка ${i + 1}: длинный текст заметки чтобы проверить сворачивает ли agy вставку в плашку или нет`,
+  ).join('\n');
+
+  it('soft-wrapped 1a + аннотации в agy проходят sameInput и жмут Enter', async () => {
+    const { answers, world, sent } = agySetup();
+    const notes = 'Длинный комментарий для проверки мягкого переноса строки в поле ввода агента чтобы длина превышала ширину окна терминала.';
+    const expected = `1a\n\n${notes}`;
+    world.pasteShows = (t) => t.replace('ширину окна', 'ширину\nокна');
+    const { version } = await answers.frame('s1');
+    expect((await answers.press({ id: 's1', version, picks: [{ n: 1, letter: 'a' }], notes })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, expected, true], [42, '\r', false]]);
+  });
+
+  it('прокрученная сверху вставка agy с совпавшим хвостом жмёт Enter', async () => {
+    const { answers, world, sent } = agySetup();
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Готово' });
+    world.rows[0].agentAsks = false;
+    world.onSend = (t) => {
+      if (t !== '\r') world.screen = () => scrolledAgyScreen(LINE);
+      else world.screen = (box) => agyScreen(box, LINE);
+    };
+    const { version } = await answers.frame('s1');
+    expect((await answers.press({ id: 's1', version, picks: [], notes: fullAgyNotes })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, fullAgyNotes, true], [42, '\r', false]]);
+  });
+
+  it('прокрученная снизу вставка agy (↓ 3 more lines) возвращает unclear без Enter', async () => {
+    const { answers, world, sent } = agySetup();
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Готово' });
+    world.rows[0].agentAsks = false;
+    const bottomScrolled = scrolledAgyScreen(LINE).replace(
+      '  в плашку или нет\n\u001b[38;5;23m─',
+      '  \u001b[38;5;246m↓ 3 more lines\u001b[39m\n\u001b[38;5;23m─',
+    );
+    world.onSend = () => { world.screen = () => bottomScrolled; };
+    const { version } = await answers.frame('s1');
+    const response = await answers.press({ id: 's1', version, picks: [], notes: fullAgyNotes });
+    expect(response.body.result).toBe('unclear');
+    expect(response.body.frame.waiting.some((s) => s.id === 's1')).toBe(false);
+    expect(sent).toEqual([[42, fullAgyNotes, true]]);
+  });
+
+  it('прокрученная вставка agy, застрявшая после Enter, возвращает unclear с в поле ввода текст', async () => {
+    const { answers, world, sent, logs } = agySetup();
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Готово' });
+    world.rows[0].agentAsks = false;
+    world.enterKept = true;
+    world.onSend = (t) => {
+      if (t !== '\r') world.screen = () => scrolledAgyScreen(LINE);
+    };
+    const { version } = await answers.frame('s1');
+    const response = await answers.press({ id: 's1', version, picks: [], notes: fullAgyNotes });
+    expect(response.body.result).toBe('unclear');
+    expect(logs.some((l) => l.includes('в поле ввода текст'))).toBe(true);
+    expect(sent).toEqual([[42, fullAgyNotes, true], [42, '\r', false]]);
+  });
+
+  it('свёрнутая плашка [Pasted text #N +M lines] в agy 1.6.5 жмёт Enter при точном числе строк и отказывает при несовпадении', async () => {
+    const { answers, world, sent } = agySetup();
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Готово' });
+    world.rows[0].agentAsks = false;
+    const text14 = Array.from({ length: 14 }, (_, i) => `Строка ${i + 1}`).join('\n');
+    world.onSend = (t) => {
+      world.screen = (box) => agyScreen(t !== '\r' ? '[Pasted text #2 +14 lines]' : box, LINE);
+    };
+    const f1 = await answers.frame('s1');
+    expect((await answers.press({ id: 's1', version: f1.version, picks: [], notes: text14 })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, text14, true], [42, '\r', false]]);
+
+    const { answers: a2, world: w2, sent: s2 } = agySetup();
+    Object.assign(w2.found.alpha, { choices: null, turnAt: 200.1, summary: 'Готово' });
+    w2.rows[0].agentAsks = false;
+    w2.onSend = () => {
+      w2.screen = () => agyScreen('[Pasted text #6 +13 lines]', LINE);
+    };
+    const f2 = await a2.frame('s1');
+    const r2 = await a2.press({ id: 's1', version: f2.version, picks: [], notes: text14 });
+    expect(r2.body.result).toBe('unclear');
+    expect(s2).toEqual([[42, text14, true]]);
   });
 });
 

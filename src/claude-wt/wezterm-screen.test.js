@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { normTitle, pickPane, plainScreen, dialogOptions, scrolledDialog } from './wezterm-screen.js';
-import { inputBox, inputBoxState, sameInput, hasMark } from './vendor-screen.js';
+import { inputBox, inputBoxState, sameInput, landedOpaque, hasMark } from './vendor-screen.js';
 
 // Тесты скопированных функций перенесены из ccfzf/tests/cli/session-type.test.mjs,
 // заголовки и тексты придуманы.
@@ -38,6 +38,11 @@ describe('Codex input safety', () => {
     expect(inputBox(`${shown}\nNew activity · ^c copy · enter copy & follow · esc clear`, 'codex')).toBeNull();
     expect(inputBox(shown.split('\n').slice(0, 3).join('\n'), 'codex')).toBeNull();
     expect(inputBox(shown.replace('Context 15% used', 'No recognized status'), 'codex')).toBeNull();
+    const codex0180 = shown.replace(
+      /^.*Context 15% used.*$/m,
+      '  GPT-6.3 Astra low · Context 1% used · 5h 0% left · /tmp/stand-enter-test',
+    );
+    expect(inputBox(codex0180, 'codex')).toBe('1a');
   });
 
   it('never accepts the Claude prompt for an indexed Codex session', () => {
@@ -51,6 +56,14 @@ describe('Codex input safety', () => {
     expect(inputBox(empty, 'codex')).toBeNull();
     expect(inputBox(`An example:\n${empty}\nAnd more explanation`, 'codex')).toBeNull();
     expect(inputBox(`${RULE}\n› Ask Codex to do anything\n${RULE}`, 'codex')).toBeNull();
+  });
+
+  it('sameInput для codex игнорирует мягкие переносы и табы, но ловит потерю и лишние символы', () => {
+    const unbroken = `DraftProbe-${'abc1234567'.repeat(12)}`;
+    expect(sameInput(inputBox(`${fixture('wrap')}\n${footer}`, 'codex'), unbroken, 'codex')).toBe(true);
+    expect(sameInput('a    b', 'a\tb', 'codex')).toBe(true);
+    expect(sameInput('1a 2b', '1a 2bx', 'codex')).toBe(false);
+    expect(sameInput('1a 2bx', '1a 2b', 'codex')).toBe(false);
   });
 });
 
@@ -92,7 +105,7 @@ describe('agy input safety', () => {
     expect(inputBox(fixture('draft').replace('\u001b[38;5;32m> ', '\u001b(B\u001b[0;1m\u001b[38;5;32m> '), 'agy')).toBeNull();
   });
 
-  it('sameInput для agy требует точного совпадения; hasMark ищет метку только над полем ввода', () => {
+  it('sameInput для agy игнорирует переносы и табы, но ловит лишние символы; hasMark ищет метку только над полем ввода', () => {
     const MARK = 'Придуманныйвопросдляпроверкиметкиэкрана';
     const shown = `  Придуманный вопрос для проверки метки экрана?\n${fixture('empty')}`;
     expect(hasMark(shown, [MARK], 'agy')).toBe(true);
@@ -100,7 +113,14 @@ describe('agy input safety', () => {
     const inDraftOnly = fixture('draft').replace('1a 2b', 'Придуманный вопрос для проверки метки экрана?');
     expect(hasMark(inDraftOnly, [MARK], 'agy')).toBe(false);
     expect(sameInput('1a 2b', '1a 2b', 'agy')).toBe(true);
-    expect(sameInput('1a\n2b', '1a 2b', 'agy')).toBe(false);
+    expect(sameInput('1a\n2b', '1a 2b', 'agy')).toBe(true);
+    expect(sameInput(
+      inputBox(fixture('wrap'), 'agy'),
+      '1a 2b и ещё длинный комментарий чтобы текст гарантированно перенёсся на вторую строку в поле ввода agy',
+      'agy',
+    )).toBe(true);
+    expect(sameInput('a    b', 'a\tb', 'agy')).toBe(true);
+    expect(sameInput('1a 2b x', '1a 2b', 'agy')).toBe(false);
   });
 
   it('подвал agy 1.6.0 в auto-режиме без префикса режима: idle, busy, черновик с effort и с фиксированным effort', () => {
@@ -225,6 +245,63 @@ describe('inputBoxState', () => {
     expect(inputBoxState(screen('hi'))).toEqual({ text: 'hi', visibleText: 'hi' });
     expect(inputBoxState(screen(null), 'claude')).toBeNull();
     expect(inputBoxState(screen('hi'), 'unknown')).toBeNull();
+  });
+});
+
+describe('landedOpaque', () => {
+  const agyFixture = (name) => fs.readFileSync(new URL(`./fixtures/agy-${name}.txt`, import.meta.url), 'utf8');
+
+  it('codex: точная плашка [Pasted Content N chars] по длине Unicode или UTF-16, без лишнего текста', () => {
+    expect(landedOpaque('[Pasted Content 2110 chars]', 'а'.repeat(2110), 'codex')).toBe(true);
+    const emoji = '😀'.repeat(500);
+    expect(landedOpaque('[Pasted Content 500 chars]', emoji, 'codex')).toBe(true);
+    expect(landedOpaque('[Pasted Content 1000 chars]', emoji, 'codex')).toBe(true);
+    expect(landedOpaque('[Pasted Content 2109 chars]', 'а'.repeat(2110), 'codex')).toBe(false);
+    expect(landedOpaque('[Pasted Content 5 chars] x', '12345', 'codex')).toBe(false);
+    expect(landedOpaque('[Pasted Content 0 chars]', '', 'codex')).toBe(false);
+    expect(landedOpaque('plain text', 'plain text', 'codex')).toBe(false);
+  });
+
+  it('agy: верхняя прокрутка совпадает с концом текста от 10 непробельных символов и короче всего текста', () => {
+    const fullText = Array.from(
+      { length: 12 },
+      (_, i) => `Строка ${i + 1}: длинный текст заметки чтобы проверить сворачивает ли agy вставку в плашку или нет`,
+    ).join('\n');
+    const topState = inputBoxState(agyFixture('scrolled'), 'agy');
+    expect(landedOpaque(topState.visibleText, fullText, 'agy')).toBe(true);
+    expect(landedOpaque('', fullText, 'agy')).toBe(false);
+    expect(landedOpaque('123456789', 'prefix123456789', 'agy')).toBe(false);
+    expect(landedOpaque('1234567890', 'prefix1234567890', 'agy')).toBe(true);
+    expect(landedOpaque('другой длинный хвост текста', fullText, 'agy')).toBe(false);
+    expect(landedOpaque(topState.visibleText, topState.visibleText, 'agy')).toBe(false);
+  });
+
+  it('agy: свёрнутая плашка [Pasted text #N +M lines] (M = newlines + 1, >= 3) без лишнего текста', () => {
+    const lines14 = Array.from({ length: 14 }, (_, i) => `Строка ${i + 1}`).join('\n');
+    const lines3 = 'a\nb\nc';
+    const lines2 = 'a\nb';
+    const collapsed = agyFixture('draft').replace('1a 2b', '[Pasted text #2 +14 lines]');
+    expect(inputBox(collapsed, 'agy')).toBeNull();
+    expect(inputBoxState(collapsed, 'agy')).toEqual({ text: null, visibleText: '[Pasted text #2 +14 lines]' });
+    // agy 1.6.5 на живом WezTerm ставит \x1b[39m между > и пробелом.
+    const resetBetween = agyFixture('draft').replace('\u001b[38;5;32m> \u001b[39m1a 2b', '\u001b[38;5;32m>\u001b[39m [Pasted text #8 +15 lines]');
+    expect(inputBox(resetBetween, 'agy')).toBeNull();
+    expect(inputBoxState(resetBetween, 'agy')).toEqual({ text: null, visibleText: '[Pasted text #8 +15 lines]' });
+    const resetEmpty = agyFixture('empty').replace('\u001b[38;5;32m> ', '\u001b[38;5;32m>\u001b[39m ');
+    expect(inputBox(resetEmpty, 'agy')).toBe('');
+    expect(inputBoxState(resetEmpty, 'agy')).toEqual({ text: '', visibleText: '' });
+    expect(landedOpaque('[Pasted text #2 +14 lines]', lines14, 'agy')).toBe(true);
+    expect(landedOpaque('[Pasted text #6 +13 lines]', lines14, 'agy')).toBe(false);
+    expect(landedOpaque('[Pasted text #2 +14 lines] x', lines14, 'agy')).toBe(false);
+    expect(landedOpaque('[Pasted text #1 +3 lines]', lines3, 'agy')).toBe(true);
+    expect(landedOpaque('[Pasted text #1 +2 lines]', lines2, 'agy')).toBe(false);
+  });
+
+  it('claude и неизвестный агент не поддерживают landedOpaque', () => {
+    expect(landedOpaque('[Pasted Content 5 chars]', '12345', 'claude')).toBe(false);
+    expect(landedOpaque('1234567890', 'prefix1234567890', 'claude')).toBe(false);
+    expect(landedOpaque('[Pasted Content 5 chars]', '12345', 'zzz')).toBe(false);
+    expect(landedOpaque('1234567890', 'prefix1234567890', 'zzz')).toBe(false);
   });
 });
 

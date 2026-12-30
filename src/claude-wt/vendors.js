@@ -19,10 +19,12 @@
  * - `name` — имя для людей;
  * - `haPrefix` — префикс строки на панели Home Assistant;
  * - `turnSource` — `progress.source` хода с вопросами;
- * - `strict` — точное поле ввода: текст сверяется с пробелами, метки ответов
- *   ищутся только над полем, перед печатью сверяются панель и pid;
+ * - `strict` — строгая проверка поля ввода: метки ответов ищутся только над
+ *   полем, перед печатью сверяются панель и pid;
  * - `inputBox` — разборщик поля ввода WezTerm `(screen) => {text, visibleText,
  *   output} | null`;
+ * - `landedOpaque` — проверка вставки, когда полный текст скрыт (свёрнутая
+ *   плашка или прокрутка): `(visibleText, text) => boolean` или `null`;
  * - `validTurn` — согласованность хода этого агента;
  * - `guardTurnId` — ключ reply-guard;
  * - `dialog` — диалог разрешения отвечается с доски;
@@ -37,7 +39,7 @@
 import { claudeInputBox, codexInputBox, agyInputBox } from './wezterm-screen.js';
 
 const RECORD_KEYS = [
-  'id', 'name', 'haPrefix', 'turnSource', 'strict', 'inputBox',
+  'id', 'name', 'haPrefix', 'turnSource', 'strict', 'inputBox', 'landedOpaque',
   'validTurn', 'guardTurnId', 'dialog', 'openNew', 'bellMail', 'dumpMerge',
 ];
 
@@ -55,6 +57,7 @@ const VENDORS = Object.freeze({
       const text = claudeInputBox(screen);
       return text === null ? null : { text, visibleText: text };
     },
+    landedOpaque: null,
     validTurn: () => true,
     guardTurnId: null,
     dialog: true,
@@ -69,6 +72,13 @@ const VENDORS = Object.freeze({
     turnSource: 'codex-choices',
     strict: true,
     inputBox: codexInputBox,
+    landedOpaque: (visibleText, text) => {
+      const m = /^\[Pasted Content (\d+) chars\]$/u.exec(String(visibleText ?? ''));
+      if (!m) return false;
+      const n = Number(m[1]);
+      const s = String(text ?? '');
+      return n > 0 && (n === [...s].length || n === s.length);
+    },
     validTurn: (p) => hasTurnId(p) && (!p.choices || p.choices.id === p.turnId),
     guardTurnId: (ask) => ask?.turnId,
     dialog: false,
@@ -83,6 +93,16 @@ const VENDORS = Object.freeze({
     turnSource: 'agy',
     strict: true,
     inputBox: agyInputBox,
+    landedOpaque: (visibleText, text) => {
+      const m = /^\[Pasted text #\d+ \+(\d+) lines\]$/u.exec(String(visibleText ?? ''));
+      if (m) {
+        const lines = (String(text ?? '').match(/\n/g) ?? []).length + 1;
+        return lines >= 3 && Number(m[1]) === lines;
+      }
+      const tail = String(visibleText ?? '').replace(/\s/gu, '');
+      const want = String(text ?? '').replace(/\s/gu, '');
+      return tail.length >= 10 && want.length > tail.length && want.endsWith(tail);
+    },
     // У agy ход без вопросов может идти без turnId.
     validTurn: (p) => !p.choices || (hasTurnId(p) && p.choices.id === p.turnId),
     guardTurnId: (ask) => ask?.turnId || `idle:${ask?.turnAt || 0}`,
@@ -101,6 +121,7 @@ const UNKNOWN = Object.freeze({
   strict: true,
   // Поля ввода нет — ответы и печать с доски для такой сессии невозможны.
   inputBox: null,
+  landedOpaque: null,
   validTurn: () => true,
   guardTurnId: null,
   dialog: false,

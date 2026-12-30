@@ -468,7 +468,7 @@ describe('Codex StreamDock delivery', () => {
     ['pane changed', (world) => { world.panes = [{ pane_id: 1, title: 'demo' }]; }],
     ['version changed', (world) => { world.sessions.demo = { ...world.sessions.demo, turnId: 'next' }; }],
     ['manual edit', (world) => { world.box += 'foreign'; }],
-    ['spacing changed', (world) => { world.box = world.box.replaceAll(' ', ''); }],
+    ['character dropped', (world) => { world.box = world.box.slice(0, -1); }],
     ['collapsed', (world) => { world.raw = collapsedCodexScreen(LINE); }],
   ])('%s after a reply insertion never presses Enter', async (_name, change) => {
     const { world, pressNow, sends } = codexSetup({ choices: null, freeQuestion: true });
@@ -478,8 +478,8 @@ describe('Codex StreamDock delivery', () => {
       change(world);
       return result;
     };
-    // A reply containing a space makes removal of spaces observable.
-    const key = _name === 'spacing changed' ? 2 : 1;
+    // A multi-word reply keeps the check unambiguous when a character is dropped.
+    const key = _name === 'character dropped' ? 2 : 1;
     expect((await pressNow(key)).outcome).toEqual(UNCLEAR);
     expect(sends()).toHaveLength(1);
   });
@@ -531,14 +531,23 @@ describe('Codex StreamDock delivery', () => {
     expect(sends()).toEqual([]);
   });
 
-  it('manual newlines inside a reply cannot be mistaken for wraps before Enter', async () => {
-    const { world, pressNow, sends } = codexSetup({ choices: null, freeQuestion: true });
-    world.send = (text) => {
-      if (text !== '\r') world.box = 'д\nа';
+  it('soft wrap inside a reply presses Enter, while an extra or dropped character stays unclear', async () => {
+    const wrapped = codexSetup({ choices: null, freeQuestion: true });
+    wrapped.world.send = (text) => {
+      if (text !== '\r') wrapped.world.box = 'д\nа';
+      else wrapped.world.box = '';
       return { ok: true };
     };
-    expect((await pressNow(1)).outcome).toEqual(UNCLEAR);
-    expect(sends()).toHaveLength(1);
+    expect((await wrapped.pressNow(1)).outcome).toEqual(SENT);
+    expect(wrapped.sends().map(([, , , text]) => text)).toEqual(['да', '\r']);
+
+    const altered = codexSetup({ choices: null, freeQuestion: true });
+    altered.world.send = (text) => {
+      if (text !== '\r') altered.world.box = 'д\nа!';
+      return { ok: true };
+    };
+    expect((await altered.pressNow(1)).outcome).toEqual(UNCLEAR);
+    expect(altered.sends()).toHaveLength(1);
   });
 
   it.each(['short reply', 'series'])('hook state can disappear after Enter: %s', async (kind) => {
