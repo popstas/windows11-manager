@@ -10,6 +10,7 @@ describe('таблица агентов', () => {
   it('у каждой записи есть каждое поле, пропусков нет', () => {
     expect(RECORD_KEYS).toContain('landedOpaque');
     expect(RECORD_KEYS).toContain('resumableAnswer');
+    expect(RECORD_KEYS).toContain('compactFirst');
     for (const rec of filled()) {
       expect(Object.keys(rec).sort()).toEqual([...RECORD_KEYS].sort());
       for (const k of RECORD_KEYS) expect(rec[k], `${rec.id}.${k}`).not.toBe(undefined);
@@ -19,6 +20,11 @@ describe('таблица агентов', () => {
     expect(VENDORS.agy.resumableAnswer).toBe(true);
     expect(UNKNOWN.resumableAnswer).toBe(false);
     expect(vendorOf('zzz').resumableAnswer).toBe(false);
+    expect(VENDORS.claude.compactFirst).toBe(true);
+    expect(VENDORS.codex.compactFirst).toBe(true);
+    expect(VENDORS.agy.compactFirst).toBe(true);
+    expect(UNKNOWN.compactFirst).toBe(false);
+    expect(vendorOf('zzz').compactFirst).toBe(false);
   });
 
   it('turnSource и haPrefix не повторяются', () => {

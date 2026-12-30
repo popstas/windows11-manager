@@ -31,6 +31,7 @@
  * - `openNew` — как открыть нового агента в каталоге;
  * - `bellMail` — поддерживает приглушение писем;
  * - `resumableAnswer` — закрытой сессии можно ответить из Answer (подъём свёрнутой с первым сообщением);
+ * - `compactFirst` — поддерживает compact перед отправкой промпта в Answer;
  * - `dumpMerge` — что брать из дампа ccfzf: `'context'` — только контекст
  *   (состояние даёт хук), `'rollout'` — состояние, вопросы Plan mode сливаются с
  *   хуком, `'state'` — состояние как есть.
@@ -41,7 +42,7 @@ import { claudeInputBox, codexInputBox, agyInputBox } from './wezterm-screen.js'
 
 const RECORD_KEYS = [
   'id', 'name', 'haPrefix', 'turnSource', 'strict', 'inputBox', 'landedOpaque',
-  'validTurn', 'guardTurnId', 'dialog', 'openNew', 'bellMail', 'resumableAnswer', 'dumpMerge',
+  'validTurn', 'guardTurnId', 'dialog', 'openNew', 'bellMail', 'resumableAnswer', 'compactFirst', 'dumpMerge',
 ];
 
 const hasTurnId = (p) => typeof p.turnId === 'string' && Boolean(p.turnId);
@@ -65,6 +66,7 @@ const VENDORS = Object.freeze({
     openNew: null,
     bellMail: false,
     resumableAnswer: true,
+    compactFirst: true,
     dumpMerge: 'context',
   }),
   codex: Object.freeze({
@@ -87,6 +89,7 @@ const VENDORS = Object.freeze({
     openNew: Object.freeze({ launchKey: 'launchCodex', ccfzfFlag: '--codex-new' }),
     bellMail: true,
     resumableAnswer: true,
+    compactFirst: true,
     dumpMerge: 'rollout',
   }),
   agy: Object.freeze({
@@ -113,6 +116,7 @@ const VENDORS = Object.freeze({
     openNew: Object.freeze({ launchKey: 'launchAgy', ccfzfFlag: '--agy-new' }),
     bellMail: false,
     resumableAnswer: true,
+    compactFirst: true,
     dumpMerge: 'state',
   }),
 });
@@ -132,6 +136,7 @@ const UNKNOWN = Object.freeze({
   openNew: null,
   bellMail: false,
   resumableAnswer: false,
+  compactFirst: false,
   dumpMerge: 'state',
 });
 

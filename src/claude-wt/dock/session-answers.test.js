@@ -8,6 +8,7 @@ import { readAnswer as readAnswerFile } from '../asked.js';
 import { ANSWERED, NEWER } from './answers-history.js';
 import { closedUnread } from './closed-answers.js';
 import { createResumeAnswer } from './resume-answer.js';
+import { createReplyGuard } from './reply-guard.js';
 import { codexScreen, codexStatusScreen, collapsedCodexScreen } from '../fixtures/codex-screen.fixture.js';
 import { agyScreen, scrolledAgyScreen } from '../fixtures/agy-screen.fixture.js';
 
@@ -21,6 +22,7 @@ const MULTI = fs.readFileSync(new URL('../fixtures/dialog-multiselect.txt', impo
 const MULTI_SCROLLED = fs.readFileSync(new URL('../fixtures/dialog-multiselect-scrolled.txt', import.meta.url), 'utf8');
 // `get-text --escapes`, nb, Claude Code 2.1.358: сообщение в очереди, в пустом поле бледная подсказка.
 const QUEUED = fs.readFileSync(new URL('../fixtures/claude-queued.txt', import.meta.url), 'utf8');
+const AGY_SLASH_COMPACT = fs.readFileSync(new URL('../fixtures/agy-slash-compact.txt', import.meta.url), 'utf8');
 const QUEUE_HINT = '\x1b[0;2mPress up to edit queued messages';
 const choicesScreen = (box, line = LINE) => [`● ${line}`, '', `${RULE} demo ─`, `❯\u00a0${box}`, RULE, '  status', ''].join('\n');
 
@@ -1630,13 +1632,8 @@ describe('createSessionAnswers: compactFirst', () => {
       Object.assign(w.found.alpha, { choices: null, state: 'question', question: true, questionText: 'Какой фрукт выбрать для теста?' });
       w.screens[42] = DIALOG;
     }],
-    ['codex', 'choices', (w) => {
-      Object.assign(w.found.alpha, { vendor: 'codex', source: 'codex-choices', turnId: 'c1' });
-      w.screens[42] = codexScreen('', LINE);
-    }],
-    ['agy', 'choices', (w) => {
-      Object.assign(w.found.alpha, { vendor: 'agy', source: 'agy', turnId: 'c1' });
-      w.screens[42] = agyScreen('', LINE);
+    ['unknown', 'none', (w) => {
+      Object.assign(w.found.alpha, { vendor: 'zzz' });
     }],
   ])('%s: compactOk нет, compactFirst - 400, ничего не напечатано', async (_name, kind, change, at) => {
     const t = setup();
@@ -1700,6 +1697,105 @@ describe('createSessionAnswers: compactFirst', () => {
     expect(res.body).toMatchObject({ result: 'unclear', reason: UNSENT });
     expect(res.body.frame.kind).toBe('choices');
     expect(t.sent).toEqual([...COMPACT, [42, PROMPT, true]]);
+  });
+
+  const vendorSetup = (vendor, { review = false, deps = {} } = {}) => {
+    const replyGuard = deps.replyGuard ?? createReplyGuard();
+    const t = setup({ ...deps, replyGuard });
+    const source = vendor === 'codex' ? 'codex-choices' : vendor;
+    t.world.rows[0].vendor = vendor;
+    Object.assign(t.world.found.alpha, {
+      vendor, source, turnId: 'c1',
+      ...(review ? { choices: null, turnAt: 180, summary: 'Готово.' } : {}),
+    });
+    if (review) t.world.rows[0].agentAsks = false;
+    t.world.screen = (text) => (vendor === 'codex' ? codexScreen(text, LINE) : agyScreen(text, LINE));
+    t.world.screens[42] = t.world.screen('');
+    return { ...t, replyGuard };
+  };
+
+  it.each(['codex', 'agy'])('%s: живые choices и review имеют compactOk; item, closed, resumable и active — без compactOk', async (vendor) => {
+    const choicesCtx = vendorSetup(vendor);
+    expect(await choicesCtx.answers.frame('s1')).toMatchObject({ kind: 'choices', compactOk: true });
+
+    const reviewCtx = vendorSetup(vendor, { review: true });
+    expect(await reviewCtx.answers.frame('s1')).toMatchObject({ kind: 'review', compactOk: true });
+
+    const itemCtx = vendorSetup(vendor, { review: true });
+    itemCtx.world.items = { s1: [item, { id: 'm1', at: 160, kind: 'marked', text: 'Итог' }] };
+    const itemFrame = await itemCtx.answers.frame('s1', { entry: 'q0' });
+    expect(itemFrame).toMatchObject({ kind: 'choices', entry: 'q0' });
+    expect(itemFrame).not.toHaveProperty('compactOk');
+    expect((await itemCtx.answers.press(body(itemFrame.version, { entry: 'q0' }))).status).toBe(400);
+
+    const activeCtx = vendorSetup(vendor);
+    Object.assign(activeCtx.world.found.alpha, { state: 'active', choices: null });
+    const activeFrame = await activeCtx.answers.frame('s1');
+    expect(activeFrame.kind).toBe('none');
+    expect(activeFrame).not.toHaveProperty('compactOk');
+    expect((await activeCtx.answers.press(body(activeFrame.version))).status).toBe(400);
+
+    const closedStub = { unread: () => [], find: (id) => (id === 's1' ? { id: 's1', name: 'alpha', at: 150, closedAt: 160 } : null), isUnread: () => true };
+    const closedCtx = vendorSetup(vendor, { deps: { closed: closedStub } });
+    closedCtx.world.rows[0].open = false;
+    closedCtx.world.items = { s1: [item, { id: 'm1', at: 160, kind: 'marked', text: 'Итог' }] };
+    const closedFrame = await closedCtx.answers.frame('s1', { entry: 'q0' });
+    expect(closedFrame).toMatchObject({ kind: 'choices', closed: true });
+    expect(closedFrame).not.toHaveProperty('compactOk');
+    expect((await closedCtx.answers.press(body(closedFrame.version, { entry: 'q0' }))).status).toBe(400);
+
+    const resumeStub = { status: () => null, target: (id) => (id === 's1' ? { vendor, title: 'alpha' } : null) };
+    const resumableCtx = vendorSetup(vendor, { deps: { closed: closedStub, resume: resumeStub } });
+    resumableCtx.world.rows[0].open = false;
+    resumableCtx.world.items = { s1: [item, { id: 'm1', at: 160, kind: 'marked', text: 'Итог' }] };
+    const resumableFrame = await resumableCtx.answers.frame('s1', { entry: 'm1' });
+    expect(resumableFrame).toMatchObject({ kind: 'review', closed: true, resumable: true });
+    expect(resumableFrame).not.toHaveProperty('compactOk');
+    expect((await resumableCtx.answers.press(body(resumableFrame.version, { entry: 'm1' }))).status).toBe(400);
+  });
+
+  it.each(['codex', 'agy'])('%s: compactFirst отправляет /compact, Enter, промпт, Enter и помечает ход отвеченным', async (vendor) => {
+    const t = vendorSetup(vendor);
+    expect((await press(t)).body.result).toBe('sent');
+    expect(t.sent).toEqual([...COMPACT, [42, PROMPT, true], [42, '\r', false]]);
+    expect((await t.answers.frame('s1')).kind).toBe('none');
+    expect(t.replyGuard.state('s1', 'c1')).toBe('sent');
+  });
+
+  it('agy: слэш-попап после вставки /compact проходит textLanded и завершает обе половины', async () => {
+    const t = vendorSetup('agy');
+    t.world.screen = (text) => (text === '/compact' ? `${LINE}\n${AGY_SLASH_COMPACT}` : agyScreen(text, LINE));
+    t.world.screens[42] = agyScreen('', LINE);
+    expect((await press(t)).body.result).toBe('sent');
+    expect(t.sent).toEqual([...COMPACT, [42, PROMPT, true], [42, '\r', false]]);
+    expect((await t.answers.frame('s1')).kind).toBe('none');
+    expect(t.replyGuard.state('s1', 'c1')).toBe('sent');
+  });
+
+  it.each(['codex', 'agy'])('%s: смена панели до вставки follow-up промпта — unclear без вставки и без второго Enter', async (vendor) => {
+    const t = vendorSetup(vendor);
+    let compactEnterSent = false;
+    t.world.onSend = (text) => { if (text === '\r') compactEnterSent = true; };
+    t.world.onGetText = () => {
+      if (compactEnterSent) t.world.panes = { 42: [{ pane_id: 99, title: '✳ alpha' }] };
+    };
+    const res = await press(t);
+    expect(res.body).toMatchObject({ result: 'unclear', reason: UNSENT });
+    expect(t.sent).toEqual(COMPACT);
+    expect(t.replyGuard.state('s1', 'c1')).toBe('unclear');
+    expect(await t.answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'отправка не подтверждена: проверьте поле сессии' });
+  });
+
+  it.each(['codex', 'agy'])('%s: смена панели до второго Enter — unclear без второго Enter', async (vendor) => {
+    const t = vendorSetup(vendor);
+    t.world.onSend = (text) => {
+      if (text === PROMPT) t.world.panes = { 42: [{ pane_id: 99, title: '✳ alpha' }] };
+    };
+    const res = await press(t);
+    expect(res.body).toMatchObject({ result: 'unclear', reason: UNSENT });
+    expect(t.sent).toEqual([...COMPACT, [42, PROMPT, true]]);
+    expect(t.replyGuard.state('s1', 'c1')).toBe('unclear');
+    expect(await t.answers.frame('s1')).toMatchObject({ kind: 'none', reason: 'отправка не подтверждена: проверьте поле сессии' });
   });
 });
 

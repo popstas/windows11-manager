@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { normTitle, pickPane, plainScreen, dialogOptions, scrolledDialog } from './wezterm-screen.js';
+import { normTitle, pickPane, plainScreen, dialogOptions, scrolledDialog, agyInputBox } from './wezterm-screen.js';
 import { inputBox, inputBoxState, sameInput, landedOpaque, hasMark } from './vendor-screen.js';
 
 // Тесты скопированных функций перенесены из ccfzf/tests/cli/session-type.test.mjs,
@@ -43,6 +43,20 @@ describe('Codex input safety', () => {
       '  GPT-6.3 Astra low · Context 1% used · 5h 0% left · /tmp/stand-enter-test',
     );
     expect(inputBox(codex0180, 'codex')).toBe('1a');
+  });
+
+  it('codexInputBox с подсказкой /compact над верхней рамкой и статусом под нижней читает /compact', () => {
+    const rule = `\u001b[38;5;244m${'─'.repeat(72)}`;
+    const slashScreen = [
+      '  \u001b[38;5;246m› /compact  summarize conversation to prevent hitting the context limit\u001b[39m',
+      rule,
+      '\u001b(B\u001b[0;1m›\u001b(B\u001b[0m /compact',
+      rule,
+      '  GPT-6.3 Astra low · Context 18% used',
+      '',
+    ].join('\n');
+    expect(inputBox(slashScreen, 'codex')).toBe('/compact');
+    expect(inputBoxState(slashScreen, 'codex')).toEqual({ text: '/compact', visibleText: '/compact' });
   });
 
   it('never accepts the Claude prompt for an indexed Codex session', () => {
@@ -186,6 +200,27 @@ describe('agy input safety', () => {
       expect(inputBox(bad, 'agy')).toBeNull();
       expect(inputBoxState(bad, 'agy')).toBeNull();
     }
+  });
+
+  it('попап слэш-команды agy 1.6.6: /compact читается, а не-слэш ввод и реальные диалоги остаются null', () => {
+    const slash = fixture('slash-compact');
+    expect(agyInputBox(slash)).toMatchObject({ text: '/compact', visibleText: '/compact' });
+    expect(inputBox(slash, 'agy')).toBe('/compact');
+    expect(inputBoxState(slash, 'agy')).toEqual({ text: '/compact', visibleText: '/compact' });
+
+    // Тот же попап при вводе без `/` (обычный текст или пустое поле) — null.
+    expect(agyInputBox(slash.replace('\u001b[39m/compact', '\u001b[39mhello'))).toBeNull();
+    expect(agyInputBox(slash.replace('\u001b[39m/compact', ''))).toBeNull();
+    expect(agyInputBox(slash.replace('\u001b[39m/compact', '\u001b[38;5;246mType your message...'))).toBeNull();
+
+    // Реальный диалог с confirm или esc cancel в подвале — null даже при вводе с `/`.
+    expect(agyInputBox(slash.replace('esc to cancel', 'enter confirm'))).toBeNull();
+    expect(agyInputBox(slash.replace('esc to cancel', 'esc cancel'))).toBeNull();
+
+    // Copy mode и отсутствие статусного подвала под попапом — null.
+    expect(agyInputBox(slash.replace('esc to cancel', 'copy mode'))).toBeNull();
+    const withoutStatus = slash.split('\n').filter((line) => !line.includes('Gemini Helium')).join('\n');
+    expect(agyInputBox(withoutStatus)).toBeNull();
   });
 });
 
