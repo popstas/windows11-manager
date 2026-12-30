@@ -35,6 +35,7 @@ function startService(options) {
   const service = startRealService({
     ...options,
     bellMailFile: options.bellMailFile ?? path.join(profile, `bell-mail-${startedServices.length}`),
+    ...(options.autoExtendFile === undefined ? { autoExtendFile: null } : {}),
   });
   startedServices.push(service);
   return service;
@@ -606,6 +607,79 @@ describe('startService', () => {
       expect(changed.headers.get('etag')).not.toBe(`"${version}"`);
       expect(Date.now() - startedAt).toBeLessThan(1000);
       expect((await (await fetch(`${base}/session-answers/waiting`)).json()).waiting).toEqual([]);
+    } finally {
+      await service.stop();
+    }
+  });
+
+  it('claude-cache-warn с autoExtend гасит красный в /dashboard и /slots и будит slotsWait', async () => {
+    const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
+    const at = Math.floor(Date.now() / 1000) - 3000;
+    const sessions = [
+      {
+        id: 's1', title: 'alpha', label: 'alpha', cwd: '/x/a', open: true, windowId: 10,
+        agentState: 'idle', agentSeen: true, lastActivity: at,
+        cacheAt: at, cacheOwn: { agentState: 'idle', agentUpdated: at },
+      },
+      {
+        id: 's2', title: 'beta', label: 'beta', cwd: '/x/b', open: true, windowId: 11,
+        agentState: 'idle', agentSeen: true, lastActivity: at,
+        cacheAt: at, cacheOwn: { agentState: 'idle', agentUpdated: at },
+      },
+    ];
+    const winMan = {
+      hasTaskbarControl: () => true,
+      getVisibleWindowIds: () => [10, 11],
+      getWindowById: (id) => (id === 10 || id === 11 ? { path: WEZ, processId: 40 + id, getTitle: () => `t${id}` } : null),
+      claudeWtWindowAgents: () => [
+        { id: 10, sessionId: 's1', agentState: 'idle', agentSeen: true, agentUpdated: at },
+        { id: 11, sessionId: 's2', agentState: 'idle', agentSeen: true, agentUpdated: at },
+      ],
+      setTaskbarProgress: () => {},
+      flashWindow: () => {},
+      claudeWtSessions: () => ({ ok: true, sessions }),
+      getActiveWindowId: () => 0,
+    };
+    const service = startService({
+      winMan, wakesFile: null, autoExtendFile: path.join(profile, 'auto-extend.json'),
+      config: { httpPort: 0, streamdock: { enabled: true, slots: 2 } }, log: () => {}, env: {},
+    });
+    try {
+      const base = `http://127.0.0.1:${service.httpPort()}/claude-wt`;
+      const blockOf = (html, title) => {
+        const idx = html.indexOf(`>${title}</div>`);
+        return html.slice(html.lastIndexOf('<div class="s ', idx), idx);
+      };
+      const firstDash = await (await fetch(`${base}/dashboard`)).text();
+      expect(blockOf(firstDash, 'alpha')).toContain('class="s cache"');
+      expect(blockOf(firstDash, 'beta')).toContain('class="s cache"');
+
+      const firstSlotsRes = await fetch(`${base}/slots`);
+      const firstSlots = await firstSlotsRes.json();
+      expect(firstSlots.slots[0].svg).toContain('#c62828');
+      expect(firstSlots.slots[1].svg).toContain('#c62828');
+
+      const held = fetch(`${base}/slots?wait=8000`, { headers: { 'If-None-Match': `"${firstSlots.version}"` } });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const startedAt = Date.now();
+      const postRes = await fetch(`${base}/cache-warn`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: 'test', warnMin: 0, sessions: [], autoExtend: ['s1'] }),
+      });
+      expect(postRes.status).toBe(200);
+
+      const changed = await held;
+      expect(changed.status).toBe(200);
+      expect(Date.now() - startedAt).toBeLessThan(1000);
+      const updatedSlots = await changed.json();
+      expect(updatedSlots.slots.find((s) => s.svg.includes('alpha')).svg).not.toContain('#c62828');
+      expect(updatedSlots.slots.find((s) => s.svg.includes('beta')).svg).toContain('#c62828');
+
+      const updatedDash = await (await fetch(`${base}/dashboard`)).text();
+      expect(blockOf(updatedDash, 'alpha')).not.toContain('class="s cache"');
+      expect(blockOf(updatedDash, 'beta')).toContain('class="s cache"');
     } finally {
       await service.stop();
     }

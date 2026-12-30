@@ -908,6 +908,33 @@ describe('остывающий кеш на доске', () => {
     expect(head.svg).toContain(`fill="${BG_CACHE}"`);
     expect(kid.svg).not.toContain(BG_CACHE);
   });
+
+  it('autoExtendIds гасит cacheRed у слота и сразу пересобирает кадр в пределах intervalMs', () => {
+    let autoExtend = new Set();
+    const sessions = [
+      cached({ id: 's1', title: 'ext' }),
+      cached({ id: 's2', title: 'cold' }),
+    ];
+    const winMan = fakeWinMan(sessions);
+    const dock = createDock({
+      winMan, config: CONFIG, log: () => {}, now: () => RED_FROM * 1000,
+      autoExtendIds: () => autoExtend,
+    });
+    const byId = () => Object.fromEntries(dock.slots().filter((s) => s.id).map((s) => [s.id, s]));
+    const firstVersion = dock.frame().version;
+    expect(byId().s1.cacheRed).toBe(true);
+    expect(byId().s2.cacheRed).toBe(true);
+
+    // Время не сдвигалось (внутри intervalMs), но autoExtend изменился.
+    autoExtend = new Set(['s1']);
+    const second = dock.frame();
+    expect(byId().s1.cacheRed).toBe(false);
+    expect(byId().s2.cacheRed).toBe(true);
+    expect(second.version).not.toBe(firstVersion);
+    expect(second.slots.find((s) => s.svg.includes('>ext</text>')).svg).not.toContain(BG_CACHE);
+    expect(second.slots.find((s) => s.svg.includes('>cold</text>')).svg).toContain(BG_CACHE);
+    expect(winMan.calls.count).toBe(1);
+  });
 });
 
 describe('порог красной кнопки из конфига', () => {

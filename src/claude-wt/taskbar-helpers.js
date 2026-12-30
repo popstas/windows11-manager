@@ -286,14 +286,14 @@ function snoozeWakeDue(wake, nowSec, agent) {
 }
 
 /**
- * Тело просьбы `claude-cache-warn` → `{from, warnSec, warns, wakes}`; `from` —
+ * Тело просьбы `claude-cache-warn` → `{from, warnSec, warns, wakes, autoExtend}`; `from` —
  * отправитель (windowHost пикера), без поля — `''`. Кривое тело и
  * `warnMin` вне 0…59 выключают мигание: набор заменяется целиком, и на
  * непонятное ответ — погасить, а не держать прошлое. При `warnMin: 0`
- * валидный `wakes` сохраняется.
+ * валидные `wakes` и `autoExtend` сохраняются.
  */
 function parseCacheWarn(body) {
-  const off = { from: '', warnSec: 0, warns: new Map(), wakes: new Map() };
+  const off = { from: '', warnSec: 0, warns: new Map(), wakes: new Map(), autoExtend: new Set() };
   let src = body;
   if (typeof body === 'string') {
     try { src = JSON.parse(body || '{}'); } catch { return off; }
@@ -314,7 +314,11 @@ function parseCacheWarn(body) {
       wakes.set(w.id, { at, ...(w.unread === true ? { unread: true } : {}) });
     }
   }
-  return { from: off.from, warnSec: min * 60, warns, wakes };
+  const autoExtend = new Set();
+  for (const id of Array.isArray(src.autoExtend) ? src.autoExtend : []) {
+    if (typeof id === 'string' && id.trim()) autoExtend.add(id);
+  }
+  return { from: off.from, warnSec: min * 60, warns, wakes, autoExtend };
 }
 
 export {

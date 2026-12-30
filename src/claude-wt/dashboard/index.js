@@ -13,6 +13,7 @@ import { contextThresholds } from '../dock/slots.js';
 
 function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = () => new Date(), config,
   snoozedIds = () => new Set(),
+  autoExtendIds = () => new Set(),
 }) {
   // Пороги цвета колец — те же ключи `streamdock`, что у доски (читаются при
   // старте службы, как весь блок); секции нет — умолчания.
@@ -39,7 +40,8 @@ function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = (
       }
       const { staleHours, compactStaleMinutes } = claudeWt?.dashboard ?? {};
       return dashboardHtml(roots, {
-        now: now(), host, error, staleHours, compactStaleMinutes, cacheRedMin: claudeWt?.cacheRedMin, ...thresholds,
+        now: now(), host, error, staleHours, compactStaleMinutes, cacheRedMin: claudeWt?.cacheRedMin,
+        autoExtendIds: autoExtendIds(), ...thresholds,
       });
     },
   };

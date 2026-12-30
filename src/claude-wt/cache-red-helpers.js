@@ -54,9 +54,11 @@ function ownCache(id, cacheAt, record, spent) {
 /**
  * Красить ли карточку. `status` — статус карточки (`slotStatus`), `nowSec` —
  * на каждой сборке свой: флаг меняется от одного хода времени. `redMin` —
- * порог из конфига, тоже свой на каждой сборке.
+ * порог из конфига, тоже свой на каждой сборке. Сессии из `autoExtendIds`
+ * (ручной или родитель-ребёнок прогрев) не краснеют.
  */
-function cacheRed(session, status, nowSec, redMin) {
+function cacheRed(session, status, nowSec, redMin, autoExtendIds) {
+  if (autoExtendIds?.has(session?.id)) return false;
   return !NOT_RED.has(status)
     && cacheWarnDue(session, cacheRedMinOf(redMin) * 60, nowSec, session?.cacheOwn);
 }

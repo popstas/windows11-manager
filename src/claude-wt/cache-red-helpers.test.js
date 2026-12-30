@@ -35,6 +35,14 @@ describe('cacheRed', () => {
     expect(cacheRed({}, 'idle', FROM)).toBe(false);
     expect(cacheRed(null, 'idle', FROM)).toBe(false);
   });
+
+  it('сессия из autoExtendIds не красная, остальные краснеют', () => {
+    const autoExtendIds = new Set(['s1']);
+    expect(cacheRed(sess({ id: 's1' }), 'idle', FROM, 15, autoExtendIds)).toBe(false);
+    expect(cacheRed(sess({ id: 's2' }), 'idle', FROM, 15, autoExtendIds)).toBe(true);
+    expect(cacheRed(sess({ id: 's1' }), 'question', FROM, 15, autoExtendIds)).toBe(false);
+    expect(cacheRed(sess({ id: 's1' }), 'idle', FROM, 15, undefined)).toBe(true);
+  });
 });
 
 describe('ownCache', () => {

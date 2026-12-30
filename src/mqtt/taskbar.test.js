@@ -8,7 +8,10 @@ import { snoozedUntil } from '../claude-wt/snooze-wakes.js';
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
 const WT = 'C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal\\WindowsTerminal.exe';
 
-function setup({ taskbarHideStore, windows = [], agents = {}, control = true, bellQuiet, children = new Set(), wakesFile, now = 0, onWakesChange } = {}) {
+function setup({
+  taskbarHideStore, windows = [], agents = {}, control = true, bellQuiet, children = new Set(),
+  wakesFile, autoExtendFile, now = 0, onWakesChange, onAutoExtendChange,
+} = {}) {
   const calls = [];
   const logs = [];
   const world = { windows, agents, seen: {}, updated: {}, shell: {}, quiet: {}, unread: {}, loud: {}, foreground: 0, now, muted: false };
@@ -46,7 +49,9 @@ function setup({ taskbarHideStore, windows = [], agents = {}, control = true, be
     childrenMuted: () => world.muted,
     ...(bellQuiet ? { bellQuiet } : {}),
     ...(wakesFile ? { wakesFile } : {}),
+    ...(autoExtendFile ? { autoExtendFile } : {}),
     ...(onWakesChange ? { onWakesChange } : {}),
+    ...(onAutoExtendChange ? { onAutoExtendChange } : {}),
   });
   return { svc, calls, logs, winMan, world, timers, cleared, childIds };
 }
@@ -1016,6 +1021,73 @@ describe('wakes — жёлтое мигание пробуждения посл�
     expect(onWakesChange).toHaveBeenCalledTimes(2);
     svc.cacheWarn(JSON.stringify({ from: 'nb', warnMin: 0, sessions: [], wakes: [] }));
     expect(onWakesChange).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('autoExtend — объединение по from, персистенция и коллбэк', () => {
+  it('объединяет наборы разных отправителей и чистит только свой вклад', () => {
+    const { svc } = setup();
+    const send = (from, autoExtend) => svc.cacheWarn(JSON.stringify({
+      from, warnMin: 0, sessions: [], ...(autoExtend === undefined ? {} : { autoExtend }),
+    }));
+    expect([...svc.autoExtendIds()]).toEqual([]);
+    expect([...setup({ control: false }).svc.autoExtendIds()]).toEqual([]);
+
+    send('nb', ['s1', 's2']);
+    send('mac', ['s2', 's3']);
+    expect([...svc.autoExtendIds()].sort()).toEqual(['s1', 's2', 's3']);
+
+    // Пустой payload одного отправителя чистит только его вклад.
+    send('nb', []);
+    expect([...svc.autoExtendIds()].sort()).toEqual(['s2', 's3']);
+
+    // Отсутствующее поле autoExtend трактуется как пустой набор для этого отправителя.
+    send('mac');
+    expect([...svc.autoExtendIds()]).toEqual([]);
+  });
+
+  it('autoExtend переживает рестарт службы из autoExtendFile', () => {
+    const autoExtendFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-extend-')), 'data', 'auto-extend.json');
+    const send = (svc, from, autoExtend) => svc.cacheWarn(JSON.stringify({
+      from, warnMin: 0, sessions: [], autoExtend,
+    }));
+    const first = setup({ autoExtendFile }).svc;
+    send(first, 'nb', ['s1', 's2']);
+    send(first, 'mac', ['s3']);
+
+    const second = setup({ autoExtendFile }).svc;
+    expect([...second.autoExtendIds()].sort()).toEqual(['s1', 's2', 's3']);
+
+    send(second, 'nb', []);
+    expect([...setup({ autoExtendFile }).svc.autoExtendIds()]).toEqual(['s3']);
+
+    // Битый файл не роняет старт.
+    fs.writeFileSync(autoExtendFile, '{');
+    expect([...setup({ autoExtendFile }).svc.autoExtendIds()]).toEqual([]);
+  });
+
+  it('onAutoExtendChange зовётся только при изменении объединения', () => {
+    const onAutoExtendChange = vi.fn();
+    const { svc } = setup({ onAutoExtendChange });
+    const send = (from, autoExtend) => svc.cacheWarn(JSON.stringify({ from, warnMin: 0, sessions: [], autoExtend }));
+
+    send('nb', ['s1']);
+    expect(onAutoExtendChange).toHaveBeenCalledTimes(1);
+    // Повтор того же набора — без вызова.
+    send('nb', ['s1']);
+    expect(onAutoExtendChange).toHaveBeenCalledTimes(1);
+    // Второй отправитель добавил тот же id — объединение не изменилось.
+    send('mac', ['s1']);
+    expect(onAutoExtendChange).toHaveBeenCalledTimes(1);
+    // Новый id — вызов.
+    send('mac', ['s1', 's2']);
+    expect(onAutoExtendChange).toHaveBeenCalledTimes(2);
+    // Первый очистил s1, но s1 ещё у mac — объединение не изменилось.
+    send('nb', []);
+    expect(onAutoExtendChange).toHaveBeenCalledTimes(2);
+    // Второй очистил всё — вызов.
+    send('mac', []);
+    expect(onAutoExtendChange).toHaveBeenCalledTimes(3);
   });
 });
 
