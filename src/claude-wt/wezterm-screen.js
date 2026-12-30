@@ -207,6 +207,10 @@ const AGY_MODEL_EFFORT = /^\s*[A-Za-z][A-Za-z0-9 ._()/-]*\s+·\s+(?:minimal|low|
 const AGY_RIGHT_MODEL = /^\s{2,}[A-Za-z][A-Za-z0-9 ._-]*$/u;
 const AGY_DIALOG_FOOTER = /\b(?:navigate|confirm)\b|\besc cancel\b/iu;
 const AGY_FORBIDDEN_MODEL = /\b(?:navigate|confirm|cancel)\b/iu;
+// Попап автодополнения слэш-команды agy 1.6.6 под нижней рамкой (`> /compact` …).
+// Допускается только при вводе, начинающемся с `/`, и без признаков диалога в оставшемся подвале.
+const AGY_SLASH_HINT = /^\s*↑\/↓\s+Navigate\s+·\s+enter\s+Select\s+·\s+tab\s+Complete\s*$/iu;
+const AGY_SLASH_ITEM = /^\s*(?:>\s+)?\/\S/u;
 
 function agyFooterOk(footer, bottomRule) {
   if (footer.some((line) => AGY_MODE_STATUS.test(line)
@@ -226,9 +230,15 @@ function agyInputBox(screen) {
     const bottomRule = lines[end].trim();
     if (!AGY_BOTTOM_RULE.test(bottomRule)) continue;
     const footer = lines.slice(end + 1).filter((line) => line.trim());
-    const hints = footer.join(' ');
-    if (!footer.length || footer.length > 10 || /copy & follow|copy mode/u.test(hints) || AGY_DIALOG_FOOTER.test(hints)) return null;
-    if (!agyFooterOk(footer, bottomRule)) continue;
+    const slashPopup = footer.some((line) => AGY_SLASH_HINT.test(line));
+    const statusFooter = slashPopup
+      ? footer.filter((line) => !AGY_SLASH_HINT.test(line) && !AGY_SLASH_ITEM.test(line))
+      : footer;
+    const hints = statusFooter.join(' ');
+    if (!statusFooter.length || footer.length > (slashPopup ? 15 : 10)
+      || /copy & follow|copy mode/u.test(footer.join(' '))
+      || AGY_DIALOG_FOOTER.test(hints)) return null;
+    if (!agyFooterOk(statusFooter, bottomRule)) continue;
     let start = end - 1;
     while (start >= 0 && !AGY_TOP_RULE.test(lines[start].trim()) && !AGY_BOTTOM_RULE.test(lines[start].trim())) start--;
     if (start < 0 || !AGY_TOP_RULE.test(lines[start].trim())) continue;
@@ -242,6 +252,7 @@ function agyInputBox(screen) {
     if (body.slice(1).some((line) => line.trim() && !line.startsWith('  '))) continue;
     const output = lines.slice(0, start).join('\n');
     if (body.length > 1 && (AGY_SCROLL_RAW.test(firstRaw) || AGY_SCROLL_RAW.test(raw[end - 1] ?? ''))) {
+      if (slashPopup) return null;
       const bottomHidden = AGY_SCROLL_RAW.test(raw[end - 1] ?? '');
       const visibleText = bottomHidden ? '' : body.slice(1).map((line) => line.slice(2)).join('\n').trim();
       return { text: null, visibleText, output };
@@ -249,10 +260,11 @@ function agyInputBox(screen) {
     if (body.length === 1) {
       const m = AGY_PROMPT_RAW.exec(firstRaw);
       if (agyNonPlaceholderText(firstRaw.slice(m[0].length)) === '') {
-        return { text: '', visibleText: '', output };
+        return slashPopup ? null : { text: '', visibleText: '', output };
       }
     }
     const text = body.map((line, i) => (i === 0 ? line.replace(/^> ?/u, '') : line.slice(2))).join('\n').trim();
+    if (slashPopup && !text.startsWith('/')) return null;
     return {
       text: /\[Pasted text #\d+(?: \+\d+ lines)?\]/u.test(text) ? null : text,
       visibleText: text,

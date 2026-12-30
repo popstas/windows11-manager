@@ -50,8 +50,8 @@ noAutoplace?}`. Окно открывает `openAgentInDir('agy')` (`project.js
 
 ## История, самозакрытые и ответ закрытой сессии (Codex и `agy`)
 
-- В таблице `src/claude-wt/vendors.js` поле `resumableAnswer: true` у `claude`,
-  `codex` и `agy` (`false` у `UNKNOWN`).
+- В таблице `src/claude-wt/vendors.js` поля `resumableAnswer: true` и
+  `compactFirst: true` у `claude`, `codex` и `agy` (`false` у `UNKNOWN`).
 - Хуки `codex-choices.py` и `agy-progress.py` пишут `humanAt` и
   `<id>.answers.json`, а `session close --self` добавляет не-дочерние сессии в
   `self-closed.json`.
@@ -60,11 +60,14 @@ noAutoplace?}`. Окно открывает `openAgentInDir('agy')` (`project.js
   `humanAt`). Если ход оборван (`Ctrl+C`) без `Stop`, `withVendorAgents`
   перекрывает залипший `active` хука более свежим не-`active` rollout из дампа
   и сохраняет `humanAt` (`Math.max(hook.humanAt, value.humanAt)`).
-- В `session-answers.js` пункты истории (`itemSeen`) сохраняют реальный
-  `vendor` (для закрытых без открытой строки — из
-  `winMan.claudeWtDumpSession?.(item.id)?.vendor`), поэтому у Codex и `agy` нет
-  `compactOk`, а ответы с `/` (включая `resumable`-кадры) по-прежнему
-  отклоняются с HTTP 400 (`isStrictVendor`).
+- В `session-answers.js` живые кадры `choices` и `review` Codex и `agy`
+  получают `compactOk: true` и поддерживают `compactFirst: true` (с проверкой
+  `samePane` перед вставкой промпта и перед вторым `Enter`). Пункты истории
+  (`itemSeen`), `closed` и `resumable` сохраняют реальный `vendor` (для закрытых
+  без открытой строки — из `winMan.claudeWtDumpSession?.(item.id)?.vendor`), не
+  получают `compactOk`, а произвольные ответы с `/` без `compactFirst: true`
+  (включая `resumable`-кадры) по-прежнему отклоняются с HTTP 400
+  (`isStrictVendor`).
 - Подъём закрытой сессии идёт через существующий шаблон `claudeWt.launch`
   (`ccfzf --session {id}` с промптом через base64); живой `config.yaml` на
   Windows не меняется.

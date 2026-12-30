@@ -1,0 +1,8 @@
+[38;5;23m────────────────────────────────────────────────────────────────────────────────
+[38;5;32m> [39m/compact
+[38;5;23m──────────────────────────────────────────────────────────────────────[38;5;246m ctx [38;5;32m4% [38;5;23m──
+[38;5;32m> /compact     [38;5;246mCompact conversation history
+[39m  /sdd-compact [38;5;246mPrepare compact handoff prompt
+[38;5;246m  ↑/↓ Navigate · enter Select · tab Complete
+[38;5;246mesc to cancel                                              Gemini Helium · low
+[39m

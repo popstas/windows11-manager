@@ -51,9 +51,11 @@
  * `notesOk: true`. Одна `notes` с `/` в начале — команда: проходит только с
  * `allowCommands: true` в теле (настройка пикера) и только у Claude Code, с `!`
  * — никогда. Отправленная команда вопрос отвеченным не помечает.
- * `compactFirst: true` (кадр с `compactOk`, только Claude Code не посреди
- * хода): сначала `/compact` этим же путём, потом `notes` вставкой и Enter без
- * сверки поля; вопрос помечается отвеченным после второй половины.
+ * `compactFirst: true` (кадр с `compactOk`, агенты с `compactFirst` в
+ * `vendors.js` — живые Claude Code, Codex и `agy` не посреди хода): сначала
+ * `/compact` этим же путём, потом `notes` вставкой и Enter без сверки поля (у
+ * строгих вендоров перед вставкой и перед вторым Enter сверяется ещё и
+ * `samePane`); вопрос помечается отвеченным после второй половины.
  * У `review` — только `notes`, `picks: []`; перед печатью — окно этой сессии,
  * не тёзка, пустое поле, и сессия всё ещё `idle`/`review` с тем же `turnAt`,
  * иначе 409 (посреди хода — ниже).
@@ -235,11 +237,12 @@ const isReady = (state) => state === 'review' || state === 'idle';
 const notReady = (state) => (isReady(state) ? null : STATE_REASONS[state] ?? 'сессия не ждёт ответа');
 
 /**
- * Можно ли сжать перед текстом: только живой последний ответ Claude Code, не
- * пункт истории. У живого `choices` и `review` агент не посреди хода.
+ * Можно ли сжать перед текстом: только живой последний ответ агента с
+ * `compactFirst: true` в `vendors.js`, не пункт истории. У живого `choices` и
+ * `review` агент не посреди хода.
  */
 const canCompact = (seen) => (seen.kind === 'review' || seen.kind === 'choices')
-  && !seen.item && !seen.closed && !seen.resumable && seen.ask?.vendor === 'claude';
+  && !seen.item && !seen.closed && !seen.resumable && vendorOf(seen.ask?.vendor).compactFirst === true;
 
 /** Пункт истории в том виде, в каком его видят `remember` и `press`. */
 function itemSeen(base, item, hwnd, vendor = 'claude', turn = {}) {
@@ -880,8 +883,8 @@ function createSessionAnswers({
       : pickedFrom(seen, picks, notes);
     if (picked.error) return { status: 400, body: { error: picked.error } };
     const command = !picks.length && SLASH_START.test(picked.text);
-    if (command && isStrictVendor(seen.ask?.vendor)) {
-      // Меню команд и поле ввода Codex и agy не проверены: лучше отказ, чем `unclear` с черновиком в поле.
+    if (command && !body.compactFirst && isStrictVendor(seen.ask?.vendor)) {
+      // Произвольные `/` у строгих вендоров не поддержаны: разрешён только `compactFirst: true`.
       const error = `Replies starting with / are not supported for ${vendorOf(seen.ask.vendor).name} yet. Type it in the session window.`;
       return { status: 400, body: { error } };
     }
@@ -1150,13 +1153,21 @@ function createSessionAnswers({
   /** Вторая половина `compactFirst`. Поле ввода не смотрим: во время сжатия его может не быть. */
   async function sendPrompt(id, ctx, prompt) {
     const fail = (detail) => ({ result: 'unclear', reason: PROMPT_UNSENT, detail });
-    const before = sameWindow(id, ctx);
-    if (before.result) return fail(before.reason);
+    const check = async () => {
+      const before = sameWindow(id, ctx);
+      if (before.result) return before.reason;
+      if (!isStrictVendor(ctx.vendor)) return null;
+      if (!await samePane(ctx)) return 'панель сессии сменилась';
+      const after = sameWindow(id, ctx);
+      return after.result ? after.reason : null;
+    };
+    const err1 = await check();
+    if (err1) return fail(err1);
     const sent = await settle(wezterm.send(ctx.pid, ctx.pane, prompt, { paste: true }));
     if (!sent.ok) return fail(sent.reason);
     await sleep(PROMPT_ENTER_MS);
-    const later = sameWindow(id, ctx);
-    if (later.result) return fail(later.reason);
+    const err2 = await check();
+    if (err2) return fail(err2);
     const enter = await settle(wezterm.send(ctx.pid, ctx.pane, '\r', { paste: false }));
     return enter.ok ? { result: 'sent' } : fail(enter.reason);
   }
