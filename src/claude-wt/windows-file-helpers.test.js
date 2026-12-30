@@ -737,3 +737,37 @@ describe('buildWindowsFile: скрытая сессия', () => {
     expect(windowsFingerprint(build(-32000))).not.toBe(windowsFingerprint(raised));
   });
 });
+
+describe('отложенные сессии (snoozed)', () => {
+  const build = extra => buildWindowsFile({ windows: [], slots: {}, host: 'nb', pid: 1, nowMs: 0, ...extra });
+  const print = snoozed => windowsFingerprint({ one: { desktop: 1, title: 'x' } }, [], [], '', snoozed);
+
+  it('кладёт id и срок на верхний уровень файла', () => {
+    expect(build({ snoozed: { s1: 1_700_000_100 } }).snoozed).toEqual({ s1: 1_700_000_100 });
+  });
+
+  it('без отложенных ключа нет', () => {
+    expect(build({})).not.toHaveProperty('snoozed');
+    expect(build({ snoozed: {} })).not.toHaveProperty('snoozed');
+  });
+
+  it('новый, снятый или переложенный id меняет отпечаток', () => {
+    const base = print({ s1: 100 });
+    expect(print({})).not.toBe(base);
+    expect(print({ s1: 100, s2: 200 })).not.toBe(base);
+    expect(print({ s2: 100 })).not.toBe(base);
+    expect(print({ s1: 300 })).not.toBe(base);
+  });
+
+  it('порядок ключей отпечаток не меняет', () => {
+    expect(print({ a: 1, b: 2 })).toBe(print({ b: 2, a: 1 }));
+  });
+
+  it('пустой набор оставляет прежний отпечаток', () => {
+    expect(print({})).toBe(windowsFingerprint({ one: { desktop: 1, title: 'x' } }, [], [], ''));
+  });
+
+  it('signalPrint от отложенных не зависит', () => {
+    expect(signalPrint(build({ snoozed: { s1: 100 } }))).toBe(signalPrint(build({})));
+  });
+});

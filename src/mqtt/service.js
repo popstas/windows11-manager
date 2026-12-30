@@ -29,6 +29,7 @@ import { startTaskbarHide } from './taskbar-hide.js';
 import { startBellChildren } from './bell-children.js';
 import { createSessionIconStore } from '../claude-wt/session-icons.js';
 import { createTaskbarHideStore, taskbarMarksFile } from '../claude-wt/taskbar-hide-store.js';
+import { snoozeWakesFile } from '../claude-wt/snooze-wakes.js';
 import { startDaemonWatchdog } from './daemon-watchdog.js';
 import { startInboxes } from './telegram-inbox.js';
 import { backgroundMarks } from '../commands/taskbar-hide-commands.js';
@@ -87,7 +88,7 @@ function startService({
   writeLink = (line) => process.stdout.write(`${line}\n`),
   listPanes,
   bellMailFile = path.join(os.homedir(), BELL_MAIL_FILE),
-  wakesFile = path.resolve(process.cwd(), 'data', 'snooze-wakes.json'),
+  wakesFile = snoozeWakesFile(),
 }) {
   // Первым делом: часть служб ниже делает первый тик прямо при создании.
   const netReads = startNetReads({ log, keepMs: keepMsFor(config) });

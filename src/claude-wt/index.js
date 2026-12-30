@@ -45,6 +45,7 @@ import {
 } from './daemon-helpers.js';
 import { loadProgress, withVendorAgents } from './progress.js';
 import { backgroundIds } from './taskbar-hide-store.js';
+import { snoozedUntil, snoozeWakesFile } from './snooze-wakes.js';
 import { activeAgent } from './view-helpers.js';
 // Цикл с view.js безвреден: обе стороны зовут друг друга только из функций.
 import { openSessionMap } from './view.js';
@@ -556,6 +557,7 @@ function publishWindows(cfg, windows, slots) {
     httpHost: getConfig().httpHost,
     lastInputAt: getLastInputAt(nowMs),
     background: backgroundIds(),
+    snoozed: snoozedUntil(snoozeWakesFile(), nowMs / 1000),
   });
   // Сигнал пикеру: узкий отпечаток (без сердцебиения, см. signalPrint) — до
   // гейта ниже, у него своё правило записи.
@@ -576,7 +578,9 @@ function publishWindows(cfg, windows, slots) {
       console.error(`[claude-wt] signal write failed: ${e.message}`);
     }
   }
-  const fingerprint = windowsFingerprint(payload.windows, payload.snapshots, payload.projects, payload.headIcon);
+  const fingerprint = windowsFingerprint(
+    payload.windows, payload.snapshots, payload.projects, payload.headIcon, payload.snoozed,
+  );
   // Второй адрес — свой же каталог: там файл читает агрегатор этой машины, и
   // только оттуда окно доедет до сессии, которая работает здесь. Отказ одной
   // записи не отменяет другую: адреса и читатели разные.

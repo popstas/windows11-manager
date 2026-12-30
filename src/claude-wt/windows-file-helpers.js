@@ -40,6 +40,7 @@ const WINDOWS_FILE_HEARTBEAT_MS = 30_000;
 function buildWindowsFile({
   windows, slots, host, pid, nowMs, snapshots, projects, httpPort, httpHost, layout = null, headZones = {},
   icons = {}, projectIcons = {}, headIcon = '', lastInputAt = null, background = new Set(),
+  snoozed = {},
 }) {
   const out = {};
   for (const w of windows ?? []) {
@@ -171,6 +172,10 @@ function buildWindowsFile({
     // намеренно: меняется каждую секунду и ехать должно сердцебиением.
     ...(Number.isInteger(lastInputAt) && lastInputAt > 0 ? { lastInputAt } : {}),
     ...(http ? { http } : {}),
+    // Отложенные в пикере сессии, id → срок в секундах. Читает ccfzf: окна и
+    // хода у отложенной может не быть, поэтому это не поле записи `windows`.
+    // Ключа нет, когда пусто.
+    ...(Object.keys(snoozed).length ? { snoozed } : {}),
     // Раскладка, по которой посчитаны zone/slot выше. Ключ на месте всегда:
     // пустая карта значит «основные зоны здесь не заданы».
     headZones: headZones ?? {},
@@ -220,7 +225,7 @@ function trimSnapshot(snap) {
  * едут. Без этого запись снимка доезжала бы до читателя только
  * сердцебиением, до тридцати секунд.
  */
-function windowsFingerprint(windows, snapshots, projects, headIcon = '') {
+function windowsFingerprint(windows, snapshots, projects, headIcon = '', snoozed = {}) {
   const win = Object.entries(windows ?? {})
     // Монитор, зона и место — по той же причине, что и свёрнутость:
     // перетащенное в другую зону окно иначе доезжало бы до head только
@@ -248,7 +253,9 @@ function windowsFingerprint(windows, snapshots, projects, headIcon = '') {
   const keys = (projects ?? [])
     .map(p => `${p?.cwd}\u0000${p?.hotkey}\u0000${p?.icon ?? ''}\u0000${p?.type ?? ''}`)
     .join('\u0001');
-  const tail = `${snaps}${keys ? `\u0002${keys}` : ''}${headIcon ? `\u0003${headIcon}` : ''}`;
+  // Отложенные — чтобы новый или снятый snooze не ждал сердцебиения.
+  const sleep = Object.entries(snoozed ?? {}).map(([id, at]) => `${id}\u0000${at}`).sort().join('\u0001');
+  const tail = `${snaps}${keys ? `\u0002${keys}` : ''}${headIcon ? `\u0003${headIcon}` : ''}${sleep ? `\u0004${sleep}` : ''}`;
   return tail ? `${win}${tail}` : win;
 }
 
