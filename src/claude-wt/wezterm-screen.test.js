@@ -283,6 +283,13 @@ describe('landedOpaque', () => {
     const collapsed = agyFixture('draft').replace('1a 2b', '[Pasted text #2 +14 lines]');
     expect(inputBox(collapsed, 'agy')).toBeNull();
     expect(inputBoxState(collapsed, 'agy')).toEqual({ text: null, visibleText: '[Pasted text #2 +14 lines]' });
+    // agy 1.6.5 на живом WezTerm ставит \x1b[39m между > и пробелом.
+    const resetBetween = agyFixture('draft').replace('\u001b[38;5;32m> \u001b[39m1a 2b', '\u001b[38;5;32m>\u001b[39m [Pasted text #8 +15 lines]');
+    expect(inputBox(resetBetween, 'agy')).toBeNull();
+    expect(inputBoxState(resetBetween, 'agy')).toEqual({ text: null, visibleText: '[Pasted text #8 +15 lines]' });
+    const resetEmpty = agyFixture('empty').replace('\u001b[38;5;32m> ', '\u001b[38;5;32m>\u001b[39m ');
+    expect(inputBox(resetEmpty, 'agy')).toBe('');
+    expect(inputBoxState(resetEmpty, 'agy')).toEqual({ text: '', visibleText: '' });
     expect(landedOpaque('[Pasted text #2 +14 lines]', lines14, 'agy')).toBe(true);
     expect(landedOpaque('[Pasted text #6 +13 lines]', lines14, 'agy')).toBe(false);
     expect(landedOpaque('[Pasted text #2 +14 lines] x', lines14, 'agy')).toBe(false);

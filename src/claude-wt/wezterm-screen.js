@@ -191,7 +191,7 @@ function agyNonPlaceholderText(rawTail) {
 // пары рамок просматриваются снизу вверх. Прокрученный ввод (`↑/↓ N more lines`)
 // не даёт проверить полный текст и возвращает `{ text: null, output }`.
 // eslint-disable-next-line no-control-regex -- terminal SGR marks the real agy prompt
-const AGY_PROMPT_RAW = /^(?:\x1b\(B|\x1b\[(?:0|39|49)m)*\x1b\[38;5;32m>(?: |$)/u;
+const AGY_PROMPT_RAW = /^(?:\x1b\(B|\x1b\[(?:0|39|49)m)*\x1b\[38;5;32m>(?:\x1b\[(?:0|39|49)m)*(?: |$)/u;
 // eslint-disable-next-line no-control-regex -- terminal SGR marks agy scroll indicator
 const AGY_SCROLL_RAW = /\x1b\[38;5;246m[↑↓] \d+ more lines/u;
 const AGY_TOP_RULE = /^─{8,}$/u;
