@@ -35,31 +35,61 @@
 import { quietHidesButton } from '../taskbar-helpers.js';
 
 /**
- * Ждёт ли сессия человека. `children` — id дочерних сессий (`childIds`),
- * `dimmed` — погашенных (`dimmedIds`).
+ * Расширяет набор корневых отложенных id всеми их потомками по карте `heads`
+ * (`{ [childId]: headId }`), с защитой от циклов.
  */
-function isWaiting(s, children = new Set(), dimmed = new Set(), { includeSeen = false } = {}) {
-  if (!s?.open || !s.windowId) return false;
+function expandSnoozed(snoozed, heads) {
+  const out = new Set(snoozed ?? []);
+  if (!out.size || !heads || typeof heads !== 'object') return out;
+  for (const id of Object.keys(heads)) {
+    if (out.has(id)) continue;
+    const seen = new Set([id]);
+    let cur = heads[id];
+    while (typeof cur === 'string' && cur && !seen.has(cur)) {
+      if (out.has(cur)) {
+        for (const node of seen) out.add(node);
+        break;
+      }
+      seen.add(cur);
+      cur = heads[cur];
+    }
+  }
+  return out;
+}
+
+/**
+ * Ждёт ли сессия человека. `children` — id дочерних сессий (`childIds`),
+ * `dimmed` — погашенных (`dimmedIds`), `snoozed` — отложенных (с потомками),
+ * `wokenUnreadAt` — epoch-сек пробуждения snooze с возвратом в непрочитанные.
+ */
+function isWaiting(s, children = new Set(), dimmed = new Set(), {
+  includeSeen = false, snoozed = new Set(), wokenUnreadAt = () => 0,
+} = {}) {
+  if (!s?.open || !s.windowId || snoozed.has(s.id)) return false;
+  const wokenSec = Number(wokenUnreadAt(s.id)) || 0;
+  const wokenUnread = wokenSec > 0 && wokenSec > (Number(s.focusedAt) || 0);
   const asks = s.agentState === 'question' || (s.agentState === 'active' && s.agentQuestionOpen === true);
   const relax = includeSeen && (asks || s.agentAsks === true);
-  if (asks) return s.agentUnread === true || relax || s.agentSeen !== true;
-  return readyWaits(s, children, dimmed, { relax });
+  if (asks) return s.agentUnread === true || relax || wokenUnread || s.agentSeen !== true;
+  return readyWaits(s, children, dimmed, { relax, wokenUnread });
 }
 
 /**
  * Ветка готовых: `review` или `idle` после уведомления, правило доски. `relax`
  * — снять «просмотрено» и тихий ход (только `isWaiting` у сессии с вопросами).
+ * `wokenUnread` — проснувшийся snooze с возвратом в непрочитанные (снимает
+ * «просмотрено», тихий ход, детей и погашенных, пока окно не получило фокус).
  * `direct` — кадр по прямой просьбе (`id`, `hwnd`): сессию назвал человек,
  * поэтому просмотр, тихий ход, дети и погашенные не фильтруют (в `waiting` их нет).
  */
-function readyWaits(s, children = new Set(), dimmed = new Set(), { relax = false, direct = false } = {}) {
+function readyWaits(s, children = new Set(), dimmed = new Set(), { relax = false, direct = false, wokenUnread = false } = {}) {
   if (s?.agentState !== 'review' && s?.agentState !== 'idle') return false;
   if (s.agentUnread === true) return true;
   if (!direct) {
-    if (children.has(s.id) || dimmed.has(s.id)) return false;
-    if (!relax && (s.agentSeen === true || quietHidesButton(s))) return false;
+    if (!wokenUnread && (children.has(s.id) || dimmed.has(s.id))) return false;
+    if (!relax && !wokenUnread && (s.agentSeen === true || quietHidesButton(s))) return false;
   }
-  return s.agentState === 'review' || s.agentEvent === 'attention';
+  return s.agentState === 'review' || s.agentEvent === 'attention' || (wokenUnread && s.agentAsks === true);
 }
 
 /**
@@ -67,9 +97,11 @@ function readyWaits(s, children = new Set(), dimmed = new Set(), { relax = false
  * конца хода или вопроса (последняя запись хука, `lastActivity`); без него —
  * в конце, при равенстве — по имени и id, чтобы порядок не прыгал.
  */
-function waitingSessions(sessions, children = new Set(), dimmed = new Set(), { includeSeen = false } = {}) {
+function waitingSessions(sessions, children = new Set(), dimmed = new Set(), {
+  includeSeen = false, snoozed = new Set(), wokenUnreadAt = () => 0,
+} = {}) {
   return (sessions ?? [])
-    .filter((s) => isWaiting(s, children, dimmed, { includeSeen }))
+    .filter((s) => isWaiting(s, children, dimmed, { includeSeen, snoozed, wokenUnreadAt }))
     .map((s) => ({ id: s.id, label: s.label ?? s.title ?? '', at: Number(s.lastActivity) || 0 }))
     .sort((a, b) => ((a.at || Infinity) - (b.at || Infinity))
       || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
@@ -80,4 +112,4 @@ function oldestWaiting(list, exceptId = null) {
   return (list ?? []).find((w) => w.id !== exceptId) ?? null;
 }
 
-export { isWaiting, readyWaits, waitingSessions, oldestWaiting };
+export { expandSnoozed, isWaiting, readyWaits, waitingSessions, oldestWaiting };

@@ -194,6 +194,15 @@ describe('клавиши в Answer', () => {
     expect(sent).toEqual([{ deck: { boot: 'b1', seq: 1, do: 'seen' } }]);
   });
 
+  it('непрочитанная закрытая сессия (canSnooze: true): клавиша 4 — snooze, status пуст', async () => {
+    const { show, press, sent } = setup();
+    const frame = show({ view: 'none', letters: [], n: null, sessionClosed: true, canSnooze: true });
+    expect(labels(frame).slice(0, 5)).toEqual(['', '', 'show', 'snooze', '']);
+    expect(blank(frame.keys[4].svg)).toBe(true);
+    expect((await press(4, frame)).outcome).toEqual({ result: 'sent' });
+    expect(sent).toEqual([{ deck: { boot: 'b1', seq: 1, do: 'snooze' } }]);
+  });
+
   it('сессия закрылась, пока Answer открыт, — новый кадр без лишних клавиш, и обратно', () => {
     const { show } = setup();
     const none = { view: 'none', letters: [], n: null };

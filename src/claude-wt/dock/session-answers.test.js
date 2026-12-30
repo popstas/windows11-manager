@@ -65,7 +65,7 @@ function setup(deps = {}) {
   const logs = [];
   let n = 0;
   const winMan = {
-    claudeWtSessions: vi.fn(() => ({ ok: true, sessions: world.rows })),
+    claudeWtSessions: vi.fn(() => ({ ok: true, sessions: world.rows, ...(world.heads ? { heads: world.heads } : {}) })),
     getWindowById: vi.fn((hwnd) => {
       const w = world.windows[hwnd];
       return w ? { path: w.path, processId: w.processId, getTitle: () => w.title } : null;
@@ -3416,5 +3416,111 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       open();
       expect((await pending).body.result).toBe('sent');
     });
+  });
+});
+
+describe('createSessionAnswers: snooze и пробуждение (Claude, Codex, agy)', () => {
+  const NOW = 1000;
+  const done = (id, over = {}) => ({ id, name: `demo-${id}`, at: 500, closedAt: 505, ...over });
+  const marked = (id, at, text) => ({ id, at, kind: 'marked', text });
+
+  it('waiting и frame().waiting скрывают отложенные живые, потомков отложенной head и отложенные закрытые', async () => {
+    let snoozed = new Set(['s1', 'c1']);
+    const list = [done('c1'), done('c2', { at: 600 })];
+    const closed = {
+      unread: (rows) => closedUnread(list, { rows, snoozed, nowSec: NOW }),
+      find: (id) => list.find((i) => i.id === id) ?? null,
+      isUnread: (id, rows) => closedUnread(list.filter((i) => i.id === id), { rows, nowSec: NOW }).length > 0,
+    };
+    const { answers, world } = setup({ closed, snoozedIds: () => snoozed });
+    // s2 — потомок отложенной s1 (через heads), s3 — обычная ждущая agy-сессия.
+    world.heads = { s2: 's1' };
+    world.rows.push(row('s3', 'gamma', 30, { vendor: 'agy', lastActivity: 300, agentAsks: false, agentState: 'review' }));
+    world.windows[30] = { path: WEZ, processId: 44, title: 'gamma' };
+    world.found.gamma = {
+      sessionId: 's3', title: 'gamma', vendor: 'agy', source: 'agy', turnId: 't1',
+      state: 'review', summary: 'Готово', turnAt: 300,
+    };
+    world.items = { c1: [marked('h1', 500, 'Итог c1')], c2: [marked('h2', 600, 'Итог c2')] };
+
+    expect(answers.waiting().map((w) => w.id)).toEqual(['s3', 'c2']);
+    expect((await answers.frame()).waiting.map((w) => w.id)).toEqual(['s3', 'c2']);
+
+    // Отложенная закрытая по прямому id всё ещё несёт closedUnread: true (разрешает переотложить/unsnooze).
+    const snoozedClosedFrame = await answers.frame('c1');
+    expect(snoozedClosedFrame).toMatchObject({ id: 'c1', closed: true, closedUnread: true });
+
+    // После снятия snooze все возвращаются в очередь.
+    snoozed = new Set();
+    expect(answers.waiting().map((w) => w.id)).toEqual(['s2', 's1', 's3', 'c1', 'c2']);
+  });
+
+  it('wokenUnreadAt возвращает проснувшуюся просмотренную живую сессию (в т.ч. Codex) в waiting и кадр', async () => {
+    let woken = 0;
+    const { answers, world } = setup({ wokenUnreadAt: (id) => (id === 'cx' ? woken : 0) });
+    world.rows = [
+      row('cx', 'codex-task', 30, {
+        vendor: 'codex', agentState: 'review', agentSeen: true, agentAsks: false, focusedAt: 500, lastActivity: 400,
+      }),
+    ];
+    world.windows = { 30: { path: WEZ, processId: 44, title: 'codex-task' } };
+    world.found = {
+      'codex-task': {
+        sessionId: 'cx', title: 'codex-task', vendor: 'codex', source: 'codex-choices', turnId: 't1',
+        state: 'review', summary: 'Готово в Codex', turnAt: 400,
+      },
+    };
+
+    expect(answers.waiting()).toEqual([]);
+    woken = 600;
+    expect(answers.waiting()).toEqual([{ id: 'cx', name: 'codex-task' }]);
+    const f = await answers.frame();
+    expect(f).toMatchObject({ id: 'cx', kind: 'review', text: 'Готово в Codex', waiting: [{ id: 'cx', name: 'codex-task' }] });
+
+    // После фокуса окна (focusedAt >= woken) пропадает из waiting.
+    world.rows[0].focusedAt = 600;
+    expect(answers.waiting()).toEqual([]);
+  });
+
+  it('кадр непрочитанной закрытой (включая Codex/agy и resumable) несёт closedUnread: true; прочитанной и History — нет', async () => {
+    let seenMap = {};
+    const list = [done('c-agy')];
+    const closed = {
+      unread: (rows) => closedUnread(list, { rows, seen: seenMap, nowSec: NOW }),
+      find: (id) => list.find((i) => i.id === id) ?? null,
+      isUnread: (id, rows) => closedUnread(list.filter((i) => i.id === id), { rows, seen: seenMap, nowSec: NOW }).length > 0,
+    };
+    const { answers, world } = setup({
+      closed,
+      makeResume: ({ winMan, world: w }) => {
+        w.dump = {
+          'c-agy': { cwd: '/p/demo', title: 'demo-agy', vendor: 'agy', live: false },
+          'hist-codex': { cwd: '/p/demo', title: 'hist-codex', vendor: 'codex', live: false },
+        };
+        w.progress = { 'c-agy': { humanAt: 100 }, 'hist-codex': { humanAt: 100 } };
+        winMan.claudeWtDumpSession = (id) => w.dump[id] ?? null;
+        return createResumeAnswer({ winMan, readProgress: (_d, id) => w.progress[id] ?? null });
+      },
+    });
+    world.rows = [];
+    world.items = {
+      'c-agy': [marked('h1', 500, 'Итог agy')],
+      'hist-codex': [marked('h2', 500, 'Обычная история codex')],
+    };
+
+    const unreadFrame = await answers.frame('c-agy');
+    expect(unreadFrame).toMatchObject({ id: 'c-agy', closed: true, closedUnread: true, resumable: true });
+
+    // Прочитанная самозакрытая (q): closedUnread исчезает и меняется версия кадра.
+    seenMap = { 'c-agy': 500 };
+    const seenFrame = await answers.frame('c-agy');
+    expect(seenFrame.closed).toBe(true);
+    expect(seenFrame.closedUnread).toBeUndefined();
+    expect(seenFrame.version).not.toBe(unreadFrame.version);
+
+    // Обычная History (не в self-closed.json): closedUnread нет даже при resumable: true.
+    const histFrame = await answers.frame('hist-codex');
+    expect(histFrame).toMatchObject({ id: 'hist-codex', resumable: true });
+    expect(histFrame.closedUnread).toBeUndefined();
   });
 });

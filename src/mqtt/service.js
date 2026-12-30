@@ -87,6 +87,7 @@ function startService({
   writeLink = (line) => process.stdout.write(`${line}\n`),
   listPanes,
   bellMailFile = path.join(os.homedir(), BELL_MAIL_FILE),
+  wakesFile = path.resolve(process.cwd(), 'data', 'snooze-wakes.json'),
 }) {
   // Первым делом: часть служб ниже делает первый тик прямо при создании.
   const netReads = startNetReads({ log, keepMs: keepMsFor(config) });
@@ -142,6 +143,8 @@ function startService({
     winMan: listWinMan, config: withBase, log,
     childIds,
     dimmedIds: () => taskbarHide.dimmedSessions(),
+    snoozedIds: () => taskbar.snoozedIds(),
+    wokenUnreadAt: (id) => taskbar.wokenUnreadAt(id),
     answerId: () => answerWindow.active()?.id ?? null,
     onChange: () => setImmediate(() => slotsWait?.poke()),
   });
@@ -179,7 +182,10 @@ function startService({
   // заводится ниже, отсюда замыкание.
   // Итоги самозакрытых сессий в той же очереди; «прочитано» — по
   // `claude-session-seen`, его ставит и сам роутер.
-  const closedAnswers = createClosedAnswers({ winMan, log, childIds });
+  const closedAnswers = createClosedAnswers({
+    winMan, log, childIds,
+    snoozedIds: () => taskbar.snoozedIds(),
+  });
   // Одна защита от второго окна на session-open и на Send по закрытой сессии.
   const opening = new Map();
   const sessionAnswers = createSessionAnswers({
@@ -188,6 +194,8 @@ function startService({
     // Отметки скрытого запуска заводятся ниже, вместе с прятанием кнопок, отсюда замыкание.
     resume: createResumeAnswer({ winMan, opening, markBackground: (...args) => markBackground(...args) }),
     dimmedIds: () => taskbarHide.dimmedSessions(),
+    snoozedIds: () => taskbar.snoozedIds(),
+    wokenUnreadAt: (id) => taskbar.wokenUnreadAt(id),
     // Роутер отказ не бросает, а пишет в лог сама команда.
     markSeen: (id) => router.dispatch('claude-session-seen', { id }),
   });
@@ -209,7 +217,13 @@ function startService({
   });
   const taskbar = startTaskbarState({
     winMan, log, bellQuiet: createBellQuietWriter({ log }), childIds,
-    wakesFile: path.resolve(process.cwd(), 'data', 'snooze-wakes.json'),
+    wakesFile,
+    onWakesChange: () => {
+      dock?.refreshWaiting();
+      answers?.invalidateUnread();
+      answersWait?.poke();
+      slotsWait?.poke();
+    },
     onBellMailTitles: titles => {
       bellMailSnapshot = { at: Date.now(), titles };
       void bellMail.refresh();

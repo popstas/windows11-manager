@@ -80,6 +80,24 @@ describe('createAnswerWindow', () => {
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 
+  it('canSnooze: по умолчанию !sessionClosed, смена будит долгий опрос, не boolean — false', () => {
+    const { win, onChange } = setup();
+    win.accept(body());
+    expect(win.active().canSnooze).toBe(true);
+    win.accept(body({ canSnooze: true }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    win.accept(body({ seq: 2, sessionClosed: true }));
+    expect(win.active().canSnooze).toBe(false);
+    expect(onChange).toHaveBeenCalledTimes(2);
+    win.accept(body({ seq: 3, sessionClosed: true, canSnooze: true }));
+    expect(win.active().canSnooze).toBe(true);
+    expect(onChange).toHaveBeenCalledTimes(3);
+    for (const bad of ['true', 1, null]) {
+      expect(win.accept(body({ seq: 4, canSnooze: bad }))).toBe(false);
+    }
+    expect(win.active().canSnooze).toBe(true);
+  });
+
   it('кривое тело — false и прежний вид; тексты из тела не хранятся', () => {
     const { win } = setup();
     win.accept(body({ question: 'секретный текст' }));
@@ -129,6 +147,20 @@ describe('answerRow по таблице дизайна', () => {
     expect(row[0]).not.toHaveProperty('holdIcon');
     expect(row[0]).not.toHaveProperty('hold');
     expect(actionRow(view)).toEqual(row);
+  });
+
+  it('закрытая сессия с canSnooze: true — snooze на месте 4, без «закрыть» и status', () => {
+    const view = body({ view: 'none', letters: [], n: null, sessionClosed: true, readOnly: true, canSnooze: true });
+    const row = answerRow(view);
+    expect(short(row)).toEqual(['seen', 'next /prev', 'open', 'snooze', null]);
+    expect(row[0]).not.toHaveProperty('hold');
+    expect(row[3]).toMatchObject({ icon: 'clock', label: 'snooze', do: 'snooze' });
+    expect(actionRow(view)).toEqual(row);
+    // С canSnooze: false (обычная History) — пусто на месте 4.
+    const history = body({ view: 'none', letters: [], n: null, sessionClosed: true, canSnooze: false });
+    expect(short(actionRow(history))).toEqual(CLOSED_ACTIONS);
+    // Живая с явным canSnooze: false — snooze скрыт, status на месте.
+    expect(short(actionRow(body({ view: 'none', canSnooze: false })))).toEqual(['seen /end', 'next /prev', 'open', null, 'status']);
   });
 
   it('закрытая сессия с вопросами — те же варианты, комментарий и Enter', () => {

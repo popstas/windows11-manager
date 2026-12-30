@@ -957,3 +957,30 @@ describe('сессия, открытая в Answer', () => {
     expect(winMan.calls.count).toBe(1);
   });
 });
+
+describe('waiting(): snooze и пробуждение', () => {
+  it('скрывает отложенные и потомков отложенной head, возвращает проснувшуюся и обновляется через refreshWaiting без сети', () => {
+    let snoozed = new Set(['head']);
+    let woken = 0;
+    const sessions = [
+      session({ id: 'head', title: 'head', windowId: 1, agentState: 'question', agentSeen: false, lastActivity: 10 }),
+      session({ id: 'kid', title: 'kid', windowId: 2, headId: 'head', agentState: 'question', agentSeen: false, lastActivity: 20 }),
+      session({ id: 'codex-s', title: 'codex-s', vendor: 'codex', windowId: 3, agentState: 'review', agentSeen: true, focusedAt: 50, lastActivity: 30 }),
+    ];
+    const winMan = fakeWinMan(sessions, { heads: { kid: 'head' } });
+    const dock = createDock({
+      winMan, config: CONFIG, log: () => {},
+      snoozedIds: () => snoozed,
+      wokenUnreadAt: (id) => (id === 'codex-s' ? woken : 0),
+    });
+    dock.frame();
+    expect(dock.waiting()).toEqual([]);
+
+    // Проснулась codex-s и снят snooze с head: refreshWaiting пересчитывает без повторного чтения сессий.
+    snoozed = new Set();
+    woken = 100;
+    dock.refreshWaiting();
+    expect(dock.waiting().map((w) => w.id)).toEqual(['head', 'kid', 'codex-s']);
+    expect(winMan.calls.count).toBe(1);
+  });
+});

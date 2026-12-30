@@ -1578,7 +1578,12 @@ function createAnswers({
     return outcome ? { status: 200, body: outcome } : { status: 404, body: { error: 'Unknown press' } };
   }
 
-  return { count: KEYS.length + TAIL_KEYS.length, frame, press, result, more, leaveMenu };
+  /** Сбросить 5 с кеш числа непрочитанных на клавише 7 (при смене `wakes`). */
+  function invalidateUnread() {
+    counted = { ...counted, at: -Infinity };
+  }
+
+  return { count: KEYS.length + TAIL_KEYS.length, frame, press, result, more, leaveMenu, invalidateUnread };
 }
 
 export { createAnswers };
