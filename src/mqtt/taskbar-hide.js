@@ -98,6 +98,25 @@ function returnTerminalTabs(winMan) {
   return { supported: true, shown };
 }
 
+// Каждый тик заново: auto и закрытие удаляют отметку, Windows переиспользует hwnd.
+function taskbarAgentIds(store, present) {
+  const ids = new Map();
+  for (const id of store?.ids() ?? []) {
+    const e = store.get(id);
+    if (e?.mode === 'background' && (e.pendingAgent || e.boundAgent) && present.has(e.hwnd)) ids.set(e.hwnd, id);
+  }
+  return ids;
+}
+
+// После auto или таймаута окно снова ищется по заголовку. Совпадение
+// с агентом другого открытого окна не даёт права на его кнопку.
+function ownTaskbarSessions(rows, overrides) {
+  if (!overrides.size) return rows;
+  const owners = new Map();
+  for (const [hwnd, id] of overrides) owners.set(id, hwnd);
+  return rows.filter(s => !owners.has(s.sessionId) || owners.get(s.sessionId) === s.id);
+}
+
 function startTaskbarHide({
   winMan, log, store, onShown = () => {}, isBlinking = () => false, wokenAt = () => 0, childIds = () => new Set(),
   snoozedIds = () => new Set(),
@@ -387,25 +406,26 @@ function startTaskbarHide({
       // может уже измениться или совпадать у двух параллельных запусков.
       const pending = store.ids().some(id => store.get(id)?.pendingAgent);
       const titled = windows.length ? winMan.claudeWtWindowSessions(windows, pending ? store.bindAgents : undefined) : [];
-      // При одинаковых заголовках индекс возвращает одного победителя.
-      // Сохраняем привязку по окну и читаем сигнал именно его агента.
-      const bound = new Map();
-      for (const id of store.ids()) {
-        const e = store.get(id);
-        if (e?.boundAgent && termIds.has(e.hwnd)) bound.set(e.hwnd, id);
-      }
-      const counts = new Map();
-      for (const s of titled) counts.set(s.sessionId, (counts.get(s.sessionId) ?? 0) + 1);
-      const overrides = new Map();
+      // До регистрации у окна свой spawnId, после — id агента. Заголовок
+      // может отсутствовать или уже указывать на одноимённого соседа.
+      const overrides = taskbarAgentIds(store, termIds);
+      // Два разных заголовка могут подтвердить, что при запуске окна
+      // пойманы наоборот. Одного совпадения для обмена недостаточно.
+      const resolved = new Map(titled.map(s => [s.id, s.sessionId]));
       for (const s of titled) {
-        if (counts.get(s.sessionId) > 1 && bound.has(s.id)) {
-          s.sessionId = bound.get(s.id);
-          overrides.set(s.id, s.sessionId);
-        }
+        const own = overrides.get(s.id);
+        if (!own || own === s.sessionId) continue;
+        const other = store.get(s.sessionId);
+        if (other?.boundAgent && store.get(own)?.boundAgent && resolved.get(other.hwnd) === own) overrides.set(s.id, s.sessionId);
+        else s.sessionId = own;
       }
+      for (const [id, sessionId] of overrides) {
+        if (!resolved.has(id)) titled.push({ id, sessionId });
+      }
+      const own = ownTaskbarSessions(titled, overrides);
       const bySession = new Map();
-      for (const s of titled) if (s.sessionId && !bySession.has(s.sessionId)) bySession.set(s.sessionId, s.id);
-      const sessions = withLaunched(titled, bySession, termIds);
+      for (const s of own) if (s.sessionId && !bySession.has(s.sessionId)) bySession.set(s.sessionId, s.id);
+      const sessions = withLaunched(own, bySession, termIds);
       trackExplicit(present, bySession);
       const candidates = new Set(sessions
         .filter(s => current.has(s.sessionId) || ['hide', 'background'].includes(store.get(s.sessionId)?.mode) || hidden.has(s.id))
@@ -603,7 +623,7 @@ function startTaskbarHide({
 }
 
 export {
-  startTaskbarHide, returnTerminalTabs,
+  startTaskbarHide, returnTerminalTabs, taskbarAgentIds, ownTaskbarSessions,
   TASKBAR_HIDE_INTERVAL_MS, TASKBAR_HIDE_TTL_MS, TASKBAR_REHIDE_MS, TASKBAR_REHIDE_TICKS_AFTER_TRAY,
   TASKBAR_STALE_GRACE_MS, MINIMIZED_HIDE_DELAY_MS, BACKGROUND_START_MS,
 };

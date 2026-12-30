@@ -215,7 +215,9 @@ function startService({
     resolveTitles: () => Date.now() - bellMailSnapshot.at <= 2 * TASKBAR_INTERVAL_MS
       ? bellMailSnapshot.titles : new Map(),
   });
+  const taskbarHideStore = createTaskbarHideStore({ file: taskbarMarksFile() });
   const taskbar = startTaskbarState({
+    taskbarHideStore,
     winMan, log, bellQuiet: createBellQuietWriter({ log }), childIds,
     wakesFile,
     onWakesChange: () => {
@@ -242,7 +244,6 @@ function startService({
   // терминалов должен пройти до первого тика иконок, иначе кнопка, оставленная
   // спрятанной убитым процессом, вернулась бы без значка, а `applied` иконок
   // считал бы его поставленным. `windowIcons` здесь ещё null — отсюда `?.`.
-  const taskbarHideStore = createTaskbarHideStore({ file: taskbarMarksFile() });
   const taskbarHide = startTaskbarHide({
     winMan, log, notify, store: taskbarHideStore, childIds,
     onShown: (ids) => {

@@ -1159,7 +1159,12 @@ it('два одноимённых запуска привязываются по
 it('не зарегистрировался до таймаута — удалить временную отметку', () => {
   const t = setup();
   t.store.set(A, 'background');
-  t.store.patch(A, { name: 'same', pendingAgent: 'codex' });
+  t.store.patch(A, { name: 'same', pendingAgent: 'codex', hwnd: 1 });
+  t.winMan.claudeWtWindowAgents.mockImplementation(list => list.map(w => ({
+    sessionId: w.taskbarSessionId, agentState: null,
+  })));
+  t.svc.tick();
+  expect(t.store.get(A).started).toBeUndefined();
   t.advance(BACKGROUND_START_MS);
   t.svc.tick();
   expect(t.store.ids()).toEqual([]);
@@ -1202,4 +1207,62 @@ it('при совпадении заголовков спрашивает сос
   t.svc.tick();
   expect(t.store.get(B).hwnd).toBe(2);
   expect(t.winMan.claudeWtWindowAgents.mock.lastCall[0].map(w => w.taskbarSessionId)).toEqual([A, B]);
+});
+
+it.each([
+  [[1, 2], [1, 2]],
+  [[2, 1], [2, 1]],
+  [[1, 2], [2]],
+  [[2, 1], [1]],
+])('разновременная регистрация: окна %j, заголовки %j', (ids, titled) => {
+  const t = setup({ windows: ids.map(id => ({ id, path: WEZ, minimized: true, title: titled.includes(id) ? 'same' : '' })) });
+  for (const [spawnId, hwnd, pendingAgent] of [['first', 1, 'agy'], ['second', 2, 'codex']]) {
+    t.store.set(spawnId, 'background');
+    t.store.patch(spawnId, { hwnd, name: 'same', pendingAgent });
+  }
+  const vendors = { [A]: { vendor: 'agy', spawnId: 'first' } };
+  t.winMan.claudeWtWindowSessions.mockImplementation((windows, bind) => {
+    bind?.(vendors);
+    return titled.map(id => ({ id, sessionId: A }));
+  });
+  let question = null;
+  t.winMan.claudeWtWindowAgents.mockImplementation(windows => windows.map(w => {
+    const sessionId = w.taskbarSessionId ?? A;
+    if (sessionId === 'second') return { sessionId, agentState: null };
+    return { sessionId, agentState: sessionId === question ? 'question' : 'active' };
+  }));
+  const hidden = id => t.calls.filter(c => c[1] === id).at(-1)?.[0] === 'delete';
+  t.svc.tick();
+  question = A;
+  t.svc.tick();
+  expect(t.store.get(A).hwnd).toBe(1);
+  expect(t.store.get('second').started).toBeUndefined();
+  expect([hidden(1), hidden(2)]).toEqual([false, true]);
+  vendors[B] = { vendor: 'codex', spawnId: 'second' };
+  question = B;
+  t.svc.tick();
+  expect(t.store.get(B).hwnd).toBe(2);
+  expect([hidden(1), hidden(2)]).toEqual([true, false]);
+});
+
+it.each([
+  ['timeout', [1, 2]], ['timeout', [2, 1]],
+  ['auto', [1, 2]], ['auto', [2, 1]],
+])('после %s чужая отметка не прячет окно повторно, порядок %j', (event, ids) => {
+  const t = setup({
+    windows: ids.map(id => ({ id, path: WEZ, title: 'same', minimized: true })),
+    sessions: { 1: A, 2: A },
+  });
+  t.store.set(A, 'background');
+  t.store.patch(A, { hwnd: 1, boundAgent: true, started: true, name: 'same' });
+  t.store.set(B, 'background');
+  t.store.patch(B, { hwnd: 2, name: 'same', ...(event === 'auto' ? { boundAgent: true } : { pendingAgent: 'codex' }) });
+  t.svc.tick();
+  if (event === 'auto') t.store.set(B, null);
+  else t.advance(BACKGROUND_START_MS);
+  t.svc.tick();
+  t.svc.tick();
+  expect(t.store.get(B)).toBeUndefined();
+  expect(t.store.get(A).hwnd).toBe(1);
+  expect(t.calls.filter(c => c[1] === 2).at(-1)).toEqual(['add', 2]);
 });

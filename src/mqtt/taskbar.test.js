@@ -7,7 +7,7 @@ import { startTaskbarState } from './taskbar.js';
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
 const WT = 'C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal\\WindowsTerminal.exe';
 
-function setup({ windows = [], agents = {}, control = true, bellQuiet, children = new Set(), wakesFile, now = 0, onWakesChange } = {}) {
+function setup({ taskbarHideStore, windows = [], agents = {}, control = true, bellQuiet, children = new Set(), wakesFile, now = 0, onWakesChange } = {}) {
   const calls = [];
   const logs = [];
   const world = { windows, agents, seen: {}, updated: {}, shell: {}, quiet: {}, unread: {}, loud: {}, foreground: 0, now, muted: false };
@@ -35,6 +35,7 @@ function setup({ windows = [], agents = {}, control = true, bellQuiet, children 
     flashWindow: vi.fn((id, on) => calls.push(['flash', id, on])),
   };
   const svc = startTaskbarState({
+    taskbarHideStore,
     winMan,
     log: (m, level = 'info') => logs.push(`${level}: ${m}`),
     setIntervalFn: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
@@ -1005,4 +1006,41 @@ describe('wakes — жёлтое мигание пробуждения посл�
     svc.cacheWarn(JSON.stringify({ from: 'nb', warnMin: 0, sessions: [], wakes: [] }));
     expect(onWakesChange).toHaveBeenCalledTimes(3);
   });
+});
+
+it('flash только у своего агента до и после регистрации, после auto и закрытия снова решает заголовок', () => {
+  const entries = new Map([
+    ['agy', { mode: 'background', boundAgent: true, hwnd: 1 }],
+    ['spawn', { mode: 'background', pendingAgent: 'codex', hwnd: 2 }],
+  ]);
+  const taskbarHideStore = { ids: () => [...entries.keys()], get: id => entries.get(id) };
+  const windows = [1, 2].map(id => ({ id, path: WEZ, title: 'same' }));
+  const { svc, winMan, world } = setup({ windows, taskbarHideStore });
+  let question = 'agy';
+  winMan.claudeWtWindowAgents.mockImplementation(list => list.map(w => {
+    const sessionId = w.taskbarSessionId ?? (w.title === 'same' ? 'agy' : w.title);
+    if (sessionId === 'spawn') return { id: w.id, sessionId, agentState: null };
+    return { id: w.id, sessionId, agentState: sessionId === question ? 'question' : 'active' };
+  }));
+  function flashes() {
+    winMan.flashWindow.mockClear();
+    svc.tick();
+    return winMan.flashWindow.mock.calls.filter(([, on]) => on).map(([id]) => id);
+  }
+  expect(flashes()).toEqual([1]);
+  entries.delete('spawn');
+  entries.set('codex', { mode: 'background', boundAgent: true, hwnd: 2 });
+  question = 'codex';
+  expect(flashes()).toEqual([2]);
+  entries.delete('codex');
+  question = null;
+  expect(flashes()).toEqual([]);
+  question = 'agy';
+  expect(flashes()).toEqual([1]);
+  world.windows = [];
+  flashes();
+  entries.delete('agy');
+  world.windows = [{ id: 1, path: WEZ, title: 'new' }];
+  question = 'new';
+  expect(flashes()).toEqual([1]);
 });
