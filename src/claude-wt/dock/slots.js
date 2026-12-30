@@ -144,7 +144,7 @@ function childrenActiveFor(session, status) {
  * Слоты с признаками меток и работы потомков. Они добавляются здесь, а не в
  * `buildSlots`: тот общий с панелью openHASP и Home Assistant, а метки, цвет
  * потомков и остывающего кеша есть только на доске. `cache` — `{nowSec,
- * redMin}` этой сборки.
+ * redMin, autoExtendIds}` этой сборки.
  */
 function withMarks(slots, sessions, cache) {
   const byId = new Map(sessions.map((s) => [s.id, s]));
@@ -156,7 +156,7 @@ function withMarks(slots, sessions, cache) {
       deploy: Array.isArray(s?.agentDeploy) && s.agentDeploy.length > 0,
       shell: s?.agentShell === true,
       childrenActive: childrenActiveFor(s, slot.status),
-      cacheRed: cacheRed(s, slot.status, cache.nowSec, cache.redMin),
+      cacheRed: cacheRed(s, slot.status, cache.nowSec, cache.redMin, cache.autoExtendIds),
       // Буква модели у ребёнка без детей, '' — нет (`modelLetter`).
       model: modelLetter(s),
     };
@@ -200,10 +200,12 @@ function parentsOf(res, sessions) {
  * `onChange` — смена меню сменила ряд: служба будит долгий опрос слотов.
  * Зовётся синхронно из перехода меню, сборку кадра зовущий откладывает сам.
  */
+const autoExtendKey = (set) => [...(set ?? [])].sort().join('\0');
+
 function createDock({
   winMan, config, log, now = Date.now, clock = () => performance.now(),
   childIds = () => new Set(), dimmedIds = () => new Set(), childrenMuted = childrenMutedNow,
-  snoozedIds = () => new Set(), wokenUnreadAt = () => 0,
+  snoozedIds = () => new Set(), autoExtendIds = () => new Set(), wokenUnreadAt = () => 0,
   answerId = () => null, onChange = () => {},
 }) {
   const cfg = dockConfig(config);
@@ -230,6 +232,8 @@ function createDock({
   let menuFor = null;
   // Сессия, обведённая в `current` как открытая в Answer (`answerId`).
   let lit = null;
+  // Отпечаток `autoExtendIds`, с которым построен `current`.
+  let lastAutoExtend = '';
 
   const quietOne = (s) => (quietHidesButton(s) ? { ...s, agentSeen: true } : s);
 
@@ -257,7 +261,9 @@ function createDock({
     const quiet = (s) => quietOne(quietChildSession(s, kids, muted));
     // Берётся на каждой сборке, а не вместе с чтением: карточка краснеет и
     // гаснет от хода времени, а порог меняют без перезапуска службы.
-    const cache = { nowSec: now() / 1000, redMin: cacheRedMin() };
+    const autoExtend = autoExtendIds();
+    lastAutoExtend = autoExtendKey(autoExtend);
+    const cache = { nowSec: now() / 1000, redMin: cacheRedMin(), autoExtendIds: autoExtend };
     lit = answerId();
     const light = (list) => list.map((slot) => (lit && slot.id === lit ? { ...slot, answerOpen: true } : slot));
     if (menuFor) {
@@ -276,8 +282,8 @@ function createDock({
   function refresh() {
     const at = now();
     if (at - takenAt < cfg.intervalMs) {
-      // Окно Answer открыли, закрыли или переключили: чтение не нужно, только рамка.
-      if (answerId() !== lit) current = build();
+      // Окно Answer открыли, закрыли или переключили, либо изменился autoExtend: чтение не нужно, только пересборка кадра.
+      if (answerId() !== lit || autoExtendKey(autoExtendIds()) !== lastAutoExtend) current = build();
       return current;
     }
     // Отметка ставится и за неудачу: чтение синхронное, и долгий отказ на

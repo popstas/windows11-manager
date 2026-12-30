@@ -89,6 +89,7 @@ function startService({
   listPanes,
   bellMailFile = path.join(os.homedir(), BELL_MAIL_FILE),
   wakesFile = snoozeWakesFile(),
+  autoExtendFile = path.join(path.dirname(snoozeWakesFile()), 'auto-extend.json'),
 }) {
   // Первым делом: часть служб ниже делает первый тик прямо при создании.
   const netReads = startNetReads({ log, keepMs: keepMsFor(config) });
@@ -145,6 +146,7 @@ function startService({
     childIds,
     dimmedIds: () => taskbarHide.dimmedSessions(),
     snoozedIds: () => taskbar.snoozedIds(),
+    autoExtendIds: () => taskbar.autoExtendIds(),
     wokenUnreadAt: (id) => taskbar.wokenUnreadAt(id),
     answerId: () => answerWindow.active()?.id ?? null,
     onChange: () => setImmediate(() => slotsWait?.poke()),
@@ -196,6 +198,7 @@ function startService({
     resume: createResumeAnswer({ winMan, opening, markBackground: (...args) => markBackground(...args) }),
     dimmedIds: () => taskbarHide.dimmedSessions(),
     snoozedIds: () => taskbar.snoozedIds(),
+    autoExtendIds: () => taskbar.autoExtendIds(),
     wokenUnreadAt: (id) => taskbar.wokenUnreadAt(id),
     // Роутер отказ не бросает, а пишет в лог сама команда.
     markSeen: (id) => router.dispatch('claude-session-seen', { id }),
@@ -203,7 +206,11 @@ function startService({
   // Дашборд агентов в браузере (GET /claude-wt/dashboard). От блока
   // `streamdock` не зависит: страница нужна и без доски.
   // Служба кнопок панели задач (ниже) хранит snooze пикеров — отсюда замыкание.
-  const dashboard = createDashboard({ winMan: listWinMan, log, config: withBase, snoozedIds: () => taskbar.snoozedIds() });
+  const dashboard = createDashboard({
+    winMan: listWinMan, log, config: withBase,
+    snoozedIds: () => taskbar.snoozedIds(),
+    autoExtendIds: () => taskbar.autoExtendIds(),
+  });
 
   // Кнопки окон WezTerm на панели задач (прогресс и подсветка по состоянию
   // агента) — wt рисует их сам, WezTerm не умеет. Брокер не нужен. Заводится
@@ -221,10 +228,14 @@ function startService({
     taskbarHideStore,
     winMan, log, bellQuiet: createBellQuietWriter({ log }), childIds,
     wakesFile,
+    autoExtendFile,
     onWakesChange: () => {
       dock?.refreshWaiting();
       answers?.invalidateUnread();
       answersWait?.poke();
+      slotsWait?.poke();
+    },
+    onAutoExtendChange: () => {
       slotsWait?.poke();
     },
     onBellMailTitles: titles => {

@@ -416,4 +416,19 @@ describe('остывающий кеш на дашборде', () => {
     expect(block).not.toContain(`background:${BG_CACHE}`);
     expect(block).toContain('background:#461718');
   });
+
+  it('autoExtendIds гасит красный у корня и ребёнка, оставляя цвет статуса', () => {
+    const html = page([
+      node(cached({ id: 'root-ext', title: 'root-ext', agentState: 'review' }), [
+        node(cached({ id: 'kid-ext', title: 'kid-ext', agentState: 'idle' })),
+        node(cached({ id: 'kid-cold', title: 'kid-cold', agentState: 'idle' })),
+      ]),
+    ], { autoExtendIds: new Set(['root-ext', 'kid-ext']) });
+    expect(blockOf(html, 'root-ext')).not.toContain('class="s cache');
+    expect(blockOf(html, 'root-ext')).toContain(`background:${BG.review}`);
+    expect(blockOf(html, 'kid-ext')).not.toContain('class="s cache');
+    expect(blockOf(html, 'kid-ext')).toContain(`background:${BG.idle}`);
+    expect(blockOf(html, 'kid-cold')).toContain('class="s cache');
+    expect(blockOf(html, 'kid-cold')).toContain(`background:${BG_CACHE}`);
+  });
 });

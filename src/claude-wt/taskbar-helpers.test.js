@@ -337,10 +337,21 @@ describe('parseCacheWarn', () => {
     expect([...parseCacheWarn({ warnMin: 10, sessions: [{ id: 'a' }, { cacheAt: 5 }] }).warns]).toEqual([]);
   });
   it('warnMin вне 0…59 — выключено', () => {
-    const hi = parseCacheWarn({ warnMin: 60, sessions: [], wakes: [{ id: 's1', at: 10 }] });
+    const hi = parseCacheWarn({ warnMin: 60, sessions: [], wakes: [{ id: 's1', at: 10 }], autoExtend: ['s1'] });
     expect(hi.warnSec).toBe(0);
     expect([...hi.wakes]).toEqual([]);
+    expect([...hi.autoExtend]).toEqual([]);
     expect(parseCacheWarn({ warnMin: -1, sessions: [] }).warnSec).toBe(0);
+  });
+  it('разбирает autoExtend, фильтрует не-строки и пустые, работает при warnMin: 0', () => {
+    expect([...parseCacheWarn({ warnMin: 10, sessions: [] }).autoExtend]).toEqual([]);
+    const r = parseCacheWarn({
+      warnMin: 0,
+      sessions: [],
+      autoExtend: ['s1', '', '  ', null, undefined, 123, {}, 's2', 's1'],
+    });
+    expect([...r.autoExtend]).toEqual(['s1', 's2']);
+    expect([...parseCacheWarn('{').autoExtend]).toEqual([]);
   });
 });
 

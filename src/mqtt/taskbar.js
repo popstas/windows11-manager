@@ -61,10 +61,12 @@ function startTaskbarState({
   childrenMuted = childrenMutedNow,
   wakesFile = null,
   onWakesChange = () => {},
+  autoExtendFile = null,
+  onAutoExtendChange = () => {},
 }) {
   const off = {
     tick() {}, dismiss() {}, markUnread() {}, cacheWarn() {}, resync() {}, isBlinking: () => false, wokenAt: () => 0,
-    wokenUnreadAt: () => 0, snoozedIds: () => new Set(), stop() {},
+    wokenUnreadAt: () => 0, snoozedIds: () => new Set(), autoExtendIds: () => new Set(), stop() {},
   };
   // Без кнопок не считается и список тихих: файл от прошлого процесса — убрать,
   // пусть звенят все.
@@ -100,6 +102,12 @@ function startTaskbarState({
   const wakesBy = readWakes();
   let wakesSaved = dumpWakes();
   let wakes = mergeWakes();
+  // `autoExtend` — объединение наборов всех пикеров, `autoExtendBy` — по
+  // отправителям. Лежит в `autoExtendFile`, чтобы красные карточки не мигнули
+  // до следующего повтора пикера после рестарта службы.
+  const autoExtendBy = readAutoExtend();
+  let autoExtendSaved = dumpAutoExtend();
+  let autoExtend = mergeAutoExtend();
   let warnDismissed = new Set();
   let bySession = new Map();
   let blinking = new Map();
@@ -162,6 +170,51 @@ function startTaskbarState({
   }
 
   const wakesSignature = (map) => JSON.stringify([...map].sort(([a], [b]) => a.localeCompare(b)));
+
+  function readAutoExtend() {
+    const out = new Map();
+    if (!autoExtendFile) return out;
+    try {
+      const raw = JSON.parse(fs.readFileSync(autoExtendFile, 'utf8'));
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+      for (const [from, list] of Object.entries(raw)) {
+        if (!Array.isArray(list)) continue;
+        const live = new Set(list.filter(id => typeof id === 'string' && id.trim()));
+        if (live.size) out.set(from, live);
+      }
+    } catch (e) {
+      if (e.code !== 'ENOENT') log(`taskbar: ${autoExtendFile} не прочитан — ${e.message}`, 'warn');
+    }
+    return out;
+  }
+
+  function dumpAutoExtend() {
+    return JSON.stringify(Object.fromEntries([...autoExtendBy].map(
+      ([from, set]) => [from, [...set].sort()],
+    )));
+  }
+
+  function saveAutoExtend() {
+    const next = dumpAutoExtend();
+    if (!autoExtendFile || next === autoExtendSaved) return;
+    try {
+      fs.mkdirSync(path.dirname(autoExtendFile), { recursive: true });
+      writeFileAtomic(autoExtendFile, next);
+      autoExtendSaved = next;
+    } catch (e) {
+      log(`taskbar: ${autoExtendFile} не записан — ${e.message}`, 'warn');
+    }
+  }
+
+  function mergeAutoExtend() {
+    const merged = new Set();
+    for (const set of autoExtendBy.values()) {
+      for (const id of set) merged.add(id);
+    }
+    return merged;
+  }
+
+  const autoExtendSignature = (set) => JSON.stringify([...set].sort());
 
   function weztermWindows(withMail = false) {
     const ids = winMan.getVisibleWindowIds();
@@ -408,6 +461,12 @@ function startTaskbarState({
     wakes = mergeWakes();
     const wakesChanged = wakesSignature(wakes) !== beforeWakes;
     saveWakes();
+    const beforeAutoExtend = autoExtendSignature(autoExtend);
+    if (parsed.autoExtend.size) autoExtendBy.set(parsed.from, parsed.autoExtend);
+    else autoExtendBy.delete(parsed.from);
+    autoExtend = mergeAutoExtend();
+    const autoExtendChanged = autoExtendSignature(autoExtend) !== beforeAutoExtend;
+    saveAutoExtend();
     const keys = new Set([
       ...[...warns].map(([id, w]) => cacheWarnKey(id, w.cacheAt)),
       ...[...wakesBy.values()].flatMap(set => [...set]).map(([id, w]) => snoozeWakeKey(id, w.at)),
@@ -415,6 +474,7 @@ function startTaskbarState({
     warnDismissed = new Set([...warnDismissed].filter(k => keys.has(k)));
     tick();
     if (wakesChanged) onWakesChange();
+    if (autoExtendChanged) onAutoExtendChange();
     return warns.size;
   }
 
@@ -457,6 +517,11 @@ function startTaskbarState({
     return new Set([...wakes].filter(([, w]) => w.at > now).map(([id]) => id));
   }
 
+  /** Сессии с активным autoExtend (ручным или родитель-ребёнок) — не краснеют в dashboard и на доске. */
+  function autoExtendIds() {
+    return new Set(autoExtend);
+  }
+
   return {
     tick,
     dismiss,
@@ -467,6 +532,7 @@ function startTaskbarState({
     wokenAt,
     wokenUnreadAt,
     snoozedIds,
+    autoExtendIds,
     stop() {
       clearIntervalFn(timer);
       stopBlinkTimer();

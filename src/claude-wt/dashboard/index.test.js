@@ -121,6 +121,34 @@ describe('порог красной карточки на дашборде', () 
     cacheRedMin = 0;
     expect(dash.html()).not.toContain('class="s cache"');
   });
+
+  it('autoExtendIds гасит красный на дашборде и реагирует на изменение набора', () => {
+    const at = NOW().getTime() / 1000 + 600 - 3595;
+    const read = () => ({
+      ok: true,
+      sessions: [
+        { id: 's1', title: 'ext', cwd: '/p/x', open: true, agentState: 'review', lastActivity: at,
+          cacheAt: at, cacheOwn: { agentState: 'review', agentUpdated: at } },
+        { id: 's2', title: 'cold', cwd: '/p/y', open: true, agentState: 'idle', lastActivity: at,
+          cacheAt: at, cacheOwn: { agentState: 'idle', agentUpdated: at } },
+      ],
+    });
+    let autoExtend = new Set(['s1']);
+    const dash = createDashboard({
+      winMan: { claudeWtSessions: read }, log: vi.fn(), host: 'nb', now: NOW,
+      autoExtendIds: () => autoExtend,
+    });
+    const first = dash.html();
+    const blockOf = (html, title) => {
+      const idx = html.indexOf(`>${title}</div>`);
+      return html.slice(html.lastIndexOf('<div class="s ', idx), idx);
+    };
+    expect(blockOf(first, 'ext')).not.toContain('class="s cache"');
+    expect(blockOf(first, 'cold')).toContain('class="s cache"');
+
+    autoExtend = new Set();
+    expect(blockOf(dash.html(), 'ext')).toContain('class="s cache"');
+  });
 });
 
 describe('snoozed на дашборде', () => {

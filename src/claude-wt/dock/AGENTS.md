@@ -71,7 +71,10 @@ Home Assistant и openHASP, ни в `waiting` сводки `sensor.claude_sessio
 перекрывает `question`, `review`, `idle` и цвет потомков; `active`, `closed`,
 `empty` не красятся; метки и кольцо не меняются. Правило — `cacheRed`
 (`cache-red-helpers.js`), окно и признак нового хода — `cacheWarnDue` панели
-задач; с `cacheWarnMinutes` пикера порог не связан.
+задач; с `cacheWarnMinutes` пикера порог не связан. Сессии из `autoExtend`
+в `claude-cache-warn` (объединение по `from`, хранится в `data/auto-extend.json`
+в `src/mqtt/taskbar.js`) не краснеют ни на доске, ни на дашборде; смена набора
+сразу будит `slotsWait` и пересобирает кадр слотов в пределах `interval`.
 `cacheAt` — поле дампа ccfzf (`indexCacheAts`), только у живых Claude; дамп без
 него — никто не красный. Берётся `cacheAt` самой сессии, не фонового агента, и
 новый ход виден по её же записи. Увиденный новый ход помнит `cacheSpent`

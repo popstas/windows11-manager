@@ -70,7 +70,7 @@ function statusOf(session, isChild) {
 
 function fillOf(session, isChild, cache) {
   const status = statusOf(session, isChild);
-  if (cacheRed(session, status, cache.nowSec, cache.redMin)) return { status: 'cache', fill: BG_CACHE };
+  if (cacheRed(session, status, cache.nowSec, cache.redMin, cache.autoExtendIds)) return { status: 'cache', fill: BG_CACHE };
   if (childrenActiveFor(session, status)) return { status: 'children', fill: BG_CHILDREN };
   return { status, fill: BG[status] ?? BG.idle };
 }
@@ -203,17 +203,18 @@ const clock = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.get
  * равно отдаётся и перечитывается, причина видна вместо дерева.
  * `contextLevels`, `contextTokenLevels` — пороги цвета колец (умолчания доски).
  * `cacheRedMin` — `claudeWt.cacheRedMin`, не задан — умолчание (`cacheRed`).
+ * `autoExtendIds` — `Set` сессий с активным `autoExtend`, для них красный погашен.
  * `staleHours` и `compactStaleMinutes` — пороги затемнения
  * (`claudeWt.dashboard.*`); погашенные узлы уходят в конец своего уровня
  * (`dimmedLast`).
  */
 function dashboardHtml(roots, {
   now = new Date(), host = '', error = '', staleHours = STALE_HOURS, compactStaleMinutes = COMPACT_STALE_MINUTES,
-  contextLevels, contextTokenLevels, cacheRedMin,
+  contextLevels, contextTokenLevels, cacheRedMin, autoExtendIds,
 } = {}) {
   const levels = { contextLevels, contextTokenLevels };
   const nowSec = now.getTime() / 1000;
-  const cache = { nowSec, redMin: cacheRedMin };
+  const cache = { nowSec, redMin: cacheRedMin, autoExtendIds };
   const dim = (session) => isDimmed(session, nowSec, staleHours, compactStaleMinutes);
   let body;
   if (error) body = `<div class="empty error">сессии не прочитаны: ${esc(error)}</div>`;
