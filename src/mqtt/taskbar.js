@@ -42,6 +42,7 @@ import {
   snoozeWakeDue, snoozeWakeKey, SNOOZE_BLINK_TTL_SEC,
 } from '../claude-wt/taskbar-helpers.js';
 import fs from 'node:fs';
+import { taskbarAgentIds, ownTaskbarSessions } from './taskbar-hide.js';
 import path from 'node:path';
 import { writeFileAtomic } from '../commands/write-file-atomic.js';
 import { bellQuietKeys } from '../claude-wt/bell-children-helpers.js';
@@ -53,7 +54,7 @@ import { NO_BELL_QUIET } from './bell-quiet.js';
 const TASKBAR_INTERVAL_MS = 2500;
 
 function startTaskbarState({
-  winMan, log, intervalMs = TASKBAR_INTERVAL_MS,
+  winMan, log, taskbarHideStore, intervalMs = TASKBAR_INTERVAL_MS,
   setIntervalFn = setInterval, clearIntervalFn = clearInterval,
   blinkMs = BLINK_MS, nowSec = () => Math.floor(Date.now() / 1000), bellQuiet = NO_BELL_QUIET,
   childIds = () => new Set(), onBellMailTitles,
@@ -323,7 +324,10 @@ function startTaskbarState({
       mutedBefore = muted;
       // Список детей нужен только в подавленном режиме.
       const children = muted ? childIds() : new Set();
-      const agents = windows.length ? winMan.claudeWtWindowAgents(windows, onBellMailTitles, bellWindows) : [];
+      const overrides = taskbarAgentIds(taskbarHideStore, present);
+      for (const w of windows) if (overrides.has(w.id)) w.taskbarSessionId = overrides.get(w.id);
+      const resolved = windows.length ? winMan.claudeWtWindowAgents(windows, onBellMailTitles, bellWindows) : [];
+      const agents = ownTaskbarSessions(resolved, overrides);
       marks = pruneMarks(marks, agents);
       const markOf = a => (markHolds(marks.get(a.sessionId), a.agentUpdated) ? marks.get(a.sessionId).kind : null);
       const quiet = a => quietHidesButton(a) || childHidesButton(a, children, muted);
