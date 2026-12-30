@@ -8,6 +8,7 @@ const filled = () => [...Object.values(VENDORS), UNKNOWN, vendorOf('zzz')];
 
 describe('таблица агентов', () => {
   it('у каждой записи есть каждое поле, пропусков нет', () => {
+    expect(RECORD_KEYS).toContain('landedOpaque');
     for (const rec of filled()) {
       expect(Object.keys(rec).sort()).toEqual([...RECORD_KEYS].sort());
       for (const k of RECORD_KEYS) expect(rec[k], `${rec.id}.${k}`).not.toBe(undefined);

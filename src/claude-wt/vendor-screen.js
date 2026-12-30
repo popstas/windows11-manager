@@ -20,12 +20,16 @@ function inputBox(screen, vendor = 'claude') {
   return inputBoxState(screen, vendor)?.text ?? null;
 }
 
-// A soft wrap and a typed newline cannot be distinguished from get-text.
-// Accept only the exact layout; ambiguous wrapping leaves the draft unsent.
+// У известных агентов (`inputBox !== null`) мягкий перенос, перенос внутри слова
+// и таб в get-text неотличимы от пробела — сравниваем без пробелов.
+// Для неизвестного агента (`inputBox === null`) остаётся точное сравнение.
 const sameInput = (box, text, vendor = 'claude') => typeof box === 'string'
-  && (vendorOf(vendor).strict
-    ? box === String(text).trim()
-    : box.replace(/\s/gu, '') === String(text).replace(/\s/gu, ''));
+  && (vendorOf(vendor).inputBox
+    ? box.replace(/\s/gu, '') === String(text).replace(/\s/gu, '')
+    : box === String(text).trim());
+
+/** Совпала ли скрытая (свёрнутая/прокрученная) вставка с отправленным текстом по правилу агента. */
+const landedOpaque = (visibleText, text, vendor = 'claude') => Boolean(vendorOf(vendor).landedOpaque?.(visibleText, text));
 
 /**
  * Видна ли на экране хоть одна метка ответа (`choices.marks`).
@@ -43,4 +47,4 @@ function hasMark(rawScreen, marks, vendor = 'claude') {
   return (marks ?? []).some((mark) => Boolean(mark) && text.includes(mark));
 }
 
-export { inputBox, inputBoxState, sameInput, hasMark };
+export { inputBox, inputBoxState, sameInput, landedOpaque, hasMark };
