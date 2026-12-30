@@ -1149,6 +1149,79 @@ describe('claude-terminal', () => {
   });
 });
 
+describe('session-open terminal-agent-prompt', () => {
+  const prompt = `fix "it"; $HOME\n- ёж\n\n$create-task`;
+  const body = { action: 'terminal-agent-prompt', cwd: '/p/site', name: 'fix-login', prompt, agent: 'codex' };
+  const promptB64 = Buffer.from(prompt, 'utf8').toString('base64');
+  const send = (d, extra) => claudeCommands(d)['claude-session-open']({ ...body, ...extra });
+
+  it('отдаёт новому codex имя и промпт base64-ом, Claude не трогает', async () => {
+    const d = deps();
+    expect(await send(d)).toEqual({ action: 'codex-new' });
+    expect(d.winMan.openAgentInDir).toHaveBeenCalledWith('codex', { cwd: '/p/site', name: 'fix-login', promptB64 });
+    expect(d.winMan.openClaudeProject).not.toHaveBeenCalled();
+  });
+
+  it('agy с курсором, noAutoplace и терминалом; model, effort и background не читаются', async () => {
+    const d = deps();
+    const res = await send(d, {
+      agent: 'agy', cursor: { x: 5, y: -7 }, noAutoplace: true, terminal: 'wezterm',
+      model: 'opus', effort: 'low', background: true,
+    });
+    expect(res).toEqual({ action: 'agy-new' });
+    expect(d.winMan.openAgentInDir).toHaveBeenCalledWith('agy', {
+      cwd: '/p/site', name: 'fix-login', promptB64, terminal: 'wezterm',
+      cursor: { x: 5, y: -7, noAutoplace: true },
+    });
+  });
+
+  it('без имени: по тексту задачи (nameText), а не вышло - по каталогу', async () => {
+    const d = deps();
+    d.winMan.suggestSessionName = vi.fn().mockResolvedValue('krisp-check-head');
+    await send(d, { name: undefined, nameText: ' X ', nameHead: true });
+    expect(d.winMan.suggestSessionName).toHaveBeenCalledWith('X', true);
+    expect(d.winMan.openAgentInDir.mock.lastCall[1]).toMatchObject({ name: 'krisp-check-head' });
+    d.winMan.suggestSessionName = vi.fn().mockResolvedValue('');
+    await send(d, { name: '', nameText: 'X', cwd: '/p/other' });
+    expect(d.winMan.openAgentInDir.mock.lastCall[1]).toMatchObject({ name: 'other' });
+  });
+
+  it.each([
+    [{ cwd: '' }, /cwd/],
+    [{ cwd: 'C:\\x' }, /абсолютным/],
+    [{ prompt: '  ' }, /prompt/],
+    [{ prompt: 'x'.repeat(9000) }, /8192/],
+    [{ agent: undefined }, /codex, agy/],
+    [{ agent: 'claude' }, /codex, agy/],
+    [{ agent: 'constructor' }, /codex, agy/],
+    [{ name: 'a;b' }, /forbidden/],
+    [{ name: '-x' }, /forbidden/],
+    [{ name: 'a"b' }, /forbidden/],
+    [{ name: '$(x)' }, /forbidden/],
+    [{ name: '`x`' }, /forbidden/],
+    [{ name: '', cwd: '/p/My Project' }, /forbidden/],
+  ])('кривая просьба №%# - 400, окно не открыто', async (extra, reason) => {
+    const d = deps();
+    const res = await send(d, extra);
+    expect(res).toEqual({ httpStatus: 400, error: expect.stringMatching(reason) });
+    expect(d.winMan.openAgentInDir).not.toHaveBeenCalled();
+    expect(d.notify).toHaveBeenCalled();
+  });
+
+  it('посчитанное по задаче имя проходит тот же белый список', async () => {
+    const d = deps();
+    d.winMan.suggestSessionName = vi.fn().mockResolvedValue('two words');
+    expect((await send(d, { name: '', nameText: 'X' })).httpStatus).toBe(400);
+    expect(d.winMan.openAgentInDir).not.toHaveBeenCalled();
+  });
+
+  it('открыть не вышло - 500 с причиной и уведомление', async () => {
+    const d = deps({ winMan: { openAgentInDir: vi.fn().mockResolvedValue({ ok: false, reason: 'no launch' }) } });
+    expect(await send(d)).toEqual({ httpStatus: 500, error: 'no launch' });
+    expect(d.notify).toHaveBeenCalled();
+  });
+});
+
 describe('claude-codex-new', () => {
   it('открывает codex в каталоге из тела', async () => {
     const d = deps();

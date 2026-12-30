@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   basenameOfCwd,
-  agentLaunch, shellLaunch,
+  agentLaunch, agentPromptLaunch, shellLaunch,
   codexCwdProblem,
   sessionNameFor,
   pickOpenProjectSession,
@@ -524,6 +524,22 @@ describe('agentLaunch', () => {
     const cfg = { launch: { args: ['ccfzf --session {id}'] } };
     expect(agentLaunch(cfg, 'claude')).toBe(null);
     expect(agentLaunch(cfg, 'zzz')).toBe(null);
+  });
+});
+
+describe('agentPromptLaunch', () => {
+  const cfg = { launch: { args: ['ssh', '-t', 'host', 'ccfzf --session {id} --kiosk'] } };
+
+  it.each(['codex', 'agy'])('%s: имя и промпт за каталогом, остальное как у нового агента', (id) => {
+    expect(agentPromptLaunch(cfg, id).args).toEqual([
+      'ssh', '-t', 'host', `ccfzf --${id}-new '{cwd}' --name '{name}' --prompt-b64 {promptB64} --kiosk`,
+    ]);
+  });
+
+  it('свой блок другой формы и агент без openNew - null', () => {
+    expect(agentPromptLaunch({ ...cfg, launchCodex: { args: ['ssh', "codex-here '{cwd}'"] } }, 'codex')).toBe(null);
+    expect(agentPromptLaunch(cfg, 'claude')).toBe(null);
+    expect(agentPromptLaunch({}, 'agy')).toBe(null);
   });
 });
 

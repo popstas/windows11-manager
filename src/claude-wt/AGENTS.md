@@ -184,6 +184,12 @@ head 22.11; до него seen состояние демона не трогал
 полей (имя каталога), в журнале `session name: <причина>`, уведомления нет.
 Менеджер прежней версии поля молча выбросит - выкатывать менеджер первым.
 
+### Задача новому codex и agy: действие `terminal-agent-prompt`
+
+`{action:'terminal-agent-prompt', cwd, name|nameText+nameHead, prompt, agent}` -
+задача из окна ask не для Claude. `terminal-prompt` этим не менялся. Правила - в
+`docs/rules/codex-sessions.md`.
+
 ### Модель новой сессии: поле `model` у `terminal-new` и `terminal-prompt`
 
 Тело `claude-session-open` `{action:'terminal-new', cwd, name, model?}` или

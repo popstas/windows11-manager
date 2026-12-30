@@ -618,6 +618,21 @@ function codexCwdProblem(cwd) {
 }
 
 /**
+ * Шаблон окна нового агента с первым промптом (просьба `terminal-agent-prompt`):
+ * `agentLaunch`, где за `ccfzf --<id>-new '{cwd}'` встают имя и промпт base64-ом,
+ * остальное как было. Свой блок другой формы — `null`: вставить некуда, а открыть
+ * агента без задачи хуже отказа.
+ *
+ * @returns {{ args: string[], command?: string } | null}
+ */
+function agentPromptLaunch(cfg, id) {
+  const base = agentLaunch(cfg, id);
+  if (!base) return null;
+  const opening = new RegExp(`\\bccfzf\\s+${vendorOf(id).openNew.ccfzfFlag}\\s+'\\{cwd\\}'`);
+  return deriveLaunch({ base }, null, 'base', opening, m => `${m} --name '{name}' --prompt-b64 {promptB64}`);
+}
+
+/**
  * Точка курсора из тела просьбы — или `null`.
  *
  * Тело пишет чужая машина (пикер), поэтому поле просеивается, а не читается на
@@ -668,7 +683,7 @@ export {
   promptLaunch,
   resumePromptLaunch,
   modelFromRequest, effortFromRequest, modelLaunch,
-  agentLaunch, shellLaunch,
+  agentLaunch, agentPromptLaunch, shellLaunch,
   codexCwdProblem,
   basenameOfCwd,
   parseCursorPoint,

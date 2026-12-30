@@ -48,6 +48,32 @@ noAutoplace?}`. Окно открывает `openAgentInDir('agy')` (`project.js
 (`agy-progress.py` / `agy-title.py`) пишет стандартный `<id>.state.json`
 (`source: "agy"`), который в `withVendorAgents` главнее дампа.
 
+## Задача новому codex и agy: `terminal-agent-prompt`
+
+Окно ask пикера шлёт `session-open` `{action: 'terminal-agent-prompt', cwd,
+name, prompt, agent: 'codex'|'agy', terminal?, cursor?, noAutoplace?}` (вместо
+`name` - `nameText` и `nameHead`, как у `terminal-prompt`). Своё действие, а не
+поле `agent` в `terminal-prompt`: менеджер прежней версии отвергает незнакомое
+действие вслух, а незнакомое поле выкинул бы и открыл Claude. `model`, `effort`
+и `background` не читаются: модель берётся из конфига агента, скрытого запуска у
+него нет.
+
+Команда - та же, что у «Открыть в codex»: `agentPromptLaunch` берёт
+`agentLaunch` и ставит за `ccfzf --<id>-new '{cwd}'` флаги `--name '{name}'
+--prompt-b64 {promptB64}`. Свой `launchCodex` / `launchAgy` без этой формы -
+отказ 500 с причиной, а не агент без задачи. Окно встаёт как у «Открыть в
+codex» (`openAgentInDir`: новое окно терминала), а не по заголовку; сторожа
+повтора нет - две задачи в один каталог законны.
+
+Имя идёт в командную строку, поэтому итоговое (названное, посчитанное по
+`nameText` или взятое из каталога) проверяет белый список `sessionNameProblem`:
+имя из каталога с пробелом или `+` - отказ 400, пикер заменяет такие знаки на
+`-` сам. Промпт - `promptFromRequest` (тот же предел 8192 байта), в журнале он
+укорочен (`log-redact.js`).
+
+ccfzf на ssh-стороне без `--name` / `--prompt-b64` выходит с кодом 2 в окне
+терминала: выкатывать ccfzf первым.
+
 ## Звонок на служебном письме Codex
 
 `POST /claude-wt/bell-mail` регистрирует попытку доставки на UUID получателя.

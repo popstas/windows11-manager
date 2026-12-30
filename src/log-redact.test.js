@@ -14,6 +14,12 @@ describe('redactBody', () => {
     expect(out.prompt.endsWith('…>')).toBe(true);
   });
 
+  it('промпт задачи новому codex и agy укорачивается так же', () => {
+    const out = redactBody({ action: 'terminal-agent-prompt', agent: 'codex', prompt: LONG });
+    expect(out.agent).toBe('codex');
+    expect(out.prompt.length).toBeLessThan(120);
+  });
+
   it('короткий промпт — целиком, без многоточия', () => {
     expect(redactBody({ prompt: 'hi' }).prompt).toBe('<prompt 2 bytes: hi>');
   });
