@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startTaskbarState } from './taskbar.js';
+import { snoozedUntil } from '../claude-wt/snooze-wakes.js';
 
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
 const WT = 'C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal\\WindowsTerminal.exe';
@@ -887,6 +888,16 @@ describe('wakes — жёлтое мигание пробуждения посл�
 
     fs.writeFileSync(wakesFile, '{');
     expect([...setup({ wakesFile, now: AT }).svc.snoozedIds()]).toEqual([]);
+  });
+
+  it('файл wakes читается демоном для файла трекера', () => {
+    const wakesFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-wakes-daemon-')), 'data', 'wakes.json');
+    const { svc } = setup({ wakesFile, now: AT });
+    const send = (from, ...wakes) => svc.cacheWarn(JSON.stringify({ from, warnMin: 0, sessions: [], wakes }));
+    send('nb', { id: 's1', at: WAKE }, { id: 's2', at: WAKE, unread: true });
+    send('mac', { id: 's1', at: WAKE + 60 });
+
+    expect(snoozedUntil(wakesFile, AT)).toEqual({ s1: WAKE + 60, s2: WAKE });
   });
 
   it('wokenAt возвращает wake.at * 1000 после срока и 0 до него или без записи', () => {
