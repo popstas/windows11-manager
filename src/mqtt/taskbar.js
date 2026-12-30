@@ -59,10 +59,11 @@ function startTaskbarState({
   childIds = () => new Set(), onBellMailTitles,
   childrenMuted = childrenMutedNow,
   wakesFile = null,
+  onWakesChange = () => {},
 }) {
   const off = {
     tick() {}, dismiss() {}, markUnread() {}, cacheWarn() {}, resync() {}, isBlinking: () => false, wokenAt: () => 0,
-    snoozedIds: () => new Set(), stop() {},
+    wokenUnreadAt: () => 0, snoozedIds: () => new Set(), stop() {},
   };
   // Без кнопок не считается и список тихих: файл от прошлого процесса — убрать,
   // пусть звенят все.
@@ -109,9 +110,15 @@ function startTaskbarState({
     if (!wakesFile) return out;
     try {
       for (const [from, set] of Object.entries(JSON.parse(fs.readFileSync(wakesFile, 'utf8')))) {
-        const live = Object.entries(set)
-          .filter(([, at]) => Number.isFinite(at) && at + SNOOZE_BLINK_TTL_SEC > nowSec());
-        if (live.length) out.set(from, new Map(live.map(([id, at]) => [id, { at }])));
+        if (!set || typeof set !== 'object') continue;
+        const live = [];
+        for (const [id, raw] of Object.entries(set)) {
+          const at = typeof raw === 'number' ? raw : (raw && typeof raw === 'object' ? Number(raw.at) : NaN);
+          if (!Number.isFinite(at) || at <= 0 || at + SNOOZE_BLINK_TTL_SEC <= nowSec()) continue;
+          const unread = typeof raw === 'object' && raw !== null && raw.unread === true;
+          live.push([id, { at, ...(unread ? { unread: true } : {}) }]);
+        }
+        if (live.length) out.set(from, new Map(live));
       }
     } catch (e) {
       if (e.code !== 'ENOENT') log(`taskbar: ${wakesFile} не прочитан — ${e.message}`, 'warn');
@@ -121,7 +128,7 @@ function startTaskbarState({
 
   function dumpWakes() {
     return JSON.stringify(Object.fromEntries([...wakesBy].map(
-      ([from, set]) => [from, Object.fromEntries([...set].map(([id, w]) => [id, w.at]))],
+      ([from, set]) => [from, Object.fromEntries([...set].map(([id, w]) => [id, w.unread ? { at: w.at, unread: true } : w.at]))],
     )));
   }
 
@@ -137,11 +144,23 @@ function startTaskbarState({
     }
   }
 
-  /** Для одного id побеждает больший `at`. */
+  /** Для одного id побеждает больший `at`; при равном `at` сохраняется `unread`. */
   function mergeWakes() {
-    const all = [...wakesBy.values()].flatMap(set => [...set]);
-    return new Map(all.sort(([, a], [, b]) => a.at - b.at));
+    const merged = new Map();
+    for (const set of wakesBy.values()) {
+      for (const [id, w] of set) {
+        const prev = merged.get(id);
+        if (!prev || w.at > prev.at) {
+          merged.set(id, { at: w.at, ...(w.unread === true ? { unread: true } : {}) });
+        } else if (w.at === prev.at && w.unread === true && prev.unread !== true) {
+          merged.set(id, { at: prev.at, unread: true });
+        }
+      }
+    }
+    return merged;
   }
+
+  const wakesSignature = (map) => JSON.stringify([...map].sort(([a], [b]) => a.localeCompare(b)));
 
   function weztermWindows(withMail = false) {
     const ids = winMan.getVisibleWindowIds();
@@ -355,6 +374,10 @@ function startTaskbarState({
       if (entry.sessionId !== sessionId) continue;
       for (const key of entry.keys) warnDismissed.add(key);
     }
+    // Защита от гонки с 2,5 с тиком: проснувшийся snooze гасим сразу, даже если
+    // окно ещё не попало в `blinking` (будущий snooze не трогаем).
+    const wake = wakes.get(sessionId);
+    if (wake && nowSec() >= wake.at) warnDismissed.add(snoozeWakeKey(sessionId, wake.at));
     mark(sessionId, 'seen');
   }
 
@@ -375,9 +398,11 @@ function startTaskbarState({
     const parsed = parseCacheWarn(body);
     warnSec = parsed.warnSec;
     warns = parsed.warns;
+    const beforeWakes = wakesSignature(wakes);
     if (parsed.wakes.size) wakesBy.set(parsed.from, parsed.wakes);
     else wakesBy.delete(parsed.from);
     wakes = mergeWakes();
+    const wakesChanged = wakesSignature(wakes) !== beforeWakes;
     saveWakes();
     const keys = new Set([
       ...[...warns].map(([id, w]) => cacheWarnKey(id, w.cacheAt)),
@@ -385,6 +410,7 @@ function startTaskbarState({
     ]);
     warnDismissed = new Set([...warnDismissed].filter(k => keys.has(k)));
     tick();
+    if (wakesChanged) onWakesChange();
     return warns.size;
   }
 
@@ -408,6 +434,19 @@ function startTaskbarState({
     return wake && nowSec() >= wake.at ? wake.at * 1000 : 0;
   }
 
+  /**
+   * Срок истёкшего snooze с возвратом в непрочитанные в epoch-сек (либо 0) —
+   * для waiting.js (очередь Answer, счётчик трея и «Ждёт меня»).
+   */
+  function wokenUnreadAt(sessionId) {
+    const wake = wakes.get(sessionId);
+    if (!wake || wake.unread !== true) return 0;
+    const now = nowSec();
+    if (now < wake.at || now >= wake.at + SNOOZE_BLINK_TTL_SEC) return 0;
+    if (warnDismissed.has(snoozeWakeKey(sessionId, wake.at))) return 0;
+    return wake.at;
+  }
+
   /** Корни snooze с неистёкшим сроком — их деревья прячет дашборд. */
   function snoozedIds() {
     const now = nowSec();
@@ -422,6 +461,7 @@ function startTaskbarState({
     resync,
     isBlinking,
     wokenAt,
+    wokenUnreadAt,
     snoozedIds,
     stop() {
       clearIntervalFn(timer);

@@ -313,10 +313,22 @@ describe('parseCacheWarn', () => {
     });
     expect([...r.wakes]).toEqual([['a', { at: 100 }], ['b', { at: 200 }]]);
   });
-  it('при warnMin: 0 валидный wakes сохраняется', () => {
-    const r = parseCacheWarn({ warnMin: 0, sessions: [{ id: 'a', cacheAt: 5 }], wakes: [{ id: 's1', at: 123 }] });
+  it('при warnMin: 0 валидный wakes сохраняется, включая unread: true', () => {
+    const r = parseCacheWarn({
+      warnMin: 0,
+      sessions: [{ id: 'a', cacheAt: 5 }],
+      wakes: [
+        { id: 's1', at: 123, unread: true },
+        { id: 's2', at: 456, unread: false },
+        { id: 's3', at: 789, unread: 'true' },
+      ],
+    });
     expect(r.warnSec).toBe(0);
-    expect([...r.wakes]).toEqual([['s1', { at: 123 }]]);
+    expect([...r.wakes]).toEqual([
+      ['s1', { at: 123, unread: true }],
+      ['s2', { at: 456 }],
+      ['s3', { at: 789 }],
+    ]);
   });
   it('кривое тело и записи без cacheAt отбрасываются', () => {
     const bad = parseCacheWarn('{');

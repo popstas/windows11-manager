@@ -310,7 +310,9 @@ function parseCacheWarn(body) {
   const wakes = new Map();
   for (const w of Array.isArray(src.wakes) ? src.wakes : []) {
     const at = Number(w?.at);
-    if (typeof w?.id === 'string' && w.id && Number.isFinite(at) && at > 0) wakes.set(w.id, { at });
+    if (typeof w?.id === 'string' && w.id && Number.isFinite(at) && at > 0) {
+      wakes.set(w.id, { at, ...(w.unread === true ? { unread: true } : {}) });
+    }
   }
   return { from: off.from, warnSec: min * 60, warns, wakes };
 }

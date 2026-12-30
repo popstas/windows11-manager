@@ -562,4 +562,52 @@ describe('startService', () => {
     expect((await waiting).status).toBe(304);
     expect(Date.now() - stoppedAt).toBeLessThan(500);
   });
+
+  it('claude-cache-warn с wakes фильтрует /session-answers/waiting и сразу будит answersWait', async () => {
+    const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
+    const sessions = [
+      { id: 's1', title: 'alpha', label: 'alpha', cwd: '/x/a', open: true, windowId: 10, agentState: 'review', agentSeen: false, lastActivity: 100 },
+    ];
+    const winMan = {
+      hasTaskbarControl: () => true,
+      getVisibleWindowIds: () => [10],
+      getWindowById: (id) => (id === 10 ? { path: WEZ, processId: 42, getTitle: () => 'alpha' } : null),
+      claudeWtWindowAgents: () => [{ id: 10, sessionId: 's1', agentState: 'review', agentSeen: false, agentUpdated: 100 }],
+      setTaskbarProgress: () => {},
+      flashWindow: () => {},
+      claudeWtSessions: () => ({ ok: true, sessions }),
+      getActiveWindowId: () => 0,
+    };
+    const service = startService({
+      winMan, wakesFile: null,
+      config: { httpPort: 0, streamdock: { enabled: true } }, log: () => {}, env: {},
+    });
+    try {
+      const base = `http://127.0.0.1:${service.httpPort()}/claude-wt`;
+      expect((await (await fetch(`${base}/session-answers/waiting`)).json()).waiting).toEqual([{ id: 's1', name: 'alpha' }]);
+
+      const first = await fetch(`${base}/answers`);
+      const { version } = await first.json();
+      const held = fetch(`${base}/answers?wait=8000`, { headers: { 'If-None-Match': `"${version}"` } });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const future = Math.floor(Date.now() / 1000) + 3600;
+      const startedAt = Date.now();
+      const res = await fetch(`${base}/cache-warn`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: 'test', warnMin: 0, sessions: [], wakes: [{ id: 's1', at: future, unread: true }] }),
+      });
+      expect(res.status).toBe(200);
+
+      // Долгий опрос доски (счётчик на клавише 7 и «Ждёт меня») проснулся сразу.
+      const changed = await held;
+      expect(changed.status).toBe(200);
+      expect(changed.headers.get('etag')).not.toBe(`"${version}"`);
+      expect(Date.now() - startedAt).toBeLessThan(1000);
+      expect((await (await fetch(`${base}/session-answers/waiting`)).json()).waiting).toEqual([]);
+    } finally {
+      await service.stop();
+    }
+  });
 });

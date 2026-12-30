@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isWaiting, waitingSessions, oldestWaiting } from './waiting.js';
+import { expandSnoozed, isWaiting, waitingSessions, oldestWaiting } from './waiting.js';
 
 const s = (over = {}) => ({
   id: 'a', label: 'alpha', open: true, windowId: 10, agentState: 'review', agentSeen: false, lastActivity: 100, ...over,
@@ -147,5 +147,79 @@ describe('includeSeen: режим ответов пикера', () => {
     expect(waitingSessions(rows, none, none, withSeen).map((x) => x.id))
       .toEqual(['seen-old', 'seen-new', 'old', 'marked', 'new']);
     expect(waitingSessions(rows).map((x) => x.id)).toEqual(['old', 'marked', 'new']);
+  });
+});
+
+describe('expandSnoozed', () => {
+  it('расширяет корни snooze на потомков любой глубины и не мутирует входной Set', () => {
+    const root = new Set(['h']);
+    const heads = { c1: 'h', g1: 'c1', other: 'z' };
+    expect([...expandSnoozed(root, heads)].sort()).toEqual(['c1', 'g1', 'h']);
+    expect([...root]).toEqual(['h']);
+  });
+
+  it('не зацикливается на петлях в heads', () => {
+    const heads = { a: 'b', b: 'a', self: 'self', kid: 'h', loopSnooze: 's', s: 'loopSnooze' };
+    expect([...expandSnoozed(new Set(['h', 's']), heads)].sort()).toEqual(['h', 'kid', 'loopSnooze', 's']);
+    expect([...expandSnoozed(new Set(), heads)]).toEqual([]);
+    expect([...expandSnoozed(new Set(['h']), null)]).toEqual(['h']);
+  });
+});
+
+describe('snoozed и wokenUnreadAt', () => {
+  const none = new Set();
+
+  it('snoozed убирает сессию в любом состоянии, включая question, AskUserQuestion, agentUnread и includeSeen', () => {
+    const snoozed = new Set(['a']);
+    for (const over of [
+      {},
+      { agentState: 'question' },
+      { agentState: 'active', agentQuestionOpen: true },
+      { agentUnread: true },
+      { agentAsks: true, agentSeen: true },
+      { vendor: 'codex', agentState: 'review' },
+      { vendor: 'agy', agentState: 'question' },
+    ]) {
+      expect(isWaiting(s(over), none, none, { snoozed, includeSeen: true })).toBe(false);
+    }
+  });
+
+  it.each([
+    ['спокойный review (просмотренный)', { agentState: 'review', agentSeen: true }],
+    ['idle после attention (просмотренный)', { agentState: 'idle', agentEvent: 'attention', agentSeen: true }],
+    ['idle с choices без attention', { agentState: 'idle', agentEvent: '', agentAsks: true, agentSeen: true }],
+    ['тихий review', { agentState: 'review', agentQuiet: true }],
+    ['question (просмотренный)', { agentState: 'question', agentSeen: true }],
+    ['AskUserQuestion (просмотренный)', { agentState: 'active', agentQuestionOpen: true, agentSeen: true }],
+    ['codex review (просмотренный)', { vendor: 'codex', agentState: 'review', agentSeen: true }],
+    ['agy review (просмотренный)', { vendor: 'agy', agentState: 'review', agentSeen: true }],
+  ])('wokenUnreadAt возвращает %s после срока, пока focusedAt < wokenAt', (_name, over) => {
+    const row = s({ ...over, focusedAt: 500 });
+    expect(isWaiting(row)).toBe(false);
+    expect(isWaiting(row, none, none, { wokenUnreadAt: () => 600 })).toBe(true);
+    // Фокус на окне в момент или после пробуждения снимает wokenUnread.
+    expect(isWaiting({ ...row, focusedAt: 600 }, none, none, { wokenUnreadAt: () => 600 })).toBe(false);
+    expect(isWaiting({ ...row, focusedAt: 601 }, none, none, { wokenUnreadAt: () => 600 })).toBe(false);
+  });
+
+  it('wokenUnreadAt возвращает и погашенную (dimmed), но не работающую и не idle без attention/agentAsks', () => {
+    const dim = new Set(['a']);
+    const woken = { wokenUnreadAt: () => 600 };
+    expect(isWaiting(s({ agentSeen: true, focusedAt: 500 }), none, dim, woken)).toBe(true);
+    expect(isWaiting(s({ agentState: 'active', focusedAt: 500 }), none, none, woken)).toBe(false);
+    expect(isWaiting(s({ agentState: 'idle', agentEvent: 'compact', focusedAt: 500 }), none, none, woken)).toBe(false);
+  });
+
+  it('waitingSessions передаёт snoozed и wokenUnreadAt (в т.ч. для Codex и agy)', () => {
+    const rows = [
+      s({ id: 'snoozed-q', vendor: 'claude', agentState: 'question', lastActivity: 10 }),
+      s({ id: 'woken-codex', vendor: 'codex', agentState: 'review', agentSeen: true, focusedAt: 100, lastActivity: 20 }),
+      s({ id: 'seen-agy', vendor: 'agy', agentState: 'review', agentSeen: true, focusedAt: 100, lastActivity: 30 }),
+    ];
+    const list = waitingSessions(rows, none, none, {
+      snoozed: new Set(['snoozed-q']),
+      wokenUnreadAt: (id) => (id === 'woken-codex' ? 200 : 0),
+    });
+    expect(list.map((w) => w.id)).toEqual(['woken-codex']);
   });
 });

@@ -7,7 +7,7 @@ import { startTaskbarState } from './taskbar.js';
 const WEZ = 'C:\\Program Files\\WezTerm\\wezterm-gui.exe';
 const WT = 'C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal\\WindowsTerminal.exe';
 
-function setup({ windows = [], agents = {}, control = true, bellQuiet, children = new Set(), wakesFile, now = 0 } = {}) {
+function setup({ windows = [], agents = {}, control = true, bellQuiet, children = new Set(), wakesFile, now = 0, onWakesChange } = {}) {
   const calls = [];
   const logs = [];
   const world = { windows, agents, seen: {}, updated: {}, shell: {}, quiet: {}, unread: {}, loud: {}, foreground: 0, now, muted: false };
@@ -44,6 +44,7 @@ function setup({ windows = [], agents = {}, control = true, bellQuiet, children 
     childrenMuted: () => world.muted,
     ...(bellQuiet ? { bellQuiet } : {}),
     ...(wakesFile ? { wakesFile } : {}),
+    ...(onWakesChange ? { onWakesChange } : {}),
   });
   return { svc, calls, logs, winMan, world, timers, cleared, childIds };
 }
@@ -897,5 +898,111 @@ describe('wakes — жёлтое мигание пробуждения посл�
     world.now = WAKE;
     expect(svc.wokenAt('s1')).toBe(WAKE * 1000);
     expect(svc.wokenAt('s2')).toBe(0);
+  });
+
+  it('wokenUnreadAt: возвращает wake.at в окне TTL только при unread: true, гасится dismiss и фокусом', () => {
+    const { svc, world, timers } = ready('review');
+    expect(svc.wokenUnreadAt('s1')).toBe(0);
+    expect(setup({ control: false }).svc.wokenUnreadAt('s1')).toBe(0);
+
+    // Без unread: true — 0.
+    world.now = WAKE;
+    svc.cacheWarn(JSON.stringify({ warnMin: 0, sessions: [], wakes: [{ id: 's1', at: WAKE }] }));
+    expect(svc.wokenUnreadAt('s1')).toBe(0);
+
+    // До срока — 0; в окне [at, at + 3600) — wake.at; после TTL — 0.
+    world.now = WAKE - 1;
+    svc.cacheWarn(JSON.stringify({ warnMin: 0, sessions: [], wakes: [{ id: 's1', at: WAKE, unread: true }] }));
+    expect(svc.wokenUnreadAt('s1')).toBe(0);
+    world.now = WAKE;
+    expect(svc.wokenUnreadAt('s1')).toBe(WAKE);
+    world.now = WAKE + 3599;
+    expect(svc.wokenUnreadAt('s1')).toBe(WAKE);
+    world.now = WAKE + 3600;
+    expect(svc.wokenUnreadAt('s1')).toBe(0);
+
+    // Фокус окна в blinkFrame гасит wokenUnreadAt.
+    world.now = WAKE;
+    svc.tick();
+    expect(svc.wokenUnreadAt('s1')).toBe(WAKE);
+    world.foreground = 1;
+    blinkTimer(timers).fn();
+    world.foreground = 0;
+    expect(svc.wokenUnreadAt('s1')).toBe(0);
+  });
+
+  it('dismiss гасит проснувшийся wake даже до попадания окна в blinking (гонка с тиком), будущий не трогает', () => {
+    const { svc, world } = ready('review');
+    // Будущий snooze: dismiss во время snooze не отменяет будущее пробуждение.
+    world.now = WAKE - 60;
+    svc.cacheWarn(JSON.stringify({ warnMin: 0, sessions: [], wakes: [{ id: 's1', at: WAKE, unread: true }] }));
+    svc.dismiss('s1');
+    world.now = WAKE;
+    expect(svc.wokenUnreadAt('s1')).toBe(WAKE);
+
+    // Проснувшийся wake до очередного tick() (окно ещё не в blinking): dismiss гасит сразу.
+    expect(svc.isBlinking(1)).toBe(false);
+    svc.dismiss('s1');
+    expect(svc.wokenUnreadAt('s1')).toBe(0);
+    expect(svc.isBlinking(1)).toBe(false);
+  });
+
+  it('mergeWakes: при большем at берётся его unread, при равном at — a.unread || b.unread', () => {
+    const { svc, world } = ready();
+    const send = (from, ...wakes) => svc.cacheWarn(JSON.stringify({ from, warnMin: 0, sessions: [], wakes }));
+    world.now = WAKE + 200;
+
+    // Равный at: unread сохраняется независимо от порядка пикеров.
+    send('nb', { id: 's1', at: WAKE, unread: true });
+    send('mac', { id: 's1', at: WAKE });
+    expect(svc.wokenUnreadAt('s1')).toBe(WAKE);
+    send('nb', { id: 's1', at: WAKE });
+    send('mac', { id: 's1', at: WAKE, unread: true });
+    expect(svc.wokenUnreadAt('s1')).toBe(WAKE);
+
+    // Больший at побеждает со своим unread (без unread — сбрасывает).
+    send('nb', { id: 's1', at: WAKE + 100 });
+    expect(svc.wokenUnreadAt('s1')).toBe(0);
+    send('mac', { id: 's1', at: WAKE + 150, unread: true });
+    expect(svc.wokenUnreadAt('s1')).toBe(WAKE + 150);
+  });
+
+  it('wakesFile сохраняет { at, unread: true } и читает старый числовой формат', () => {
+    const wakesFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'w11m-wakes-unread-')), 'data', 'wakes.json');
+    fs.mkdirSync(path.dirname(wakesFile), { recursive: true });
+    // Старый числовой формат и новый объектный формат в одном файле.
+    fs.writeFileSync(wakesFile, JSON.stringify({
+      legacy: { s1: WAKE },
+      modern: { s2: { at: WAKE, unread: true }, bad: null, zero: { at: 0, unread: true } },
+    }));
+    const loaded = setup({ wakesFile, now: WAKE }).svc;
+    expect(loaded.wokenAt('s1')).toBe(WAKE * 1000);
+    expect(loaded.wokenUnreadAt('s1')).toBe(0);
+    expect(loaded.wokenUnreadAt('s2')).toBe(WAKE);
+    expect(loaded.wokenAt('bad')).toBe(0);
+    expect(loaded.wokenAt('zero')).toBe(0);
+
+    // Персистенция новой записи с unread: true переживает рестарт.
+    loaded.cacheWarn(JSON.stringify({
+      from: 'nb', warnMin: 0, sessions: [],
+      wakes: [{ id: 's3', at: WAKE + 10, unread: true }, { id: 's4', at: WAKE + 10 }],
+    }));
+    const restarted = setup({ wakesFile, now: WAKE + 10 }).svc;
+    expect(restarted.wokenUnreadAt('s3')).toBe(WAKE + 10);
+    expect(restarted.wokenUnreadAt('s4')).toBe(0);
+    expect(restarted.wokenAt('s4')).toBe((WAKE + 10) * 1000);
+  });
+
+  it('onWakesChange зовётся только при смене wakes, а не на повторе того же набора', () => {
+    const onWakesChange = vi.fn();
+    const { svc } = setup({ windows: [{ id: 1, path: WEZ, title: 'a' }], agents: { 1: 'idle' }, now: AT, onWakesChange });
+    svc.cacheWarn(JSON.stringify({ from: 'nb', warnMin: 0, sessions: [], wakes: [{ id: 's1', at: WAKE }] }));
+    expect(onWakesChange).toHaveBeenCalledTimes(1);
+    svc.cacheWarn(JSON.stringify({ from: 'nb', warnMin: 0, sessions: [], wakes: [{ id: 's1', at: WAKE }] }));
+    expect(onWakesChange).toHaveBeenCalledTimes(1);
+    svc.cacheWarn(JSON.stringify({ from: 'nb', warnMin: 0, sessions: [], wakes: [{ id: 's1', at: WAKE, unread: true }] }));
+    expect(onWakesChange).toHaveBeenCalledTimes(2);
+    svc.cacheWarn(JSON.stringify({ from: 'nb', warnMin: 0, sessions: [], wakes: [] }));
+    expect(onWakesChange).toHaveBeenCalledTimes(3);
   });
 });

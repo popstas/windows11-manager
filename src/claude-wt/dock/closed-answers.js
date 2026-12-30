@@ -31,21 +31,23 @@ function* listRules(file) {
 /**
  * Непрочитанные закрытые от старых к новым. Не входят: открытая снова (`open`
  * строки), прочитанная по `q`, чьё окно выходило вперёд после итога, ребёнок
- * head и закрытая больше 7 дней назад.
+ * head, отложенная (`snoozed`) и закрытая больше 7 дней назад.
  */
-function closedUnread(items, { rows = [], seen = {}, children = new Set(), nowSec }) {
+function closedUnread(items, { rows = [], seen = {}, children = new Set(), snoozed = new Set(), nowSec }) {
   const byId = new Map(rows.map((r) => [r.id, r]));
   return items
     .filter((it) => {
       const row = byId.get(it.id);
-      return !row?.open && !children.has(it.id) && it.closedAt > nowSec - KEEP_SEC
+      return !row?.open && !children.has(it.id) && !snoozed.has(it.id) && it.closedAt > nowSec - KEEP_SEC
         && !(seen[it.id] >= it.at) && !(row?.focusedAt >= it.at);
     })
     .sort((a, b) => a.at - b.at)
     .map(({ id, name, at }) => ({ id, name: String(name ?? ''), at, closed: true }));
 }
 
-function createClosedAnswers({ winMan, log = () => {}, childIds = () => new Set(), now = Date.now }) {
+function createClosedAnswers({
+  winMan, log = () => {}, childIds = () => new Set(), snoozedIds = () => new Set(), now = Date.now,
+}) {
   const nowSec = () => Math.floor(now() / 1000);
 
   function items() {
@@ -73,7 +75,19 @@ function createClosedAnswers({ winMan, log = () => {}, childIds = () => new Set(
   return {
     unread(rows) {
       const list = items();
-      return list.length ? closedUnread(list, { rows, seen: readSeen(), children: childIds(), nowSec: nowSec() }) : [];
+      return list.length
+        ? closedUnread(list, { rows, seen: readSeen(), children: childIds(), snoozed: snoozedIds(), nowSec: nowSec() })
+        : [];
+    },
+
+    /**
+     * Непрочитанная самозакрытая без фильтра `snoozed` — чтобы кадр Answer
+     * отличал её (в т.ч. уже отложенную) от прочитанной `q` из History.
+     */
+    isUnread(id, rows = []) {
+      const matched = items().filter((it) => it.id === id);
+      if (!matched.length) return false;
+      return closedUnread(matched, { rows, seen: readSeen(), children: childIds(), nowSec: nowSec() }).length > 0;
     },
 
     /** Запись списка, прочитанная тоже; `null` — сессия не самозакрытая. */

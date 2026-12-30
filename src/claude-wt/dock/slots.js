@@ -23,7 +23,7 @@ import { quietChildSession } from '../bell-children-helpers.js';
 import { boundedNumber, cacheRed } from '../cache-red-helpers.js';
 import { childrenMutedNow } from '../child-ids.js';
 import { slotSvg, CONTEXT_LEVELS, CONTEXT_TOKEN_LEVELS, modelLetter } from './render.js';
-import { waitingSessions } from './waiting.js';
+import { expandSnoozed, waitingSessions } from './waiting.js';
 import { navRow } from './nav-row.js';
 
 const DEFAULT_SLOTS = 5;
@@ -203,6 +203,7 @@ function parentsOf(res, sessions) {
 function createDock({
   winMan, config, log, now = Date.now, clock = () => performance.now(),
   childIds = () => new Set(), dimmedIds = () => new Set(), childrenMuted = childrenMutedNow,
+  snoozedIds = () => new Set(), wokenUnreadAt = () => 0,
   answerId = () => null, onChange = () => {},
 }) {
   const cfg = dockConfig(config);
@@ -293,9 +294,13 @@ function createDock({
       const kids = childIds();
       const dim = dimmedIds();
       const muted = childrenMuted() === true;
-      read = { sessions, kids, dim, muted, parents: parentsOf(res, sessions) };
+      const parents = parentsOf(res, sessions);
+      read = { sessions, kids, dim, muted, parents };
       current = build();
-      waiting = waitingSessions(sessions, kids, dim);
+      waiting = waitingSessions(sessions, kids, dim, {
+        snoozed: expandSnoozed(snoozedIds(), parents),
+        wokenUnreadAt,
+      });
       taken = true;
     } catch (e) {
       // Прежний снимок лучше пустых кнопок: дамп на сетевом диске не читается
@@ -405,6 +410,14 @@ function createDock({
      */
     waiting() {
       return taken ? waiting : [];
+    },
+    /** Пересчитать `waiting` по последнему чтению (без сети) при смене `wakes`. */
+    refreshWaiting() {
+      if (!read) return;
+      waiting = waitingSessions(read.sessions, read.kids, read.dim, {
+        snoozed: expandSnoozed(snoozedIds(), read.parents),
+        wokenUnreadAt,
+      });
     },
   };
 }

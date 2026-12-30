@@ -29,6 +29,7 @@ function parseView(body) {
   const {
     hwnd, boot, seq, id, view, letters, n, ready, last, field, sessionClosed = false, readOnly = false,
   } = body;
+  const canSnooze = body.canSnooze === undefined ? !sessionClosed : body.canSnooze;
   const valid = Number.isSafeInteger(hwnd) && hwnd > 0
     && isText(boot, 64) && isCount(seq)
     && (id === null || isText(id, 128))
@@ -39,9 +40,10 @@ function parseView(body) {
     && (last === null || (typeof last === 'string' && LETTER.test(last)))
     && FIELDS.includes(field)
     && typeof sessionClosed === 'boolean'
-    && typeof readOnly === 'boolean';
+    && typeof readOnly === 'boolean'
+    && typeof canSnooze === 'boolean';
   if (!valid) return null;
-  return { hwnd, boot, seq, id, view, letters: [...letters], n, ready, last, field, sessionClosed, readOnly };
+  return { hwnd, boot, seq, id, view, letters: [...letters], n, ready, last, field, sessionClosed, readOnly, canSnooze };
 }
 
 /**
@@ -85,16 +87,19 @@ const ACTION_ROW = [
   deck({ icon: 'clock', label: 'snooze', do: 'snooze' }),
   deck({ icon: 'flag', label: 'status', do: 'status' }),
 ];
-// У закрытой сессии пикер отклоняет «закрыть», snooze и status: таких клавиш
-// нет, остальные стоят на своих местах.
+// У закрытой сессии пикер отклоняет «закрыть» и status; snooze разрешён для
+// непрочитанных самозакрытых (`canSnooze: true`), остальные места — как у живой.
 const CLOSED_ROW = [deck({ icon: 'eye', noHold: true, do: 'seen' }), NEXT, ACTION_ROW[2], null, null];
 
 /**
  * Ряд действий: у сессии без вопросов и по «…» при вопросах. На кадре только
- * для чтения (`readOnly`) пикер отклоняет и status.
+ * для чтения (`readOnly`) пикер отклоняет status; `canSnooze` включает клавишу
+ * `snooze` на месте 4 (у закрытой по умолчанию выключена).
  */
-function actionRow({ sessionClosed, readOnly }) {
-  const row = sessionClosed ? CLOSED_ROW : ACTION_ROW;
+function actionRow({ sessionClosed, readOnly, canSnooze = !sessionClosed }) {
+  const row = sessionClosed
+    ? [CLOSED_ROW[0], CLOSED_ROW[1], CLOSED_ROW[2], canSnooze ? ACTION_ROW[3] : null, null]
+    : ACTION_ROW.map((action) => (action?.do === 'snooze' && !canSnooze ? null : action));
   return row.map((action) => (readOnly && action?.do === 'status' ? null : action));
 }
 

@@ -106,7 +106,7 @@ import {
 import { createProgressReader } from '../progress.js';
 import { historyOf, closedHistory, NEWER } from './answers-history.js';
 import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash, PROMPT_ENTER_MS } from './answer-checks.js';
-import { readyWaits, waitingSessions } from './waiting.js';
+import { expandSnoozed, readyWaits, waitingSessions } from './waiting.js';
 import { createReplyGuard } from './reply-guard.js';
 
 const REPLY_HOLD_MS = 3000;
@@ -384,12 +384,13 @@ function askOf(found, { ready = false } = {}) {
 
 function createSessionAnswers({
   winMan, wezterm, log = () => {}, childIds = () => new Set(), dimmedIds = () => new Set(),
+  snoozedIds = () => new Set(), wokenUnreadAt = () => 0,
   now = Date.now, randomId = randomUUID, sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }),
   readAsked = readAskedFile, readDialog = readDialogFile, readAnswer = readAnswerFile, readAnswers = readAnswersFile,
   readProgress = ((reader) => (dir, id, opts) => reader.read(dir, id, opts))(createProgressReader()),
   replyGuard = createReplyGuard(),
   markSeen = async () => {},
-  closed = { unread: () => [], find: () => null },
+  closed = { unread: () => [], find: () => null, isUnread: () => false },
   resume = null,
 }) {
   // versionKey(sessionId, entry) ('' — кадр «никто не ждёт») → { content, version, seen }.
@@ -416,22 +417,27 @@ function createSessionAnswers({
   const held = (id) => now() - (repliedAt.get(id) ?? -Infinity) < REPLY_HOLD_MS;
   const trim = (map) => { while (map.size > MAX_SESSIONS) map.delete(map.keys().next().value); };
 
-  function rowsOrThrow(opts) {
+  function sessionsOrThrow(opts) {
     const res = winMan.claudeWtSessions(opts);
     if (!res?.ok) throw new Error(res?.reason ?? 'нет ответа');
-    return res.sessions ?? [];
+    const rows = res.sessions ?? [];
+    const heads = {};
+    for (const s of rows) if (typeof s.headId === 'string' && s.headId && s.headId !== s.id) heads[s.id] = s.headId;
+    return { rows, heads: { ...heads, ...(res.heads ?? {}) } };
   }
 
   // Показ кадра берёт список из кеша службы: чтение мимо него вешало кадр на
   // сетевом диске. `fresh` — нажатие и кадр его ответа, они читают заново.
-  function readRows({ fresh = false } = {}) {
+  function readSessions({ fresh = false } = {}) {
     try {
-      return rowsOrThrow({ openOnly: true, ...(fresh ? { oneOff: true } : {}) });
+      return sessionsOrThrow({ openOnly: true, ...(fresh ? { oneOff: true } : {}) });
     } catch (e) {
       note(`список сессий не прочитан — ${e.message}`, 'warn');
-      return [];
+      return { rows: [], heads: {} };
     }
   }
+
+  const readRows = (opts) => readSessions(opts).rows;
 
   /**
    * Причина не печатать, если окно не однозначно: другое окно терминала с тем
@@ -488,9 +494,10 @@ function createSessionAnswers({
    * Общее у ждущих кадра и значка трея, без экрана: правила доски
    * (`waitingSessions`), есть что отвечать, только что не отвечена, окно WezTerm.
    */
-  function* candidates(rows, includeSeen) {
+  function* candidates(rows, includeSeen, heads = {}) {
     const byId = new Map(rows.map((s) => [s.id, s]));
-    for (const w of waitingSessions(rows, childIds(), dimmedIds(), { includeSeen })) {
+    const snoozed = expandSnoozed(snoozedIds(), heads);
+    for (const w of waitingSessions(rows, childIds(), dimmedIds(), { includeSeen, snoozed, wokenUnreadAt })) {
       const s = byId.get(w.id);
       if (askable(s) && !held(w.id) && inWezterm(s)) yield { w, s };
     }
@@ -507,8 +514,8 @@ function createSessionAnswers({
    * через кеш службы (без `oneOff`). Отказ чтения — исключение, а не пустой список.
    */
   function waiting() {
-    const rows = rowsOrThrow({ openOnly: true });
-    return [...Array.from(candidates(rows, false), ({ w }) => ({ id: w.id, name: w.label })), ...closedWaiting(rows)];
+    const { rows, heads } = sessionsOrThrow({ openOnly: true });
+    return [...Array.from(candidates(rows, false, heads), ({ w }) => ({ id: w.id, name: w.label })), ...closedWaiting(rows)];
   }
 
   /**
@@ -520,9 +527,9 @@ function createSessionAnswers({
    * (кадр `review`) экран тут не читают и answer.json тоже: текст — только у
    * цели кадра (`withText`).
    */
-  async function waitingOf(rows, seen, includeSeen) {
+  async function waitingOf(rows, seen, includeSeen, heads = {}) {
     const out = [];
-    for (const { w, s } of candidates(rows, includeSeen)) {
+    for (const { w, s } of candidates(rows, includeSeen, heads)) {
       if (s.agentAsks !== true || uncertainIds.has(w.id) || strictAnsweredIds.has(w.id) || replyGuard.hasSession(w.id)) {
         const inspected = await inspect(w.id, rows);
         seen.set(w.id, inspected);
@@ -672,11 +679,12 @@ function createSessionAnswers({
   }
 
   /** Кадр самозакрытой: живого нет, только история, отвечать некому. */
-  function closedSeen(item, r, entry) {
+  function closedSeen(item, r, entry, rows) {
     const base = { id: item.id, name: (r?.label ?? r?.title) || String(item.name ?? ''), state: r?.agentState ?? '', at: item.at };
     const items = readAnswers(winMan.getClaudeWtConfig().progressDir, item.id);
     const view = closedHistory(items, entry);
-    const gone = { closed: true, readOnly: true, reason: CLOSED };
+    const closedUnread = closed.isUnread?.(item.id, rows) === true;
+    const gone = { closed: true, ...(closedUnread ? { closedUnread: true } : {}), readOnly: true, reason: CLOSED };
     if (!view) return { base, kind: 'none', ...gone, entry: 'live', history: null };
     const vendor = vendorOf(r?.vendor ?? winMan.claudeWtDumpSession?.(item.id)?.vendor).id;
     return { ...itemSeen(base, view.item, undefined, vendor), ...gone, entry: view.entry, history: view.history, newest: items.at(-1) };
@@ -721,6 +729,7 @@ function createSessionAnswers({
       ...(seen.notesOk || ((seen.kind === 'choices' || seen.kind === 'review') && !seen.readOnly) ? { notesOk: true } : {}),
       ...(seen.readOnly ? { readOnly: true } : {}),
       ...(seen.closed ? { closed: true } : {}),
+      ...(seen.closedUnread ? { closedUnread: true } : {}),
       ...(seen.resumable ? { resumable: true } : {}),
       ...(canCompact(seen) ? { compactOk: true } : {}),
       ...(seen.textMissing ? { textMissing: true } : {}),
@@ -763,9 +772,9 @@ function createSessionAnswers({
 
   async function frame(id, { fresh = false, includeSeen = false, hwnd, entry } = {}) {
     const seq = ++frameSeq;
-    const rows = readRows({ fresh });
+    const { rows, heads } = readSessions({ fresh });
     const seen = new Map();
-    const waiting = await waitingOf(rows, seen, includeSeen);
+    const waiting = await waitingOf(rows, seen, includeSeen, heads);
     const look = async (sid) => {
       if (fresh || !seen.has(sid)) seen.set(sid, await inspect(sid, rows, { fresh }));
       return seen.get(sid);
@@ -776,7 +785,7 @@ function createSessionAnswers({
       const waits = resume?.status(sid, Boolean(r?.open));
       if (waits) return waitSeen(sid, r, item, waits);
       // Открытая снова — обычная живая сессия.
-      if (item && !r?.open) return offer(closedSeen(item, r, id ? entry : undefined));
+      if (item && !r?.open) return offer(closedSeen(item, r, id ? entry : undefined, rows));
       const live = withText(await look(sid));
       return offer(withHistory(rows, live, id ? entry : undefined), live);
     };
@@ -920,7 +929,7 @@ function createSessionAnswers({
     // Не `readRows`: пустой список при отказе чтения сошёл бы за «окна нет».
     let rows;
     try {
-      rows = rowsOrThrow({ openOnly: true, oneOff: true });
+      rows = sessionsOrThrow({ openOnly: true, oneOff: true }).rows;
     } catch (e) {
       return { result: 'refused', reason: 'состояние сессии не прочитано', detail: e.message };
     }

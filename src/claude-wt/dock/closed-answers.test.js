@@ -33,13 +33,18 @@ describe('closedUnread', () => {
     const rows = [{ id: 'a', open: false, focusedAt: NOW - 101 }];
     expect(ids([item('a')], { rows, seen: { a: NOW - 101 } })).toEqual(['a']);
   });
+
+  it('отложенные в snoozed не входят в очередь', () => {
+    const items = [item('a'), item('b')];
+    expect(ids(items, { snoozed: new Set(['a']) })).toEqual(['b']);
+  });
 });
 
 describe('createClosedAnswers', () => {
   let dir;
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  function world({ items, raw, childIds } = {}) {
+  function world({ items, raw, childIds, snoozedIds } = {}) {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'closed-answers-'));
     const progressDir = path.join(dir, 'progress');
     fs.mkdirSync(progressDir);
@@ -49,7 +54,7 @@ describe('createClosedAnswers', () => {
     if (items) write(items);
     if (raw !== undefined) fs.writeFileSync(list, raw);
     const winMan = { getClaudeWtConfig: () => ({ progressDir, statePath: path.join(dir, 'local', 'state.json') }) };
-    const make = () => createClosedAnswers({ winMan, childIds, now: () => NOW * 1000 });
+    const make = () => createClosedAnswers({ winMan, childIds, snoozedIds, now: () => NOW * 1000 });
     return { closed: make(), make, write, list, seenFile, readSeen: () => JSON.parse(fs.readFileSync(seenFile, 'utf8')) };
   }
 
@@ -107,5 +112,40 @@ describe('createClosedAnswers', () => {
   it('дети из childIds не в очереди', () => {
     const { closed } = world({ items: [item('a'), item('b')], childIds: () => new Set(['a']) });
     expect(closed.unread([]).map((i) => i.id)).toEqual(['b']);
+  });
+
+  it('snoozedIds прячет из unread, но isUnread игнорирует snoozed и отсекает прочитанные/открытые/старые/чужие', () => {
+    let snoozed = new Set(['a']);
+    const { closed } = world({
+      items: [
+        item('a'),
+        item('b'),
+        item('seen'),
+        item('child'),
+        item('old', { closedAt: NOW - 8 * 86400 }),
+        item('reopened'),
+        item('focused'),
+      ],
+      childIds: () => new Set(['child']),
+      snoozedIds: () => snoozed,
+    });
+    closed.markSeen('seen');
+    const rows = [
+      { id: 'reopened', open: true, focusedAt: 0 },
+      { id: 'focused', open: false, focusedAt: NOW - 100 },
+      { id: 'a', open: false, vendor: 'codex', focusedAt: 0 },
+    ];
+    expect(closed.unread(rows).map((i) => i.id)).toEqual(['b']);
+    expect(closed.isUnread('a', rows)).toBe(true);
+    expect(closed.isUnread('b', rows)).toBe(true);
+    expect(closed.isUnread('seen', rows)).toBe(false);
+    expect(closed.isUnread('child', rows)).toBe(false);
+    expect(closed.isUnread('old', rows)).toBe(false);
+    expect(closed.isUnread('reopened', rows)).toBe(false);
+    expect(closed.isUnread('focused', rows)).toBe(false);
+    expect(closed.isUnread('history-only', rows)).toBe(false);
+    // После снятия snooze снова в unread.
+    snoozed = new Set();
+    expect(closed.unread(rows).map((i) => i.id)).toEqual(['a', 'b']);
   });
 });
