@@ -444,6 +444,27 @@ describe('withVendorAgents', () => {
     expect(withVendorAgents({ x1: hook }, ['x1'], dump, NOW + 1).x1).toMatchObject({ state: 'active', contextPct: 32 });
   });
 
+  it('a newer idle dump (turn_aborted) supersedes a stale codex-choices active hook and keeps humanAt', () => {
+    const hook = normalizeProgress({ state: 'active', source: 'codex-choices', updated: NOW - 20, turnAt: NOW - 20, humanAt: NOW - 20 });
+    const dump = { x1: { vendor: 'codex', agent: { state: 'idle', summary: '', updated: NOW - 5, contextPct: 18 } } };
+    expect(withVendorAgents({ x1: hook }, ['x1'], dump, NOW).x1).toMatchObject({
+      state: 'idle',
+      humanAt: NOW - 20,
+      updated: NOW - 5,
+      contextPct: 18,
+    });
+  });
+
+  it('an older idle dump does not supersede a newer codex-choices active hook', () => {
+    const hook = normalizeProgress({ state: 'active', source: 'codex-choices', updated: NOW - 5, turnAt: NOW - 5, humanAt: NOW - 5 });
+    const dump = { x1: { vendor: 'codex', agent: { state: 'idle', summary: '', updated: NOW - 20, contextPct: 18 } } };
+    expect(withVendorAgents({ x1: hook }, ['x1'], dump, NOW).x1).toMatchObject({
+      state: 'active',
+      humanAt: NOW - 5,
+      contextPct: 18,
+    });
+  });
+
   it('codex без state.json берёт agent из дампа — как запись хука с тем же состоянием', () => {
     const got = withVendorAgents({}, ['x1'], vendors, NOW);
     expect(got.x1).toEqual(normalizeProgress({

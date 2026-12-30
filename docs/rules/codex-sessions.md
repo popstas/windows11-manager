@@ -48,6 +48,27 @@ noAutoplace?}`. Окно открывает `openAgentInDir('agy')` (`project.js
 (`agy-progress.py` / `agy-title.py`) пишет стандартный `<id>.state.json`
 (`source: "agy"`), который в `withVendorAgents` главнее дампа.
 
+## История, самозакрытые и ответ закрытой сессии (Codex и `agy`)
+
+- В таблице `src/claude-wt/vendors.js` поле `resumableAnswer: true` у `claude`,
+  `codex` и `agy` (`false` у `UNKNOWN`).
+- Хуки `codex-choices.py` и `agy-progress.py` пишут `humanAt` и
+  `<id>.answers.json`, а `session close --self` добавляет не-дочерние сессии в
+  `self-closed.json`.
+- `codex.validTurn` принимает `state: 'active'` без `turnId` (хук пишет
+  `active` на `UserPromptSubmit`, чтобы `resume-answer.js` видел сдвиг
+  `humanAt`). Если ход оборван (`Ctrl+C`) без `Stop`, `withVendorAgents`
+  перекрывает залипший `active` хука более свежим не-`active` rollout из дампа
+  и сохраняет `humanAt` (`Math.max(hook.humanAt, value.humanAt)`).
+- В `session-answers.js` пункты истории (`itemSeen`) сохраняют реальный
+  `vendor` (для закрытых без открытой строки — из
+  `winMan.claudeWtDumpSession?.(item.id)?.vendor`), поэтому у Codex и `agy` нет
+  `compactOk`, а ответы с `/` (включая `resumable`-кадры) по-прежнему
+  отклоняются с HTTP 400 (`isStrictVendor`).
+- Подъём закрытой сессии идёт через существующий шаблон `claudeWt.launch`
+  (`ccfzf --session {id}` с промптом через base64); живой `config.yaml` на
+  Windows не меняется.
+
 ## Задача новому codex и agy: `terminal-agent-prompt`
 
 Окно ask пикера шлёт `session-open` `{action: 'terminal-agent-prompt', cwd,

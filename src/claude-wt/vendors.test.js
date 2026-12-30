@@ -9,10 +9,16 @@ const filled = () => [...Object.values(VENDORS), UNKNOWN, vendorOf('zzz')];
 describe('таблица агентов', () => {
   it('у каждой записи есть каждое поле, пропусков нет', () => {
     expect(RECORD_KEYS).toContain('landedOpaque');
+    expect(RECORD_KEYS).toContain('resumableAnswer');
     for (const rec of filled()) {
       expect(Object.keys(rec).sort()).toEqual([...RECORD_KEYS].sort());
       for (const k of RECORD_KEYS) expect(rec[k], `${rec.id}.${k}`).not.toBe(undefined);
     }
+    expect(VENDORS.claude.resumableAnswer).toBe(true);
+    expect(VENDORS.codex.resumableAnswer).toBe(true);
+    expect(VENDORS.agy.resumableAnswer).toBe(true);
+    expect(UNKNOWN.resumableAnswer).toBe(false);
+    expect(vendorOf('zzz').resumableAnswer).toBe(false);
   });
 
   it('turnSource и haPrefix не повторяются', () => {
@@ -50,5 +56,10 @@ describe('таблица агентов', () => {
     expect(openNewVendors().map((r) => r.id)).toEqual(['codex', 'agy']);
     expect(newRoute(VENDORS.agy)).toBe('/claude-wt/agy-new');
     expect(newCommandName(VENDORS.codex)).toBe('claude-codex-new');
+  });
+
+  it('codex.validTurn принимает активный ход без turnId', () => {
+    expect(VENDORS.codex.validTurn({ state: 'active', source: 'codex-choices', humanAt: 100 })).toBe(true);
+    expect(VENDORS.codex.validTurn({ state: 'review', source: 'codex-choices', humanAt: 100 })).toBe(false);
   });
 });
