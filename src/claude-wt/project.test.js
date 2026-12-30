@@ -806,6 +806,24 @@ describe('openShellInDir', () => {
 });
 
 describe('openAgentInDir codex', () => {
+  it.each(['codex', 'agy'])('скрытый %s передаёт spawnId и сохраняет фокус', async agent => {
+    const minimizeNew = vi.fn(async () => 33);
+    const h = resumeHarness({ deps: { minimizeNew, activeId: () => 11 } });
+    const attach = vi.fn();
+    const drop = vi.fn();
+    const markBackground = vi.fn(() => ({ attach, drop }));
+    const opts = { cwd: '/p/x', name: 'task', promptB64: 'YQ==', background: true, markBackground };
+    expect((await openAgentInDir(agent, opts, h.deps)).ok).toBe(true);
+    expect(markBackground).toHaveBeenCalledWith(expect.any(String), 'task', { pendingAgent: agent });
+    expect(h.spawned[0].args.at(-1)).toContain('--spawn-id ' + markBackground.mock.calls[0][0]);
+    expect(minimizeNew).toHaveBeenCalledWith(new Set([11, 22]), expect.objectContaining({ prevActive: 11 }));
+    expect(attach).toHaveBeenCalledWith(33);
+    expect(h.focused).toEqual([]);
+    h.deps.spawnProcess = () => { throw Error('spawn'); };
+    expect((await openAgentInDir(agent, opts, h.deps)).ok).toBe(false);
+    expect(drop).toHaveBeenCalledOnce();
+  });
+
   it('открывает окно launch-шаблоном с ccfzf --codex-new <cwd> --kiosk и профилем каталога', async () => {
     const h = resumeHarness();
     const res = await openAgentInDir('codex', { cwd: '/home/popstas/projects/ExpertizeMe' }, h.deps);

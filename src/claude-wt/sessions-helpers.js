@@ -353,7 +353,11 @@ function indexVendors(dump) {
       ? s.activityAt
       : (Number.isFinite(s.mtime) ? Math.floor(s.mtime) : 0);
     const mtime = Number.isFinite(s.mtime) && s.mtime > updated ? s.mtime : 0;
-    out[s.id] = { vendor: s.vendor, agent: agent ? { ...agent, updated } : null, ...(mtime ? { mtime } : {}) };
+    out[s.id] = {
+      vendor: s.vendor, agent: agent ? { ...agent, updated } : null,
+      ...(mtime ? { mtime } : {}),
+      ...(typeof s.spawnId === 'string' && s.spawnId && { spawnId: s.spawnId }),
+    };
   }
   return out;
 }

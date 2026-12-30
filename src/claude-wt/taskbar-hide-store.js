@@ -26,6 +26,8 @@ function readEntries(file) {
       if (Number.isFinite(e.hwnd)) entry.hwnd = e.hwnd;
       if (e.sawIdle === true) entry.sawIdle = true;
       if (typeof e.name === 'string' && e.name) entry.name = e.name;
+      if (e.boundAgent === true) entry.boundAgent = true;
+      if (typeof e.pendingAgent === 'string') entry.pendingAgent = e.pendingAgent;
       if (e.inbox === true) entry.inbox = true;
       if (e.started === true) entry.started = true;
       if (e.failed === true) entry.failed = true;
@@ -104,6 +106,27 @@ function createTaskbarHideStore({ file, now = () => Date.now() }) {
       else throw new Error(`unknown mode ${mode}`);
       version += 1;
       write();
+    },
+
+    // Перенос за одну запись, со временем запуска. Повторный дамп после
+    // ручного auto не восстановит отметку: ключа spawnId уже нет.
+    bindAgents(vendors) {
+      let changed = false;
+      for (const [id, { spawnId, vendor }] of Object.entries(vendors)) {
+        const e = entries[spawnId];
+        if (!spawnId || !e?.pendingAgent || e.pendingAgent !== vendor || e.mode !== 'background') continue;
+        // attach ещё пишет по spawnId и сам вызывает следующий тик.
+        if (!Number.isFinite(e.hwnd)) continue;
+        delete entries[spawnId];
+        delete e.pendingAgent;
+        e.boundAgent = true;
+        entries[id] ??= e;
+        changed = true;
+      }
+      if (changed) {
+        version += 1;
+        write();
+      }
     },
 
     patch(id, fields) {

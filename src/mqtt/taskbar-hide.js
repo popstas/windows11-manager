@@ -266,7 +266,8 @@ function startTaskbarHide({
     for (const id of store.ids()) {
       const e = store.get(id);
       if (!unstarted(e) || e.failed || now() - store.setAtOf(id) < BACKGROUND_START_MS) continue;
-      store.patch(id, { failed: true });
+      if (e.pendingAgent) store.set(id, null);
+      else store.patch(id, { failed: true });
       didNotStart(e);
     }
   }
@@ -382,7 +383,26 @@ function startTaskbarHide({
         signaled = new Set();
         return;
       }
-      const titled = windows.length ? winMan.claudeWtWindowSessions(windows) : [];
+      // В том же чтении дампа, до подстановки временных hwnd. Заголовок
+      // может уже измениться или совпадать у двух параллельных запусков.
+      const pending = store.ids().some(id => store.get(id)?.pendingAgent);
+      const titled = windows.length ? winMan.claudeWtWindowSessions(windows, pending ? store.bindAgents : undefined) : [];
+      // При одинаковых заголовках индекс возвращает одного победителя.
+      // Сохраняем привязку по окну и читаем сигнал именно его агента.
+      const bound = new Map();
+      for (const id of store.ids()) {
+        const e = store.get(id);
+        if (e?.boundAgent && termIds.has(e.hwnd)) bound.set(e.hwnd, id);
+      }
+      const counts = new Map();
+      for (const s of titled) counts.set(s.sessionId, (counts.get(s.sessionId) ?? 0) + 1);
+      const overrides = new Map();
+      for (const s of titled) {
+        if (counts.get(s.sessionId) > 1 && bound.has(s.id)) {
+          s.sessionId = bound.get(s.id);
+          overrides.set(s.id, s.sessionId);
+        }
+      }
       const bySession = new Map();
       for (const s of titled) if (s.sessionId && !bySession.has(s.sessionId)) bySession.set(s.sessionId, s.id);
       const sessions = withLaunched(titled, bySession, termIds);
@@ -390,7 +410,9 @@ function startTaskbarHide({
       const candidates = new Set(sessions
         .filter(s => current.has(s.sessionId) || ['hide', 'background'].includes(store.get(s.sessionId)?.mode) || hidden.has(s.id))
         .map(s => s.id));
-      const agents = candidates.size ? winMan.claudeWtWindowAgents(windows.filter(w => candidates.has(w.id))) : [];
+      const agents = candidates.size ? winMan.claudeWtWindowAgents(windows
+        .filter(w => candidates.has(w.id))
+        .map(w => overrides.has(w.id) ? { ...w, taskbarSessionId: overrides.get(w.id) } : w)) : [];
       advanceExplicit(agents);
       watchStart();
       const agentOf = new Map(agents.filter(a => !previousLife(store.get(a.sessionId), a)).map(a => [a.sessionId, a]));

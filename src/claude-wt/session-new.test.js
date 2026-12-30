@@ -393,6 +393,12 @@ describe('openNewSession: ребёнок скрытого head', () => {
     expect(h.handle.attach).toHaveBeenCalledWith(33);
   });
 
+  it.each(['codex', 'agy'])('у скрытого head ждёт регистрацию %s', async agent => {
+    const h = hidden();
+    await run({ ...BODY, headId: HEAD_ID, agent }, h.deps);
+    expect(h.markBackground).toHaveBeenCalledWith(expect.any(String), BODY.name, { pendingAgent: agent });
+  });
+
   it('у обычного head — как раньше', async () => {
     const h = hidden({ isBackground: () => false });
     const { focusByTitle } = await run({ ...BODY, headId: HEAD_ID }, h.deps);

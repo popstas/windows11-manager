@@ -72,12 +72,15 @@ noAutoplace?}`. Окно открывает `openAgentInDir('agy')` (`project.js
 ## Задача новому codex и agy: `terminal-agent-prompt`
 
 Окно ask пикера шлёт `session-open` `{action: 'terminal-agent-prompt', cwd,
-name, prompt, agent: 'codex'|'agy', terminal?, cursor?, noAutoplace?}` (вместо
+name, prompt, agent: 'codex'|'agy', terminal?, cursor?, noAutoplace?, background?}` (вместо
 `name` - `nameText` и `nameHead`, как у `terminal-prompt`). Своё действие, а не
 поле `agent` в `terminal-prompt`: менеджер прежней версии отвергает незнакомое
-действие вслух, а незнакомое поле выкинул бы и открыл Claude. `model`, `effort`
-и `background` не читаются: модель берётся из конфига агента, скрытого запуска у
-него нет.
+действие вслух, а незнакомое поле выкинул бы и открыл Claude. Модель и effort
+берутся из конфига агента. Только JSON `background: true` включает скрытый запуск.
+Менеджер добавляет к команде `--spawn-id UUID` и ставит временную отметку до запуска.
+У детей скрытого head `session-new` принимает `agent` и использует `sessionId` как spawnId.
+После привязки окна служба кнопок переносит отметку на id агента по `vendor` и
+`spawnId` из дампа ccfzf. Без регистрации за минуту временная отметка снимается.
 
 Команда - та же, что у «Открыть в codex»: `agentPromptLaunch` берёт
 `agentLaunch` и ставит за `ccfzf --<id>-new '{cwd}'` флаги `--name '{name}'

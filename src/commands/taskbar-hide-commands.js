@@ -46,6 +46,8 @@ function taskbarHideCommands({ store, service, bellMail, log }) {
         return { ok: false, reason: 'need hide, show, background or null' };
       }
       try {
+        // auto может прийти между регистрацией и первым тиком с новым дампом.
+        if (taskbar === null && store.ids?.().some(key => store.get(key)?.pendingAgent)) service.tick();
         store.set(id, taskbar);
       } catch (e) {
         log(`claude-wt window taskbar ${id}: не записано: ${e.message}`, 'error');
@@ -85,12 +87,12 @@ function backgroundMarks(taskbarHide) {
   const { store, service } = taskbarHide;
   return {
     isBackground: id => store.get(id)?.mode === 'background',
-    markBackground(sessionId, name, { inbox, since } = {}) {
+    markBackground(sessionId, name, { inbox, since, pendingAgent } = {}) {
       store.set(sessionId, 'background');
       // `name` есть только у отметки запуска: по нему служба ждёт первого состояния.
       // `inbox` — окно, закрывшееся до старта, снимает отметку молча (дубль `once`).
       // `since` — `updated` прежнего state.json возобновляемой сессии: старт только новее.
-      store.patch(sessionId, { name, since, ...(inbox ? { inbox: true } : {}) });
+      store.patch(sessionId, { name, since, ...(pendingAgent && { pendingAgent }), ...(inbox ? { inbox: true } : {}) });
       return {
         attach(hwnd) {
           store.patch(sessionId, { hwnd });

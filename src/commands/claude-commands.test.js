@@ -1162,11 +1162,22 @@ describe('session-open terminal-agent-prompt', () => {
     expect(d.winMan.openClaudeProject).not.toHaveBeenCalled();
   });
 
-  it('agy с курсором, noAutoplace и терминалом; model, effort и background не читаются', async () => {
+  it.each(['codex', 'agy'])('скрытый %s только при true', async agent => {
+    const markBackground = vi.fn();
+    const d = { ...deps(), marks: { markBackground } };
+    for (const background of [false, 'true', true]) {
+      await send(d, { agent, background });
+      expect(d.winMan.openAgentInDir.mock.lastCall[1]).toEqual({
+        cwd: body.cwd, name: body.name, promptB64, ...(background === true && { background, markBackground }),
+      });
+    }
+  });
+
+  it('agy с курсором, noAutoplace и терминалом; model и effort не читаются', async () => {
     const d = deps();
     const res = await send(d, {
       agent: 'agy', cursor: { x: 5, y: -7 }, noAutoplace: true, terminal: 'wezterm',
-      model: 'opus', effort: 'low', background: true,
+      model: 'opus', effort: 'low', background: false,
     });
     expect(res).toEqual({ action: 'agy-new' });
     expect(d.winMan.openAgentInDir).toHaveBeenCalledWith('agy', {

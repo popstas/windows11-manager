@@ -407,6 +407,19 @@ describe('codex в дампе', () => {
     }
   });
 
+  it.each([
+    [200.8, 'start', { mtime: 200.8, spawnId: 'start' }],
+    [200, 'start', { spawnId: 'start' }],
+    [200.8, '', { mtime: 200.8 }],
+    [Infinity, 42, {}],
+    [undefined, undefined, {}],
+  ])('indexVendors независимо отбирает mtime=%s и spawnId=%s', (mtime, spawnId, expected) => {
+    const { agent, vendor, ...fields } = indexVendors({ sessions: [codex({ activityAt: 200, mtime, spawnId })] }).x1;
+    expect(vendor).toBe('codex');
+    expect(agent.updated).toBe(200);
+    expect(fields).toEqual(expected);
+  });
+
   it('indexVendors: только codex и agy, agent с updated из activityAt', () => {
     const agy = { ...codex({ id: 'a1', title: 'agy-adopt' }), vendor: 'agy' };
     expect(indexVendors({ sessions: [session(), codex(), agy] })).toEqual({

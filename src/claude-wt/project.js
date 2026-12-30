@@ -428,13 +428,17 @@ function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, ma
  * `promptB64` — задача из окна ask (просьба `terminal-agent-prompt`): шаблон
  * берётся из `agentPromptLaunch`, `name` — имя новой сессии.
  */
-async function openAgentInDir(id, { cwd, terminal, cursor = null, name = '', promptB64 = '' } = {}, deps = {}) {
+async function openAgentInDir(id, { cwd, terminal, cursor = null, name = '', promptB64 = '', background = false, markBackground } = {}, deps = {}) {
   const { openNew } = vendorOf(id);
   if (!openNew) return { ok: false, reason: `агент ${id} не открывается в каталоге` };
+  if (background && (!promptB64 || typeof markBackground !== 'function')) {
+    return { ok: false, reason: 'background: нужны промпт и служба скрытых сессий' };
+  }
   return openInDir({
+    pendingAgent: background ? id : null, markBackground,
     cwd, terminal, cursor, action: `${id}-new`, ownBlock: openNew.launchKey,
-    planOf: (cfg) => (promptB64 ? agentPromptLaunch(cfg, id) : agentLaunch(cfg, id)),
-    vars: { name, promptB64 },
+    planOf: (cfg) => (promptB64 ? agentPromptLaunch(cfg, id, background) : agentLaunch(cfg, id)),
+    vars: { name, promptB64, ...(background && { sessionId: randomUUID() }) },
     missing: promptB64
       ? `no \`ccfzf ${openNew.ccfzfFlag} '{cwd}'\` to carry a prompt; check claudeWt.${openNew.launchKey} and claudeWt.launch`
       : `claudeWt.launch has no \`ccfzf --session {id}\` to derive ${id}-new from; set claudeWt.${openNew.launchKey}`,
@@ -456,7 +460,7 @@ async function openShellInDir({ cwd, terminal, cursor = null } = {}, deps = {}) 
 }
 
 /** Новое окно терминала в каталоге pc-virt по шаблону `planOf(cfg)`. */
-async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, missing, vars = {} }, deps) {
+async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, missing, vars = {}, pendingAgent, markBackground }, deps) {
   const {
     cfg = getClaudeWtConfig(),
     spawnProcess = spawn,
@@ -481,9 +485,17 @@ async function openInDir({ cwd, terminal, cursor, action, ownBlock, planOf, miss
   if (!command) {
     return { ok: false, reason: 'claudeWt: no terminal named by the request or the config' };
   }
+  const prevActive = pendingAgent ? (deps.activeId ?? getActiveWindowId)() : 0;
+  const minimizeNew = deps.minimizeNew ?? minimizeNewWindow;
+  const hidden = pendingAgent ? markBackground(vars.sessionId, vars.name, { pendingAgent }) : null;
+  const follow = pendingAgent
+    ? (known, { pid }) => minimizeNew(known, { prevActive, pid }).then(hwnd => hwnd && hidden?.attach(hwnd))
+    : focusNew;
   const failed = spawnAndFollow({
-    command, args, listWindows, spawnProcess, focusNew, mark, cursor, deps, what: `${action} in ${dir}`, defaultZone: true,
+    command, args, listWindows, spawnProcess, focusNew: follow, mark, cursor, deps,
+    what: `${action} in ${dir}`, defaultZone: true, hideCfg: pendingAgent && cfg,
   });
+  if (failed) hidden?.drop();
   return failed ?? { ok: true, action };
 }
 

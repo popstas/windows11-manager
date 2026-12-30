@@ -19,6 +19,7 @@
  * бы на экране. В реестр детей (`child-registry.js`) он пишется здесь же.
  */
 import { spawn } from 'node:child_process';
+import { vendorOf } from './vendors.js';
 import { randomUUID } from 'node:crypto';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
 import { getWindows, getActiveWindowId, getWindowById, focusWindowById, placeWindowBelow } from '../windows.js';
@@ -186,7 +187,10 @@ async function openNewSession(body, deps = {}) {
   let hidden = null;
   let pid;
   try {
-    if (background) hidden = markBackground(vars.sessionId, vars.name);
+    if (background) {
+      const agent = vendorOf(raw.agent);
+      hidden = markBackground(vars.sessionId, vars.name, agent.openNew ? { pendingAgent: agent.id } : undefined);
+    }
     pid = spawnTerminal(spawnProcess, command, args, background && cfg);
   } catch (e) {
     hidden?.drop();
