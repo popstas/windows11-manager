@@ -118,3 +118,44 @@ describe('ответ закрытой сессии без state.json', () => {
     }
   });
 });
+
+describe('поддержка вендоров в resume-answer', () => {
+  it.each(['codex', 'agy'])('target принимает закрытую %s и send запускает её в фоне с подтверждением по humanAt', async (vendor) => {
+    const dump = { cwd: '/p/demo', title: `demo-${vendor}`, vendor, live: false };
+    const resumeClaudeSession = vi.fn(async () => ({ ok: true, action: 'resume' }));
+    let time = 1_000_000;
+    let humanAt = 100;
+    const resume = createResumeAnswer({
+      now: () => time,
+      winMan: {
+        getClaudeWtConfig: () => ({ progressDir: 'p' }),
+        claudeWtDumpSession: () => dump,
+        resumeClaudeSession,
+      },
+      readProgress: () => ({ humanAt, updated: 90 }),
+      sleep: async (ms) => {
+        time += ms;
+        humanAt = 200;
+      },
+    });
+    expect(resume.target('v1')).toBe(dump);
+    expect(await resume.send('v1', 'продолжи', { since: 100 })).toEqual({ result: 'sent', resumed: true });
+    expect(resumeClaudeSession).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'v1', cwd: '/p/demo', name: `demo-${vendor}`, background: true,
+    }));
+  });
+
+  it.each([
+    ['unknown vendor', { vendor: 'zzz', cwd: '/p/demo', live: false }],
+    ['локальный cwd', { vendor: 'agy', cwd: 'C:\\work\\demo', live: false }],
+    ['локальный cwd codex', { vendor: 'codex', cwd: 'C:\\work\\demo', live: false }],
+  ])('target отклоняет %s', (_name, dump) => {
+    const resume = createResumeAnswer({
+      winMan: {
+        getClaudeWtConfig: () => ({ progressDir: 'p' }),
+        claudeWtDumpSession: () => dump,
+      },
+    });
+    expect(resume.target('v1')).toBeNull();
+  });
+});

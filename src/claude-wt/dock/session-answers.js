@@ -86,7 +86,7 @@
  * хода, решение Стаса 26.12);
  * иначе обычный порядок. `waiting` и версия кадра от `active` не зависят.
  *
- * Закрытой сессии Claude на последнем сообщении (кадр `resumable`) не печатают:
+ * Закрытой сессии на последнем сообщении (кадр `resumable`) не печатают:
  * Send поднимает её свёрнутой и отдаёт ответ первым сообщением
  * (resume-answer.js, ADR 0006).
  *
@@ -95,7 +95,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { canAnswer, validVendorTurn } from '../progress-helpers.js';
-import { vendorOf, isStrictVendor, isTurnSource, guardTurnIdOf } from '../vendors.js';
+import { vendorOf, recordForSource, isStrictVendor, isTurnSource, guardTurnIdOf } from '../vendors.js';
 import { isWeztermPath } from '../taskbar-helpers.js';
 import { stripTitleDecoration } from '../title-helpers.js';
 import { pickPane, dialogOptions, scrolledDialog, ASK_HEADER } from '../wezterm-screen.js';
@@ -242,19 +242,24 @@ const canCompact = (seen) => (seen.kind === 'review' || seen.kind === 'choices')
   && !seen.item && !seen.closed && !seen.resumable && seen.ask?.vendor === 'claude';
 
 /** Пункт истории в том виде, в каком его видят `remember` и `press`. */
-function itemSeen(base, item, hwnd) {
+function itemSeen(base, item, hwnd, vendor = 'claude', turn = {}) {
   const common = { base, item, hwnd };
+  const meta = {
+    ...(turn.source ? { source: turn.source } : {}),
+    ...(turn.turnId !== undefined ? { turnId: turn.turnId } : {}),
+    ...(turn.turnAt !== undefined ? { turnAt: turn.turnAt } : {}),
+  };
   if (item.kind === 'marked') {
     return {
       ...common, kind: 'review', text: item.text, textFrom: 'answer',
-      ask: { kind: 'review', identity: `entry:${item.id}`, vendor: 'claude' },
+      ask: { kind: 'review', identity: `entry:${item.id}`, vendor, ...meta },
     };
   }
   const choices = { id: item.id, questions: item.questions.map((q) => ({ n: q.n, options: Object.keys(q.options) })) };
   return {
     ...common, kind: 'choices', questions: questionsOf(choices, item),
     ...(isText(item.message) && item.message ? { message: item.message } : {}),
-    ask: { kind: 'choices', identity: `choices:${item.id}`, choices, vendor: 'claude' },
+    ask: { kind: 'choices', identity: `choices:${item.id}`, choices, vendor, ...meta },
   };
 }
 
@@ -654,8 +659,14 @@ function createSessionAnswers({
     // Снимок, из которого собран кадр, — для `offer`: повторное чтение могло бы отдать новое сообщение.
     const read = { newest: items.at(-1), humanAt: progress?.humanAt || 0 };
     if (!view.item) return { ...live, entry: 'live', history: view.history, lastItem, ...read };
+    const vendor = live.ask?.vendor ?? vendorOf(r?.vendor ?? recordForSource(progress?.source)?.id).id;
+    const turn = {
+      source: live.ask?.source ?? (isTurnSource(progress?.source) ? progress.source : undefined),
+      turnId: live.ask?.turnId ?? progress?.turnId,
+      turnAt: live.ask?.turnAt ?? (progress?.turnAt || undefined),
+    };
     return {
-      ...itemSeen(live.base, view.item, r?.windowId), entry: view.entry, history: view.history, ...read,
+      ...itemSeen(live.base, view.item, r?.windowId, vendor, turn), entry: view.entry, history: view.history, ...read,
       ...(view.readOnly ? { readOnly: true, reason: view.reason } : {}),
     };
   }
@@ -667,11 +678,12 @@ function createSessionAnswers({
     const view = closedHistory(items, entry);
     const gone = { closed: true, readOnly: true, reason: CLOSED };
     if (!view) return { base, kind: 'none', ...gone, entry: 'live', history: null };
-    return { ...itemSeen(base, view.item), ...gone, entry: view.entry, history: view.history, newest: items.at(-1) };
+    const vendor = vendorOf(r?.vendor ?? winMan.claudeWtDumpSession?.(item.id)?.vendor).id;
+    return { ...itemSeen(base, view.item, undefined, vendor), ...gone, entry: view.entry, history: view.history, newest: items.at(-1) };
   }
 
   /**
-   * Кадр закрытой сессии Claude на последнем сообщении: Send поднимет её
+   * Кадр закрытой сессии на последнем сообщении: Send поднимет её
    * (resume-answer.js) — без `readOnly` и `reason`, с `resumable`. `humanAt` и
    * `lastItem` — по ним нажатие узнаёт, что сообщение уже не то.
    */
@@ -685,8 +697,9 @@ function createSessionAnswers({
     const humanAt = seen.humanAt ?? (readProgress(winMan.getClaudeWtConfig().progressDir, id)?.humanAt || 0);
     // У самозакрытой страницы `live` нет: отвеченные вопросы отсекаются здесь.
     if (seen.closed && seen.kind === 'choices' && seen.item.at < humanAtOf(id, { humanAt })) return seen;
+    const ask = { ...seen.ask, vendor: vendorOf(target.vendor).id };
     return {
-      ...seen, readOnly: undefined, reason: undefined, resumable: true, notesOk: true,
+      ...seen, ask, readOnly: undefined, reason: undefined, resumable: true, notesOk: true,
       // Ни окна, ни записи self-closed: имя есть только в дампе.
       base: { ...seen.base, name: seen.base.name || target.title || '' }, humanAt, lastItem: seen.newest?.id ?? null, lastAt: seen.newest?.at,
     };

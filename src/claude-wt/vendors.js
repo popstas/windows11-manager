@@ -30,6 +30,7 @@
  * - `dialog` — диалог разрешения отвечается с доски;
  * - `openNew` — как открыть нового агента в каталоге;
  * - `bellMail` — поддерживает приглушение писем;
+ * - `resumableAnswer` — закрытой сессии можно ответить из Answer (подъём свёрнутой с первым сообщением);
  * - `dumpMerge` — что брать из дампа ccfzf: `'context'` — только контекст
  *   (состояние даёт хук), `'rollout'` — состояние, вопросы Plan mode сливаются с
  *   хуком, `'state'` — состояние как есть.
@@ -40,7 +41,7 @@ import { claudeInputBox, codexInputBox, agyInputBox } from './wezterm-screen.js'
 
 const RECORD_KEYS = [
   'id', 'name', 'haPrefix', 'turnSource', 'strict', 'inputBox', 'landedOpaque',
-  'validTurn', 'guardTurnId', 'dialog', 'openNew', 'bellMail', 'dumpMerge',
+  'validTurn', 'guardTurnId', 'dialog', 'openNew', 'bellMail', 'resumableAnswer', 'dumpMerge',
 ];
 
 const hasTurnId = (p) => typeof p.turnId === 'string' && Boolean(p.turnId);
@@ -63,6 +64,7 @@ const VENDORS = Object.freeze({
     dialog: true,
     openNew: null,
     bellMail: false,
+    resumableAnswer: true,
     dumpMerge: 'context',
   }),
   codex: Object.freeze({
@@ -79,11 +81,12 @@ const VENDORS = Object.freeze({
       const s = String(text ?? '');
       return n > 0 && (n === [...s].length || n === s.length);
     },
-    validTurn: (p) => hasTurnId(p) && (!p.choices || p.choices.id === p.turnId),
+    validTurn: (p) => p.state === 'active' || (hasTurnId(p) && (!p.choices || p.choices.id === p.turnId)),
     guardTurnId: (ask) => ask?.turnId,
     dialog: false,
     openNew: Object.freeze({ launchKey: 'launchCodex', ccfzfFlag: '--codex-new' }),
     bellMail: true,
+    resumableAnswer: true,
     dumpMerge: 'rollout',
   }),
   agy: Object.freeze({
@@ -109,6 +112,7 @@ const VENDORS = Object.freeze({
     dialog: false,
     openNew: Object.freeze({ launchKey: 'launchAgy', ccfzfFlag: '--agy-new' }),
     bellMail: false,
+    resumableAnswer: true,
     dumpMerge: 'state',
   }),
 });
@@ -127,6 +131,7 @@ const UNKNOWN = Object.freeze({
   dialog: false,
   openNew: null,
   bellMail: false,
+  resumableAnswer: false,
   dumpMerge: 'state',
 });
 

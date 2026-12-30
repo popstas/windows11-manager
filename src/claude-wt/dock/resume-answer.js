@@ -1,6 +1,6 @@
 // src/claude-wt/dock/resume-answer.js
 /**
- * Ответ закрытой сессии Claude из Answer (ADR 0006): поднять её свёрнутой, текст —
+ * Ответ закрытой сессии (Claude, Codex, Antigravity) из Answer (ADR 0006): поднять её свёрнутой, текст —
  * первым сообщением (`resumeClaudeSession`), и ждать, пока хук сдвинет `humanAt`.
  * Кадр и нажатие — в session-answers.js.
  *
@@ -53,10 +53,10 @@ function createResumeAnswer({
 
   const release = (keys) => keys.forEach((key) => opening.delete(key));
 
-  /** Строка дампа, если сессию можно поднять: Claude, не местная, процесс точно не жив. */
+  /** Строка дампа, если сессию можно поднять: агент поддерживает resumableAnswer, не местная, процесс точно не жив. */
   function target(id, opts) {
     const s = winMan.claudeWtDumpSession?.(id, opts);
-    return s && s.live === false && vendorOf(s.vendor).id === 'claude' && !isLocalCwd(s.cwd) ? s : null;
+    return s && s.live === false && vendorOf(s.vendor).resumableAnswer && !isLocalCwd(s.cwd) ? s : null;
   }
 
   /** Почему кадр сессии пока `none`: запуск идёт или удался, а окна ещё нет; `null` — не поэтому. */

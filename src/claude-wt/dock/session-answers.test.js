@@ -2634,6 +2634,64 @@ describe('createSessionAnswers: история ответов', () => {
     expect(await ctx.answers.frame('s1', { entry: 'q0' }))
       .toMatchObject({ kind: 'choices', entry: 'q0', readOnly: true, reason: 'окна нет' });
   });
+
+  it.each([['agy', 'agy'], ['codex', 'codex-choices']])('живая %s с историей сохраняет реальный vendor на itemSeen (без compactOk, / отклонён)', async (vendor, source) => {
+    const ctx = historySetup([marked('m1', 150)]);
+    ctx.world.rows[0].vendor = vendor;
+    Object.assign(ctx.world.found.alpha, { vendor, source, turnId: 't1' });
+    ctx.world.screen = (text) => (vendor === 'agy' ? agyScreen(text, LINE) : codexScreen(text, LINE));
+    ctx.world.screens[42] = ctx.world.screen('');
+    const frame = await ctx.answers.frame('s1');
+    expect(frame).toMatchObject({ kind: 'review', entry: 'm1', notesOk: true });
+    expect(frame).not.toHaveProperty('compactOk');
+    const res = await ctx.answers.press({ id: 's1', entry: 'm1', version: frame.version, picks: [], notes: '/help', allowCommands: true });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/not supported for (Antigravity|Codex)/);
+    expect(ctx.sent).toEqual([]);
+  });
+
+  it.each([
+    ['codex', 'codex-choices', { turnId: 't1', turnAt: 200 }, { turnId: 't2', turnAt: 300 }],
+    ['agy', 'agy', { turnId: '', turnAt: 200 }, { turnId: '', turnAt: 300 }],
+  ])('живая %s с историей: обычный ответ проходит на двух ходах подряд (turnId/turnAt сохраняются в itemSeen)', async (vendor, source, firstTurn, secondTurn) => {
+    const ctx = historySetup([marked('m1', 150)]);
+    ctx.world.rows[0].vendor = vendor;
+    ctx.world.rows[0].agentAsks = false;
+    ctx.world.screen = (text) => (vendor === 'agy' ? agyScreen(text, LINE) : codexScreen(text, LINE));
+    ctx.world.screens[42] = ctx.world.screen('');
+
+    Object.assign(ctx.world.found.alpha, { vendor, source, choices: null, ...firstTurn });
+    const f1 = await ctx.answers.frame('s1');
+    expect(f1).toMatchObject({ kind: 'review', entry: 'm1', notesOk: true });
+    const r1 = await ctx.answers.press({ id: 's1', entry: 'm1', version: f1.version, picks: [], notes: 'принято 1' });
+    expect(r1.body.result).toBe('sent');
+    expect(ctx.sent).toEqual([[42, 'принято 1', true], [42, '\r', false]]);
+
+    ctx.world.progress.s1 = { humanAt: 250 };
+    ctx.world.items.s1.push(marked('m2', 300));
+    Object.assign(ctx.world.found.alpha, { vendor, source, choices: null, ...secondTurn });
+    const f2 = await ctx.answers.frame('s1');
+    expect(f2).toMatchObject({ kind: 'review', entry: 'm2', notesOk: true });
+    const r2 = await ctx.answers.press({ id: 's1', entry: 'm2', version: f2.version, picks: [], notes: 'принято 2' });
+    expect(r2.body.result).toBe('sent');
+    expect(ctx.sent).toEqual([
+      [42, 'принято 1', true], [42, '\r', false],
+      [42, 'принято 2', true], [42, '\r', false],
+    ]);
+  });
+
+  it.each([['agy', 'agy'], ['codex', 'codex-choices']])('живая %s с историей (окна нет, fallback по r.vendor/source) сохраняет vendor и отклоняет /', async (vendor, source) => {
+    const ctx = historySetup([marked('m1', 150)]);
+    ctx.world.progress.s1 = { source, humanAt: 100 };
+    ctx.world.rows[0].vendor = vendor;
+    delete ctx.world.windows[10];
+    const frame = await ctx.answers.frame('s1', { entry: 'm1' });
+    expect(frame).toMatchObject({ kind: 'review', entry: 'm1', readOnly: true });
+    expect(frame).not.toHaveProperty('compactOk');
+    const res = await ctx.answers.press({ id: 's1', entry: 'm1', version: frame.version, picks: [], notes: '/help', allowCommands: true });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/not supported for (Antigravity|Codex)/);
+  });
 });
 
 // Claude Code посреди хода сам ставит отправленный с Enter промпт в очередь.
@@ -3036,7 +3094,7 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
   const ALIVE = 'сессия, возможно, ещё работает, а окна нет: сессия не поднята';
 
   /** `c1` — закрытая сессия: сама (`self`) или с причиной «окна нет». `humanAt` двигает «хук» через `answersAfter` пауз. */
-  function closedResume({ self = true, result = { ok: true, action: 'resume' }, answersAfter = 3 } = {}) {
+  function closedResume({ self = true, vendor = '', result = { ok: true, action: 'resume' }, answersAfter = 3 } = {}) {
     const closed = {
       unread: (rows) => closedUnread(self ? [{ id: 'c1', name: 'demo-c1', at: 500, closedAt: 505 }] : [], { rows, nowSec: 1000 }),
       find: (id) => (self && id === 'c1' ? { id: 'c1', name: 'demo-c1', at: 500, closedAt: 505 } : null),
@@ -3049,7 +3107,7 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       closed,
       markSeen,
       makeResume: ({ winMan, world }) => {
-        world.dump = { c1: { cwd: '/p/demo', title: 'demo-c1', vendor: '', live: false } };
+        world.dump = { c1: { cwd: '/p/demo', title: 'demo-c1', vendor, live: false } };
         world.progress = { c1: { humanAt: 100, updated: 450 } };
         winMan.claudeWtDumpSession = (id, { fresh = false } = {}) => (fresh && world.freshDump?.[id]) || world.dump[id] || null;
         winMan.resumeClaudeSession = vi.fn(async (opts) => {
@@ -3140,8 +3198,7 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
     });
 
     it.each([
-      ['Codex', { vendor: 'codex' }],
-      ['agy', { vendor: 'agy' }],
+      ['unknown vendor', { vendor: 'zzz' }],
       ['процесс жив', { live: true }],
       ['live неизвестен', { live: undefined }],
       ['местная сессия', { cwd: 'C:\\work\\demo' }],
@@ -3151,6 +3208,49 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
         Object.assign(world.dump.c1, over);
         expect(await answers.frame('c1')).not.toHaveProperty('resumable');
       }
+    });
+
+    it.each(['agy', 'codex'])('self-closed %s: waiting с closed: true, кадр resumable, / отклонён с 400, обычный текст отправляется', async (vendor) => {
+      const { answers, world, launches, text, send } = closedResume({ self: true, vendor });
+      world.items = { c1: [{ id: 'm1', at: 500, kind: 'marked', text: 'Итог работы' }] };
+      expect(answers.waiting()).toContainEqual({ id: 'c1', name: 'demo-c1', closed: true });
+      const frame = await answers.frame('c1');
+      expect(frame).toMatchObject({ kind: 'review', closed: true, resumable: true, notesOk: true, text: 'Итог работы' });
+      expect(frame).not.toHaveProperty('readOnly');
+      expect(frame).not.toHaveProperty('compactOk');
+      const slash = await send(frame, { picks: [], notes: '/help', allowCommands: true });
+      expect(slash.status).toBe(400);
+      expect(slash.body.error).toMatch(/not supported for (Antigravity|Codex)/);
+      expect(launches).toEqual([]);
+      const ok = await send(frame, { picks: [], notes: 'Продолжай' });
+      expect(ok.body).toMatchObject({ result: 'sent', resumed: true });
+      expect(launches).toHaveLength(1);
+      expect(text()).toBe('Продолжай');
+    });
+
+    it.each(['agy', 'codex'])('self-closed %s без истории: / всё равно отклонён с 400', async (vendor) => {
+      const { answers, world, launches, send } = closedResume({ self: true, vendor });
+      world.items = {};
+      const frame = await answers.frame('c1');
+      expect(frame).toMatchObject({ kind: 'none', closed: true, resumable: true, notesOk: true });
+      const slash = await send(frame, { picks: [], notes: '/help', allowCommands: true });
+      expect(slash.status).toBe(400);
+      expect(slash.body.error).toMatch(/not supported for (Antigravity|Codex)/);
+      expect(launches).toEqual([]);
+    });
+
+    it.each(['agy', 'codex'])('закрытая %s с историей без self-closed, открытой строки и progress.source: vendor берётся из дампа и / отклонён с 400', async (vendor) => {
+      const { answers, world, launches, send } = closedResume({ self: false, vendor });
+      world.rows.splice(world.rows.findIndex((r) => r.id === 'c1'), 1);
+      world.items = { c1: [{ id: 'm1', at: 500, kind: 'marked', text: 'Итог работы' }] };
+      world.progress = {};
+      const frame = await answers.frame('c1');
+      expect(frame).toMatchObject({ kind: 'review', resumable: true, notesOk: true, text: 'Итог работы' });
+      expect(frame).not.toHaveProperty('compactOk');
+      const slash = await send(frame, { picks: [], notes: '/help', allowCommands: true });
+      expect(slash.status).toBe(400);
+      expect(slash.body.error).toMatch(/not supported for (Antigravity|Codex)/);
+      expect(launches).toEqual([]);
     });
 
     it('в окне сессии другая сессия — не resumable', async () => {

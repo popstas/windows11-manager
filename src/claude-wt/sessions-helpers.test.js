@@ -407,8 +407,17 @@ describe('codex в дампе', () => {
     }
   });
 
-  it('indexVendors сохраняет spawnId', () => {
-    expect(indexVendors({ sessions: [codex({ spawnId: 'start' })] }).x1.spawnId).toBe('start');
+  it.each([
+    [200.8, 'start', { mtime: 200.8, spawnId: 'start' }],
+    [200, 'start', { spawnId: 'start' }],
+    [200.8, '', { mtime: 200.8 }],
+    [Infinity, 42, {}],
+    [undefined, undefined, {}],
+  ])('indexVendors независимо отбирает mtime=%s и spawnId=%s', (mtime, spawnId, expected) => {
+    const { agent, vendor, ...fields } = indexVendors({ sessions: [codex({ activityAt: 200, mtime, spawnId })] }).x1;
+    expect(vendor).toBe('codex');
+    expect(agent.updated).toBe(200);
+    expect(fields).toEqual(expected);
   });
 
   it('indexVendors: только codex и agy, agent с updated из activityAt', () => {
@@ -422,6 +431,11 @@ describe('codex в дампе', () => {
   it('indexVendors: без activityAt updated — mtime, без agent — null', () => {
     expect(indexVendors({ sessions: [codex({ activityAt: undefined })] }).x1.agent.updated).toBe(200);
     expect(indexVendors({ sessions: [codex({ agent: undefined })] })).toEqual({ x1: { vendor: 'codex', agent: null } });
+  });
+
+  it('indexVendors: сохраняет дробный mtime, когда он новее целого updated', () => {
+    const got = indexVendors({ sessions: [codex({ activityAt: 200, mtime: 200.8 })] }).x1;
+    expect(got).toMatchObject({ agent: { updated: 200 }, mtime: 200.8 });
   });
 
   it('indexVendors: строка Claude с agent не попадает', () => {
