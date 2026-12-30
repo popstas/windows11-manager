@@ -625,11 +625,11 @@ function codexCwdProblem(cwd) {
  *
  * @returns {{ args: string[], command?: string } | null}
  */
-function agentPromptLaunch(cfg, id) {
+function agentPromptLaunch(cfg, id, background = false) {
   const base = agentLaunch(cfg, id);
   if (!base) return null;
   const opening = new RegExp(`\\bccfzf\\s+${vendorOf(id).openNew.ccfzfFlag}\\s+'\\{cwd\\}'`);
-  return deriveLaunch({ base }, null, 'base', opening, m => `${m} --name '{name}' --prompt-b64 {promptB64}`);
+  return deriveLaunch({ base }, null, 'base', opening, m => `${m} --name '{name}' --prompt-b64 {promptB64}` + (background ? ' --spawn-id {sessionId}' : ''));
 }
 
 /**

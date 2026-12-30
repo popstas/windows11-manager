@@ -659,7 +659,7 @@ function claudeCommands({
       }
       // Задача новому codex или agy (окно ask). Своё действие по той же причине,
       // что `terminal-prompt`: поле `agent` там менеджер прежней версии выкинул бы
-      // и открыл Claude. Модель, effort и background у этих агентов не берутся.
+      // и открыл Claude. Модель и effort у этих агентов не берутся.
       if (action === 'terminal-agent-prompt') {
         if (!vendorOf(agent).openNew) {
           return refuse(`session-open: agent must be one of ${openNewVendors().map((r) => r.id).join(', ')}`);
@@ -674,6 +674,7 @@ function claudeCommands({
         const nameProblem = sessionNameProblem(title);
         if (nameProblem) return refuse(`session-open: ${nameProblem}: ${title}`);
         const opts = { cwd: dir, name: title, promptB64 };
+        if (background === true) Object.assign(opts, { background: true, markBackground: marks?.markBackground });
         if (wantedTerminal) opts.terminal = wantedTerminal;
         if (at) opts.cursor = at;
         let res;

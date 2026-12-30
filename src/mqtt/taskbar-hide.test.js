@@ -1136,3 +1136,70 @@ describe('отметка background: простой и фоновый субаг
     }
   });
 });
+
+it('два одноимённых запуска привязываются по spawnId один раз', () => {
+  const t = setup({ sessions: { 1: B, 2: A } });
+  for (const [id, hwnd] of [['one', 1], ['two', 2]]) {
+    t.store.set(id, 'background');
+    t.store.patch(id, { hwnd, name: 'same', pendingAgent: 'agy' });
+  }
+  t.winMan.claudeWtWindowSessions.mockImplementation((windows, bind) => {
+    bind?.({ [B]: { vendor: 'agy', spawnId: 'two' }, [A]: { vendor: 'agy', spawnId: 'one' } });
+    return [{ id: 1, sessionId: B }, { id: 2, sessionId: A }];
+  });
+  t.svc.tick();
+  expect(t.store.ids().sort()).toEqual([A, B]);
+  expect(t.store.get(A).hwnd).toBe(2);
+  expect(t.store.get(B).hwnd).toBe(1);
+  t.store.set(A, null);
+  t.svc.tick();
+  expect(t.store.get(A)).toBeUndefined();
+});
+
+it('не зарегистрировался до таймаута — удалить временную отметку', () => {
+  const t = setup();
+  t.store.set(A, 'background');
+  t.store.patch(A, { name: 'same', pendingAgent: 'codex' });
+  t.advance(BACKGROUND_START_MS);
+  t.svc.tick();
+  expect(t.store.ids()).toEqual([]);
+});
+
+it('регистрация раньше окна сохраняет возможность attach и не заменяет ручной show', () => {
+  const t = setup();
+  t.store.set(A, 'background');
+  t.store.patch(A, { name: 'same', pendingAgent: 'codex' });
+  const vendors = { [B]: { vendor: 'codex', spawnId: A } };
+  t.store.bindAgents(vendors);
+  expect(t.store.get(A)?.pendingAgent).toBe('codex');
+  t.store.patch(A, { hwnd: 1 });
+  t.store.set(B, 'show');
+  t.store.bindAgents(vendors);
+  expect(t.store.ids()).toEqual([B]);
+  expect(t.store.get(B).mode).toBe('show');
+});
+
+it('auto между регистрацией и тиком отменяет перенос', async () => {
+  const t = setup({ sessions: { 1: B } });
+  t.store.set(A, 'background');
+  t.store.patch(A, { name: 'same', pendingAgent: 'codex', hwnd: 1 });
+  t.winMan.claudeWtWindowSessions.mockImplementation((windows, bind) => {
+    bind?.({ [B]: { vendor: 'codex', spawnId: A } });
+    return [{ id: 1, sessionId: B }];
+  });
+  const cmds = taskbarHideCommands({ store: t.store, service: t.svc, log: vi.fn() });
+  await cmds['claude-window-taskbar']({ id: B, taskbar: null });
+  expect(t.store.ids()).toEqual([]);
+});
+
+it('при совпадении заголовков спрашивает состояние обоих зарегистрированных агентов', () => {
+  const t = setup({ sessions: { 1: B, 2: B } });
+  for (const [id, hwnd] of [['one', 1], ['two', 2]]) {
+    t.store.set(id, 'background');
+    t.store.patch(id, { hwnd, name: 'same', pendingAgent: 'agy' });
+  }
+  t.store.bindAgents({ [B]: { vendor: 'agy', spawnId: 'two' }, [A]: { vendor: 'agy', spawnId: 'one' } });
+  t.svc.tick();
+  expect(t.store.get(B).hwnd).toBe(2);
+  expect(t.winMan.claudeWtWindowAgents.mock.lastCall[0].map(w => w.taskbarSessionId)).toEqual([A, B]);
+});

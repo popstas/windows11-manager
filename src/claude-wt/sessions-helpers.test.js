@@ -407,6 +407,10 @@ describe('codex в дампе', () => {
     }
   });
 
+  it('indexVendors сохраняет spawnId', () => {
+    expect(indexVendors({ sessions: [codex({ spawnId: 'start' })] }).x1.spawnId).toBe('start');
+  });
+
   it('indexVendors: только codex и agy, agent с updated из activityAt', () => {
     const agy = { ...codex({ id: 'a1', title: 'agy-adopt' }), vendor: 'agy' };
     expect(indexVendors({ sessions: [session(), codex(), agy] })).toEqual({

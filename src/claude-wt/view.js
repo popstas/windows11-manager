@@ -160,8 +160,10 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
  *
  * Окно без сессии в ответ не попадает.
  */
-function claudeWtWindowSessions(windows) {
-  return windowSessions(windows).out;
+function claudeWtWindowSessions(windows, onVendors) {
+  const { out, vendors } = windowSessions(windows);
+  onVendors?.(vendors);
+  return out;
 }
 
 /**
@@ -187,7 +189,7 @@ function windowSessions(windows, onBellMailTitles, bellWindows = windows) {
     // Заголовок без префиксов zellij/WezTerm: по нему ищется сессия и по нему
     // же — значок проекта (badges, src/claude-wt/window-icons-helpers.js).
     const title = stripTitleDecoration(w.title);
-    const hit = resolveSession(title, index, state.slots);
+    const hit = w.taskbarSessionId ? { id: w.taskbarSessionId } : resolveSession(title, index, state.slots);
     if (!hit) continue;
     const slot = state.slots[hit.id] ?? state.marks?.[hit.id];
     out.push({
