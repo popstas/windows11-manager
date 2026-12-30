@@ -231,11 +231,18 @@ describe('dashboardHtml', () => {
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
   });
 
-  it('единственный JS — держит экран (Wake Lock), без него в подвале «экран погаснет»', () => {
+  it('единственный script содержит Wake Lock и masonry-раскладку с fallback CSS grid', () => {
     const html = page([node(sess())]);
     expect(html.match(/<script/g)).toHaveLength(1);
     expect(html).toContain("navigator.wakeLock.request('screen')");
     expect(html).toContain('экран погаснет');
+    // Fallback CSS grid остаётся для случая без JS.
+    expect(html).toContain('.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 18px;');
+    // Masonry CSS и JS-раскладка по колонкам .col.
+    expect(html).toContain('.grid.masonry { display: flex; gap: 18px; align-items: flex-start; }');
+    expect(html).toContain('.grid.masonry > .col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 18px; }');
+    expect(html).toContain("c.className='col'");
+    expect(html).toContain("addEventListener('resize',layout)");
     // Обновление не зависит от скрипта: его делает meta refresh.
     expect(html.indexOf('http-equiv="refresh"')).toBeLessThan(html.indexOf('<script'));
   });

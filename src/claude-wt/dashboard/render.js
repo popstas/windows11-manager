@@ -4,9 +4,11 @@
  * вид — демо, одобренное Стасом (4a, 02.12).
  *
  * Страницу смотрят издалека и редко: цвет говорит всё, текст вторичен. JS на
- * странице только для Wake Lock (`WAKE_LOCK_JS`). Перечитывает её браузер сам
- * (`meta refresh` раз в 10 с, решение Стаса 02.12), так что упавший менеджер
- * виден ошибкой браузера, а не застывшей картинкой.
+ * странице минимален: masonry-раскладка (`MASONRY_JS`, без дыр под короткими
+ * карточками) и Wake Lock (`WAKE_LOCK_JS`). Без JS `.grid` остаётся обычной
+ * CSS-сеткой. Перечитывает страницу браузер сам (`meta refresh` раз в 10 с,
+ * решение Стаса 02.12), так что упавший менеджер виден ошибкой браузера, а не
+ * застывшей картинкой.
  *
  * Статус, цвета, пороги кольца и метки — с доски StreamDock (dock/render.js,
  * dock/slots.js): дашборд и кнопки обязаны говорить одним цветом.
@@ -24,6 +26,8 @@ import { DIM_OPACITY, STALE_HOURS, COMPACT_STALE_MINUTES, isDimmed } from './dim
 import { dimmedLast } from './tree.js';
 
 const REFRESH_SEC = 10;
+const GRID_GAP = 18;
+const GRID_MIN_COL = 380;
 
 // Кольцо по глубине: корень, ребёнок, внук и глубже.
 const RING_SIZES = [76, 52, 42];
@@ -34,7 +38,9 @@ const PAGE_BG = '#0f0f11';
 const CSS = `
   * { box-sizing: border-box; }
   html, body { margin: 0; background: ${PAGE_BG}; color: #fff; font-family: ${FONT}; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 18px; padding: 18px; align-items: start; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(${GRID_MIN_COL}px, 1fr)); gap: ${GRID_GAP}px; padding: ${GRID_GAP}px; align-items: start; }
+  .grid.masonry { display: flex; gap: ${GRID_GAP}px; align-items: flex-start; }
+  .grid.masonry > .col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: ${GRID_GAP}px; }
   .s { border-radius: 14px; padding: 14px 16px 16px; }
   .s .head { display: flex; align-items: flex-start; gap: 12px; }
   .s .txt { flex: 1; min-width: 0; }
@@ -183,9 +189,25 @@ function block({ session, children }, depth, parentProject, dim, levels, cache) 
     + `${kids}${model}</div>`;
 }
 
-// Единственный JS на странице (решение Стаса 02.12): не дать экрану смотрящей
-// машины уснуть. Wake Lock есть только в безопасном контексте, а дашборд — на
-// http://, поэтому на смотрящем Chrome нужен флаг
+// Masonry-раскладка без вертикальных дыр под короткими карточками (31.12):
+// число колонок совпадает с fallback CSS grid, карточки из исходного порядка
+// (`dimmedLast` внизу) кладутся в самую короткую колонку (при равенстве — левую).
+const MASONRY_JS = '(function(){var g=document.querySelector(\'.grid\');if(!g)return;'
+  + 'var items=[].slice.call(g.children),cur=0;'
+  + 'function layout(){var cs=getComputedStyle(g),'
+  + 'w=g.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight),'
+  + `n=Math.max(1,Math.floor((w+${GRID_GAP})/(${GRID_MIN_COL}+${GRID_GAP})));`
+  + 'if(n===cur)return;cur=n;g.classList.add(\'masonry\');'
+  + 'var cols=[],i;for(i=0;i<n;i++){var c=document.createElement(\'div\');c.className=\'col\';cols.push(c);}'
+  + 'g.textContent=\'\';for(i=0;i<n;i++)g.appendChild(cols[i]);'
+  + 'for(i=0;i<items.length;i++){var best=cols[0],h=best.offsetHeight,j;'
+  + 'for(j=1;j<n;j++){if(cols[j].offsetHeight<h){best=cols[j];h=cols[j].offsetHeight;}}'
+  + 'best.appendChild(items[i]);}}'
+  + 'layout();window.addEventListener(\'resize\',layout);})();';
+
+// Wake Lock (решение Стаса 02.12): не дать экрану смотрящей машины уснуть.
+// Wake Lock есть только в безопасном контексте, а дашборд — на http://,
+// поэтому на смотрящем Chrome нужен флаг
 // chrome://flags/#unsafely-treat-insecure-origin-as-secure с адресом страницы.
 // Без него в подвале остаётся «экран погаснет» — видно, что флаг не встал.
 // Обновление от скрипта не зависит, его делает meta refresh; блокировка
@@ -233,7 +255,7 @@ function dashboardHtml(roots, {
     '<body>',
     body,
     `<div class="foot">${esc(host)} · обновлено ${clock(now)}<span id="wl"> · экран погаснет</span></div>`,
-    `<script>${WAKE_LOCK_JS}</script>`,
+    `<script>${MASONRY_JS}${WAKE_LOCK_JS}</script>`,
     '</body>',
     '</html>',
   ].join('\n');
