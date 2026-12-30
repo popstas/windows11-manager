@@ -11,7 +11,8 @@ nb 13.12; выравнивание ручного ввода на доске —
 (`verifyVendorInput`/`sameInput`) и при подтверждении ухода текста по пустому
 полю. У Codex требуется жирный `›` между рамками и нижний подвал:
 `← for agents` / `? for shortcuts` либо измеренная строка статуса
-`model · session · Context N% used` (подсказки исчезают после вставки текста).
+`model · session · Context N% used` (в `codex-cli 0.180.0` также `model · Context N% used · ...`,
+подсказки исчезают после вставки текста).
 Faint подсказка не текст, видимая строка с теми же словами — черновик. Copy mode
 и отсутствие подвала возвращают `null`. Свёрнутая вставка `[Pasted Content N chars]`
 даёт `null` в `inputBox` (авто-Enter доски отказывает), но распознаётся как
@@ -86,7 +87,11 @@ effort — выровненная вправо модель под нижней 
 принимается через `landedOpaque`, если `visibleText` без пробелов не короче 10
 символов, строго короче вставленного текста и совпадает с его концом;
 застрявшая после Enter свёрнутая или прокрученная вставка (`state !== null`,
-`state.text === null`) в `textLeft` даёт `unclear` с причиной `в поле ввода текст`. Хук `agy-progress.py` (`source: agy`)
+`state.text === null`) в `textLeft` даёт `unclear` с причиной `в поле ввода текст`.
+В `agy 1.6.5` длинная многострочная вставка (от 13 строк) сворачивается в
+`[Pasted text #N +M lines]`, где `M` равно числу строк (`newlines + 1`):
+`agyInputBox` возвращает `{ text: null, visibleText: text }`, а `landedOpaque`
+принимает точную плашку при совпадении `M` (от 3 строк) без лишнего текста вокруг. Хук `agy-progress.py` (`source: agy`)
 публикует `asked.json` и `answer.json` с общим `turnId` до `state.json`; у
 чистой сессии без ответа (`turnId: ""`) `replyGuard` использует ключ `idle:<turnAt>`.
 

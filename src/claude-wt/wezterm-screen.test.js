@@ -38,6 +38,11 @@ describe('Codex input safety', () => {
     expect(inputBox(`${shown}\nNew activity · ^c copy · enter copy & follow · esc clear`, 'codex')).toBeNull();
     expect(inputBox(shown.split('\n').slice(0, 3).join('\n'), 'codex')).toBeNull();
     expect(inputBox(shown.replace('Context 15% used', 'No recognized status'), 'codex')).toBeNull();
+    const codex0180 = shown.replace(
+      /^.*Context 15% used.*$/m,
+      '  GPT-6.3 Astra low · Context 1% used · 5h 0% left · /tmp/stand-enter-test',
+    );
+    expect(inputBox(codex0180, 'codex')).toBe('1a');
   });
 
   it('never accepts the Claude prompt for an indexed Codex session', () => {
@@ -269,6 +274,20 @@ describe('landedOpaque', () => {
     expect(landedOpaque('1234567890', 'prefix1234567890', 'agy')).toBe(true);
     expect(landedOpaque('другой длинный хвост текста', fullText, 'agy')).toBe(false);
     expect(landedOpaque(topState.visibleText, topState.visibleText, 'agy')).toBe(false);
+  });
+
+  it('agy: свёрнутая плашка [Pasted text #N +M lines] (M = newlines + 1, >= 3) без лишнего текста', () => {
+    const lines14 = Array.from({ length: 14 }, (_, i) => `Строка ${i + 1}`).join('\n');
+    const lines3 = 'a\nb\nc';
+    const lines2 = 'a\nb';
+    const collapsed = agyFixture('draft').replace('1a 2b', '[Pasted text #2 +14 lines]');
+    expect(inputBox(collapsed, 'agy')).toBeNull();
+    expect(inputBoxState(collapsed, 'agy')).toEqual({ text: null, visibleText: '[Pasted text #2 +14 lines]' });
+    expect(landedOpaque('[Pasted text #2 +14 lines]', lines14, 'agy')).toBe(true);
+    expect(landedOpaque('[Pasted text #6 +13 lines]', lines14, 'agy')).toBe(false);
+    expect(landedOpaque('[Pasted text #2 +14 lines] x', lines14, 'agy')).toBe(false);
+    expect(landedOpaque('[Pasted text #1 +3 lines]', lines3, 'agy')).toBe(true);
+    expect(landedOpaque('[Pasted text #1 +2 lines]', lines2, 'agy')).toBe(false);
   });
 
   it('claude и неизвестный агент не поддерживают landedOpaque', () => {

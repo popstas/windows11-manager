@@ -116,8 +116,8 @@ function codexInputBox(screen) {
   const hints = footer.join(' ');
   const shortcutFooter = /←\s+for agents/u.test(hints) && /\?\s+for shortcuts/u.test(hints);
   // nb live acceptance: typing hides the shortcut hints, while the status
-  // template still has model · session · Context N% used below the rule.
-  const statusFooter = footer.some((line) => /^\s*\S.*\s·\s+\S.*\s·\s+Context (?:100|[1-9]?\d)% used(?:\s|·|$)/u.test(line));
+  // template still has model · [session · ]Context N% used below the rule (codex-cli 0.180.0).
+  const statusFooter = footer.some((line) => /^\s*\S.*\s·\s+Context (?:100|[1-9]?\d)% used(?:\s|·|$)/u.test(line));
   if (footer.length > 4 || (!shortcutFooter && !statusFooter)
     || /copy & follow|copy mode/u.test(hints)) return null;
   let start = end - 1;
@@ -253,7 +253,11 @@ function agyInputBox(screen) {
       }
     }
     const text = body.map((line, i) => (i === 0 ? line.replace(/^> ?/u, '') : line.slice(2))).join('\n').trim();
-    return { text, visibleText: text, output };
+    return {
+      text: /\[Pasted text #\d+(?: \+\d+ lines)?\]/u.test(text) ? null : text,
+      visibleText: text,
+      output,
+    };
   }
   return null;
 }

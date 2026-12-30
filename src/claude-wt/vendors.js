@@ -94,6 +94,11 @@ const VENDORS = Object.freeze({
     strict: true,
     inputBox: agyInputBox,
     landedOpaque: (visibleText, text) => {
+      const m = /^\[Pasted text #\d+ \+(\d+) lines\]$/u.exec(String(visibleText ?? ''));
+      if (m) {
+        const lines = (String(text ?? '').match(/\n/g) ?? []).length + 1;
+        return lines >= 3 && Number(m[1]) === lines;
+      }
       const tail = String(visibleText ?? '').replace(/\s/gu, '');
       const want = String(text ?? '').replace(/\s/gu, '');
       return tail.length >= 10 && want.length > tail.length && want.endsWith(tail);

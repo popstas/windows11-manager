@@ -499,6 +499,30 @@ describe('agy Answer delivery', () => {
     expect(logs.some((l) => l.includes('в поле ввода текст'))).toBe(true);
     expect(sent).toEqual([[42, fullAgyNotes, true], [42, '\r', false]]);
   });
+
+  it('свёрнутая плашка [Pasted text #N +M lines] в agy 1.6.5 жмёт Enter при точном числе строк и отказывает при несовпадении', async () => {
+    const { answers, world, sent } = agySetup();
+    Object.assign(world.found.alpha, { choices: null, turnAt: 200.1, summary: 'Готово' });
+    world.rows[0].agentAsks = false;
+    const text14 = Array.from({ length: 14 }, (_, i) => `Строка ${i + 1}`).join('\n');
+    world.onSend = (t) => {
+      world.screen = (box) => agyScreen(t !== '\r' ? '[Pasted text #2 +14 lines]' : box, LINE);
+    };
+    const f1 = await answers.frame('s1');
+    expect((await answers.press({ id: 's1', version: f1.version, picks: [], notes: text14 })).body.result).toBe('sent');
+    expect(sent).toEqual([[42, text14, true], [42, '\r', false]]);
+
+    const { answers: a2, world: w2, sent: s2 } = agySetup();
+    Object.assign(w2.found.alpha, { choices: null, turnAt: 200.1, summary: 'Готово' });
+    w2.rows[0].agentAsks = false;
+    w2.onSend = () => {
+      w2.screen = () => agyScreen('[Pasted text #6 +13 lines]', LINE);
+    };
+    const f2 = await a2.frame('s1');
+    const r2 = await a2.press({ id: 's1', version: f2.version, picks: [], notes: text14 });
+    expect(r2.body.result).toBe('unclear');
+    expect(s2).toEqual([[42, text14, true]]);
+  });
 });
 
 describe('createSessionAnswers: кадр', () => {
