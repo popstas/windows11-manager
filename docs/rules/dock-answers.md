@@ -53,8 +53,12 @@ state.json; уход текста сверяется по пустому пол�
 `answer.turnId`, `asked.turnId` и `choices.id` / `asked.id` совпадают. При
 несовпадении текст файла не показывается, у review остаётся сводка.
 Identity Codex review включает turnId; `at >= turnAt` проверяется вместе с
-ним. Дамп сохраняет contextPct, а новый active важнее старого review хука
-(updated дампа целый, его turnAt сохраняет доли секунды).
+ним. Дамп сохраняет contextPct, новый active важнее старого review хука
+(updated дампа целый, его turnAt сохраняет доли секунды), а при обрыве хода
+(`UserPromptSubmit` → `state: active` в хуке без `Stop`) более свежий
+не-`active` rollout перекрывает залипший `active` хука с сохранением `humanAt`
+(`Math.max(hook.humanAt, value.humanAt)`). `codex.validTurn` принимает
+`state: active` без `turnId`.
 
 **Antigravity CLI (`agy`) в Answer и на доске** (снимки nb 13.12, `agy 1.5.30`,
 и 17.12, `agy 1.6.0`; выравнивание ручного ввода на доске — решение Стаса 17.12). Те же правила и
@@ -552,7 +556,10 @@ effort — выровненная вправо модель под нижней 
   подтверждена»), здесь нет — такая сессия в числе трея есть, а в списке пикера
   нет. Список не прочитан — 500, а не пустой `waiting`.
 - **История значимых ответов** (22.12, `dock/answers-history.js`, `readAnswers`
-  в `asked.js`; только Claude Code — файл пишет хук ccfzf). `<progressDir>/<id>.answers.json`
+  в `asked.js`; Claude Code, Codex и `agy` — файл пишет хук ccfzf; `itemSeen`
+  сохраняет реальный `vendor` из живого кадра, строки сессии или `source`
+  прогресса, а у самозакрытой — из дампа, без `compactOk` и с отказом `/` у
+  строгих вендоров). `<progressDir>/<id>.answers.json`
   — до 10 пунктов `questions`/`marked`, от старых к новым. `GET …?id=&entry=`
   (`entry` — id пункта или `live`), в `press` — `entry` (нет — `live`). Кадр с
   `id` несёт `history: {index, total, prev, next, at, kind, id}` и `entry`;
@@ -574,7 +581,8 @@ effort — выровненная вправо модель под нижней 
   `refused` (ещё «окно сессии сменилось», «состояние сессии не прочитано»). `history` в версию не входит, версии — по паре `id` +
   `entry`. После отправки из пикера пункты до последнего считаются отвеченными,
   не дожидаясь `humanAt`.
-- **Самозакрытые сессии** (26.12, `dock/closed-answers.js`; только Claude Code).
+- **Самозакрытые сессии** (26.12, `dock/closed-answers.js`; Claude Code, Codex
+  и `agy`).
   Итог сессии, закрывшей себя сама, стоит в очереди, пока его не прочтут.
   Список пишет ccfzf: `<progressDir>/self-closed.json`
   `{items: [{id, name, at, closedAt}]}` (`at` — время итога). Читает фон службы
@@ -597,7 +605,10 @@ effort — выровненная вправо модель под нижней 
   панели задач (отметка `background`; её `since` — прежний `updated` из
   `state.json`, стартом считается только состояние новее), ответ уходит первым сообщением
   (`claudeWt.launch` + ` -- -- "<текст>"` через base64, конфиг не меняется; в
-  `launch` нет `ccfzf --session {id}` последним аргументом — отказ). Только Claude Code, не местная,
+  `launch` нет `ccfzf --session {id}` последним аргументом — отказ). Агенты с
+  `resumableAnswer: true` в `vendors.js` (Claude Code, Codex и `agy`;
+  slash-команды `/` у строгих вендоров по-прежнему отклоняются с 400), не
+  местная,
   `live: false` в дампе (`true` и неизвестный — нет: `ccfzf --session`
   присоединился бы и выбросил текст), закрывшаяся сама или с причиной «окна
   нет» («в окне другая сессия» — нет), и только на последнем сообщении (старые
