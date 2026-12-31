@@ -36,9 +36,10 @@ import { quietHidesButton } from '../taskbar-helpers.js';
 
 /**
  * Расширяет набор корневых отложенных id всеми их потомками по карте `heads`
- * (`{ [childId]: headId }`), с защитой от циклов.
+ * (`{ [childId]: headId }`), с защитой от циклов. `closed` — id закрытых сессий:
+ * такая гасит только себя, её живые потомки уже сами по себе.
  */
-function expandSnoozed(snoozed, heads) {
+function expandSnoozed(snoozed, heads, closed = new Set()) {
   const out = new Set(snoozed ?? []);
   if (!out.size || !heads || typeof heads !== 'object') return out;
   for (const id of Object.keys(heads)) {
@@ -46,7 +47,7 @@ function expandSnoozed(snoozed, heads) {
     const seen = new Set([id]);
     let cur = heads[id];
     while (typeof cur === 'string' && cur && !seen.has(cur)) {
-      if (out.has(cur)) {
+      if (out.has(cur) && !closed.has(cur)) {
         for (const node of seen) out.add(node);
         break;
       }

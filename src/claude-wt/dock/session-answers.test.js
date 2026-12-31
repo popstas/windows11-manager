@@ -67,7 +67,7 @@ function setup(deps = {}) {
   const logs = [];
   let n = 0;
   const winMan = {
-    claudeWtSessions: vi.fn(() => ({ ok: true, sessions: world.rows, ...(world.heads ? { heads: world.heads } : {}) })),
+    claudeWtSessions: vi.fn(() => ({ ok: true, sessions: world.rows, ...(world.heads ? { heads: world.heads } : {}), closed: world.closedIds })),
     getWindowById: vi.fn((hwnd) => {
       const w = world.windows[hwnd];
       return w ? { path: w.path, processId: w.processId, getTitle: () => w.title } : null;
@@ -3549,6 +3549,20 @@ describe('createSessionAnswers: snooze и пробуждение (Claude, Codex,
     // После снятия snooze все возвращаются в очередь.
     snoozed = new Set();
     expect(answers.waiting().map((w) => w.id)).toEqual(['s2', 's1', 's3', 'c1', 'c2']);
+  });
+
+  it('отложенная закрытая head не гасит живых потомков в очереди', () => {
+    const { answers, world } = setup({ snoozedIds: () => new Set(['gone']) });
+    world.heads = { s2: 'gone' };
+    world.closedIds = new Set(['gone']);
+    expect(answers.waiting().map((w) => w.id)).toContain('s2');
+  });
+
+  it('то же в кадре Answer', async () => {
+    const { answers, world } = setup({ snoozedIds: () => new Set(['gone']) });
+    world.heads = { s2: 'gone' };
+    world.closedIds = new Set(['gone']);
+    expect((await answers.frame()).waiting.map((w) => w.id)).toContain('s2');
   });
 
   it('wokenUnreadAt возвращает проснувшуюся просмотренную живую сессию (в т.ч. Codex) в waiting и кадр', async () => {

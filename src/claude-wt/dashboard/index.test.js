@@ -182,4 +182,18 @@ describe('snoozed на дашборде', () => {
     expect(html).not.toContain('t-g');
     expect(html).toContain('t-x');
   });
+
+  it('отложенная закрытая head не прячет живых детей и внуков', () => {
+    const s = (id, headId) => ({ id, title: `t-${id}`, cwd: `/p/${id}`, open: true, headId, agentState: 'idle' });
+    const dash = createDashboard({
+      winMan: {
+        claudeWtSessions: () => ({
+          ok: true, sessions: [s('k', 'h'), s('g', 'k')], heads: { k: 'h', g: 'k' }, closed: new Set(['h']),
+        }),
+      },
+      log: vi.fn(), host: 'nb', now: NOW, snoozedIds: () => new Set(['h']),
+    });
+    expect(dash.html()).toContain('t-k');
+    expect(dash.html()).toContain('t-g');
+  });
 });

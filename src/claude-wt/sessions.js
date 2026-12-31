@@ -394,6 +394,7 @@ function loadSessionSourcesFor(cfg, nowMs = Date.now(), home = os.homedir()) {
     deploys: mergeField(all, 'deploys'),
     heads: mergeField(all, 'heads'), leaves: mergeField(all, 'leaves'), owners: mergeField(all, 'owners'),
     vendors: mergeField(all, 'vendors'), contexts: mergeField(all, 'contexts'), cacheAts: mergeField(all, 'cacheAts'),
+    live: mergeField(all, 'live'),
   };
 }
 

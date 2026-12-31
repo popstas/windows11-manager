@@ -626,6 +626,7 @@ describe('loadSessionSourcesFor', () => {
       cacheAts: { r1: 100, l1: 200 },
       // false тоже хранится: удалённый источник перебивает местный булевым.
       leaves: { r1: true, l1: false },
+      live: { r1: true, 'r1-bg': true, l1: true, 'l1-bg': true },
       owners: loadProjectOwnersFor(cfg, 1, dir),
       vendors: loadVendorsFor(cfg, 1, dir),
       contexts: {},

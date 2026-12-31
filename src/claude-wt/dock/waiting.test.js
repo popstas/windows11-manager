@@ -158,6 +158,15 @@ describe('expandSnoozed', () => {
     expect([...root]).toEqual(['h']);
   });
 
+  it('закрытая гасит только себя; свой snooze живого потомка дерево под ним гасит', () => {
+    const heads = { c1: 'h', g1: 'c1' };
+    const closed = new Set(['h']);
+    expect([...expandSnoozed(new Set(['h']), heads, closed)]).toEqual(['h']);
+    expect([...expandSnoozed(new Set(['h', 'c1']), heads, closed)].sort()).toEqual(['c1', 'g1', 'h']);
+    // Закрытый посередине цепочки не обрывает отложенность живой head.
+    expect([...expandSnoozed(new Set(['h']), heads, new Set(['c1']))].sort()).toEqual(['c1', 'g1', 'h']);
+  });
+
   it('не зацикливается на петлях в heads', () => {
     const heads = { a: 'b', b: 'a', self: 'self', kid: 'h', loopSnooze: 's', s: 'loopSnooze' };
     expect([...expandSnoozed(new Set(['h', 's']), heads)].sort()).toEqual(['h', 'kid', 'loopSnooze', 's']);

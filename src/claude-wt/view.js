@@ -120,7 +120,7 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   // замершей на том, что сказала перед уходом в фон.
   //
   // Всё из дампов — одним проходом: каждый проход — сетевой stat.
-  const { index, agents, shells, deploys, heads, leaves, owners, vendors, contexts, cacheAts } = loadSessionSourcesFor(cfg);
+  const { index, agents, shells, deploys, heads, leaves, owners, vendors, contexts, cacheAts, live } = loadSessionSourcesFor(cfg);
   const minimized = new Set();
   const opened = new Map();
   const openMap = openSessionMap(index, state, minimized, opened);
@@ -158,7 +158,9 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   // `heads` — полное дерево head-сессий из того же прохода: в `list` только
   // сессии со слотом на этой машине, и обход потомков (ряд группы на доске)
   // оборвался бы на промежуточном coord без слота.
-  return { ok: true, sessions: list, heads };
+  // Только явное `live: false`: про сессию без поля дампа «не знаем».
+  const closed = new Set(Object.keys(live ?? {}).filter((id) => live[id] === false));
+  return { ok: true, sessions: list, heads, closed };
 }
 
 /**

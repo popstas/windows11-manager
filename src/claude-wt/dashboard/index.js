@@ -33,7 +33,7 @@ function createDashboard({ winMan, log = () => {}, host = os.hostname(), now = (
       try {
         const res = winMan.claudeWtSessions({ openOnly: true });
         if (!res?.ok) throw new Error(res?.reason || 'сессии недоступны');
-        roots = pruneTree(buildTree(res.sessions), snoozedIds(), res.heads);
+        roots = pruneTree(buildTree(res.sessions), snoozedIds(), res.heads, res.closed);
       } catch (e) {
         error = e.message;
         log(`dashboard: сессии не прочитаны — ${error}`, 'error');

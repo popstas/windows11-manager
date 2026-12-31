@@ -17,13 +17,13 @@ const session = (over = {}) => ({
   ...over,
 });
 
-function fakeWinMan(sessions) {
+function fakeWinMan(sessions, extra = {}) {
   const calls = { count: 0 };
   return {
     calls,
     claudeWtSessions() {
       calls.count += 1;
-      return { ok: true, sessions };
+      return { ok: true, sessions, ...extra };
     },
   };
 }
@@ -1009,5 +1009,15 @@ describe('waiting(): snooze и пробуждение', () => {
     dock.refreshWaiting();
     expect(dock.waiting().map((w) => w.id)).toEqual(['head', 'kid', 'codex-s']);
     expect(winMan.calls.count).toBe(1);
+  });
+
+  it('отложенная закрытая head не гасит живых потомков', () => {
+    const kid = session({ id: 'kid', title: 'kid', windowId: 2, headId: 'gone', agentState: 'question', agentSeen: false });
+    const winMan = fakeWinMan([kid], { heads: { kid: 'gone' }, closed: new Set(['gone']) });
+    const dock = createDock({ winMan, config: CONFIG, log: () => {}, snoozedIds: () => new Set(['gone']) });
+    dock.frame();
+    expect(dock.waiting().map((w) => w.id)).toEqual(['kid']);
+    dock.refreshWaiting();
+    expect(dock.waiting().map((w) => w.id)).toEqual(['kid']);
   });
 });

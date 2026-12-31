@@ -426,7 +426,7 @@ function createSessionAnswers({
     const rows = res.sessions ?? [];
     const heads = {};
     for (const s of rows) if (typeof s.headId === 'string' && s.headId && s.headId !== s.id) heads[s.id] = s.headId;
-    return { rows, heads: { ...heads, ...(res.heads ?? {}) } };
+    return { rows, heads: { ...heads, ...(res.heads ?? {}) }, closed: res.closed };
   }
 
   // Показ кадра берёт список из кеша службы: чтение мимо него вешало кадр на
@@ -497,9 +497,9 @@ function createSessionAnswers({
    * Общее у ждущих кадра и значка трея, без экрана: правила доски
    * (`waitingSessions`), есть что отвечать, только что не отвечена, окно WezTerm.
    */
-  function* candidates(rows, includeSeen, heads = {}) {
+  function* candidates(rows, includeSeen, heads = {}, closedIds) {
     const byId = new Map(rows.map((s) => [s.id, s]));
-    const snoozed = expandSnoozed(snoozedIds(), heads);
+    const snoozed = expandSnoozed(snoozedIds(), heads, closedIds);
     for (const w of waitingSessions(rows, childIds(), dimmedIds(), { includeSeen, snoozed, wokenUnreadAt })) {
       const s = byId.get(w.id);
       if (askable(s) && !held(w.id) && inWezterm(s)) yield { w, s };
@@ -517,8 +517,8 @@ function createSessionAnswers({
    * через кеш службы (без `oneOff`). Отказ чтения — исключение, а не пустой список.
    */
   function waiting() {
-    const { rows, heads } = sessionsOrThrow({ openOnly: true });
-    return [...Array.from(candidates(rows, false, heads), ({ w }) => ({ id: w.id, name: w.label })), ...closedWaiting(rows)];
+    const { rows, heads, closed: gone } = sessionsOrThrow({ openOnly: true });
+    return [...Array.from(candidates(rows, false, heads, gone), ({ w }) => ({ id: w.id, name: w.label })), ...closedWaiting(rows)];
   }
 
   /**
@@ -530,9 +530,9 @@ function createSessionAnswers({
    * (кадр `review`) экран тут не читают и answer.json тоже: текст — только у
    * цели кадра (`withText`).
    */
-  async function waitingOf(rows, seen, includeSeen, heads = {}) {
+  async function waitingOf(rows, seen, includeSeen, heads = {}, gone) {
     const out = [];
-    for (const { w, s } of candidates(rows, includeSeen, heads)) {
+    for (const { w, s } of candidates(rows, includeSeen, heads, gone)) {
       if (s.agentAsks !== true || uncertainIds.has(w.id) || strictAnsweredIds.has(w.id) || replyGuard.hasSession(w.id)) {
         const inspected = await inspect(w.id, rows);
         seen.set(w.id, inspected);
@@ -775,9 +775,9 @@ function createSessionAnswers({
 
   async function frame(id, { fresh = false, includeSeen = false, hwnd, entry } = {}) {
     const seq = ++frameSeq;
-    const { rows, heads } = readSessions({ fresh });
+    const { rows, heads, closed: gone } = readSessions({ fresh });
     const seen = new Map();
-    const waiting = await waitingOf(rows, seen, includeSeen, heads);
+    const waiting = await waitingOf(rows, seen, includeSeen, heads, gone);
     const look = async (sid) => {
       if (fresh || !seen.has(sid)) seen.set(sid, await inspect(sid, rows, { fresh }));
       return seen.get(sid);
