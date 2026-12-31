@@ -44,24 +44,43 @@ function readEntries(file) {
 // Где служба держит отметки; демон и CLI читают тот же файл, из любого cwd.
 const taskbarMarksFile = () => path.join(REPO_ROOT, 'data', 'session-taskbar.json');
 
-let background = { file: '', mtime: 0, ids: new Set() };
+let background = { file: '', mtime: 0, ids: new Set(), windows: [] };
 
-/**
- * Сессии с отметкой `background` — для списка и файла окон: такая свёрнута, но
- * читателям свёрнутой не называется, иначе пикер и дашборд её погасили бы. Один
- * statSync на вызов (зовёт тик демона). Нет файла — пусто.
- */
-function backgroundIds(file = taskbarMarksFile()) {
+// Один statSync на вызов (зовёт тик демона). Нет файла — пусто.
+function readBackground(file) {
   try {
     const mtime = fs.statSync(file).mtimeMs;
     if (file !== background.file || mtime !== background.mtime) {
-      const ids = Object.entries(readEntries(file)).filter(([, e]) => e.mode === 'background').map(([id]) => id);
-      background = { file, mtime, ids: new Set(ids) };
+      const entries = Object.entries(readEntries(file)).filter(([, e]) => e.mode === 'background');
+      background = {
+        file, mtime,
+        ids: new Set(entries.map(([id]) => id)),
+        windows: entries.filter(([, e]) => (e.pendingAgent || e.boundAgent) && Number.isFinite(e.hwnd))
+          .sort(([, a], [, b]) => a.at - b.at)
+          .map(([key, e]) => ({ hwnd: e.hwnd, key, pending: Boolean(e.pendingAgent), name: e.name })),
+      };
     }
-    return background.ids;
+    return background;
   } catch {
-    return new Set();
+    return { ids: new Set(), windows: [] };
   }
+}
+
+/**
+ * Сессии с отметкой `background` — для списка и файла окон: такая свёрнута, но
+ * читателям свёрнутой не называется, иначе пикер и дашборд её погасили бы.
+ */
+function backgroundIds(file = taskbarMarksFile()) {
+  return readBackground(file).ids;
+}
+
+/**
+ * Окна скрытых запусков codex и agy: заголовок у них может совпасть, и чьё окно,
+ * знает только отметка (`markedOwners`). Те же отметки, по которым кнопка идёт
+ * по hwnd (`taskbarAgentIds` службы).
+ */
+function backgroundWindows(file = taskbarMarksFile()) {
+  return readBackground(file).windows;
 }
 
 function createTaskbarHideStore({ file, now = () => Date.now() }) {
@@ -153,4 +172,4 @@ function createTaskbarHideStore({ file, now = () => Date.now() }) {
   };
 }
 
-export { createTaskbarHideStore, taskbarMarksFile, backgroundIds, KEEP_MS };
+export { createTaskbarHideStore, taskbarMarksFile, backgroundIds, backgroundWindows, KEEP_MS };

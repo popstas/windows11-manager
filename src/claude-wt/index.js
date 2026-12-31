@@ -8,7 +8,7 @@ import { movedDesktop } from '../placement-helpers.js';
 import { noAutoplaceIds } from '../no-autoplace.js';
 import { getWindowsMonitors } from '../monitors.js';
 import { virtualDesktop } from '../virtual-desktop.js';
-import { loadSessionIndexFor, loadBackgroundAgentsFor, loadVendorsFor } from './sessions.js';
+import { loadSessionIndexFor, loadSessionRowsFor, loadBackgroundAgentsFor, loadVendorsFor } from './sessions.js';
 import { readState, writeState, upsertSlot, pruneStateFile } from './state.js';
 import {
   buildWindowsFile,
@@ -44,7 +44,7 @@ import {
   applyPendingUnread,
 } from './daemon-helpers.js';
 import { loadProgress, withVendorAgents } from './progress.js';
-import { backgroundIds } from './taskbar-hide-store.js';
+import { backgroundIds, backgroundWindows } from './taskbar-hide-store.js';
 import { snoozedUntil, snoozeWakesFile } from './snooze-wakes.js';
 import { activeAgent } from './view-helpers.js';
 // Цикл с view.js безвреден: обе стороны зовут друг друга только из функций.
@@ -270,6 +270,7 @@ async function claudeWtTick(tickGen = null) {
   // висит до таймаута, а потом записывает зажатую позицию поверх исходной.
   const monitors = windows.length ? getWindowsMonitors() : [];
   const seenWindows = prevWindows;
+  const hidden = backgroundWindows();
   const { nextWindows, actions, bindings, nextState } = step({
     prevWindows: seenWindows,
     windows,
@@ -282,6 +283,8 @@ async function claudeWtTick(tickGen = null) {
     // процесс — служба MQTT, — и запомненный список не узнал бы о новой.
     noAutoplace: noAutoplaceIds(),
     background: backgroundIds(),
+    marks: hidden,
+    rows: hidden.length ? loadSessionRowsFor(cfg) : {},
     options: { stableTicks: cfg.stableTicks },
   });
   prevWindows = nextWindows;

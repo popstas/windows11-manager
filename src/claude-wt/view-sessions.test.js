@@ -14,7 +14,7 @@ vi.mock('../windows.js', () => ({
     ...extra.windows,
   ],
 }));
-vi.mock('./taskbar-hide-store.js', () => ({ backgroundIds: () => extra.background }));
+vi.mock('./taskbar-hide-store.js', () => ({ backgroundIds: () => extra.background, backgroundWindows: () => [] }));
 vi.mock('../monitors.js', () => ({ getMons: () => [] }));
 vi.mock('./index.js', () => ({ getClaudeWtConfig: () => cfg, isTerminalWindow: () => true }));
 vi.mock('./state.js', () => ({ readState: () => ({ slots: { ask: {}, build: {}, fork: {} }, marks: extra.marks }) }));

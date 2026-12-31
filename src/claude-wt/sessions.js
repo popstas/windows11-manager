@@ -366,6 +366,11 @@ function loadDumpSessionFor(cfg, id, { fresh = false, nowMs = Date.now(), home =
   return row ? { ...row, live: mergeField(all, 'live')[id] } : null;
 }
 
+/** id → строка дампов (`indexRows`) всех источников. */
+function loadSessionRowsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
+  return mergeField(loadAll(cfg, nowMs, false, home), 'rows');
+}
+
 /** Заголовки живых сессий всех источников - имена, занятые для новой. */
 function loadLiveTitlesFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   return new Set(loadAll(cfg, nowMs, false, home).flatMap(a => a.dump.liveTitles ?? []));
@@ -411,6 +416,6 @@ function loadProjectOwnersFor(cfg, nowMs = Date.now(), home = os.homedir()) {
 
 export {
   loadSessionIndex, loadShellSessions, invalidateSessionIndex, loadDumpSessionFor,
-  localDumpPath, sessionDumps, loadSessionIndexFor, loadBackgroundAgentsFor, loadShellSessionsFor,
+  localDumpPath, sessionDumps, loadSessionIndexFor, loadSessionRowsFor, loadBackgroundAgentsFor, loadShellSessionsFor,
   loadProjectOwnersFor, loadLiveTitlesFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor, loadCodexChildIdsFor, loadOrphanChildIdsFor,
 };

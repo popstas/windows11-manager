@@ -2,11 +2,11 @@ import { getWindows } from '../windows.js';
 import { getMons } from '../monitors.js';
 import { isMinimized } from '../windows-helpers.js';
 import { readState } from './state.js';
-import { backgroundIds } from './taskbar-hide-store.js';
+import { backgroundIds, backgroundWindows } from './taskbar-hide-store.js';
 import {
-  loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadCodexChildIdsFor, loadOrphanChildIdsFor, loadDumpSessionFor,
+  loadShellSessionsFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadCodexChildIdsFor, loadOrphanChildIdsFor, loadDumpSessionFor, loadSessionRowsFor,
 } from './sessions.js';
-import { resolveSession } from './tracker-helpers.js';
+import { resolveSession, markedOwners } from './tracker-helpers.js';
 import { stripTitleDecoration } from './title-helpers.js';
 import { getClaudeWtConfig, isTerminalWindow } from './index.js';
 import { buildSessionList, agentIds } from './view-helpers.js';
@@ -32,16 +32,27 @@ import { resolveBellMailTitles } from './bell-mail-helpers.js';
  * переписывает (`step` в tracker-helpers.js), и по ним свёрнутость не видна
  * никогда. Правило — `isMinimized` из windows-helpers.js, своего порога нет.
  * `getBounds()` — только у победивших окон, по одному на открытую сессию.
+ *
+ * Окно с отметкой скрытой сессии (`markedOwners`) идёт по hwnd, а не по
+ * заголовку. `opened` (Map) — куда сложить id → `{title, cwd}` открытых.
  */
-function openSessionMap(sessionIndex, state, minimized = null) {
+function openSessionMap(sessionIndex, state, minimized = null, opened = null) {
+  const list = getWindows().filter(isTerminalWindow)
+    .map(w => ({ w, id: w.id, titles: [stripTitleDecoration(w.getTitle())] }));
+  const marks = backgroundWindows();
+  const owners = marks.length ? markedOwners(list, marks, loadSessionRowsFor(getClaudeWtConfig())) : new Map();
+  const claimed = new Set([...owners.values()].map(o => o.id));
   const wins = new Map();
-  for (const w of getWindows().filter(isTerminalWindow)) {
-    const resolved = resolveSession(stripTitleDecoration(w.getTitle()), sessionIndex, state.slots);
-    if (!resolved) continue;
+  for (const { w, titles: [title] } of list) {
+    const owner = owners.get(w.id);
+    const resolved = owner ?? resolveSession(title, sessionIndex, state.slots);
+    if (!resolved?.id || (!owner && claimed.has(resolved.id))) continue;
     // Same title on two windows: keep the larger hwnd (newest). Ties in the
     // dump no longer block — resolveSession already picked a best id.
     const prev = wins.get(resolved.id);
-    if (!prev || w.id > prev.id) wins.set(resolved.id, w);
+    if (prev && w.id <= prev.id) continue;
+    wins.set(resolved.id, w);
+    opened?.set(resolved.id, { title, cwd: resolved.cwd });
   }
   if (minimized) {
     for (const [id, w] of wins) {
@@ -65,10 +76,10 @@ const cacheSpent = new Map();
  * такой сессии нет ни на доске, ни в HA, и `claude-focus` её не знает.
  * `marks` — их отметки `focusedAt`/`unreadAt` из состояния.
  */
-function slotlessOpen(openMap, index, slots, marks) {
+function slotlessOpen(opened, slots, marks) {
   const out = {};
-  for (const [title, hit] of Object.entries(index ?? {})) {
-    if (openMap.has(hit.id) && !slots[hit.id]) out[hit.id] = { titles: [title], cwd: hit.cwd ?? '', ...marks?.[hit.id] };
+  for (const [id, hit] of opened) {
+    if (!slots[id]) out[id] = { titles: [hit.title], cwd: hit.cwd ?? '', ...marks?.[id] };
   }
   return out;
 }
@@ -111,13 +122,14 @@ function claudeWtSessions({ mark = noTiming, brief = false, openOnly = false, on
   // Всё из дампов — одним проходом: каждый проход — сетевой stat.
   const { index, agents, shells, deploys, heads, leaves, owners, vendors, contexts, cacheAts } = loadSessionSourcesFor(cfg);
   const minimized = new Set();
-  const openMap = openSessionMap(index, state, minimized);
+  const opened = new Map();
+  const openMap = openSessionMap(index, state, minimized, opened);
   mark('sessions:openMap');
   // Скрытая сессия свёрнутой читателям не называется (`backgroundIds`).
   if (minimized.size) for (const id of backgroundIds()) minimized.delete(id);
   // `brief` отметок не берёт: по `focusedAt` хоткей проекта выбирает сессию, и
   // «просмотрено» у скрытой увело бы его от видимого окна.
-  const slots = { ...state.slots, ...slotlessOpen(openMap, index, state.slots, brief ? {} : state.marks) };
+  const slots = { ...state.slots, ...slotlessOpen(opened, state.slots, brief ? {} : state.marks) };
   // Прогресс и мета читаются только здесь — то есть пока открыт пикер. Каталог
   // лежит на сетевом диске, и в тике демона им не место.
   const slotIds = Object.keys(slots);
