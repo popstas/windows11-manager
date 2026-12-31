@@ -16,6 +16,8 @@ const TTL_MS = 30 * 60_000;
 /** Показанный и ждущие вместе: шестая просьба — `busy`. */
 const MAX_PENDING = 5;
 const MAX_SERVICES = 100;
+/** Итогов в памяти: порт открыт в сеть, шквал просьб не должен копиться 30 минут. */
+const MAX_DONE = 1000;
 
 const text = (value, max) => typeof value === 'string' && value.trim() !== '' && value.length <= max;
 /** Имя сервиса без пробелов и переводов строк: оно идёт в журнал. */
@@ -34,15 +36,18 @@ function createLoginRequests({ sendToPicker, now = Date.now, newId = randomUUID,
   let pipe = Promise.resolve();
 
   // Сообщения уходят по одному: отмена не должна обогнать просьбу, иначе пикер
-  // покажет окно уже отменённого запроса.
-  function tell(message) {
-    const sent = pipe.then(() => sendToPicker(message)).catch((e) => ({ ok: false, reason: e.message }));
+  // покажет окно уже отменённого запроса. `wanted` спрашивается перед самой
+  // отправкой: пока сообщение ждало очереди, просьбу могли закрыть.
+  function tell(message, wanted = () => true) {
+    const sent = pipe.then(() => (wanted() ? sendToPicker(message) : { ok: true }))
+      .catch((e) => ({ ok: false, reason: e.message }));
     pipe = sent;
     return sent;
   }
 
   function close(request, service, result) {
     done.set(request, { result, at: now() });
+    if (done.size > MAX_DONE) done.delete(done.keys().next().value);
     log(`login: ${service} — ${result}`);
   }
 
@@ -52,7 +57,12 @@ function createLoginRequests({ sendToPicker, now = Date.now, newId = randomUUID,
     if (!head || head.shown) return;
     head.shown = true;
     const { request, who, service, reason } = head;
-    void tell({ login: { request, who, service, reason } }).then((res) => {
+    const still = () => {
+      if (queue[0] !== head) return false;
+      head.sent = true;
+      return true;
+    };
+    void tell({ login: { request, who, service, reason } }, still).then((res) => {
       // Пока пикер отвечал, просьбу уже могли закрыть: отмена за ней в очереди канала.
       if (res?.ok || queue[0] !== head) return;
       log(`login: ${service} — пикер не принял: ${res?.reason}`, 'warn');
@@ -60,11 +70,16 @@ function createLoginRequests({ sendToPicker, now = Date.now, newId = randomUUID,
     });
   }
 
-  /** Убрать из очереди с итогом. `cancel` — закрыть окно пикера, если оно открывалось. */
+  /** Закрыть окно пикера, если просьба до него дошла (или уходит прямо сейчас). */
+  function withdraw(entry) {
+    if (entry.shown) void tell({ loginCancel: entry.request }, () => entry.sent);
+  }
+
+  /** Убрать из очереди с итогом. `cancel` — отозвать у пикера. */
   function finish(entry, result, { cancel = true } = {}) {
     queue.splice(queue.indexOf(entry), 1);
     close(entry.request, entry.service, result);
-    if (entry.shown && cancel) void tell({ loginCancel: entry.request });
+    if (cancel) withdraw(entry);
     pump();
   }
 
@@ -72,7 +87,11 @@ function createLoginRequests({ sendToPicker, now = Date.now, newId = randomUUID,
     const t = now();
     // С конца: показанный закрывается последним, и просроченные ждущие пикеру не уйдут.
     for (const entry of [...queue].reverse()) if (t - entry.at >= TTL_MS) finish(entry, 'timeout');
-    for (const [request, { at }] of done) if (t - at >= TTL_MS) done.delete(request);
+    // Итоги лежат по времени закрытия: дальше первого свежего смотреть нечего.
+    for (const [request, { at }] of done) {
+      if (t - at < TTL_MS) break;
+      done.delete(request);
+    }
   }
 
   return {
@@ -82,13 +101,13 @@ function createLoginRequests({ sendToPicker, now = Date.now, newId = randomUUID,
       if (!text(id, 200) || !text(who, 200) || !serviceName(service) || !text(reason, 200)) return { error: 'bad request' };
       sweep();
       const request = newId();
-      const entry = { request, id, who, service, reason, at: now(), shown: false };
+      const entry = { request, id, who, service, reason, at: now(), shown: false, sent: false };
       // Тот же сервис от той же сессии заменяет прежний и занимает его место.
       const at = queue.findIndex((e) => e.id === id && e.service === service);
       if (at >= 0) {
         const [old] = queue.splice(at, 1, entry);
         close(old.request, service, 'error');
-        if (old.shown) void tell({ loginCancel: old.request });
+        withdraw(old);
       } else if (queue.length >= MAX_PENDING) {
         close(request, service, 'busy');
         return { request };

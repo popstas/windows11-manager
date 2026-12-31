@@ -92,6 +92,7 @@ describe('login-requests', () => {
   it('срок 30 минут — timeout, пикеру отмена, очередь идёт дальше', async () => {
     const { logins, clock, sent, ask, shown } = setup();
     ask();
+    await flush();
     clock.t += 10 * MIN;
     ask({ id: 's2' });
     clock.t += 20 * MIN - 1;
@@ -154,6 +155,29 @@ describe('login-requests', () => {
     release({ ok: true });
     await flush();
     expect(sent[1]).toEqual({ loginCancel: 'req-1' });
+  });
+
+  it('закрытая до отправки просьба пикеру не уходит, отмена по ней тоже', async () => {
+    let release;
+    const { logins, sent, ask } = setup({ answer: (m) => (m.login && !release ? new Promise((r) => { release = r; }) : Promise.resolve({ ok: true })) });
+    ask();
+    await flush();
+    // Пока пикер отвечает на первую, её заменяют дважды: вторая до пикера дойти не должна.
+    ask();
+    ask();
+    await flush();
+    release({ ok: true });
+    await flush();
+    await flush();
+    expect(sent.map((m) => m.login?.request ?? `-${m.loginCancel}`)).toEqual(['req-1', '-req-1', 'req-3']);
+    expect(logins.state('req-3')).toEqual(pending);
+  });
+
+  it('история итогов ограничена: старые вытесняются', () => {
+    const { logins, ask } = setup();
+    for (let i = 1; i <= 1100; i++) ask({ id: `s${i}` });
+    expect(logins.state('req-6')).toEqual(done('timeout'));
+    expect(logins.state('req-1100')).toEqual(done('busy'));
   });
 
   it('пикер не взял (нет, старый, молчит, исключение) — error, отмена вдогонку, дальше по очереди', async () => {
