@@ -5,6 +5,7 @@ import { startHttpServer, routeToCommand, isLocalRequest } from './http-server.j
 import { createAnswersWait } from './claude-wt/dock/answers-wait.js';
 import { DROPPED } from './commands/press-throttle.js';
 import { MAX_SAY_BODY_BYTES } from './claude-wt/say-helpers.js';
+import { createLoginRequests } from './claude-wt/login-requests.js';
 
 describe('routeToCommand', () => {
   it('переводит путь в команду', () => {
@@ -1400,5 +1401,94 @@ describe('прямоугольник зоны: GET /claude-wt/zone-rect', () => 
     expect(await res.json()).toEqual({ error: 'Internal error' });
     expect(logged.join('\n')).toContain('boom');
     expect(dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('вход на сайт: /claude-wt/login', () => {
+  let server;
+  let base;
+  let dispatch;
+  let logged;
+  let sent;
+
+  beforeEach(async () => {
+    logged = [];
+    sent = [];
+    dispatch = vi.fn(async () => ({ ok: true }));
+    const loginRequests = createLoginRequests({
+      sendToPicker: async (m) => { sent.push(m); return { ok: true }; },
+      newId: () => 'req-1',
+      log: (line) => logged.push(line),
+    });
+    server = startHttpServer({ router: { dispatch }, port: 0, log: (line) => logged.push(line), loginRequests });
+    await new Promise((resolve) => server.once('listening', resolve));
+    base = `http://127.0.0.1:${server.address().port}/claude-wt/login`;
+  });
+  afterEach(() => server.close());
+
+  const call = (path, { method = 'GET', body, host } = {}) => new Promise((resolve, reject) => {
+    const req = http.request(`${base}${path}`, { method, headers: host ? { Host: host } : {} }, (res) => {
+      let raw = '';
+      res.on('data', (c) => { raw += c; });
+      res.on('end', () => resolve([res.statusCode, raw ? JSON.parse(raw) : null]));
+    });
+    req.on('error', reject);
+    req.end(typeof body === 'string' ? body : body && JSON.stringify(body));
+  });
+  const post = (path, body, host) => call(path, { method: 'POST', body, host });
+  const ask = { id: 's1', who: 'fix-parser', service: 'demo-admin', reason: 'secret-reason' };
+  // CLI приходит по сети: loopback и местный Host ему не требуются.
+  const REMOTE = 'window-host.example:9722';
+
+  it('просьба, pending, итог пикера, done — без роутера и без причины в журнале', async () => {
+    expect(await post('', ask, REMOTE)).toEqual([200, { ok: true, request: 'req-1' }]);
+    expect(await call('?request=req-1', { host: REMOTE })).toEqual([200, { ok: true, state: 'pending' }]);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].login.reason).toBe('secret-reason');
+    expect(await post('/result', { request: 'req-1', result: 'signed_in' })).toEqual([200, { ok: true }]);
+    expect(await call('?request=req-1', { host: REMOTE })).toEqual([200, { ok: true, state: 'done', result: 'signed_in' }]);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(logged.join('\n')).not.toContain('secret-reason');
+  });
+
+  it('отмена по сети', async () => {
+    await post('', ask, REMOTE);
+    expect(await post('', { id: 's1', cancel: 'req-1' }, REMOTE)).toEqual([200, { ok: true }]);
+    expect((await call('?request=req-1'))[1].state).toBe('done');
+  });
+
+  it('список сервисов: пикер кладёт, CLI читает по сети', async () => {
+    expect(await post('/services', [{ name: 'demo-admin', title: 'Demo admin' }])).toEqual([200, { ok: true }]);
+    expect(await call('/services', { host: REMOTE })).toEqual([200, { ok: true, services: [{ name: 'demo-admin', title: 'Demo admin' }] }]);
+  });
+
+  it('итог и список сервисов — только с этой машины: чужому 403', async () => {
+    await post('', ask);
+    expect((await post('/result', { request: 'req-1', result: 'signed_in' }, REMOTE))[0]).toBe(403);
+    expect((await post('/result/', { request: 'req-1', result: 'signed_in' }, REMOTE))[0]).toBe(403);
+    expect((await post('/services', [{ name: 'evil' }], REMOTE))[0]).toBe(403);
+    expect((await call('?request=req-1'))[1]).toEqual({ ok: true, state: 'pending' });
+    expect((await call('/services'))[1].services).toEqual([]);
+  });
+
+  it('неизвестный итог и кривые тела — 400, больше 4 КБ — 413; в журнале нет тела', async () => {
+    await post('', ask);
+    expect((await post('/result', { request: 'req-1', result: 'hunter2' }))[0]).toBe(400);
+    expect((await post('/services', { name: 'x' }))[0]).toBe(400);
+    expect((await post('', { id: 's1' }))[0]).toBe(400);
+    // Текст ошибки разбора JSON цитирует тело: ни в ответ, ни в журнал он не идёт.
+    const [status, body] = await post('', 'secret-reason {');
+    expect(status).toBe(400);
+    expect(JSON.stringify(body)).not.toContain('secret');
+    expect((await post('', { ...ask, pad: 'x'.repeat(5000) }))[0]).toBe(413);
+    expect(logged.join('\n')).not.toMatch(/secret-reason|hunter2/);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('без request — 400, чужой метод — 405, чужой путь — 404', async () => {
+    expect((await call(''))[0]).toBe(400);
+    expect((await call('', { method: 'PUT' }))[0]).toBe(405);
+    expect((await call('/result'))[0]).toBe(405);
+    expect((await post('/nope', {}))[0]).toBe(404);
   });
 });

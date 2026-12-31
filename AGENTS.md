@@ -89,6 +89,7 @@ This repository contains a Node.js tool for managing window placement on Windows
 | частоты опроса, нагрузки цикла демона | `docs/rules/polling-budget.md` |
 | раскладок `claude-place`, зон head и детей, `/claude-wt/zone-rect` | `docs/rules/claude-place.md`, `docs/rules/head-zones.md` |
 | карточек-уведомлений, `/claude-wt/notify-card`, скина `rainmeter/` | `docs/rules/notify-card.md` |
+| входа на сайт, `/claude-wt/login` | `docs/rules/login-requests.md` |
 | входящих, озвучки, Codex-сессий и `claude-agy-new`, местных сессий | `docs/rules/inbox.md`, `say.md`, `codex-sessions.md`, `local-sessions.md` |
 | службы `node src/index.js mqtt`: статистика, autoplace, сторож демона | `docs/rules/mqtt-service.md` |
 | правки живого конфига на nb, ключей верхнего уровня | `docs/rules/live-config.md` |

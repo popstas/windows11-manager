@@ -307,6 +307,17 @@ describe('startService', () => {
     expect(await desktop()).toMatch(/^none\n/);
   });
 
+  it('вход на сайт: очередь поднята вместе со службой, без пикера — отказ, а не ожидание', async () => {
+    const { service } = setup();
+    await vi.waitFor(() => expect(service.httpPort()).toBeGreaterThan(0));
+    const base = `http://127.0.0.1:${service.httpPort()}/claude-wt/login`;
+    const asked = await post(service, 'login', { id: 's1', who: 'w11m', service: 'demo-admin', reason: 'check' });
+    expect(asked).toEqual({ ok: true, request: expect.any(String) });
+    // Канала пикера здесь нет (не Windows) или пикер не запущен.
+    await vi.waitFor(async () => expect(await (await fetch(`${base}?request=${asked.request}`)).json())
+      .toEqual({ ok: true, state: 'done', result: 'error' }), { timeout: 8000 });
+  });
+
   it('на старте трею уходит строка «пауза снята»', () => {
     const lines = [];
     setup({ writeLink: (line) => lines.push(line) });

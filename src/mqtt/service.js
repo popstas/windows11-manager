@@ -42,6 +42,7 @@ import { createAnswers } from '../claude-wt/dock/answers.js';
 import { createAnswersWait } from '../claude-wt/dock/answers-wait.js';
 import { createAnswerWindow } from '../claude-wt/dock/answer-window.js';
 import { createPickerPipe } from '../claude-wt/dock/picker-pipe.js';
+import { createLoginRequests } from '../claude-wt/login-requests.js';
 import { createSessionAnswers } from '../claude-wt/dock/session-answers.js';
 import { createResumeAnswer } from '../claude-wt/dock/resume-answer.js';
 import { createClosedAnswers } from '../claude-wt/dock/closed-answers.js';
@@ -312,6 +313,8 @@ function startService({
     // Без доски виду некуда: пикер получает 404 и молчит.
     answerWindow: dock ? answerWindow : null,
     notifyCard,
+    // Вход на сайт: очередь просьб агентов к окну пикера (ADR 0008).
+    loginRequests: createLoginRequests({ sendToPicker: (message) => picker.send(message), log }),
     // Пикер двигает своё окно сам и DPI-aware: ему физические пиксели.
     zoneRect: (zone) => resolveZone(zone, { physical: true }),
   });
