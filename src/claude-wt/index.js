@@ -8,7 +8,7 @@ import { movedDesktop } from '../placement-helpers.js';
 import { noAutoplaceIds } from '../no-autoplace.js';
 import { getWindowsMonitors } from '../monitors.js';
 import { virtualDesktop } from '../virtual-desktop.js';
-import { loadSessionIndexFor, loadSessionRowsFor, loadBackgroundAgentsFor, loadVendorsFor } from './sessions.js';
+import { loadSessionIndexFor, loadSessionIndexAndRowsFor, loadBackgroundAgentsFor, loadVendorsFor } from './sessions.js';
 import { readState, writeState, upsertSlot, pruneStateFile } from './state.js';
 import {
   buildWindowsFile,
@@ -255,7 +255,7 @@ async function claudeWtTick(tickGen = null) {
   if (!liveState) liveState = readState(cfg.statePath);
   takeUnreadRequests(cfg.statePath);
   const windows = snapshot();
-  const sessionIndex = loadSessionIndexFor(cfg, Date.now(), wantedIndex);
+  const { index: sessionIndex, rows } = loadSessionIndexAndRowsFor(cfg, Date.now(), wantedIndex);
   wantedIndex = false;
   // До step(): на первом тике точка отсчёта — то, что лежало в файле, а не
   // `lastSeen`, который этот тик проставит открытым окнам.
@@ -270,7 +270,6 @@ async function claudeWtTick(tickGen = null) {
   // висит до таймаута, а потом записывает зажатую позицию поверх исходной.
   const monitors = windows.length ? getWindowsMonitors() : [];
   const seenWindows = prevWindows;
-  const hidden = backgroundWindows();
   const { nextWindows, actions, bindings, nextState } = step({
     prevWindows: seenWindows,
     windows,
@@ -283,8 +282,8 @@ async function claudeWtTick(tickGen = null) {
     // процесс — служба MQTT, — и запомненный список не узнал бы о новой.
     noAutoplace: noAutoplaceIds(),
     background: backgroundIds(),
-    marks: hidden,
-    rows: hidden.length ? loadSessionRowsFor(cfg) : {},
+    marks: backgroundWindows(),
+    rows,
     options: { stableTicks: cfg.stableTicks },
   });
   prevWindows = nextWindows;

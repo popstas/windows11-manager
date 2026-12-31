@@ -366,6 +366,12 @@ function loadDumpSessionFor(cfg, id, { fresh = false, nowMs = Date.now(), home =
   return row ? { ...row, live: mergeField(all, 'live')[id] } : null;
 }
 
+/** Индекс заголовков и строки за один проход: тик демона не платит за второй `stat`. */
+function loadSessionIndexAndRowsFor(cfg, nowMs = Date.now(), wanted = false, home = os.homedir()) {
+  const all = loadAll(cfg, nowMs, wanted, home);
+  return { index: mergeField(all, 'index'), rows: mergeField(all, 'rows') };
+}
+
 /** id → строка дампов (`indexRows`) всех источников. */
 function loadSessionRowsFor(cfg, nowMs = Date.now(), home = os.homedir()) {
   return mergeField(loadAll(cfg, nowMs, false, home), 'rows');
@@ -416,6 +422,6 @@ function loadProjectOwnersFor(cfg, nowMs = Date.now(), home = os.homedir()) {
 
 export {
   loadSessionIndex, loadShellSessions, invalidateSessionIndex, loadDumpSessionFor,
-  localDumpPath, sessionDumps, loadSessionIndexFor, loadSessionRowsFor, loadBackgroundAgentsFor, loadShellSessionsFor,
+  localDumpPath, sessionDumps, loadSessionIndexFor, loadSessionIndexAndRowsFor, loadSessionRowsFor, loadBackgroundAgentsFor, loadShellSessionsFor,
   loadProjectOwnersFor, loadLiveTitlesFor, loadSessionIndexAndOwnersFor, loadSessionSourcesFor, loadVendorsFor, loadCodexChildIdsFor, loadOrphanChildIdsFor,
 };
