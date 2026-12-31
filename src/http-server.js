@@ -141,6 +141,17 @@ const ANSWER_WINDOW_BODY_LIMIT = 4 * 1024;
 // окно сам. Только с этой машины.
 const ZONE_RECT = '/claude-wt/zone-rect';
 
+/**
+ * Вход на сайт (ADR 0008, docs/rules/login-requests.md, login-requests.js).
+ * Просьбу, отмену, опрос и список сервисов шлёт CLI с другой машины; итог и сам
+ * список — только пикер этой машины (`isLocalRequest`). Мимо роутера и мимо
+ * журнала тел: в просьбе причина, а в тексте ошибки разбора JSON — кусок тела.
+ */
+const LOGIN = '/claude-wt/login';
+const LOGIN_RESULT = `${LOGIN}/result`;
+const LOGIN_SERVICES = `${LOGIN}/services`;
+const LOGIN_BODY_LIMIT = 4 * 1024;
+
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost)(:\d+)?$/i;
 
@@ -391,6 +402,52 @@ async function handleAnswerWindow(req, res, answerWindow, log) {
   }
 }
 
+async function handleLogin(req, res, logins, log) {
+  const url = cleanPath(req.url);
+  const json = jsonReply(res);
+  const fromPicker = url === LOGIN_RESULT || (url === LOGIN_SERVICES && req.method === 'POST');
+  if (fromPicker && !isLocalRequest({ remoteAddress: req.socket.remoteAddress, host: req.headers.host })) {
+    json(403, { ok: false, error: 'Forbidden' });
+    return;
+  }
+  try {
+    if (req.method === 'GET' && url === LOGIN_SERVICES) {
+      json(200, { ok: true, services: logins.services() });
+      return;
+    }
+    if (req.method === 'GET' && url === LOGIN) {
+      const request = queryOf(req.url).get('request');
+      if (request) json(200, { ok: true, ...logins.state(request) });
+      else json(400, { ok: false, error: 'bad request' });
+      return;
+    }
+    if (![LOGIN, LOGIN_RESULT, LOGIN_SERVICES].includes(url)) {
+      json(404, { error: 'Not found' });
+      return;
+    }
+    if (req.method !== 'POST') {
+      json(405, { error: 'Method not allowed' });
+      return;
+    }
+    let body;
+    try {
+      body = await readBody(req, LOGIN_BODY_LIMIT);
+    } catch (e) {
+      json(e.code === 'TOO_LARGE' ? 413 : 400, { ok: false, error: e.code === 'TOO_LARGE' ? 'too large' : 'bad body' });
+      return;
+    }
+    let out;
+    if (url === LOGIN_RESULT) out = logins.result(body);
+    else if (url === LOGIN_SERVICES) out = logins.setServices(body);
+    else out = body?.cancel === undefined ? logins.add(body) : logins.cancel(body);
+    if (out.error) json(400, { ok: false, error: out.error });
+    else json(200, { ok: true, ...out });
+  } catch (e) {
+    log(`${req.method} ${url}: ${e.name}`, 'error');
+    if (!res.headersSent) json(500, { error: 'Internal error' });
+  }
+}
+
 /** `false` — путь или метод не наш. */
 async function handleNotifyCard(req, res, notifyCard, log) {
   const url = cleanPath(req.url);
@@ -486,7 +543,7 @@ function replyResult(res, log, url, result) {
 
 function startHttpServer({
   router, port = 9722, log, dock = null, answers = null, answersWait = null, dashboard = null, sessionAnswers = null,
-  slotsWait = null, answerWindow = null, notifyCard = null, zoneRect = null,
+  slotsWait = null, answerWindow = null, notifyCard = null, zoneRect = null, loginRequests = null,
 }) {
   const inDockRange = (n) => Boolean(dock) && Number.isInteger(n) && n >= 1 && n <= dock.count;
   const isAnswers = (url) => url === ANSWERS || url.startsWith(`${ANSWERS}/`);
@@ -507,6 +564,10 @@ function startHttpServer({
       return;
     }
     if (notifyCard && await handleNotifyCard(req, res, notifyCard, log)) return;
+    if (loginRequests && (reqPath === LOGIN || reqPath.startsWith(`${LOGIN}/`))) {
+      await handleLogin(req, res, loginRequests, log);
+      return;
+    }
 
     const notFound = () => {
       res.writeHead(404, { 'Content-Type': 'application/json' });
