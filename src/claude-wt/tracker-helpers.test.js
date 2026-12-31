@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { trackTitle, titleWinnerIds, resolveSession, isMinimized } from './tracker-helpers.js';
+import { trackTitle, titleWinnerIds, resolveSession, isMinimized, markedOwners } from './tracker-helpers.js';
 import { indexSessions } from './sessions-helpers.js';
 import { isMinimized as isMinimizedBounds } from '../windows-helpers.js';
 
@@ -729,5 +729,72 @@ describe('isMinimized (обёртка трекера)', () => {
     const bounds = { x: -15000, y: 0, width: 100, height: 100 };
     expect(isMinimized({ id: 1, bounds }, -30000)).toBe(false);
     expect(isMinimized({ id: 1, bounds }, -10000)).toBe(true);
+  });
+});
+
+// Две сессии с одним заголовком (скрытый запуск: Codex и agy в одном каталоге).
+// Дамп по заголовку знает одну из них, окна различает только отметка службы.
+describe('step с картой окон скрытых сессий', () => {
+  const bounds = (x) => ({ x, y: 0, width: 800, height: 600 });
+  const sessionIndex = { job: { id: 'agy', cwd: '/p', live: true } };
+  const rows = { agy: { title: 'job', cwd: '/p' }, codex: { title: 'job', cwd: '/p' } };
+  const mark = (hwnd, key, over = {}) => ({ hwnd, key, pending: false, name: 'job', ...over });
+  const both = [mark(10, 'codex'), mark(20, 'agy')];
+  const windows = [win({ id: 10, title: 'job', bounds: bounds(0) }), win({ id: 20, title: 'job', bounds: bounds(900) })];
+  const run = (ticks, { marks = [], list = windows, state = { slots: {} }, prevWindows = [] } = {}) => {
+    let prev = prevWindows;
+    let next = state;
+    let out;
+    for (let i = 0; i < ticks; i += 1) {
+      out = step({ prevWindows: prev, windows: list, sessionIndex, state: next, now: 1000 * (i + 1), marks, rows });
+      prev = out.nextWindows;
+      next = out.nextState;
+    }
+    return out;
+  };
+  const ids = (out) => Object.fromEntries(out.nextWindows.map(w => [w.id, w.sessionId]));
+
+  it('каждое окно получает свою сессию и свой слот', () => {
+    const out = run(3, { marks: both });
+    expect(ids(out)).toEqual({ 10: 'codex', 20: 'agy' });
+    expect(out.nextState.slots.codex).toMatchObject({ cwd: '/p', bounds: bounds(0), titles: ['job'] });
+    expect(out.nextState.slots.agy.bounds).toEqual(bounds(900));
+    expect(out.nextState.lastLayout).toEqual(['codex', 'agy']);
+  });
+
+  it('без отметки (auto) решает заголовок: окно с большим HWND', () => {
+    expect(ids(run(3))).toEqual({ 10: null, 20: 'agy' });
+    const marked = run(3, { marks: both });
+    const auto = run(1, { marks: [], prevWindows: marked.nextWindows, state: marked.nextState });
+    expect(ids(auto)).toEqual({ 10: null, 20: 'agy' });
+  });
+
+  it('отмеченная сессия не достаётся тёзке без отметки', () => {
+    expect(ids(run(3, { marks: [mark(10, 'agy')] }))).toEqual({ 10: 'agy', 20: null });
+  });
+
+  it('отметка, появившаяся после привязки по заголовку, забирает сессию без переноса окна', () => {
+    const state = { slots: { codex: { titles: ['job'], cwd: '/p', bounds: bounds(500) } } };
+    const before = run(3);
+    const after = run(1, { marks: [mark(10, 'agy'), mark(20, 'codex')], prevWindows: before.nextWindows, state });
+    expect(ids(after)).toEqual({ 10: 'agy', 20: 'codex' });
+    expect(after.actions).toEqual([]);
+  });
+
+  // bindAgents ещё не перенёс отметку на id агента: чужое имя окну не отдаётся.
+  it('незарегистрированный запуск держит окно без сессии', () => {
+    const marks = [mark(10, 'spawn-1', { pending: true })];
+    expect(ids(run(3, { marks, list: [windows[0]] }))).toEqual({ 10: null });
+  });
+
+  // Windows переиспользует HWND, а отметка закрытого окна ещё лежит в файле.
+  it('HWND достался окну с другим заголовком — отметка не действует', () => {
+    const out = run(3, { marks: [mark(20, 'codex')], list: [win({ id: 20, title: 'other', bounds: bounds(0) }), windows[0]] });
+    expect(ids(out)).toEqual({ 20: null, 10: 'agy' });
+  });
+
+  it('переименованная сессия узнаётся по заголовку из дампа', () => {
+    const owners = markedOwners([{ id: 10, titles: ['new'] }], [mark(10, 'codex')], { codex: { title: 'new', cwd: '/p' } });
+    expect(owners.get(10)).toEqual({ id: 'codex', cwd: '/p' });
   });
 });

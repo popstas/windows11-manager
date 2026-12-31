@@ -301,10 +301,10 @@ function createDock({
       const dim = dimmedIds();
       const muted = childrenMuted() === true;
       const parents = parentsOf(res, sessions);
-      read = { sessions, kids, dim, muted, parents };
+      read = { sessions, kids, dim, muted, parents, closed: res.closed };
       current = build();
       waiting = waitingSessions(sessions, kids, dim, {
-        snoozed: expandSnoozed(snoozedIds(), parents),
+        snoozed: expandSnoozed(snoozedIds(), parents, res.closed),
         wokenUnreadAt,
       });
       taken = true;
@@ -421,7 +421,7 @@ function createDock({
     refreshWaiting() {
       if (!read) return;
       waiting = waitingSessions(read.sessions, read.kids, read.dim, {
-        snoozed: expandSnoozed(snoozedIds(), read.parents),
+        snoozed: expandSnoozed(snoozedIds(), read.parents, read.closed),
         wokenUnreadAt,
       });
     },

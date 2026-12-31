@@ -24,7 +24,7 @@ vi.mock('../placement.js', () => ({ placeWindowByConfig: async () => ({}) }));
 vi.mock('../monitors.js', () => ({ getWindowsMonitors: () => [], getMons: () => [] }));
 vi.mock('./sessions.js', async (importOriginal) => ({
   ...(await importOriginal()),
-  loadSessionIndexFor: () => world.index,
+  loadSessionIndexAndRowsFor: () => ({ index: world.index, rows: {} }),
 }));
 
 const { startClaudeWt, stopClaudeWt } = await import('./index.js');

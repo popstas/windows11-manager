@@ -455,6 +455,14 @@ describe('withVendorAgents', () => {
     });
   });
 
+  it('a newer dump without a recognized state keeps the active codex-choices hook', () => {
+    const hook = normalizeProgress({ state: 'active', source: 'codex-choices', updated: NOW - 20, turnAt: NOW - 20 });
+    for (const state of [undefined, 'compacting']) {
+      const dump = { x1: { vendor: 'codex', agent: { state, updated: NOW - 5, contextPct: 18 } } };
+      expect(withVendorAgents({ x1: hook }, ['x1'], dump, NOW).x1).toMatchObject({ state: 'active', contextPct: 18 });
+    }
+  });
+
   it('an older idle dump does not supersede a newer codex-choices active hook', () => {
     const hook = normalizeProgress({ state: 'active', source: 'codex-choices', updated: NOW - 5, turnAt: NOW - 5, humanAt: NOW - 5 });
     const dump = { x1: { vendor: 'codex', agent: { state: 'idle', summary: '', updated: NOW - 20, contextPct: 18 } } };

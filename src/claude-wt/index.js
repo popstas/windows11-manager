@@ -8,7 +8,7 @@ import { movedDesktop } from '../placement-helpers.js';
 import { noAutoplaceIds } from '../no-autoplace.js';
 import { getWindowsMonitors } from '../monitors.js';
 import { virtualDesktop } from '../virtual-desktop.js';
-import { loadSessionIndexFor, loadBackgroundAgentsFor, loadVendorsFor } from './sessions.js';
+import { loadSessionIndexFor, loadSessionIndexAndRowsFor, loadBackgroundAgentsFor, loadVendorsFor } from './sessions.js';
 import { readState, writeState, upsertSlot, pruneStateFile } from './state.js';
 import {
   buildWindowsFile,
@@ -44,7 +44,7 @@ import {
   applyPendingUnread,
 } from './daemon-helpers.js';
 import { loadProgress, withVendorAgents } from './progress.js';
-import { backgroundIds } from './taskbar-hide-store.js';
+import { backgroundIds, backgroundWindows } from './taskbar-hide-store.js';
 import { snoozedUntil, snoozeWakesFile } from './snooze-wakes.js';
 import { activeAgent } from './view-helpers.js';
 // Цикл с view.js безвреден: обе стороны зовут друг друга только из функций.
@@ -255,7 +255,7 @@ async function claudeWtTick(tickGen = null) {
   if (!liveState) liveState = readState(cfg.statePath);
   takeUnreadRequests(cfg.statePath);
   const windows = snapshot();
-  const sessionIndex = loadSessionIndexFor(cfg, Date.now(), wantedIndex);
+  const { index: sessionIndex, rows } = loadSessionIndexAndRowsFor(cfg, Date.now(), wantedIndex);
   wantedIndex = false;
   // До step(): на первом тике точка отсчёта — то, что лежало в файле, а не
   // `lastSeen`, который этот тик проставит открытым окнам.
@@ -282,6 +282,8 @@ async function claudeWtTick(tickGen = null) {
     // процесс — служба MQTT, — и запомненный список не узнал бы о новой.
     noAutoplace: noAutoplaceIds(),
     background: backgroundIds(),
+    marks: backgroundWindows(),
+    rows,
     options: { stableTicks: cfg.stableTicks },
   });
   prevWindows = nextWindows;

@@ -1,6 +1,7 @@
 /** Pure helper functions for the claude-wt tracker. No external I/O. */
 import { upsertSlot } from './state-helpers.js';
 import { clampBoundsToMonitors } from '../geometry.js';
+import { stripTitleDecoration } from './title-helpers.js';
 import { isMinimized as isMinimizedBounds } from '../windows-helpers.js';
 
 /**
@@ -70,6 +71,28 @@ function resolveSession(title, sessionIndex, slots) {
   return { id, cwd: slot.cwd ?? '', ambiguous: matches.length > 1 };
 }
 
+/**
+ * hwnd → чья это сессия по отметкам службы (`backgroundWindows`): одноимённые
+ * окна по заголовку не различить. `id: null` — запуск ещё не назвал id агента,
+ * и окно не достаётся никому. Отметка действует, только пока заголовок окна —
+ * имя этой сессии: Windows переиспользует HWND.
+ *
+ * @param windows `[{ id, titles }]`, заголовки без декораций
+ * @param marks `[{ hwnd, key, pending, name }]`, новая отметка — позже в списке
+ * @param rows id → `{ title, cwd }` из дампа
+ */
+function markedOwners(windows, marks, rows = {}) {
+  const owners = new Map();
+  if (!marks?.length) return owners;
+  const titles = new Map(windows.map(w => [w.id, w.titles]));
+  for (const { hwnd, key, pending, name } of marks) {
+    const own = [name, rows[key]?.title].filter(Boolean).map(stripTitleDecoration);
+    if (!titles.get(hwnd)?.some(t => own.includes(t))) continue;
+    owners.set(hwnd, { id: pending ? null : key, cwd: rows[key]?.cwd || undefined });
+  }
+  return owners;
+}
+
 const DEFAULTS = { stableTicks: 2, moveTimeoutMs: 5000, minimizedX: -10000 };
 
 /**
@@ -131,14 +154,19 @@ function boundsEqual(a, b) {
  * не знает новую сессию, под её заголовком стоит закрытая тёзка — из самого
  * дампа или из истории слотов, — и перезапись отдала бы ей чужое место. Пометка
  * поэтому переезжает на окно (`pinned`) и живёт до привязки, а не минуту.
+ *
+ * `marks` и `rows` — отметки окон скрытых сессий (`markedOwners`): отмеченное
+ * окно получает свою сессию мимо заголовка, и другим окнам она не достаётся.
  */
-function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, options = {}, monitors = [], noAutoplace = new Set(), background = new Set() }) {
+function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, options = {}, monitors = [], noAutoplace = new Set(), background = new Set(), marks = [], rows = {} }) {
   const { stableTicks, moveTimeoutMs, minimizedX } = { ...DEFAULTS, ...options };
   // `now` stays in ms because pendingMove.since/moveTimeoutMs need that resolution;
   // everything persisted to state (lastSeen, updated) is stamped in epoch seconds.
   const nowSec = Math.floor(now / 1000);
   const prev = new Map(prevWindows.map(w => [w.id, w]));
-  const winners = titleWinnerIds(windows);
+  const owners = markedOwners(windows.map(w => ({ id: w.id, titles: [w.title, prev.get(w.id)?.stableTitle] })), marks, rows);
+  const claimed = new Set([...owners.values()].map(o => o.id).filter(Boolean));
+  const winners = titleWinnerIds(windows.filter(w => !owners.has(w.id)));
   const slots = { ...state.slots };
   const nextWindows = [];
   const actions = [];
@@ -150,15 +178,17 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
     const tracked = trackTitle(before, win, stableTicks);
     const minimized = isMinimized(win, minimizedX);
     const pinned = tracked.pinned || noAutoplace.has(win.id);
+    const owner = owners.get(win.id);
     const sessionFor = (title) => {
+      if (owner) return owner.id ? { ...owner, live: true } : null;
       const found = resolveSession(title, sessionIndex, slots);
-      return pinned && !found?.live ? null : found;
+      return claimed.has(found?.id) || (pinned && !found?.live) ? null : found;
     };
     const titleChanged = tracked.stableTitle !== (before?.stableTitle ?? null);
     // Twin titles: only the largest hwnd may own the session. An older window
     // that was already bound must release — otherwise both would rewrite one slot.
     const titleKey = tracked.stableTitle ?? tracked.title;
-    const losesToNewer = Boolean(titleKey)
+    const losesToNewer = !owner && Boolean(titleKey)
       && winners.has(titleKey)
       && winners.get(titleKey) !== win.id;
     if (losesToNewer) tracked.sessionId = null;
@@ -177,13 +207,17 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
     // Кроме свёрнутого скрытым запуском: дамп назвал сессию с отметкой
     // `background`, а окно досталось закрытой тёзке, пока новой в нём не было.
     const dumpSays = sessionIndex?.[tracked.stableTitle];
-    const rebinds = Boolean(tracked.sessionId) && !losesToNewer && !titleChanged
+    // Отметка сильнее дампа: привязанное по заголовку окно отдаёт чужую сессию.
+    const marked = Boolean(tracked.sessionId)
+      && (owner ? owner.id !== tracked.sessionId : claimed.has(tracked.sessionId));
+    const rebinds = marked || (!owner && Boolean(tracked.sessionId) && !losesToNewer && !titleChanged
       && (!minimized || Boolean(background?.has(dumpSays?.id))) && !tracked.pendingMove
-      && Boolean(dumpSays) && dumpSays.id !== tracked.sessionId;
+      && Boolean(dumpSays) && !claimed.has(dumpSays.id) && dumpSays.id !== tracked.sessionId);
     // Виртуальный стол у окна прежний — оно никуда не уезжало. Спрашивать его
     // заново значило бы спавнить VirtualDesktop11.exe на каждую перепривязку.
     const releasedDesktop = rebinds ? (slots[tracked.sessionId]?.desktop ?? null) : null;
     if (rebinds) tracked.sessionId = null;
+    if (marked) tracked.pendingMove = null;
 
     if (losesToNewer) {
       // skip binding
@@ -254,7 +288,7 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
           slots[tracked.sessionId] = upsertSlot(known, {
             title: tracked.stableTitle,
             // Слот новой сессии, свёрнутой с рождения, заводится здесь — с каталогом.
-            cwd: known ? undefined : resolveSession(tracked.stableTitle, sessionIndex, slots)?.cwd,
+            cwd: known ? undefined : sessionFor(tracked.stableTitle)?.cwd,
             ...(atRemembered ? {} : { bounds: win.bounds }),
             now: nowSec,
           });
@@ -309,4 +343,4 @@ function step({ prevWindows = [], windows = [], sessionIndex = {}, state, now, o
   };
 }
 
-export { trackTitle, titleWinnerIds, resolveSession, step, boundsEqual, isMinimized };
+export { trackTitle, titleWinnerIds, resolveSession, markedOwners, step, boundsEqual, isMinimized };

@@ -256,7 +256,8 @@ effort — выровненная вправо модель под нижней 
     review/idle-attention без тихого хода (`quietHidesButton`); готовые дети
     head (`childIds`: только с живым родителем) не зовут, их вопросы зовут (2a); так же погашенные
     (`dimmedIds`, 3a). Отложенные пикером (`taskbar.snoozedIds()`, с потомками
-    по `heads` через `expandSnoozed`) не зовут ни в каком состоянии (включая
+    по `heads` через `expandSnoozed`; закрытая сессия, `live: false` дампа, гасит
+    только себя) не зовут ни в каком состоянии (включая
     вопросы, диалоги и `agentUnread`, независимо от `hide dimmed`). Проснувшаяся
     с `unread: true` в `wakes` (`taskbar.wokenUnreadAt(id)` в пределах
     `SNOOZE_BLINK_TTL_SEC`, не погашенная `dismiss`/фокусом, `wokenAt > focusedAt`)

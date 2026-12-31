@@ -14,7 +14,7 @@ vi.mock('../windows.js', () => ({
     ...extra.windows,
   ],
 }));
-vi.mock('./taskbar-hide-store.js', () => ({ backgroundIds: () => extra.background }));
+vi.mock('./taskbar-hide-store.js', () => ({ backgroundIds: () => extra.background, backgroundWindows: () => [] }));
 vi.mock('../monitors.js', () => ({ getMons: () => [] }));
 vi.mock('./index.js', () => ({ getClaudeWtConfig: () => cfg, isTerminalWindow: () => true }));
 vi.mock('./state.js', () => ({ readState: () => ({ slots: { ask: {}, build: {}, fork: {} }, marks: extra.marks }) }));
@@ -46,6 +46,7 @@ beforeAll(() => {
       session('bg', 'forked', { kind: 'background', parent: 'fork' }),
       session('born', 'newborn'),
       session('hush', 'hushed'),
+      session('gone', 'closed-head', { live: false }),
     ],
   }));
   const record = (id, over) => fs.writeFileSync(
@@ -69,6 +70,10 @@ describe('claudeWtSessions — признаки для меток доски', (
     const res = claudeWtSessions({ openOnly: true });
     expect(res.heads).toEqual({ build: 'mid', mid: 'ask' });
     expect(res.sessions.map((s) => s.id)).not.toContain('mid');
+  });
+
+  it('closed — только явно `live: false`: отложенная закрытая не гасит потомков', () => {
+    expect([...claudeWtSessions({ openOnly: true }).closed]).toEqual(['gone']);
   });
 
   it('вопросы — из записи самой сессии, фоновая команда — из дампа', () => {

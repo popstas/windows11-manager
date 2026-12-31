@@ -53,14 +53,16 @@ function buildTree(sessions) {
 /**
  * Дерево без узлов из `hidden` вместе со всеми их потомками. Предки берутся из
  * `heads` (id → id родителя), а не из дерева: сессии без окна в нём нет, и цепочка
- * `внук → закрытый coord → head` видна только по карте.
+ * `внук → закрытый coord → head` видна только по карте. Предок из `closed`
+ * потомков не прячет (как `expandSnoozed`).
  */
-function pruneTree(nodes, hidden, heads = {}) {
-  const under = ({ id, headId }) => hidden.has(id) || hidden.has(headId)
-    || [...ancestorsOf([headId], heads)].some((a) => hidden.has(a));
+function pruneTree(nodes, hidden, heads = {}, closed = new Set()) {
+  const covers = (a) => hidden.has(a) && !closed.has(a);
+  const under = ({ id, headId }) => hidden.has(id) || covers(headId)
+    || [...ancestorsOf([headId], heads)].some(covers);
   return nodes
     .filter((n) => !under(n.session))
-    .map((n) => ({ session: n.session, children: pruneTree(n.children, hidden, heads) }));
+    .map((n) => ({ session: n.session, children: pruneTree(n.children, hidden, heads, closed) }));
 }
 
 /** Погашено всё поддерево: сам узел и все потомки на любой глубине. */
