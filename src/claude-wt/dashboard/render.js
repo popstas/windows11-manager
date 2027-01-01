@@ -146,7 +146,7 @@ function ring(session, size, mark, levels) {
 function markOf(session) {
   return markFor({
     asks: session.agentAsks === true,
-    deploy: Array.isArray(session.agentDeploy) && session.agentDeploy.length > 0,
+    deploy: session.agentDeploy,
     shell: session.agentShell === true,
   });
 }

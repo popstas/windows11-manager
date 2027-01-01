@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { slotSvg, textW, markFor, modelLetter, MARK_ASKS, MARK_DEPLOY, BG, BG_CHILDREN, BG_CACHE } from './render.js';
+import { slotSvg, textW, markFor, modelLetter, MARK_ASKS, MARK_DEPLOY, MARK_DEPLOY_STAND, BG, BG_CHILDREN, BG_CACHE } from './render.js';
+
+// Захват рабочей машины: малиновая метка.
+const HELD = [{ target: 'nb:windows11-manager' }];
 
 const slot = (over = {}) => ({
   slot: 1,
@@ -315,22 +318,34 @@ describe('slotSvg', () => {
       expect(mark({})).toBe(null);
       expect(mark({ asks: true })[4]).toBe('?');
       expect(MARK_DEPLOY.text).toBe('↑');
-      expect(mark({ deploy: true })[4]).toBe('↑'); // UTF-8 как есть, без сущности
+      expect(mark({ deploy: HELD })[4]).toBe('↑'); // UTF-8 как есть, без сущности
       expect(mark({ shell: true })[4]).toBe('&gt;'); // сырой `>` в картинку не попадает
+    });
+
+    it('только стенды — янтарный круг, есть другая машина — малиновый', () => {
+      const color = (...targets) => mark({ deploy: targets.map((target) => ({ target })) })[1];
+      expect(color('minipc:ccfzf-picker')).toBe('#a16207');
+      expect(color('minipc:ccfzf-picker', 'popstas-pc:windows11-manager')).toBe('#a16207');
+      for (const other of ['nb:ccfzf-picker', 'mac:ccfzf-picker', 'server:ccfzf', 'minipc2:x']) {
+        expect(color(other)).toBe('#c2185b');
+        expect(color('minipc:ccfzf-picker', other)).toBe('#c2185b');
+      }
+      expect(markFor({ deploy: [{ target: 'minipc:x' }] })).toBe(MARK_DEPLOY_STAND);
+      expect(mark({ deploy: [] })).toBe(null);
     });
 
     it('метка одна: вопрос важнее выкатки, выкатка важнее фоновой команды', () => {
       expect(slotSvg(slot({ asks: true, shell: true }))).toBe(slotSvg(slot({ asks: true })));
-      expect(slotSvg(slot({ asks: true, deploy: true }))).toBe(slotSvg(slot({ asks: true })));
-      expect(slotSvg(slot({ deploy: true, shell: true }))).toBe(slotSvg(slot({ deploy: true })));
-      expect(slotSvg(slot({ asks: true, deploy: true, shell: true }))).toBe(slotSvg(slot({ asks: true })));
-      expect(markFor({ asks: true, deploy: true, shell: true })).toBe(MARK_ASKS);
-      expect(markFor({ deploy: true, shell: true })).toBe(MARK_DEPLOY);
+      expect(slotSvg(slot({ asks: true, deploy: HELD }))).toBe(slotSvg(slot({ asks: true })));
+      expect(slotSvg(slot({ deploy: HELD, shell: true }))).toBe(slotSvg(slot({ deploy: HELD })));
+      expect(slotSvg(slot({ asks: true, deploy: HELD, shell: true }))).toBe(slotSvg(slot({ asks: true })));
+      expect(markFor({ asks: true, deploy: HELD, shell: true })).toBe(MARK_ASKS);
+      expect(markFor({ deploy: HELD, shell: true })).toBe(MARK_DEPLOY);
       expect(markFor({})).toBe(null);
     });
 
     it('«↑» обведён белым, чтобы ножка была как штрих «?»; у «?» и «>» обводки нет', () => {
-      expect(mark({ deploy: true })[3])
+      expect(mark({ deploy: HELD })[3])
         .toContain('stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round" paint-order="stroke"');
       for (const over of [{ asks: true }, { shell: true }]) expect(mark(over)[3]).not.toContain('stroke');
       // Ножка Segoe UI Bold — 1.04 при кегле 16, дальняя точка — 5.44; обводка
@@ -349,7 +364,7 @@ describe('slotSvg', () => {
     });
 
     it('белая на круге внутри кольца: вопросы — на оранжевом, выкатка — на малиновом, фоновая команда — на голубом', () => {
-      for (const [over, color] of [[{ asks: true }, '#c2570c'], [{ deploy: true }, '#c2185b'], [{ shell: true }, '#0e7f9c']]) {
+      for (const [over, color] of [[{ asks: true }, '#c2570c'], [{ deploy: HELD }, '#c2185b'], [{ shell: true }, '#0e7f9c']]) {
         expect(mark(over)[1]).toBe(color);
         expect(mark(over)[3]).toContain('fill="#ffffff"');
       }
@@ -359,7 +374,7 @@ describe('slotSvg', () => {
       // Габариты знаков в долях кегля — из segoeuib.ttf (жирный): низ, верх и половина ширины.
       const GLYPHS = [
         [{ asks: true }, 16, -0.0112, 0.7119, 0.1995],
-        [{ deploy: true }, 16, -0.0059, 0.6709, 0.1628],
+        [{ deploy: HELD }, 16, -0.0059, 0.6709, 0.1628],
         [{ shell: true }, 16, 0.0371, 0.541, 0.2285],
       ];
       for (const [over, fontSize, bottom, top, halfW] of GLYPHS) {
@@ -377,7 +392,7 @@ describe('slotSvg', () => {
     it('на любом фоне и при любом кольце добавляет только себя', () => {
       for (const status of ['active', 'question', 'review', 'idle', 'closed']) {
         for (const contextPct of [0, 50, 100]) {
-          for (const over of [{ asks: true }, { deploy: true }, { shell: true }]) {
+          for (const over of [{ asks: true }, { deploy: HELD }, { shell: true }]) {
             const base = { status, contextPct };
             expect(slotSvg(slot({ ...base, ...over })).replace(mark({ ...base, ...over })[0], ''))
               .toBe(slotSvg(slot(base)));
@@ -387,7 +402,7 @@ describe('slotSvg', () => {
     });
 
     it('у пустого слота метки нет', () => {
-      expect(mark({ status: 'empty', asks: true, deploy: true, shell: true })).toBe(null);
+      expect(mark({ status: 'empty', asks: true, deploy: HELD, shell: true })).toBe(null);
     });
   });
 });

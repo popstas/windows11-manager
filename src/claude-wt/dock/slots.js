@@ -153,7 +153,7 @@ function withMarks(slots, sessions, cache) {
     return {
       ...slot,
       asks: s?.agentAsks === true,
-      deploy: Array.isArray(s?.agentDeploy) && s.agentDeploy.length > 0,
+      deploy: s?.agentDeploy,
       shell: s?.agentShell === true,
       childrenActive: childrenActiveFor(s, slot.status),
       cacheRed: cacheRed(s, slot.status, cache.nowSec, cache.redMin, cache.autoExtendIds),

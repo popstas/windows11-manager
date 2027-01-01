@@ -154,6 +154,12 @@ const MARK_SHELL = { text: '>', mid: 0.289, color: '#0e7f9c' };
 // обводка 1.2 доводит её до 2.2, а дальняя точка уходит до 6.0 — это край
 // диска, до дуги остаётся пиксель. Дашборд масштабирует её по своему кеглю.
 const MARK_DEPLOY = { text: '↑', mid: 0.333, size: 16, stroke: 1.2, color: '#c2185b' };
+// Все цели сессии — тестовые стенды (машина, часть цели до `:`): тот же знак на
+// янтарном, белый на нём 4.9:1, от оранжевого `?` отличается тоном. Есть хоть
+// одна другая цель, незнакомая тоже, — малиновый: занята рабочая машина
+// (решение Стаса 01.01.2027). Тот же список машин — в ccfzf-picker.
+const MARK_DEPLOY_STAND = { ...MARK_DEPLOY, color: '#a16207' };
+const STAND_MACHINES = ['minipc', 'popstas-pc'];
 
 // Буква модели у ребёнка head без своих детей (решение Стаса 05.12): `O` —
 // Opus, `S` — Sonnet. Подсказка, а не сигнал: видно её вблизи, издалека её
@@ -326,12 +332,19 @@ function markStroke(width) {
   return width ? ` stroke="#ffffff" stroke-width="${width}" stroke-linejoin="round" paint-order="stroke"` : '';
 }
 
+/** Метка по захватам сессии (`agentDeploy`); захватов нет — null. */
+function deployMarkOf(holds) {
+  if (!Array.isArray(holds) || !holds.length) return null;
+  const stand = holds.every((h) => STAND_MACHINES.includes(h.target.split(':')[0]));
+  return stand ? MARK_DEPLOY_STAND : MARK_DEPLOY;
+}
+
 /**
  * Какая метка в кольце, если поводов несколько: вопрос важнее выкатки, выкатка
  * важнее фоновой команды. Общая для доски и дашборда.
  */
 function markFor({ asks, deploy, shell } = {}) {
-  return (asks && MARK_ASKS) || (deploy && MARK_DEPLOY) || (shell && MARK_SHELL) || null;
+  return (asks && MARK_ASKS) || deployMarkOf(deploy) || (shell && MARK_SHELL) || null;
 }
 
 /**
@@ -425,6 +438,6 @@ function slotSvg(slot, { size = 128, contextLevels = CONTEXT_LEVELS, contextToke
 // (dashboard/render.js): он красит блоки теми же цветами, что и доска.
 export {
   slotSvg, CONTEXT_LEVELS, CONTEXT_TOKEN_LEVELS, contextRing, textW, esc, open, FONT, TEXT_W, wrap, fit, layoutTitle, LINE_RATIO, TITLE_TOP, PAD,
-  BG, BG_CHILDREN, BG_CACHE, RING_FILL, RING_DISC, MARK_ASKS, MARK_DEPLOY, MARK_SHELL, MARK_SIZE, markFor, markStroke, contextLevel, shortTitle,
+  BG, BG_CHILDREN, BG_CACHE, RING_FILL, RING_DISC, MARK_ASKS, MARK_DEPLOY, MARK_DEPLOY_STAND, MARK_SHELL, MARK_SIZE, markFor, markStroke, contextLevel, shortTitle,
   modelLetter, MODEL_OPACITY, titleBaselines, round2,
 };
