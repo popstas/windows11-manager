@@ -3349,6 +3349,34 @@ describe('createSessionAnswers: ответ закрытой сессии', () =>
       expect(launches).toEqual([]);
     });
 
+    describe('lost: окно осталось, агента нет', () => {
+      const lostFrame = (over) => {
+        const ctx = closedResume({ self: false });
+        ctx.world.rows.at(-1).windowId = 10;
+        ctx.world.rows.at(-1).open = true;
+        ctx.world.dump.c1 = { ...ctx.world.dump.c1, live: true, ...over };
+        ctx.winMan.closeDeadWindow = vi.fn(async () => ({ closed: true }));
+        return ctx;
+      };
+
+      it('кадр resumable, мёртвое окно не читается; Send закрывает его и поднимает', async () => {
+        const ctx = lostFrame({ lost: true });
+        const frame = await ctx.answers.frame('c1');
+        expect(frame).toMatchObject({ resumable: true, notesOk: true });
+        expect(ctx.wezterm.getText).not.toHaveBeenCalled();
+        const res = await ctx.send(frame);
+        expect(res.body.result).toBe('sent');
+        expect(ctx.winMan.closeDeadWindow).toHaveBeenCalledWith({ id: 'c1', title: 'demo-c1' });
+        expect(ctx.launches).toHaveLength(1);
+        expect(ctx.sent).toEqual([]);
+      });
+
+      it('live: true без lost — по-прежнему не resumable', async () => {
+        const ctx = lostFrame({});
+        expect(await ctx.answers.frame('c1')).not.toHaveProperty('resumable');
+      });
+    });
+
     it('в окне сессии другая сессия — не resumable', async () => {
       const { answers, world } = closedResume({ self: false });
       world.rows.at(-1).windowId = 20;

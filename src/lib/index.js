@@ -13,6 +13,7 @@ export * from '../claude-wt/restore.js';
 export * from '../claude-wt/view.js';
 export * from '../claude-wt/project.js';
 export * from '../claude-wt/inbox.js';
+export { closeDeadWindow } from '../claude-wt/dead-window.js';
 export * from '../claude-wt/session-new.js';
 export * from '../claude-wt/session-title.js';
 export { invalidateSessionIndex } from '../claude-wt/sessions.js';

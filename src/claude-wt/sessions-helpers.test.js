@@ -556,6 +556,13 @@ describe('строка Claude файла дампа (`ccfzf --dump`) с част
 });
 
 describe('indexRows', () => {
+  it('lost: true доезжает, иное значение и его отсутствие поля не дают', () => {
+    const rows = indexRows({ sessions: [{ id: 'a', lost: true }, { id: 'b', lost: 'yes' }, { id: 'c' }] });
+    expect(rows.a.lost).toBe(true);
+    expect(rows.b).not.toHaveProperty('lost');
+    expect(rows.c).not.toHaveProperty('lost');
+  });
+
   it('cwd, заголовок и агент по id, закрытые тоже; фоновые агенты не в счёт', () => {
     const rows = indexRows({ sessions: [
       { id: 'a', cwd: '/p/a', title: 'one', live: false },

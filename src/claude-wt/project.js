@@ -21,6 +21,7 @@ import { spawnTerminal, minimizeNewWindow } from './background-window.js';
 import { cursorRule, placeByCursor } from './cursor-place.js';
 import { placeInDefaultZone } from './default-zone.js';
 import { focusTerminalWindow } from './focus-terminal.js';
+import { isWeztermPath } from './taskbar-helpers.js';
 import { startTiming, noTiming } from './timing.js';
 
 function terminalWindows() {
@@ -292,8 +293,18 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
     // `true` ставит тот, кто открыл новую сессию; возврат старой — без зоны.
     defaultZone = false,
     placeDefault = placeInDefaultZone,
+    // Место закрытого мёртвого окна (`reopen`): главнее и зоны, и курсора.
+    bounds = null,
+    place = placeWindowByConfig,
+    // pid запущенного `wezterm-gui` (только с `bounds`): место достаётся своему окну.
+    ownPid,
+    getWindow = getWindowById,
   } = deps;
-  const win = await waitForWindow(knownIds, waitMs);
+  // Трей поднимает несколько мёртвых сессий разом, и «первое новое окно» у них
+  // одно на всех. Не нашлось по pid — окно берётся как без него, но места не
+  // получает: оно может быть чужим, а своё поставит демон по слоту.
+  const own = ownPid && await waitForWindow({ has: id => knownIds.has(id) || getWindow(id)?.processId !== ownPid }, waitMs);
+  const win = own || await waitForWindow(knownIds, ownPid ? 0 : waitMs);
   if (!win) {
     mark('window:not-found');
     return false;
@@ -306,8 +317,12 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
   // ssh) — и поиск сходил бы на сетевой диск за списком сессий ради
   // заведомого промаха. Слота у такой сессии и не бывает: эта машина видит
   // её впервые.
-  const zoned = defaultZone && await placeDefault(win, cursor);
-  if (!zoned && cursor) await placeAt(win, cursor);
+  if (!bounds) {
+    const zoned = defaultZone && await placeDefault(win, cursor);
+    if (!zoned && cursor) await placeAt(win, cursor);
+  } else if (own || !ownPid) {
+    await placeByCursor({ rule: { window: win.id, ...bounds }, primary: true }, place, 'a reopened window');
+  }
   return focus(win.id, mark);
 }
 
@@ -329,16 +344,18 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
  * репо), иначе тот, что приехал в теле просьбы, — собранная в пикере команда
  * `wt.exe` профиля не знает.
  *
- * Геометрии здесь нет и взяться ей неоткуда: слот — это память о прежнем месте
- * окна, а его-то и нет. Окно встаёт туда, куда его поставит терминал; дальше
- * его подхватят автопостановщик и демон, который тут же заведёт слот — и
- * следующий подъём этой сессии пойдёт уже прежней дорогой.
+ * `bounds` — место только что закрытого мёртвого окна (`reopen`): новое встаёт
+ * на него, скрытому запуску не передаётся. Без него геометрии здесь нет и взяться
+ * ей неоткуда: слот — это память о прежнем месте окна, а его-то и нет. Окно
+ * встаёт туда, куда его поставит терминал; дальше его подхватят
+ * автопостановщик и демон, который тут же заведёт слот — и следующий подъём
+ * этой сессии пойдёт уже прежней дорогой.
  *
  * Зависимости — вторым аргументом: без них проверять пришлось бы настоящим
  * запуском терминала.
  */
 async function resumeClaudeSession({
-  id, cwd = '', terminal, cursor = null, promptB64 = '', name = '', background = false, markBackground,
+  id, cwd = '', terminal, cursor = null, bounds = null, promptB64 = '', name = '', background = false, markBackground,
 } = {}, deps = {}) {
   const {
     cfg = getClaudeWtConfig(),
@@ -383,7 +400,10 @@ async function resumeClaudeSession({
   const follow = background
     ? (known, { pid }) => minimizeNew(known, { prevActive, pid }).then(hwnd => hwnd && hidden?.attach(hwnd))
     : focusNew;
-  const failed = spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew: follow, mark, cursor, deps, what: sessionId, hideCfg: background && cfg });
+  const failed = spawnAndFollow({
+    command, args, listWindows, spawnProcess, focusNew: follow, mark, cursor, what: sessionId, hideCfg: background && cfg,
+    deps: bounds && !background ? { ...deps, bounds } : deps,
+  });
   if (failed) hidden?.drop();
   return failed ?? { ok: true, action: 'resume', sessionId };
 }
@@ -397,16 +417,19 @@ function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, ma
   const known = new Set(listWindows().map(w => w.id));
   mark('windows-list');
   let pid;
+  let child;
   try {
-    pid = spawnTerminal(spawnProcess, command, args, hideCfg);
+    pid = spawnTerminal((...a) => (child = spawnProcess(...a)), command, args, hideCfg);
   } catch (e) {
     return { ok: false, action: 'spawn', reason: e.message };
   }
   mark('spawn');
+  // Окно WezTerm принадлежит самому запущенному процессу; у `wt.exe` — нет.
+  const ownPid = deps.bounds && isWeztermPath(command) ? child?.pid : undefined;
   // Хвостом, как у `openClaudeProject`, и `.catch()` по той же причине:
   // необработанное отклонение роняет процесс, в котором живут экспорт в Home
   // Assistant и сторож демона.
-  focusNew(known, { ...deps, mark, cursor, defaultZone, pid }).catch((e) => {
+  focusNew(known, { ...deps, mark, cursor, defaultZone, pid, ownPid }).catch((e) => {
     console.error(`[claude-wt] failed to focus ${what}: ${e.message}`);
   });
   return null;

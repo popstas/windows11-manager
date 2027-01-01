@@ -559,6 +559,8 @@ function createSessionAnswers({
     if (!r?.windowId) return none('окна нет', { windowFail: true });
     const win = winMan.getWindowById(r.windowId);
     if (!win) return none('окна нет', { windowFail: true });
+    // `lost` — окно мёртвое: для кадра его нет, и печатать в него нечего.
+    if (resume?.target(id)?.lost) return none(NO_WINDOW, { windowFail: true });
     if (!isWeztermPath(win.path)) return none('не WezTerm', { windowFail: true });
     const found = winMan.claudeWtWindowChoices({ id: r.windowId, title: win.getTitle() }, { fresh });
     if (!found || found.sessionId !== id) return none('окна нет', { windowFail: true, twin: Boolean(found) });
