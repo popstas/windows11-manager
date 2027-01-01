@@ -1358,6 +1358,13 @@ describe('claude-session-open с reopen: true', () => {
     expect(t.d.winMan.focusTerminalWindow).not.toHaveBeenCalled();
   });
 
+  // У codex и agy мёртвая строка приходит с live: false (у Claude — true).
+  it.each(['codex', 'agy'])('%s: lost при live: false — то же закрытие и подъём', async (vendor) => {
+    const t = setup({ row: { ...LOST, vendor, live: false } });
+    expect(await t.open()).toEqual({ action: 'resume' });
+    expect(t.order).toEqual(['close', 'resume']);
+  });
+
   it('lost, окно не закрылось: поднимается рядом, причина в журнале', async () => {
     const t = setup({ closed: { closed: false, reason: 'live ssh inside' } });
     expect(await t.open()).toEqual({ action: 'resume' });

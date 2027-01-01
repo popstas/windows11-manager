@@ -40,6 +40,7 @@ describe('closeDeadWindow: мёртвое окно закрывается', () =
     ['голый ssh вышел, в окне один OpenConsole', [GUI, CONPTY]],
     ['обёртка ждёт Enter, ssh нет', [GUI, CONPTY, WRAPPER]],
     ['обёртка на node без exe', [GUI, CONPTY, proc(102, 100, 'node.exe', '"node.exe" C:\\w11m\\src\\claude-wt\\ssh-reconnect.js --retry e30= -- ssh x')]],
+    ['обёртка на node из каталога с пробелом', [GUI, CONPTY, proc(102, 100, 'node.exe', '"C:\\Program Files\\nodejs\\node.exe" "C:\\my w11m\\src\\claude-wt\\ssh-reconnect.js" --retry e30= -- ssh x')]],
     ['чужой ssh вне дерева окна не в счёт', [GUI, CONPTY, proc(500, 1, 'ssh.exe')]],
   ])('%s', async (_name, procs) => {
     const t = run({ procs, windows: [win(1), win(2, { processId: 200, title: 'other' })] });
@@ -72,6 +73,9 @@ describe('closeDeadWindow: окно остаётся, никого не заве
     ['живой ssh под обёрткой', { procs: [GUI, CONPTY, WRAPPER, proc(103, 102, 'ssh.exe')] }, 'live ssh inside'],
     ['в окне чужая программа', { procs: [GUI, CONPTY, proc(103, 100, 'pwsh.exe')] }, 'pwsh.exe inside'],
     ['node не обёртка', { procs: [GUI, CONPTY, proc(103, 100, 'node.exe', 'node server.js')] }, 'node.exe inside'],
+    ['node с копией обёртки', { procs: [GUI, CONPTY, proc(103, 100, 'node.exe', 'node C:\\w11m\\src\\claude-wt\\ssh-reconnect.js.bak')] }, 'node.exe inside'],
+    ['обёртка только в аргументах node', { procs: [GUI, CONPTY, proc(103, 100, 'node.exe', 'node lint.js C:\\w11m\\src\\claude-wt\\ssh-reconnect.js')] }, 'node.exe inside'],
+    ['чужой ssh-reconnect.js', { procs: [GUI, CONPTY, proc(103, 100, 'node.exe', 'node C:\\other\\ssh-reconnect.js')] }, 'node.exe inside'],
     ['заголовок у двух окон', { windows: [win(1), win(2, { processId: 200, title: '⠂ demo' })] }, '2 windows are titled demo'],
     ['нет окна с таким заголовком', { windows: [win(1, { title: 'demo-2' })] }, 'no window is titled demo'],
     ['у сессии нет имени', { title: '' }, 'no session title'],

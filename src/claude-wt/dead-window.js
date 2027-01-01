@@ -26,6 +26,8 @@ const COMMAND_TIMEOUT_MS = 10_000;
 
 // Что держит панель, когда ssh уже вышел: хост консоли и наша обёртка.
 const LEFTOVERS = new Set(['openconsole.exe', 'conhost.exe', 'ssh-reconnect.exe']);
+// Обёртка без exe: скрипт — первый аргумент node, `…/claude-wt/ssh-reconnect.js` целиком.
+const NODE_WRAPPER = /^\s*(?:"[^"]*"|\S+)\s+(?:"[^"]*[\\/]claude-wt[\\/]ssh-reconnect\.js"|[^\s"]*[\\/]claude-wt[\\/]ssh-reconnect\.js)(?=\s|$)/i;
 
 // Командная строка нужна только у node — по ней узнаётся обёртка без exe.
 const PROCESS_QUERY = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,'
@@ -49,7 +51,7 @@ async function killTree(pid, exec = run) {
 
 function isLeftover({ name, cmd }) {
   const exe = name.toLowerCase();
-  return LEFTOVERS.has(exe) || (exe === 'node.exe' && /[\\/]ssh-reconnect\.js/i.test(cmd));
+  return LEFTOVERS.has(exe) || (exe === 'node.exe' && NODE_WRAPPER.test(cmd));
 }
 
 function descendants(procs, root) {

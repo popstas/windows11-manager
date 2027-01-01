@@ -196,6 +196,12 @@ describe('сессия lost: окно осталось, агента нет', ()
     },
   );
 
+  it('codex при live: false — окно тоже закрывается до подъёма', async () => {
+    const t = setup({ row: { lost: true, live: false, vendor: 'codex' } });
+    expect((await t.answer.send(ID, 'привет', { since: 1 })).result).toBe('sent');
+    expect(t.order).toEqual(['close', 'resume']);
+  });
+
   it('отказ до запуска окно не трогает', async () => {
     const t = setup({ humanAt: 5 });
     expect((await t.answer.send(ID, 'привет', { since: 1 })).result).toBe('stale');

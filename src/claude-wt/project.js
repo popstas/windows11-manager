@@ -21,6 +21,7 @@ import { spawnTerminal, minimizeNewWindow } from './background-window.js';
 import { cursorRule, placeByCursor } from './cursor-place.js';
 import { placeInDefaultZone } from './default-zone.js';
 import { focusTerminalWindow } from './focus-terminal.js';
+import { isWeztermPath } from './taskbar-helpers.js';
 import { startTiming, noTiming } from './timing.js';
 
 function terminalWindows() {
@@ -295,8 +296,14 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
     // Место закрытого мёртвого окна (`reopen`): главнее и зоны, и курсора.
     bounds = null,
     place = placeWindowByConfig,
+    // pid запущенного `wezterm-gui` (только с `bounds`): место достаётся своему окну.
+    ownPid,
+    getWindow = getWindowById,
   } = deps;
-  const win = await waitForWindow(knownIds, waitMs);
+  // Трей поднимает несколько мёртвых сессий разом, и «первое новое окно» у них
+  // одно на всех. Не нашлось по pid (окно открыл другой процесс) — как без него.
+  const own = ownPid && await waitForWindow({ has: id => knownIds.has(id) || getWindow(id)?.processId !== ownPid }, waitMs);
+  const win = own || await waitForWindow(knownIds, ownPid ? 0 : waitMs);
   if (!win) {
     mark('window:not-found');
     return false;
@@ -409,16 +416,19 @@ function spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew, ma
   const known = new Set(listWindows().map(w => w.id));
   mark('windows-list');
   let pid;
+  let child;
   try {
-    pid = spawnTerminal(spawnProcess, command, args, hideCfg);
+    pid = spawnTerminal((...a) => (child = spawnProcess(...a)), command, args, hideCfg);
   } catch (e) {
     return { ok: false, action: 'spawn', reason: e.message };
   }
   mark('spawn');
+  // Окно WezTerm принадлежит самому запущенному процессу; у `wt.exe` — нет.
+  const ownPid = deps.bounds && isWeztermPath(command) ? child?.pid : undefined;
   // Хвостом, как у `openClaudeProject`, и `.catch()` по той же причине:
   // необработанное отклонение роняет процесс, в котором живут экспорт в Home
   // Assistant и сторож демона.
-  focusNew(known, { ...deps, mark, cursor, defaultZone, pid }).catch((e) => {
+  focusNew(known, { ...deps, mark, cursor, defaultZone, pid, ownPid }).catch((e) => {
     console.error(`[claude-wt] failed to focus ${what}: ${e.message}`);
   });
   return null;

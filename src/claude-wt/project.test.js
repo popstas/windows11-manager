@@ -966,6 +966,42 @@ describe('resumeClaudeSession: bounds закрытого мёртвого окн
     expect(placeAt).not.toHaveBeenCalled();
   });
 
+  // Трей поднимает несколько мёртвых сессий разом: «первое новое окно» у всех одно и то же.
+  it('WezTerm: место достаётся окну запущенного процесса, а не первому новому', async () => {
+    const pids = { 33: 500, 34: 600 };
+    const place = vi.fn(async () => {});
+    const h = resumeHarness({
+      cfg: { terminal: 'wez', terminals: { wez: { command: 'wezterm-gui.exe', args: ['start', '--'] } } },
+      deps: {
+        place,
+        spawnProcess: () => ({ pid: 600, unref: () => {} }),
+        getWindow: (id) => ({ processId: pids[id] }),
+        waitForWindow: async (known) => {
+          const id = [33, 34].find((w) => !known.has(w));
+          return id ? { id } : null;
+        },
+      },
+    });
+    await resumeClaudeSession({ id: 'abc', bounds }, h.deps);
+    await vi.waitFor(() => expect(h.focused).toEqual([34]));
+    expect(place).toHaveBeenCalledWith({ window: 34, ...bounds });
+  });
+
+  it('WezTerm отдал окно другому процессу — берётся новое окно, как без pid', async () => {
+    const place = vi.fn(async () => {});
+    const h = resumeHarness({
+      cfg: { terminal: 'wez', terminals: { wez: { command: 'wezterm-gui.exe', args: ['start', '--'] } } },
+      deps: {
+        place,
+        spawnProcess: () => ({ pid: 600, unref: () => {} }),
+        getWindow: () => ({ processId: 1 }),
+        waitForWindow: async (known) => (known.has(33) ? null : { id: 33 }),
+      },
+    });
+    await resumeClaudeSession({ id: 'abc', bounds }, h.deps);
+    await vi.waitFor(() => expect(h.focused).toEqual([33]));
+  });
+
   it('скрытому запуску не передаётся', async () => {
     const focusNew = vi.fn(async () => true);
     const minimizeNew = vi.fn(async () => 33);
