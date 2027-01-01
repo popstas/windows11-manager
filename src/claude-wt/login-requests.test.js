@@ -238,6 +238,133 @@ describe('login-requests', () => {
     expect(ask({ reason: 'я'.repeat(200) })).toEqual({ request: 'req-1' });
   });
 
+  /** Пикер, чей канал открывается не сразу: пока `open` ложь, сообщение не доставлено. */
+  function starting() {
+    const picker = { open: false, got: [] };
+    const answer = async (m) => {
+      if (!picker.open) return { ok: false, reason: 'пикер не запущен', absent: true };
+      picker.got.push(m.login ? m.login.request : `-${m.loginCancel}`);
+      return { ok: true };
+    };
+    return { picker, ...setup({ answer }) };
+  }
+  /** Опрос CLI: он и толкает повтор. */
+  async function poll(s, request, ms = 2000) {
+    s.clock.t += ms;
+    const state = s.logins.state(request);
+    await flush();
+    return state;
+  }
+
+  it('канал пикера ещё не открыт — просьба ждёт и уходит с опросом CLI, один раз', async () => {
+    const s = starting();
+    s.ask();
+    await flush();
+    expect(await poll(s, 'req-1')).toEqual(pending);
+    s.picker.open = true;
+    await poll(s, 'req-1');
+    await poll(s, 'req-1');
+    expect(s.picker.got).toEqual(['req-1']);
+    s.logins.result({ request: 'req-1', result: 'signed_in' });
+    expect(s.logins.state('req-1')).toEqual(done('signed_in'));
+  });
+
+  it('канала нет и через 10 с — error, отмена в канал не идёт', async () => {
+    const s = starting();
+    s.ask();
+    await flush();
+    await poll(s, 'req-1', 9999);
+    expect(s.logins.state('req-1')).toEqual(pending);
+    await flush();
+    await poll(s, 'req-1', 1);
+    expect(s.logins.state('req-1')).toEqual(done('error'));
+    expect(s.sent.filter((m) => m.loginCancel)).toEqual([]);
+  });
+
+  it('после предела открывшийся канал просьбу уже не получает', async () => {
+    const s = starting();
+    s.ask();
+    await flush();
+    s.picker.open = true;
+    expect(await poll(s, 'req-1', 10_000)).toEqual(done('error'));
+    expect(s.picker.got).toEqual([]);
+  });
+
+  it('отмена во время ожидания канала: пикеру ничего', async () => {
+    const s = starting();
+    s.ask();
+    await flush();
+    s.logins.cancel({ id: 's1', cancel: 'req-1' });
+    await flush();
+    s.picker.open = true;
+    expect(await poll(s, 'req-1')).toEqual(done('timeout'));
+    expect(s.picker.got).toEqual([]);
+  });
+
+  it('замена во время ожидания канала: пикеру только новая и один раз', async () => {
+    const s = starting();
+    s.ask();
+    await flush();
+    s.ask({ reason: 'again' });
+    await flush();
+    s.picker.open = true;
+    await poll(s, 'req-2');
+    await poll(s, 'req-2');
+    expect(s.picker.got).toEqual(['req-2']);
+    expect(s.logins.state('req-1')).toEqual(done('error'));
+  });
+
+  it('пока отправка в пути, опрос вторую не начинает', async () => {
+    let release;
+    const { logins, sent, ask } = setup({ answer: () => new Promise((r) => { release = r; }) });
+    ask();
+    await flush();
+    logins.state('req-1');
+    logins.services();
+    await flush();
+    release({ ok: true });
+    await flush();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('ждавшая в очереди просьба получает своё ожидание канала', async () => {
+    const s = starting();
+    s.ask();
+    s.ask({ id: 's2' });
+    await flush();
+    await poll(s, 'req-2', 10_000);
+    expect(s.logins.state('req-1')).toEqual(done('error'));
+    await flush();
+    expect(await poll(s, 'req-2', 5000)).toEqual(pending);
+    s.picker.open = true;
+    await poll(s, 'req-2');
+    expect(s.picker.got).toEqual(['req-2']);
+  });
+
+  it('просроченная по обоим срокам голова закрывается раз и чужую из очереди не уносит', async () => {
+    const s = starting();
+    s.ask();
+    s.ask({ id: 's2' });
+    s.clock.t += 20 * MIN;
+    // Первая отправка ещё в пути: ожидание канала начнётся с её отказа.
+    s.ask({ id: 's3' });
+    await flush();
+    s.clock.t += 10 * MIN;
+    expect(s.logins.state('req-3')).toEqual(pending);
+    expect(s.logins.state('req-1')).not.toEqual(pending);
+    expect(s.logins.state('req-2')).not.toEqual(pending);
+  });
+
+  it('чтение списка сервисов — тоже обращение: ждущая канала уходит', async () => {
+    const s = starting();
+    s.ask();
+    await flush();
+    s.picker.open = true;
+    s.logins.services();
+    await flush();
+    expect(s.picker.got).toEqual(['req-1']);
+  });
+
   it('причина в журнал не пишется', async () => {
     const { logins, logged, ask } = setup();
     ask({ reason: 'secret-reason' });

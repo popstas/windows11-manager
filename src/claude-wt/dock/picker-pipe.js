@@ -23,7 +23,10 @@ function readSessionId(run = execFile) {
   });
 }
 
-/** `send(message)` → `{ok}` или `{ok: false, reason}`; не бросает. */
+/**
+ * `send(message)` → `{ok}` или `{ok: false, reason}`; не бросает. `absent` —
+ * канала нет: сообщение точно не доставлено, его можно повторить.
+ */
 function createPickerPipe({ connect = net.connect, sessionId = readSessionId, timeoutMs = TIMEOUT_MS } = {}) {
   let session = null;
 
@@ -46,7 +49,9 @@ function createPickerPipe({ connect = net.connect, sessionId = readSessionId, ti
       }
       socket.on('connect', () => socket.write(JSON.stringify(message)));
       socket.on('data', (chunk) => done(String(chunk).startsWith('1') ? { ok: true } : { ok: false, reason: 'пикер не принял' }));
-      socket.on('error', (e) => done({ ok: false, reason: e.code === 'ENOENT' ? 'пикер не запущен' : e.message }));
+      socket.on('error', (e) => done(e.code === 'ENOENT'
+        ? { ok: false, reason: 'пикер не запущен', absent: true }
+        : { ok: false, reason: e.message }));
       socket.on('close', () => done({ ok: false, reason: 'пикер закрыл канал без ответа' }));
     });
   }

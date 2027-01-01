@@ -3,13 +3,13 @@ import { EventEmitter } from 'node:events';
 import { createPickerPipe, readSessionId } from './picker-pipe.js';
 
 /** Канал-заглушка: `behave(socket)` играет пикер после `connect`. */
-function fake(behave) {
+function fake(behave, { connects = true } = {}) {
   const socket = new EventEmitter();
   socket.write = vi.fn();
   socket.destroy = vi.fn();
   const connect = vi.fn(() => {
     queueMicrotask(() => {
-      socket.emit('connect');
+      if (connects) socket.emit('connect');
       behave(socket);
     });
     return socket;
@@ -38,8 +38,9 @@ describe('picker-pipe', () => {
   it('ответ 0, нет пикера, молчание, обрыв без ответа — отказ с причиной, а не исключение', async () => {
     const zero = fake((s) => s.emit('data', Buffer.from('0')));
     expect(await zero.pipe.send({})).toEqual({ ok: false, reason: 'пикер не принял' });
-    const none = fake((s) => s.emit('error', Object.assign(new Error('x'), { code: 'ENOENT' })));
-    expect(await none.pipe.send({})).toEqual({ ok: false, reason: 'пикер не запущен' });
+    const none = fake((s) => s.emit('error', Object.assign(new Error('x'), { code: 'ENOENT' })), { connects: false });
+    expect(await none.pipe.send({})).toEqual({ ok: false, reason: 'пикер не запущен', absent: true });
+    expect(none.socket.write).not.toHaveBeenCalled();
     const silent = fake(() => {});
     expect(await silent.pipe.send({})).toEqual({ ok: false, reason: 'пикер не ответил' });
     expect(silent.socket.destroy).toHaveBeenCalled();
