@@ -16,9 +16,12 @@
  * стороне `claude-wt inbox open --spec <base64>` (ccfzf), всё остальное та же
  * дорога. Параметры — один base64-JSON (`inbox-spec-helpers.js`).
  *
- * Скрытый запуск (`background`) есть только у дороги со `skill`: там id сессии
- * придумывается здесь и едет в spec, а без id отметку ставить не на что — тот
- * же приём, что у `openClaudeProject`. Остальные окна видны и фокуса не берут.
+ * У дороги со `skill` id сессии придумывается здесь и всегда едет в spec: по
+ * нему обёртка переподключения возвращает ту же сессию после обрыва ssh
+ * (`retry` — шаблон `claudeWt.launch`), и на него же ставится отметка скрытого
+ * запуска (`background`) — тот же приём, что у `openClaudeProject`. У дороги со
+ * `script` id передать нечем: ни обёртки, ни скрытого запуска. Остальные окна
+ * видны и фокуса не берут.
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -72,18 +75,16 @@ async function openInboxSession({
   }
   // Не вышло спрятать — окно открывается видимым: входящее не теряется.
   let hidden = null;
-  let sessionId;
+  const sessionId = viaSpec ? randomUUID() : undefined;
   let known;
   let prevActive = 0;
   if (background && viaSpec) {
     try {
       if (typeof markBackground !== 'function') throw new Error('this process keeps no background marks');
-      sessionId = randomUUID();
       known = new Set(listWindows().map(w => w.id));
       prevActive = activeId();
       hidden = markBackground(sessionId, name, { inbox: true });
     } catch (e) {
-      sessionId = undefined;
       console.warn(`[claude-wt] ${name}: cannot run in background, window is shown: ${e.message}`);
     }
   }
@@ -92,9 +93,10 @@ async function openInboxSession({
     : '';
   const { command, args } = planWtLaunch({
     launch: cfg[block],
-    vars: { cwd, name, file, script, specB64 },
+    vars: { cwd, name, file, script, specB64, sessionId },
     profile: profileForTerminal(cwd, chosen.name, cfg),
     terminal: chosen.entry,
+    retry: viaSpec ? cfg.launch : undefined,
   });
   if (!command) {
     hidden?.drop();

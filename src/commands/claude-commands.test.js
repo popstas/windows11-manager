@@ -1328,3 +1328,84 @@ describe('claude-agy-new', () => {
     expect(d.winMan.openAgentInDir).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('claude-session-open с reopen: true', () => {
+  const LOST = { cwd: '/p/demo', title: 'demo', vendor: '', live: true, lost: true };
+  const BOUNDS = { x: 10, y: 20, width: 800, height: 600 };
+  function setup({ row = LOST, closed = { closed: true, bounds: BOUNDS }, winMan = {}, ...over } = {}) {
+    const order = [];
+    const d = deps({
+      winMan: {
+        claudeWtDumpSession: vi.fn(() => row),
+        closeDeadWindow: vi.fn(async () => { order.push('close'); return closed; }),
+        resumeClaudeSession: vi.fn(async () => { order.push('resume'); return { ok: true, action: 'resume' }; }),
+        ...winMan,
+      },
+      ...over,
+    });
+    const cmds = claudeCommands(d);
+    const open = (extra = {}) => cmds['claude-session-open']({ id: 'abc', action: 'terminal', reopen: true, ...extra });
+    return { d, order, open };
+  }
+
+  it('lost: мёртвое окно закрывается, сессия поднимается на его место', async () => {
+    const t = setup();
+    expect(await t.open({ cwd: '/elsewhere' })).toEqual({ action: 'resume' });
+    expect(t.d.winMan.claudeWtDumpSession).toHaveBeenCalledWith('abc', { fresh: true });
+    expect(t.d.winMan.closeDeadWindow).toHaveBeenCalledWith({ id: 'abc', title: 'demo' });
+    expect(t.d.winMan.resumeClaudeSession).toHaveBeenCalledWith({ id: 'abc', cwd: '/p/demo', bounds: BOUNDS });
+    expect(t.order).toEqual(['close', 'resume']);
+    expect(t.d.winMan.focusTerminalWindow).not.toHaveBeenCalled();
+  });
+
+  it('lost, окно не закрылось: поднимается рядом, причина в журнале', async () => {
+    const t = setup({ closed: { closed: false, reason: 'live ssh inside' } });
+    expect(await t.open()).toEqual({ action: 'resume' });
+    expect(t.d.winMan.resumeClaudeSession).toHaveBeenCalledWith({ id: 'abc', cwd: '/p/demo' });
+    expect(t.d.log).toHaveBeenCalledWith(expect.stringContaining('live ssh inside'), 'warn');
+  });
+
+  it('местную сессию не поднять — и окно её не трогается', async () => {
+    const t = setup({ row: { ...LOST, cwd: 'C:\\work\\demo' } });
+    await t.open();
+    expect(t.d.winMan.closeDeadWindow).not.toHaveBeenCalled();
+  });
+
+  it('не lost и жива: 409, ничего не закрывается и не открывается', async () => {
+    const t = setup({ row: { ...LOST, lost: undefined } });
+    expect(await t.open()).toEqual({ httpStatus: 409, error: 'session-open: session is running' });
+    expect(t.d.winMan.closeDeadWindow).not.toHaveBeenCalled();
+    expect(t.d.winMan.resumeClaudeSession).not.toHaveBeenCalled();
+    expect(t.d.winMan.focusTerminalWindow).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['не жива', { cwd: '/p/demo', title: 'demo', vendor: '', live: false }],
+    ['дамп о ней не знает', null],
+  ])('%s: обычное открытие', async (_name, row) => {
+    const t = setup({ row });
+    expect(await t.open()).toEqual({ action: 'focus' });
+    expect(t.d.winMan.focusTerminalWindow).toHaveBeenCalledWith(42, expect.any(Function));
+    expect(t.d.winMan.closeDeadWindow).not.toHaveBeenCalled();
+  });
+
+  it('не жива и слота нет: обычный resume', async () => {
+    const t = setup({ row: { live: false }, winMan: { claudeWtSessions: vi.fn().mockReturnValue({ ok: true, sessions: [] }) } });
+    expect(await t.open()).toEqual({ action: 'resume' });
+    expect(t.d.winMan.resumeClaudeSession).toHaveBeenCalledWith({ id: 'abc' });
+  });
+
+  it('повтор в OPEN_GUARD_MS второе окно не открывает и ничего не закрывает', async () => {
+    const t = setup();
+    await t.open();
+    expect(await t.open()).toEqual({ action: 'pending' });
+    expect(t.order).toEqual(['close', 'resume']);
+  });
+
+  it('без reopen — прежнее поведение: поднимается старое окно', async () => {
+    const t = setup();
+    expect(await t.open({ reopen: 'true' })).toEqual({ action: 'focus' });
+    expect(t.d.winMan.closeDeadWindow).not.toHaveBeenCalled();
+    expect(t.d.winMan.claudeWtDumpSession).not.toHaveBeenCalled();
+  });
+});

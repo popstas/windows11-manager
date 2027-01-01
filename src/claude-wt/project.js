@@ -292,6 +292,9 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
     // `true` ставит тот, кто открыл новую сессию; возврат старой — без зоны.
     defaultZone = false,
     placeDefault = placeInDefaultZone,
+    // Место закрытого мёртвого окна (`reopen`): главнее и зоны, и курсора.
+    bounds = null,
+    place = placeWindowByConfig,
   } = deps;
   const win = await waitForWindow(knownIds, waitMs);
   if (!win) {
@@ -306,8 +309,12 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
   // ssh) — и поиск сходил бы на сетевой диск за списком сессий ради
   // заведомого промаха. Слота у такой сессии и не бывает: эта машина видит
   // её впервые.
-  const zoned = defaultZone && await placeDefault(win, cursor);
-  if (!zoned && cursor) await placeAt(win, cursor);
+  if (bounds) {
+    await placeByCursor({ rule: { window: win.id, ...bounds }, primary: true }, place, 'a reopened window');
+  } else {
+    const zoned = defaultZone && await placeDefault(win, cursor);
+    if (!zoned && cursor) await placeAt(win, cursor);
+  }
   return focus(win.id, mark);
 }
 
@@ -329,16 +336,18 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
  * репо), иначе тот, что приехал в теле просьбы, — собранная в пикере команда
  * `wt.exe` профиля не знает.
  *
- * Геометрии здесь нет и взяться ей неоткуда: слот — это память о прежнем месте
- * окна, а его-то и нет. Окно встаёт туда, куда его поставит терминал; дальше
- * его подхватят автопостановщик и демон, который тут же заведёт слот — и
- * следующий подъём этой сессии пойдёт уже прежней дорогой.
+ * `bounds` — место только что закрытого мёртвого окна (`reopen`): новое встаёт
+ * на него, скрытому запуску не передаётся. Без него геометрии здесь нет и взяться
+ * ей неоткуда: слот — это память о прежнем месте окна, а его-то и нет. Окно
+ * встаёт туда, куда его поставит терминал; дальше его подхватят
+ * автопостановщик и демон, который тут же заведёт слот — и следующий подъём
+ * этой сессии пойдёт уже прежней дорогой.
  *
  * Зависимости — вторым аргументом: без них проверять пришлось бы настоящим
  * запуском терминала.
  */
 async function resumeClaudeSession({
-  id, cwd = '', terminal, cursor = null, promptB64 = '', name = '', background = false, markBackground,
+  id, cwd = '', terminal, cursor = null, bounds = null, promptB64 = '', name = '', background = false, markBackground,
 } = {}, deps = {}) {
   const {
     cfg = getClaudeWtConfig(),
@@ -383,7 +392,10 @@ async function resumeClaudeSession({
   const follow = background
     ? (known, { pid }) => minimizeNew(known, { prevActive, pid }).then(hwnd => hwnd && hidden?.attach(hwnd))
     : focusNew;
-  const failed = spawnAndFollow({ command, args, listWindows, spawnProcess, focusNew: follow, mark, cursor, deps, what: sessionId, hideCfg: background && cfg });
+  const failed = spawnAndFollow({
+    command, args, listWindows, spawnProcess, focusNew: follow, mark, cursor, what: sessionId, hideCfg: background && cfg,
+    deps: bounds && !background ? { ...deps, bounds } : deps,
+  });
   if (failed) hidden?.drop();
   return failed ?? { ok: true, action: 'resume', sessionId };
 }

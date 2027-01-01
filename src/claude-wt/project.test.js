@@ -951,3 +951,32 @@ describe('скрытый старт WezTerm: openClaudeProject и resumeClaudeSe
     expect(minimizeNew.mock.calls.map(c => c[1].pid)).toEqual([pid, pid]);
   });
 });
+
+describe('resumeClaudeSession: bounds закрытого мёртвого окна', () => {
+  const bounds = { x: -1200, y: 40, width: 1200, height: 900 };
+
+  it('ставится новому окну после появления, вместо курсора', async () => {
+    const order = [];
+    const place = vi.fn(async (rule) => { order.push(['place', rule]); });
+    const placeAt = vi.fn();
+    const h = resumeHarness({ deps: { place, placeAt, focus: async (id) => { order.push(['focus', id]); return true; } } });
+    await resumeClaudeSession({ id: 'abc', bounds, cursor: { x: 1, y: 2 } }, h.deps);
+    await vi.waitFor(() => expect(order).toHaveLength(2));
+    expect(order).toEqual([['place', { window: 33, ...bounds }], ['focus', 33]]);
+    expect(placeAt).not.toHaveBeenCalled();
+  });
+
+  it('скрытому запуску не передаётся', async () => {
+    const focusNew = vi.fn(async () => true);
+    const minimizeNew = vi.fn(async () => 33);
+    const place = vi.fn();
+    const h = resumeHarness({ deps: { focusNew, minimizeNew, place, activeId: () => 11, projectCwdOf: () => '' } });
+    const res = await resumeClaudeSession({
+      id: 'abc', bounds, background: true, markBackground: () => ({ attach: () => {}, drop: () => {} }),
+    }, h.deps);
+    expect(res.ok).toBe(true);
+    expect(minimizeNew).toHaveBeenCalledWith(new Set([11, 22]), { prevActive: 11 });
+    expect(focusNew).not.toHaveBeenCalled();
+    expect(place).not.toHaveBeenCalled();
+  });
+});

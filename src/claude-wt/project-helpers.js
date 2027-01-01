@@ -338,8 +338,8 @@ const PLACEHOLDER = /\{(id|cwd|name|file|script|sessionId|promptFile|permissionM
  * `{id}` — id этой сессии. Повтор только по id: исходная команда при повторе
  * завела бы пустую тёзку (`claude -n`) или снова отдала первый промпт
  * (`launchSession`). Поэтому обёртки нет, если id неизвестен или шаблон его не
- * передаёт удалённой стороне (`{id}` / `{sessionId}`): тогда claude этого id
- * не знает, и возобновлять по нему нечего.
+ * передаёт удалённой стороне (`{id}` / `{sessionId}`, у входящих — внутри
+ * `{specB64}`): тогда claude этого id не знает, и возобновлять по нему нечего.
  */
 function planWtLaunch({ launch, vars = {}, profile, terminal, retry }) {
   const id = vars.id ?? '';
@@ -391,7 +391,7 @@ function planWtLaunch({ launch, vars = {}, profile, terminal, retry }) {
   const head = [...(terminal.args ?? []), ...profileArgs].map(substitute);
   const body = tail.map(substitute);
   const retryId = vars.id || vars.sessionId || '';
-  const passesId = tail.some(a => /\{(id|sessionId)\}/.test(String(a)));
+  const passesId = tail.some(a => /\{(id|sessionId|specB64)\}/.test(String(a)));
   const retryTail = Array.isArray(retry?.args) ? retry.args : [];
   if (terminal.reconnect && retryId && passesId && retryTail.length && body.length) {
     const again = retryTail.map(arg => substitute(String(arg).replaceAll('{id}', retryId)));

@@ -159,3 +159,62 @@ describe('поддержка вендоров в resume-answer', () => {
     expect(resume.target('v1')).toBeNull();
   });
 });
+
+describe('сессия lost: окно осталось, агента нет', () => {
+  function setup({ row = { lost: true, live: true }, closed = { closed: true }, humanAt: start = 1 } = {}) {
+    const order = [];
+    const world = { row: { cwd: '/p', title: 'demo', vendor: '', ...row }, humanAt: start, time: 1_000_000 };
+    const winMan = {
+      getClaudeWtConfig: () => ({ progressDir: 'p' }),
+      claudeWtDumpSession: () => world.row,
+      closeDeadWindow: vi.fn(async () => { order.push('close'); return closed; }),
+      resumeClaudeSession: vi.fn(async () => { order.push('resume'); return { ok: true }; }),
+    };
+    const answer = createResumeAnswer({
+      winMan, now: () => world.time, readProgress: () => ({ humanAt: world.humanAt }),
+      sleep: async (ms) => { world.time += ms; world.humanAt = 9; },
+    });
+    return { answer, winMan, order, world };
+  }
+
+  it('target берёт и lost, а живую без lost — нет', () => {
+    expect(setup().answer.target(ID)).toBeTruthy();
+    expect(setup({ row: { live: true } }).answer.target(ID)).toBeNull();
+  });
+
+  it.each(['codex', 'agy'])('%s — так же', (vendor) => {
+    expect(setup({ row: { lost: true, live: true, vendor } }).answer.target(ID)).toBeTruthy();
+  });
+
+  it.each([['закрылось', { closed: true }], ['не закрылось', { closed: false, reason: 'live ssh inside' }]])(
+    'Send: мёртвое окно сначала закрывается (%s), потом подъём', async (_name, closed) => {
+      const t = setup({ closed });
+      expect((await t.answer.send(ID, 'привет', { since: 1 })).result).toBe('sent');
+      expect(t.winMan.closeDeadWindow).toHaveBeenCalledWith({ id: ID, title: 'demo' });
+      expect(t.order).toEqual(['close', 'resume']);
+      expect(t.winMan.resumeClaudeSession.mock.calls[0][0]).not.toHaveProperty('bounds');
+    },
+  );
+
+  it('отказ до запуска окно не трогает', async () => {
+    const t = setup({ humanAt: 5 });
+    expect((await t.answer.send(ID, 'привет', { since: 1 })).result).toBe('stale');
+    expect(t.winMan.closeDeadWindow).not.toHaveBeenCalled();
+  });
+
+  it('закрытую без lost не закрываем', async () => {
+    const t = setup({ row: { live: false } });
+    await t.answer.send(ID, 'привет', { since: 1 });
+    expect(t.winMan.closeDeadWindow).not.toHaveBeenCalled();
+  });
+
+  it('пока дамп держит lost, подтверждённый запуск не отпускается: второй Send не поднимает копию', async () => {
+    const t = setup();
+    await t.answer.send(ID, 'привет', { since: 1 });
+    expect(t.answer.status(ID, true)).toBe('ответ отправлен');
+    expect(await t.answer.send(ID, 'ещё', { since: 9 })).toEqual({ result: 'refused', reason: 'сессия запускается' });
+    t.world.row = { ...t.world.row, lost: undefined };
+    expect(t.answer.status(ID, true)).toBeNull();
+    expect(t.winMan.resumeClaudeSession).toHaveBeenCalledTimes(1);
+  });
+});

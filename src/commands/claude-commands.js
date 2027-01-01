@@ -17,6 +17,7 @@ import { parseRestorePayload } from './restore-payload.js';
 import { parseArrangePayload } from '../claude-layout-helpers.js';
 import { startTiming, noTiming } from '../claude-wt/timing.js';
 import { publishedTerminal } from '../claude-wt/terminal-helpers.js';
+import { isLocalCwd } from '../claude-wt/restore-helpers.js';
 import { isSessionUuid, sessionNameProblem, pickSessionByTitle } from '../claude-wt/session-name-helpers.js';
 import { setProjectType as defaultSetProjectType } from './claude-config-commands.js';
 
@@ -267,7 +268,7 @@ function claudeCommands({
    * набором строк, что `openProject`: у публикации в MQTT ответа нет, и
    * единственный способ узнать исход — журнал и уведомление.
    */
-  async function resumeSession(id, cwd, terminal, cursor = null) {
+  async function resumeSession(id, cwd, terminal, cursor = null, bounds = null) {
     // Пустых ключей в просьбе нет по тому же правилу, что у `openProject`:
     // отсутствие каталога и отсутствие имени терминала — это ответы («профиль
     // брать неоткуда», «дефолт машины»), а не пустые строки.
@@ -275,6 +276,7 @@ function claudeCommands({
     if (cwd) opts.cwd = cwd;
     if (terminal) opts.terminal = terminal;
     if (cursor) opts.cursor = cursor;
+    if (bounds) opts.bounds = bounds;
     let res;
     try {
       res = await winMan.resumeClaudeSession(opts);
@@ -291,6 +293,33 @@ function claudeCommands({
     }
     log(`claude-wt session-open ${id}: ${res.action}`);
     return { ok: true, action: res.action };
+  }
+
+  /**
+   * «Reopen session»: окно осталось, а агента уже нет (`lost` дампа). Enter
+   * такое окно поднимает, как прежде, а эта просьба закрывает его
+   * (`closeDeadWindow`) и поднимает сессию на то же место; не закрылось —
+   * рядом. Живую сессию не трогает (`running`). Решает свежий дамп, а не слот:
+   * окно в слоте есть у обеих. `null` — сессия не жива, дальше обычная дорога.
+   */
+  async function reopenLost(id, dir, terminal, cursor) {
+    let handled = true;
+    const res = await guardOpen(id, async () => {
+      const row = winMan.claudeWtDumpSession?.(id, { fresh: true });
+      if (row?.lost) {
+        const cwd = row.cwd || dir;
+        // Местную resume не поднимет — и окно её не трогаем.
+        const closed = isLocalCwd(cwd)
+          ? { closed: false, reason: 'local session' }
+          : await winMan.closeDeadWindow({ id, title: row.title });
+        if (!closed.closed) log(`claude-wt session-open ${id}: окно не закрыто (${closed.reason})`, 'warn');
+        return resumeSession(id, cwd, terminal, cursor, closed.bounds);
+      }
+      if (row?.live) return { ok: false, running: true };
+      handled = false;
+      return { ok: false };
+    });
+    return handled ? res : null;
   }
 
   /**
@@ -571,14 +600,15 @@ function claudeCommands({
      * Ответ — для http-слушателя; по MQTT его никто не читает. Отказ несёт
      * `httpStatus` (400 — кривая просьба, 500 — поднять не вышло), успех —
      * `{action}`: focus | restore | resume | pending | spawn… (`pending` —
-     * та же сессия уже открывается, `OPEN_GUARD_MS`). Id сессии наружу не
+     * та же сессия уже открывается, `OPEN_GUARD_MS`). `reopen: true` —
+     * отдельная ветка (`reopenLost`, 409 у живой). Id сессии наружу не
      * отдаётся: слушатель без авторизации, а живой sessionId открывает
      * head-session второй проход session-new.
      */
     async 'claude-session-open'(payload) {
       const {
         id, action, cwd, name, terminal, cursor, noAutoplace, prompt, model, effort, background, nameText,
-        nameHead, agent,
+        nameHead, agent, reopen,
       } = parseIdPayload(payload);
       // Отказ: в журнал и человеку — у публикации в MQTT ответа нет, и
       // молчание было бы неотличимо от успеха, — и кодом для http.
@@ -693,6 +723,12 @@ function claudeCommands({
         if (problem) return refuse(`session-open: ${problem}`);
       }
       const found = want ? findSession(want, mark, { byTitle: true }) : null;
+      // Только настоящее `true`: тело пишет чужая машина.
+      if (reopen === true && want) {
+        const res = await reopenLost(found?.session?.id ?? want, dir, wantedTerminal, at);
+        if (res?.running) return refuse('session-open: session is running', 409);
+        if (res) return answer(res);
+      }
       if (found?.session) {
         // Точка едет и сюда. Прежде эта ветка курсора не получала вовсе — она
         // **тем и занимается**, что возвращает окно в запомненные границы, —

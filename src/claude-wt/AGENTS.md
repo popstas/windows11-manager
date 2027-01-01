@@ -12,6 +12,7 @@
 | Codex-сессий в шине | `docs/rules/codex-sessions.md` |
 | агентов claude/codex/agy, нового агента | `src/claude-wt/vendors.js` (шапка) |
 | входящих (Telegram, почта), `claudeWt.inboxes` | `docs/rules/inbox.md` |
+| мёртвого окна (`lost`), `session-open` с `reopen: true`, завершения окна WezTerm | `docs/rules/reopen.md` |
 | озвучки, `POST /claude-wt/say` | `docs/rules/say.md` |
 | карточек-уведомлений, `/claude-wt/notify-card` | `docs/rules/notify-card.md` |
 | входа на сайт, `/claude-wt/login` | `docs/rules/login-requests.md` |
@@ -174,9 +175,11 @@ head 22.11; до него seen состояние демона не трогал
 (`ccfzf --session {id} --kiosk`) с id этой сессии: исходная команда
 `claude -n` завела бы пустую тёзку, а `launchSession` снова отдал бы первый
 промпт. Отсюда условие: обёртка ставится, только когда id известен и шаблон
-передаёт его удалённой стороне (`{id}` / `{sessionId}`). `launchNew` для этого
-получает придуманный менеджером uuid в `{sessionId}` (`claude -n … --session-id`);
-`launchInbox` id не передаёт и остаётся без переподключения. Повтор, упавший
+передаёт его удалённой стороне (`{id}` / `{sessionId}`, у входящих со `skill` —
+внутри `{specB64}`). `launchNew` для этого
+получает придуманный менеджером uuid в `{sessionId}` (`claude -n … --session-id`),
+`launchInboxSpec` — в поле `sessionId` spec; `launchInbox` (inbox со `script`) id
+не передаёт и остаётся без переподключения. Повтор, упавший
 быстрее 15 с (обрыв до первого запроса — транскрипта нет, `ccfzf` ответил
 «not found»), предлагает исходную команду. Повтор едет обёртке одним
 аргументом base64(JSON argv), правила — `nextStep()` в `reconnect-helpers.js` и

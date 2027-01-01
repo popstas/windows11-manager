@@ -53,10 +53,13 @@ function createResumeAnswer({
 
   const release = (keys) => keys.forEach((key) => opening.delete(key));
 
-  /** Строка дампа, если сессию можно поднять: агент поддерживает resumableAnswer, не местная, процесс точно не жив. */
+  /**
+   * Строка дампа, если сессию можно поднять: агент поддерживает resumableAnswer, не местная,
+   * процесс точно не жив — или `lost` (окно осталось, а агента нет).
+   */
   function target(id, opts) {
     const s = winMan.claudeWtDumpSession?.(id, opts);
-    return s && s.live === false && vendorOf(s.vendor).resumableAnswer && !isLocalCwd(s.cwd) ? s : null;
+    return s && (s.live === false || s.lost) && vendorOf(s.vendor).resumableAnswer && !isLocalCwd(s.cwd) ? s : null;
   }
 
   /** Почему кадр сессии пока `none`: запуск идёт или удался, а окна ещё нет; `null` — не поэтому. */
@@ -64,7 +67,8 @@ function createResumeAnswer({
     const launch = running(id);
     if (!launch) return null;
     launch.sent ||= (read(id)?.humanAt ?? 0) > launch.before;
-    if (launch.sent && open) {
+    // У `lost` «окно есть» — ещё про мёртвое: пока дамп его так зовёт, второй Send поднял бы копию.
+    if (launch.sent && open && !(launch.lost && target(id)?.lost)) {
       launches.delete(id);
       release(launch.keys);
       return null;
@@ -95,11 +99,16 @@ function createResumeAnswer({
     const before = state?.humanAt ?? 0;
     if (before > since) return { result: 'stale' };
     // От `running` до отметки нет `await`: второе нажатие её уже видит.
-    const launch = { at: now(), before, sent: false, keys };
+    const launch = { at: now(), before, sent: false, keys, lost: session.lost === true };
     launches.set(id, launch);
     for (const key of keys) opening.set(key, launch.at + LAUNCH_HOLD_MS);
     let res;
     try {
+      if (session.lost) {
+        // Не закрылось — сессия поднимается рядом. Запуск скрытый: места окна ему не нужно.
+        const closed = await winMan.closeDeadWindow({ id, title: session.title });
+        if (!closed.closed) console.warn(`[claude-wt] ${id}: dead window is left: ${closed.reason}`);
+      }
       res = await winMan.resumeClaudeSession({
         id, cwd: session.cwd, name: session.title || id, promptB64, background: true,
         // У сессии уже есть state.json: стартом отметка сочтёт только новее этого.
