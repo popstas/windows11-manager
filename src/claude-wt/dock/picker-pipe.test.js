@@ -39,7 +39,7 @@ describe('picker-pipe', () => {
     const zero = fake((s) => s.emit('data', Buffer.from('0')));
     expect(await zero.pipe.send({})).toEqual({ ok: false, reason: 'пикер не принял' });
     const none = fake((s) => s.emit('error', Object.assign(new Error('x'), { code: 'ENOENT' })));
-    expect(await none.pipe.send({})).toEqual({ ok: false, reason: 'пикер не запущен' });
+    expect(await none.pipe.send({})).toEqual({ ok: false, reason: 'пикер не запущен', absent: true });
     const silent = fake(() => {});
     expect(await silent.pipe.send({})).toEqual({ ok: false, reason: 'пикер не ответил' });
     expect(silent.socket.destroy).toHaveBeenCalled();

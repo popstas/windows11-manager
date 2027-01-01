@@ -18,6 +18,8 @@ const MAX_PENDING = 5;
 const MAX_SERVICES = 100;
 /** Итогов в памяти: порт открыт в сеть, шквал просьб не должен копиться 30 минут. */
 const MAX_DONE = 1000;
+/** Сколько ждать канала пикера: стартующий открывает его не сразу. */
+const PICKER_WAIT_MS = 10_000;
 
 const text = (value, max) => typeof value === 'string' && value.trim() !== '' && value.length <= max;
 /** Имя сервиса без пробелов и переводов строк: оно идёт в журнал. */
@@ -55,6 +57,11 @@ function createLoginRequests({ sendToPicker, now = Date.now, newId = randomUUID,
   function pump() {
     const head = queue[0];
     if (!head || head.shown) return;
+    if (head.since !== undefined && now() - head.since >= PICKER_WAIT_MS) {
+      log(`login: ${head.service} — пикер не запущен`, 'warn');
+      finish(head, 'error');
+      return;
+    }
     head.shown = true;
     const { request, who, service, reason } = head;
     const still = () => {
@@ -65,6 +72,12 @@ function createLoginRequests({ sendToPicker, now = Date.now, newId = randomUUID,
     void tell({ login: { request, who, service, reason } }, still).then((res) => {
       // Пока пикер отвечал, просьбу уже могли закрыть: отмена за ней в очереди канала.
       if (res?.ok || queue[0] !== head) return;
+      if (res?.absent) {
+        // Не доставлено: отзывать нечего, повтор — на следующем обращении.
+        head.shown = head.sent = false;
+        head.since ??= now();
+        return;
+      }
       log(`login: ${service} — пикер не принял: ${res?.reason}`, 'warn');
       finish(head, 'error');
     });
@@ -77,7 +90,10 @@ function createLoginRequests({ sendToPicker, now = Date.now, newId = randomUUID,
 
   /** Убрать из очереди с итогом. `cancel` — отозвать у пикера. */
   function finish(entry, result, { cancel = true } = {}) {
-    queue.splice(queue.indexOf(entry), 1);
+    const at = queue.indexOf(entry);
+    // `pump` мог закрыть просьбу раньше, чем до неё дошёл `sweep`.
+    if (at < 0) return;
+    queue.splice(at, 1);
     close(entry.request, entry.service, result);
     if (cancel) withdraw(entry);
     pump();
@@ -92,6 +108,7 @@ function createLoginRequests({ sendToPicker, now = Date.now, newId = randomUUID,
       if (t - at < TTL_MS) break;
       done.delete(request);
     }
+    pump();
   }
 
   return {
