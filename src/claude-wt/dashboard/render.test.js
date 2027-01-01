@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { dashboardHtml } from './render.js';
-import { BG, BG_CHILDREN, BG_CACHE, MARK_ASKS, MARK_DEPLOY, MARK_SHELL } from '../dock/render.js';
+import { BG, BG_CHILDREN, BG_CACHE, MARK_ASKS, MARK_DEPLOY, MARK_DEPLOY_STAND, MARK_SHELL } from '../dock/render.js';
 
 const NOW = new Date(2026, 11, 2, 14, 32, 5);
 const sess = (over = {}) => ({
@@ -83,6 +83,15 @@ describe('dashboardHtml', () => {
     expect(other).not.toContain(`>${MARK_DEPLOY.text}</text>`);
     // Пустой массив — не держит.
     expect(page([node(sess({ agentDeploy: [] }))])).not.toContain(MARK_DEPLOY.color);
+  });
+
+  it('захват только стендов — янтарная «↑», с рабочей машиной — малиновая', () => {
+    const held = (...targets) => page([node(sess({ agentDeploy: targets.map((target) => ({ target })) }))]);
+    const stand = held('minipc:windows11-manager');
+    expect(stand).toContain(`fill="${MARK_DEPLOY_STAND.color}"`);
+    expect(stand).toContain(`>${MARK_DEPLOY_STAND.text}</text>`);
+    expect(stand).not.toContain(MARK_DEPLOY.color);
+    expect(held('minipc:windows11-manager', 'nb:windows11-manager')).toContain(`fill="${MARK_DEPLOY.color}"`);
   });
 
   it('метка ? важнее выкатки, выкатка важнее >', () => {
