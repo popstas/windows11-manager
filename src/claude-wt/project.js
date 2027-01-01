@@ -301,7 +301,8 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
     getWindow = getWindowById,
   } = deps;
   // Трей поднимает несколько мёртвых сессий разом, и «первое новое окно» у них
-  // одно на всех. Не нашлось по pid (окно открыл другой процесс) — как без него.
+  // одно на всех. Не нашлось по pid — окно берётся как без него, но места не
+  // получает: оно может быть чужим, а своё поставит демон по слоту.
   const own = ownPid && await waitForWindow({ has: id => knownIds.has(id) || getWindow(id)?.processId !== ownPid }, waitMs);
   const win = own || await waitForWindow(knownIds, ownPid ? 0 : waitMs);
   if (!win) {
@@ -316,11 +317,11 @@ async function focusNewTerminalWindow(knownIds, deps = {}) {
   // ssh) — и поиск сходил бы на сетевой диск за списком сессий ради
   // заведомого промаха. Слота у такой сессии и не бывает: эта машина видит
   // её впервые.
-  if (bounds) {
-    await placeByCursor({ rule: { window: win.id, ...bounds }, primary: true }, place, 'a reopened window');
-  } else {
+  if (!bounds) {
     const zoned = defaultZone && await placeDefault(win, cursor);
     if (!zoned && cursor) await placeAt(win, cursor);
+  } else if (own || !ownPid) {
+    await placeByCursor({ rule: { window: win.id, ...bounds }, primary: true }, place, 'a reopened window');
   }
   return focus(win.id, mark);
 }

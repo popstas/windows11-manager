@@ -987,7 +987,7 @@ describe('resumeClaudeSession: bounds закрытого мёртвого окн
     expect(place).toHaveBeenCalledWith({ window: 34, ...bounds });
   });
 
-  it('WezTerm отдал окно другому процессу — берётся новое окно, как без pid', async () => {
+  it('WezTerm: по pid окна нет — новое окно получает фокус, но не чужое место', async () => {
     const place = vi.fn(async () => {});
     const h = resumeHarness({
       cfg: { terminal: 'wez', terminals: { wez: { command: 'wezterm-gui.exe', args: ['start', '--'] } } },
@@ -998,8 +998,9 @@ describe('resumeClaudeSession: bounds закрытого мёртвого окн
         waitForWindow: async (known) => (known.has(33) ? null : { id: 33 }),
       },
     });
-    await resumeClaudeSession({ id: 'abc', bounds }, h.deps);
+    await resumeClaudeSession({ id: 'abc', bounds, cursor: { x: 1, y: 2 } }, h.deps);
     await vi.waitFor(() => expect(h.focused).toEqual([33]));
+    expect(place).not.toHaveBeenCalled();
   });
 
   it('скрытому запуску не передаётся', async () => {
