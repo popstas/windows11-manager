@@ -171,7 +171,7 @@ function createLoginRequests({ sendToPicker, now = Date.now, newId = randomUUID,
       return {};
     },
 
-    services: () => services,
+    services: () => { sweep(); return services; },
   };
 }
 

@@ -355,6 +355,16 @@ describe('login-requests', () => {
     expect(s.logins.state('req-2')).not.toEqual(pending);
   });
 
+  it('чтение списка сервисов — тоже обращение: ждущая канала уходит', async () => {
+    const s = starting();
+    s.ask();
+    await flush();
+    s.picker.open = true;
+    s.logins.services();
+    await flush();
+    expect(s.picker.got).toEqual(['req-1']);
+  });
+
   it('причина в журнал не пишется', async () => {
     const { logins, logged, ask } = setup();
     ask({ reason: 'secret-reason' });
