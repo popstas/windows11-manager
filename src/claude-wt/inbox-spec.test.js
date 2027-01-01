@@ -67,6 +67,7 @@ describe('openInboxSession: skill → launchInboxSpec', () => {
       processedDir: 'processed',
       duplicatesDir: 'duplicates',
       log: '~/log/inbox.log',
+      sessionId: expect.any(String),
     });
     expect(focusByTitle).toHaveBeenCalledWith('yesterday-2026-12-05', expect.any(Object));
   });
@@ -162,10 +163,10 @@ describe('openInboxSession: скрытый запуск', () => {
     expect(res).toMatchObject({ ok: true, focused: true });
   });
 
-  it('background выключен — sessionId нет, окно видно без фокуса, отметки нет', async () => {
+  it('background выключен — sessionId есть, окно видно без фокуса, отметки нет', async () => {
     const d = desk();
     await d.open({ background: false });
-    expect(specOf(d.spawned[0])).not.toHaveProperty('sessionId');
+    expect(isSessionUuid(specOf(d.spawned[0]).sessionId)).toBe(true);
     expect(d.marks).toEqual([]);
     expect(d.windows[0].minimize).not.toHaveBeenCalled();
     expect(d.deps.focusByTitle).toHaveBeenCalledWith(SPEC_REQ.name, expect.objectContaining({ raise: false }));
@@ -185,7 +186,7 @@ describe('openInboxSession: скрытый запуск', () => {
       const d = desk();
       const res = await d.open({}, { markBackground });
       expect(res.ok).toBe(true);
-      expect(specOf(d.spawned[0])).not.toHaveProperty('sessionId');
+      expect(isSessionUuid(specOf(d.spawned[0]).sessionId)).toBe(true);
       expect(d.deps.focusByTitle).toHaveBeenCalledWith(SPEC_REQ.name, expect.objectContaining({ raise: false }));
     }
     expect(warn).toHaveBeenCalledTimes(2);

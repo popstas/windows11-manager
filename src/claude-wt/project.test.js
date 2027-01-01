@@ -951,3 +951,69 @@ describe('скрытый старт WezTerm: openClaudeProject и resumeClaudeSe
     expect(minimizeNew.mock.calls.map(c => c[1].pid)).toEqual([pid, pid]);
   });
 });
+
+describe('resumeClaudeSession: bounds закрытого мёртвого окна', () => {
+  const bounds = { x: -1200, y: 40, width: 1200, height: 900 };
+
+  it('ставится новому окну после появления, вместо курсора', async () => {
+    const order = [];
+    const place = vi.fn(async (rule) => { order.push(['place', rule]); });
+    const placeAt = vi.fn();
+    const h = resumeHarness({ deps: { place, placeAt, focus: async (id) => { order.push(['focus', id]); return true; } } });
+    await resumeClaudeSession({ id: 'abc', bounds, cursor: { x: 1, y: 2 } }, h.deps);
+    await vi.waitFor(() => expect(order).toHaveLength(2));
+    expect(order).toEqual([['place', { window: 33, ...bounds }], ['focus', 33]]);
+    expect(placeAt).not.toHaveBeenCalled();
+  });
+
+  // Трей поднимает несколько мёртвых сессий разом: «первое новое окно» у всех одно и то же.
+  it('WezTerm: место достаётся окну запущенного процесса, а не первому новому', async () => {
+    const pids = { 33: 500, 34: 600 };
+    const place = vi.fn(async () => {});
+    const h = resumeHarness({
+      cfg: { terminal: 'wez', terminals: { wez: { command: 'wezterm-gui.exe', args: ['start', '--'] } } },
+      deps: {
+        place,
+        spawnProcess: () => ({ pid: 600, unref: () => {} }),
+        getWindow: (id) => ({ processId: pids[id] }),
+        waitForWindow: async (known) => {
+          const id = [33, 34].find((w) => !known.has(w));
+          return id ? { id } : null;
+        },
+      },
+    });
+    await resumeClaudeSession({ id: 'abc', bounds }, h.deps);
+    await vi.waitFor(() => expect(h.focused).toEqual([34]));
+    expect(place).toHaveBeenCalledWith({ window: 34, ...bounds });
+  });
+
+  it('WezTerm: по pid окна нет — новое окно получает фокус, но не чужое место', async () => {
+    const place = vi.fn(async () => {});
+    const h = resumeHarness({
+      cfg: { terminal: 'wez', terminals: { wez: { command: 'wezterm-gui.exe', args: ['start', '--'] } } },
+      deps: {
+        place,
+        spawnProcess: () => ({ pid: 600, unref: () => {} }),
+        getWindow: () => ({ processId: 1 }),
+        waitForWindow: async (known) => (known.has(33) ? null : { id: 33 }),
+      },
+    });
+    await resumeClaudeSession({ id: 'abc', bounds, cursor: { x: 1, y: 2 } }, h.deps);
+    await vi.waitFor(() => expect(h.focused).toEqual([33]));
+    expect(place).not.toHaveBeenCalled();
+  });
+
+  it('скрытому запуску не передаётся', async () => {
+    const focusNew = vi.fn(async () => true);
+    const minimizeNew = vi.fn(async () => 33);
+    const place = vi.fn();
+    const h = resumeHarness({ deps: { focusNew, minimizeNew, place, activeId: () => 11, projectCwdOf: () => '' } });
+    const res = await resumeClaudeSession({
+      id: 'abc', bounds, background: true, markBackground: () => ({ attach: () => {}, drop: () => {} }),
+    }, h.deps);
+    expect(res.ok).toBe(true);
+    expect(minimizeNew).toHaveBeenCalledWith(new Set([11, 22]), { prevActive: 11 });
+    expect(focusNew).not.toHaveBeenCalled();
+    expect(place).not.toHaveBeenCalled();
+  });
+});

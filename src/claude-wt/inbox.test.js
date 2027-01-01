@@ -77,3 +77,46 @@ describe('openInboxSession', () => {
     expect(res).toMatchObject({ ok: true, focused: false });
   });
 });
+
+describe('openInboxSession: окно входящего переподключается', () => {
+  const SPEC_REMOTE = `claude-wt inbox open --spec '{specB64}'`;
+  const wezCfg = mergeClaudeWtConfig({
+    terminal: 'wez',
+    terminals: { wez: { command: 'wezterm-gui.exe', args: ['start', '--'], reconnect: true } },
+    launch: { args: ['ssh', '-t', 'pc-virt', 'ccfzf --session {id} --kiosk'] },
+    launchInboxSpec: { args: ['ssh', '-t', 'pc-virt', SPEC_REMOTE] },
+    launchInbox: { args: ['ssh', '-t', 'pc-virt', `'{script}' '{file}' '{name}'`] },
+  });
+  const specOf = (args) => {
+    const b64 = args.join(' ').split("--spec '")[1].split("'")[0];
+    return JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
+  };
+  const SKILL_REQ = { file: 'in/a.md', name: 'tg-a', cwd: '/vault', skill: 'analyze', inbox: 'telegram' };
+
+  it('без background: обёртка с повтором того же id, что в spec', async () => {
+    const { spawned } = await run(SKILL_REQ, { cfg: wezCfg });
+    const { args } = spawned[0];
+    const at = args.indexOf('--retry');
+    expect(at).toBeGreaterThan(0);
+    const retry = JSON.parse(Buffer.from(args[at + 1], 'base64').toString('utf8'));
+    const { sessionId } = specOf(args);
+    expect(sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(retry.at(-1)).toBe(`ccfzf --session ${sessionId} --kiosk`);
+  });
+
+  it('background без отметчика: окно видно, id и обёртка на месте', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { spawned, focusByTitle } = await run({ ...SKILL_REQ, background: true }, { cfg: wezCfg, listWindows: () => [] });
+    expect(focusByTitle).toHaveBeenCalled();
+    expect(spawned[0].args).toContain('--retry');
+    expect(specOf(spawned[0].args).sessionId).toBeTruthy();
+    warn.mockRestore();
+  });
+
+  it('launchInbox со скриптом — как раньше, без обёртки', async () => {
+    const { spawned } = await run(REQ, { cfg: wezCfg });
+    expect(spawned[0].args).toEqual([
+      'start', '--', 'ssh', '-t', 'pc-virt', `'.scripts/telegram-incoming' '${REQ.file}' '${REQ.name}'`,
+    ]);
+  });
+});

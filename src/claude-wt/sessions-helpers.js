@@ -289,12 +289,15 @@ function indexHeads(dump) {
 
 /**
  * id → `{cwd, title, vendor}` строк дампа, и закрытых: по ним решают, можно ли
- * поднять сессию ответом из Answer. Фоновые агенты не в счёт.
+ * поднять сессию ответом из Answer и по `reopen`. `lost: true` — окно осталось,
+ * а агента нет (ставит ccfzf; ложь не пишется). Фоновые агенты не в счёт.
  */
 function indexRows(dump) {
   const rows = {};
   for (const s of dumpSessions(dump)) {
-    if (s?.id && s.kind !== 'background') rows[s.id] = { cwd: s.cwd ?? '', title: s.title ?? '', vendor: s.vendor ?? '' };
+    if (s?.id && s.kind !== 'background') {
+      rows[s.id] = { cwd: s.cwd ?? '', title: s.title ?? '', vendor: s.vendor ?? '', ...(s.lost === true && { lost: true }) };
+    }
   }
   return rows;
 }
