@@ -431,4 +431,4 @@ function createDock({
 // Наружу — только `createDock`. `DEFAULT_SLOTS` не экспортируется нарочно: имя
 // занято и в `ha/session-slots.js`, где оно значит другое число (9 против 5), и
 // два одноимённых экспорта рано или поздно импортируют не тот.
-export { createDock, contextThresholds, childrenActiveFor, SLOTS_WAIT_HEADER, SLOTS_REBUILD_MS };
+export { createDock, contextThresholds, childrenActiveFor, parentsOf, SLOTS_WAIT_HEADER, SLOTS_REBUILD_MS };

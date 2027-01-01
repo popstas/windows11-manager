@@ -110,6 +110,7 @@ import { historyOf, closedHistory, NEWER } from './answers-history.js';
 import { awaitsDialog, dialogQuestionText, sameDialog, settle, squash, PROMPT_ENTER_MS } from './answer-checks.js';
 import { expandSnoozed, readyWaits, waitingSessions } from './waiting.js';
 import { createReplyGuard } from './reply-guard.js';
+import { parentsOf } from './slots.js';
 
 const REPLY_HOLD_MS = 3000;
 // Вставка ложится в поле не сразу: ждать её перед Enter не дольше. С запасом
@@ -424,9 +425,7 @@ function createSessionAnswers({
     const res = winMan.claudeWtSessions(opts);
     if (!res?.ok) throw new Error(res?.reason ?? 'нет ответа');
     const rows = res.sessions ?? [];
-    const heads = {};
-    for (const s of rows) if (typeof s.headId === 'string' && s.headId && s.headId !== s.id) heads[s.id] = s.headId;
-    return { rows, heads: { ...heads, ...(res.heads ?? {}) }, closed: res.closed };
+    return { rows, heads: parentsOf(res, rows), closed: res.closed };
   }
 
   // Показ кадра берёт список из кеша службы: чтение мимо него вешало кадр на
