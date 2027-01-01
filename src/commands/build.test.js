@@ -53,7 +53,7 @@ describe('buildCommandMap', () => {
   const map = makeMap();
 
   it('содержит все команды claude-wt', () => {
-    for (const c of ['claude-focus', 'claude-focus-slot', 'claude-session-unread', 'claude-snapshot-restore', 'claude-session-open', 'claude-wt-restore', 'claude-project-type']) {
+    for (const c of ['claude-focus', 'claude-focus-slot', 'claude-session-unread', 'claude-snapshot-restore', 'claude-session-open', 'claude-wt-restore', 'claude-project-type', 'claude-session-close-window']) {
       expect(Object.keys(map)).toContain(c);
     }
   });

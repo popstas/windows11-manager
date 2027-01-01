@@ -12,7 +12,7 @@
 | Codex-сессий в шине | `docs/rules/codex-sessions.md` |
 | агентов claude/codex/agy, нового агента | `src/claude-wt/vendors.js` (шапка) |
 | входящих (Telegram, почта), `claudeWt.inboxes` | `docs/rules/inbox.md` |
-| мёртвого окна (`lost`), `session-open` с `reopen: true`, завершения окна WezTerm | `docs/rules/reopen.md` |
+| мёртвого окна (`lost`), `session-open` с `reopen: true`, `/claude-wt/close-window`, завершения окна WezTerm | `docs/rules/reopen.md` |
 | озвучки, `POST /claude-wt/say` | `docs/rules/say.md` |
 | карточек-уведомлений, `/claude-wt/notify-card` | `docs/rules/notify-card.md` |
 | входа на сайт, `/claude-wt/login` | `docs/rules/login-requests.md` |

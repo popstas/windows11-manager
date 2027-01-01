@@ -196,6 +196,7 @@ function buildCommandMap({
     ...(notifyCards ? notifyCardCommands({ cards: notifyCards, log }) : {}),
     'claude-session-open': withRefresh(claude['claude-session-open']),
     'claude-session-new': claude['claude-session-new'],
+    'claude-session-close-window': withRefresh(claude['claude-session-close-window']),
     // Открыть нового агента в каталоге из пикера: http /claude-wt/<id>-new,
     // MQTT <base>/claude-<id>-new.
     ...Object.fromEntries(openNewVendors().map((r) => [newCommandName(r), claude[newCommandName(r)]])),

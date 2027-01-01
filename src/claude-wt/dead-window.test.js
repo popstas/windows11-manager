@@ -138,3 +138,11 @@ describe('процессы Windows', () => {
     expect(exec).toHaveBeenCalledWith('taskkill.exe', ['/PID', '100', '/T', '/F'], expect.any(Object));
   });
 });
+
+describe('closeDeadWindow: имя из слота', () => {
+  // Заголовок слота демон пишет без значков, окно показывает со значком.
+  it('окно «✳ demo» закрывается по имени без значка', async () => {
+    const t = run({ windows: [win(1, { title: '✳ demo' })], title: 'demo' });
+    expect(await t.result).toEqual({ closed: true, bounds: BOUNDS });
+  });
+});

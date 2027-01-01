@@ -1416,3 +1416,101 @@ describe('claude-session-open с reopen: true', () => {
     expect(t.d.winMan.claudeWtDumpSession).not.toHaveBeenCalled();
   });
 });
+
+describe('claude-session-close-window', () => {
+  const LOST = { cwd: '/p/demo', title: 'demo', vendor: '', live: true, lost: true };
+  const SLOT = { id: 'abc', windowId: 42, open: true, title: 'из слота' };
+  function setup({ row = LOST, closed = { closed: true }, winMan = {}, ...over } = {}) {
+    const d = deps({
+      winMan: {
+        claudeWtDumpSession: vi.fn(() => row),
+        closeDeadWindow: vi.fn(async () => closed),
+        claudeWtSessions: vi.fn().mockReturnValue({ ok: true, sessions: [SLOT] }),
+        ...winMan,
+      },
+      ...over,
+    });
+    const cmds = claudeCommands(d);
+    const close = (payload = { id: 'abc' }) => cmds['claude-session-close-window'](payload);
+    return { d, cmds, close };
+  }
+  const refusal = (status, reason) => ({ httpStatus: status, error: `close-window: ${reason}` });
+
+  it('lost: окно закрывается, сессия не поднимается', async () => {
+    const t = setup();
+    expect(await t.close()).toEqual({ action: 'closed' });
+    expect(t.d.winMan.claudeWtDumpSession).toHaveBeenCalledWith('abc', { fresh: true });
+    expect(t.d.winMan.closeDeadWindow).toHaveBeenCalledWith({ id: 'abc', title: 'demo' });
+    expect(t.d.winMan.resumeClaudeSession).not.toHaveBeenCalled();
+    expect(t.d.notify).not.toHaveBeenCalled();
+  });
+
+  it('пустой транскрипт: заголовка в дампе нет — имя окна берётся из слота', async () => {
+    const t = setup({ row: { ...LOST, title: '' } });
+    expect(await t.close()).toEqual({ action: 'closed' });
+    expect(t.d.winMan.closeDeadWindow).toHaveBeenCalledWith({ id: 'abc', title: 'из слота' });
+  });
+
+  it.each([
+    ['не lost', { ...LOST, lost: undefined }],
+    ['дамп о ней не знает', null],
+  ])('%s: 409, окно не трогается', async (_name, row) => {
+    const t = setup({ row });
+    expect(await t.close()).toEqual(refusal(409, 'session is not lost'));
+    expect(t.d.winMan.closeDeadWindow).not.toHaveBeenCalled();
+    expect(t.d.notify).toHaveBeenCalledWith('claude-wt: close-window: session is not lost');
+    expect(t.d.log).toHaveBeenCalledWith('claude-wt close-window: session is not lost', 'warn');
+  });
+
+  it.each([
+    ['каталог дампа', { cwd: 'C:\\work\\demo' }, {}],
+    ['каталог слота при пустом в дампе', { cwd: '' }, { cwd: 'C:\\work\\demo' }],
+  ])('местная сессия (%s): 409, окно не трогается', async (_name, rowOver, slotOver) => {
+    const t = setup({
+      row: { ...LOST, ...rowOver },
+      winMan: { claudeWtSessions: vi.fn().mockReturnValue({ ok: true, sessions: [{ ...SLOT, ...slotOver }] }) },
+    });
+    expect(await t.close()).toEqual(refusal(409, 'local session'));
+    expect(t.d.winMan.closeDeadWindow).not.toHaveBeenCalled();
+  });
+
+  it('окно не закрылось: 500 с причиной', async () => {
+    const t = setup({ closed: { closed: false, reason: 'live ssh inside' } });
+    expect(await t.close()).toEqual(refusal(500, 'live ssh inside'));
+    expect(t.d.winMan.resumeClaudeSession).not.toHaveBeenCalled();
+  });
+
+  it('чтение дампа бросило: 500, защита снята', async () => {
+    const dump = vi.fn().mockImplementationOnce(() => { throw new Error('EBUSY'); }).mockReturnValue(LOST);
+    const t = setup({ winMan: { claudeWtDumpSession: dump } });
+    expect(await t.close()).toEqual(refusal(500, 'EBUSY'));
+    expect(await t.close()).toEqual({ action: 'closed' });
+  });
+
+  it.each([[{}], [{ id: '  ' }], [''], [{ id: 5 }]])('без id (%j): 400', async (payload) => {
+    const t = setup();
+    expect(await t.close(payload)).toEqual(refusal(400, 'no id'));
+    expect(t.d.winMan.claudeWtDumpSession).not.toHaveBeenCalled();
+  });
+
+  it('пока сессия открывается — 409, окно не трогается', async () => {
+    const t = setup();
+    await t.cmds['claude-session-open']({ id: 'abc', action: 'terminal', reopen: true });
+    t.d.winMan.closeDeadWindow.mockClear();
+    expect(await t.close()).toEqual(refusal(409, 'session is opening'));
+    expect(t.d.winMan.closeDeadWindow).not.toHaveBeenCalled();
+  });
+
+  it('во время закрытия открытие ждёт, а сразу после — работает', async () => {
+    let finish;
+    const closeDeadWindow = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const t = setup({ winMan: { closeDeadWindow } });
+    const closing = t.close();
+    const open = () => t.cmds['claude-session-open']({ id: 'abc', action: 'terminal', reopen: true });
+    expect(await open()).toEqual({ action: 'pending' });
+    finish({ closed: true });
+    expect(await closing).toEqual({ action: 'closed' });
+    closeDeadWindow.mockResolvedValue({ closed: true });
+    expect(await open()).toEqual({ action: 'resume' });
+  });
+});
