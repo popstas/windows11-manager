@@ -72,6 +72,9 @@ function claudeCommands({
   // Answer (dock/resume-answer.js) — отсюда параметр.
   opening = new Map(),
 }) {
+  // Сессии, чьё мёртвое окно сейчас закрывает «Close window». `opening` здесь мало:
+  // подъём живого окна мимо него, а это окно вот-вот завершат.
+  const closing = new Set();
 
   /** Запустить открытие `key`, если такое же не идёт и не шло только что. */
   async function guardOpen(key, run) {
@@ -340,6 +343,7 @@ function claudeCommands({
     if (!want) return refuse('no id', 400);
     if (now() < (opening.get(want) ?? 0)) return refuse('session is opening', 409);
     opening.set(want, Infinity);
+    closing.add(want);
     try {
       const row = winMan.claudeWtDumpSession?.(want, { fresh: true });
       if (!row?.lost) return refuse('session is not lost', 409);
@@ -353,6 +357,7 @@ function claudeCommands({
       return refuse(e.message, 500);
     } finally {
       opening.delete(want);
+      closing.delete(want);
     }
   }
 
@@ -778,6 +783,7 @@ function claudeCommands({
         // нечего, а второе окно той же сессии человек не просил.
         const sid = found.session.id;
         if (sid !== want) log(`claude-wt session-open ${want}: по имени → ${sid}`);
+        if (closing.has(sid)) return answer({ ok: true, action: 'pending' });
         return answer(await focusOrRestore(sid, found.session, wantedTerminal, mark, at));
       }
       // Список сессий не прочитался — это поломка, а не «сессии тут нет»;

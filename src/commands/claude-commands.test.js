@@ -1513,4 +1513,18 @@ describe('claude-session-close-window', () => {
     closeDeadWindow.mockResolvedValue({ closed: true });
     expect(await open()).toEqual({ action: 'resume' });
   });
+
+  it('во время закрытия обычный Enter не поднимает окно, которое сейчас закроют', async () => {
+    let finish;
+    const closeDeadWindow = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const focusTerminalWindow = vi.fn().mockResolvedValue(true);
+    const t = setup({ winMan: { closeDeadWindow, focusTerminalWindow, getWindowById: () => ({}) } });
+    const closing = t.close();
+    const open = () => t.cmds['claude-session-open']({ id: 'abc', action: 'terminal' });
+    expect(await open()).toEqual({ action: 'pending' });
+    expect(focusTerminalWindow).not.toHaveBeenCalled();
+    finish({ closed: false, reason: 'live ssh inside' });
+    await closing;
+    expect(await open()).toEqual({ action: 'focus' });
+  });
 });
