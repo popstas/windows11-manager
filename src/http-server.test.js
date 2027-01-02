@@ -32,6 +32,10 @@ describe('routeToCommand', () => {
     expect(routeToCommand('/claude-wt/session-open')).toBe('claude-session-open');
   });
 
+  it('«Close window» разорванной сессии — свой маршрут', () => {
+    expect(routeToCommand('/claude-wt/close-window')).toBe('claude-session-close-window');
+  });
+
   it('новая сессия для head-session — свой маршрут, не session-open', () => {
     expect(routeToCommand('/claude-wt/session-new')).toBe('claude-session-new');
   });

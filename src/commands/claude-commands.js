@@ -323,6 +323,40 @@ function claudeCommands({
   }
 
   /**
+   * «Close window»: то же мёртвое окно, но без подъёма — у пустого транскрипта
+   * возобновлять нечего, а строку из пикера иначе не убрать. Только `lost` по
+   * свежему дампу. На время закрытия сессию не открыть (`opening`), после защита
+   * снимается сразу: Enter должен работать.
+   */
+  async function closeLostWindow(payload) {
+    const { id } = parseIdPayload(payload);
+    const want = typeof id === 'string' ? id.trim() : '';
+    const refuse = (reason, status) => {
+      const error = `close-window: ${reason}`;
+      log(`claude-wt ${error}`, 'warn');
+      notify(`claude-wt: ${error}`);
+      return { httpStatus: status, error };
+    };
+    if (!want) return refuse('no id', 400);
+    if (now() < (opening.get(want) ?? 0)) return refuse('session is opening', 409);
+    opening.set(want, Infinity);
+    try {
+      const row = winMan.claudeWtDumpSession?.(want, { fresh: true });
+      if (!row?.lost) return refuse('session is not lost', 409);
+      // У пустого транскрипта в дампе нет ни заголовка, ни порой каталога:
+      // их помнит слот, по заголовкам которого окно и привязано к сессии.
+      const slot = findSession(want).session;
+      if (isLocalCwd(row.cwd || slot?.cwd)) return refuse('local session', 409);
+      const closed = await winMan.closeDeadWindow({ id: want, title: row.title || slot?.title });
+      return closed.closed ? { action: 'closed' } : refuse(closed.reason, 500);
+    } catch (e) {
+      return refuse(e.message, 500);
+    } finally {
+      opening.delete(want);
+    }
+  }
+
+  /**
    * Поднять окно сессии. Ответ — для http: `{ok, action, foreground}` или
    * `{ok:false, reason}` с кодом 200 (пикер читает только код, и новые отказы
    * не должны появиться у него в статуслайне). `raiseOnly: true` — только
@@ -387,6 +421,8 @@ function claudeCommands({
 
   return {
     'claude-focus': focus,
+
+    'claude-session-close-window': closeLostWindow,
 
     /**
      * Разложить окна сессий плиткой или каскадом.

@@ -33,6 +33,7 @@ const ROUTES = {
   '/claude-wt/focus': 'claude-focus',
   '/claude-wt/session-open': 'claude-session-open',
   '/claude-wt/session-new': 'claude-session-new',
+  '/claude-wt/close-window': 'claude-session-close-window',
   // `/claude-wt/<id>-new` → `claude-<id>-new` по агентам таблицы с `openNew`.
   ...Object.fromEntries(openNewVendors().map((r) => [newRoute(r), newCommandName(r)])),
   '/claude-wt/session-unread': 'claude-session-unread',
